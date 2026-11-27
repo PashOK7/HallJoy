@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -705,8 +706,8 @@ void Telemetry(NativeAnalogBackendTelemetry *out)
     out->lastUpdateAgeMs =
         last && now >= last ? static_cast<std::uint32_t>(std::min<ULONGLONG>(0xffffffffull, now - last)) : 0;
     _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
-                 L"AULA HERO family experimental: 82/01 + 83 + read-only 94/02; "
-                 L"adaptive observed range");
+                 UiText(L"AULA HERO family experimental: 82/01 + 83 + read-only 94/02; "
+                 L"adaptive observed range"));
 }
 } // namespace
 

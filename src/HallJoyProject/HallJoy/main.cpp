@@ -2,6 +2,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ui_language.h"
 #include <windows.h>
 #include <shellapi.h>
 #include "perf_trace.h"
@@ -432,7 +433,7 @@ int WINAPI wWinMain(
         DebugLog_Write(L"[main] universal native continuation enabled; UAP unavailable for this run; capability classification will determine available native routes");
 #else
         MessageBoxW(nullptr,
-            L"Failed to prepare the private crash-isolated Universal Analog Plugin.",
+            UiText(L"Failed to prepare the private crash-isolated Universal Analog Plugin."),
             L"HallJoy",
             MB_ICONERROR | MB_OK);
         if (!ShutdownDebugLogSafely())
@@ -534,9 +535,9 @@ int WINAPI wWinMain(
     if (relaunchRequested && !App_RelaunchSelf())
     {
         MessageBoxW(nullptr,
-            L"HallJoy closed safely, but Windows could not restart it automatically.\n\n"
-            L"Start HallJoy again to finish the factory reset.",
-            L"HallJoy factory reset",
+            UiText(L"HallJoy closed safely, but Windows could not restart it automatically.\n\n"
+            L"Start HallJoy again to finish the factory reset."),
+            UiText(L"HallJoy factory reset"),
             MB_ICONWARNING | MB_OK);
     }
 

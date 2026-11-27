@@ -74,13 +74,24 @@ inline bool Run() {
     ok &= s.Undo()&&std::abs(Settings_GetInputDeadzoneLow()-beforeLow)<.001f;
     // A backend compatibility notice never blocks a profile (Default must stay
     // reachable); it is reported after activation.
-    s.activationNotice=[](const std::wstring&){return std::wstring(L"test notice");};
+    s.activationNotice=[](const std::wstring&){return UiMessage(L"test notice");};
     const auto noticeFrom=GlobalProfiles_GetActiveName();
-    ok &= s.Activate(L"Game Test Factory",false)&&GlobalProfiles_GetActiveName()==L"Game Test Factory"&&s.error==L"test notice";
+    ok &= s.Activate(L"Game Test Factory",false)&&GlobalProfiles_GetActiveName()==L"Game Test Factory"&&s.error.Resolve()==L"test notice";
     s.activationNotice={};
     ok &= s.Activate(noticeFrom,false)&&GlobalProfiles_GetActiveName()==noticeFrom&&s.error.empty();
     const auto active=GlobalProfiles_GetActiveName();
-    ok &= !s.Activate(L"Missing game profile",false)&&GlobalProfiles_GetActiveName()==active;
+    const std::wstring missingName = L"Missing game profile {1}";
+    ok &= !s.Activate(missingName, false) && GlobalProfiles_GetActiveName() == active;
+    const auto oldLanguage = ui_language::Get();
+    ui_language::Set(ui_language::Language::English);
+    const auto englishError = s.error.Resolve();
+    for (unsigned i = 1; i < ui_language::count; ++i) {
+        ui_language::Set(static_cast<ui_language::Language>(i));
+        const auto translated = s.error.Resolve();
+        ok &= translated != englishError && translated.find(missingName) != std::wstring::npos;
+        ok &= GlobalProfiles_GetActiveName() == active;
+    }
+    ui_language::Set(oldLanguage);
     ok &= !s.Remove(active);
     ok &= s.Rename(L"Game Test Copy",L"Game Test Renamed");
     ok &= GlobalProfiles_GetActiveName()==L"Game Test Renamed"&&s.catalog.games[0].profile==L"Game Test Renamed";

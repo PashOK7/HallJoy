@@ -2076,6 +2076,7 @@ bool KeyboardLayout_UpdateAutomatic(bool searchCompleted, const BackendAnalogTel
                         const auto assigned=remaps.keys[i].assigned;
                         if (factory!=assigned || remaps.keys[i].labelHid || remaps.keys[i].label[0]) {
                             const auto display=remaps.keys[i].labelHid ? remaps.keys[i].labelHid : assigned;
+                            g_activeKeys[k].generatedUnassignedLabel = !assigned && !remaps.keys[i].label[0];
                             std::wstring label=remaps.keys[i].label[0] ? remaps.keys[i].label.data() : assigned ? L"" : L"Unassigned";
                             if (label.empty() && display) for (const auto& preset:g_presets) {
                                 for (std::size_t j=0;j<preset.keys.size();++j)

@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 // clang-format off: Windows HID headers require this dependency order.
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -659,8 +660,8 @@ void Telemetry(NativeAnalogBackendTelemetry *out) {
                                 0xffffffffull, now - last))
                           : 0;
   _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
-               L"JingTai V1 experimental: independent 6x21 travel, model-specific "
-               L"range; hardware testing pending");
+               UiText(L"JingTai V1 experimental: independent 6x21 travel, model-specific "
+               L"range; hardware testing pending"));
 }
 } // namespace
 const NativeAnalogBackendDescriptor &Mg75Pro_GetNativeBackendDescriptor() {

@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -1287,7 +1288,7 @@ void Telemetry(NativeAnalogBackendTelemetry* out)
         ? static_cast<std::uint32_t>(std::min<std::uint64_t>(now - last,
             0xffffffffull)) : 0;
     _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
-        L"DrunkDeer native diagnostic, PID %04X, raw 6x21, full static map incl Fn/Menu",
+        UiText(L"DrunkDeer native diagnostic, PID %04X, raw 6x21, full static map incl Fn/Menu"),
         g_productId.load());
 }
 

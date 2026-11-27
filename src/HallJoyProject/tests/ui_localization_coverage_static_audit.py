@@ -18,20 +18,32 @@ TOKEN = re.compile(
     r'(?:u8|u|U|L)?"(?:\\.|[^"\\])*"|(?:u8|u|U|L)?\'(?:\\.|[^\'\\])*\'|'
     r'[A-Za-z_]\w*|[^\s]', re.S,
 )
-TRANSLATED = {"UiText": (0,), "UiCompose": (0,), "UiLabel": (1,),
-              "UiCreateWindow": (1,), "UiCreateWindowEx": (2,), "AddUiString": (1,)}
+# OverlaySetLastError stores an English message key for on-demand translation.
+TRANSLATED = {"UiText": (0,), "UiCompose": (0,), "UiMessage": (0,), "OverlaySetLastError": (0,), "UiLabel": (1,),
+              "UiCreateWindow": (1,), "UiCreateWindowEx": (2,), "AddUiString": (1,),
+              "makeLayoutCaption": (1,)}
 SINKS = {
     "CreateWindowW": (1,), "CreateWindowExW": (2,), "SetWindowTextW": (1,),
     "SetDlgItemTextW": (2,), "MessageBoxW": (1, 2), "DrawTextW": (1,), "DrawTextExW": (1,),
     "CustomPage_DrawText": (1,), "CustomPage_DrawButton": (3,), "CustomPage_DrawCheckbox": (4,),
     "OverlayCustom_DrawText": (1,), "CustomPage_DrawChip": (3,), "ShowError": (1,),
     "AppendMenuW": (3,), "InsertMenuW": (4,), "TextOutW": (3,),
-    "Layout_SetWindowTextIfChanged": (1,),
+    "Layout_SetWindowTextIfChanged": (1,), "SetProfileStatus": (1,),
 }
 # Product identity is an application name, not prose. Symbols such as X never match
 # the prose filter below. User values flowing as variables are deliberately retained.
 PRODUCT_NAMES = {"HallJoy", "ViGEmBus", "Discord", "OBS"}
-PLACEHOLDERS = re.compile(r"\{[0-9]\}|%(?:[-+#0 ]|\d|\.)*(?:hh|ll|[hlzjtL])?[diuoxXfFeEgGaAcspn]")
+# The tester uses a dedicated formatted telemetry branch for these protocols,
+# so the generic status payload is never rendered for them.
+DEDICATED_TELEMETRY = {
+    "addressed_analog_backend.cpp", "backend.cpp", "hex80_backend.cpp",
+}
+BRACE_FIELD = re.compile(r"\{[0-9]\}")
+PRINTF_FIELD = re.compile(r"%%|%(?:[-+#0 ]|\d|\.)*(?:hh|ll|[hlzjtL])?[diuoxXfFeEgGaAcCsSpn]")
+
+
+def format_signature(text):
+    return Counter(BRACE_FIELD.findall(text)), PRINTF_FIELD.findall(text)
 
 
 def string_value(token):
@@ -88,7 +100,8 @@ def literals(code, *, skip_translated):
 
 
 def looks_like_text(value):
-    return value.strip(" -") not in PRODUCT_NAMES and len(re.findall(r"[A-Za-z]", value)) >= 2
+    plain = PRINTF_FIELD.sub("", BRACE_FIELD.sub("", value)).strip(" -")
+    return plain not in PRODUCT_NAMES and len(re.findall(r"[A-Za-z]", plain)) >= 2
 
 
 class BrowserCopy(HTMLParser):
@@ -137,6 +150,61 @@ def production_source(source):
     return "".join(result)
 
 
+def return_text(source):
+    code = tokens(source)
+    for index, token in enumerate(code):
+        if token == "return":
+            end = code.index(";", index + 1)
+            yield from literals(code[index + 1:end], skip_translated=True)
+
+
+def native_status_text(file, src, code):
+    if file in DEDICATED_TELEMETRY:
+        return
+    for i, token in enumerate(code):
+        if not (token.startswith(("wcs", "swprintf_s", "_snwprintf_s"))
+                and code[i + 1:i + 6] == ["(", "out", "-", ">", "status"]):
+            continue
+        for arg in arguments(code, i + 1):
+            for value in literals(arg, skip_translated=True):
+                if value not in ("%ls: %ls", "K70 PRO TKL: %ls", "RongYuan"):
+                    yield value
+    if file == "keychron_onboard_backend.cpp" or file == "mchose_jet75_backend.cpp":
+        # These status producers choose a string before formatting the status field.
+        if file == "keychron_onboard_backend.cpp":
+            start = src.index("const wchar_t* text=s==6?")
+            stop = src.index("wcsncpy_s(out->status,text", start)
+        else:
+            start = src.index("const auto* active=nanoShared?")
+            stop = src.index("swprintf_s(out->status", start)
+        yield from literals(tokens(src[start:stop]), skip_translated=True)
+
+
+def dynamic_text(file, src):
+    """Check producers whose messages reach controls through variables."""
+    if file == "game_profiles.h" or file == "game_profile_service.h":
+        for expr in re.findall(r"\b(?:error|lastNotice)\s*=\s*([^;\n]+)", src):
+            yield from literals(tokens(expr), skip_translated=True)
+    if file == "game_profile_service.h":
+        start = src.index("inline UiMessage OnboardNotice(")
+        stop = src.index("// --- Public API", start)
+        yield from return_text(src[start:stop])
+    if file == "keyboard_page_main.cpp":
+        start = src.index("static std::wstring UnsupportedTitle(")
+        stop = src.index("static const wchar_t* SupportPrompt(", start)
+        # A literal outside a translation call in a return expression can reach the banner.
+        yield from return_text(src[start:stop])
+    if file == "keyboard_subpages.cpp":
+        start = src.index("static std::vector<std::wstring> BuildAnalogDiagnosticsLines(\n")
+        stop = src.index("static RECT Config_CustomStatusRect(", start)
+        for text in literals(tokens(src[start:stop]), skip_translated=True):
+            if text not in ("USB", "Bluetooth"):
+                yield text
+        start = src.index("static void Config_StartSelfTest(HWND hWnd, ConfigPageState* st)\n")
+        stop = src.index("static void LayoutConfigControls(", start)
+        yield from literals(tokens(src[start:stop]), skip_translated=True)
+
+
 def scan():
     keys = {}
     for line in (HALL / "ui_translations.inc").read_text(encoding="utf-8-sig").splitlines():
@@ -145,8 +213,8 @@ def scan():
             continue
         if len(row) != 9 or not all(s.strip() for s in row) or row[0] in keys:
             raise ValueError(f"Missing locale or duplicate key: {row[0]!r}")
-        expected = Counter(PLACEHOLDERS.findall(row[0]))
-        if any(Counter(PLACEHOLDERS.findall(s)) != expected for s in row[1:]):
+        expected = format_signature(row[0])
+        if any(format_signature(s) != expected for s in row[1:]):
             raise ValueError(f"Placeholder mismatch: {row[0]!r}")
         keys[row[0]] = row
     unresolved = {}
@@ -172,6 +240,14 @@ def scan():
                     elif index in SINKS.get(token, ()):
                         gaps.update(f"Raw UI text: {v}" for v in literals(arg, skip_translated=True)
                                     if looks_like_text(v))
+            gaps.update(f"Raw dynamic UI text: {v}" for v in dynamic_text(file.name, src)
+                        if looks_like_text(v))
+            gaps.update(f"Raw native status text: {v}" for v in native_status_text(file.name, src, code)
+                        if looks_like_text(v))
+            if file.name == "keyboard_subpages.cpp":
+                labels = re.search(r"kSparkRowLimitLabels\[\]\{([^}]+)\}", src)[1]
+                gaps.update(f"Missing catalog entry: {v}" for v in literals(tokens(labels), skip_translated=False)
+                            if v not in keys)
             if file.name == "profiles_page.cpp":
                 # Strings built into the card or popup menu via a local variable.
                 for value in re.findall(r'(?:\bdetail\b|\.text|\.lpstrTitle)\s*=\s*' + WIDE, src):

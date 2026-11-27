@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -479,8 +480,8 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
         out->activeKeys = g_values.Active(now);
     }
     wcscpy_s(out->deviceName, L"CORSAIR K70 PRO TKL");
-    swprintf_s(out->status, L"K70 PRO TKL: %ls", out->connected ? L"stock analog" :
-        out->accessBusy ? L"control interface in use" : out->present ? L"see HallJoy.log" : L"not present");
+    swprintf_s(out->status, L"K70 PRO TKL: %ls", out->connected ? UiText(L"stock analog") :
+        out->accessBusy ? UiText(L"control interface in use") : out->present ? UiText(L"see HallJoy.log") : UiText(L"not present"));
 }
 } // namespace
 

@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -380,10 +381,10 @@ void Telemetry(NativeAnalogBackendTelemetry* out){
     // Published only after firmware admission; selects the official M HUB layout.
     if(out->connected)out->verifiedLayoutToken=halljoy::layout_identity::Token(model.layoutProtocol,model.layoutProduct);
     const auto state=MchoseMix87_GetMode().state;
-    swprintf_s(out->status,L"%ls: %ls",model.shortName,state==Mix87ModeState::Enabled?(out->connected?L"analog active; automatically disabled on pause or exit":
-        L"analog mode enabled; waiting for first sample"):
-        state==Mix87ModeState::Disabled?L"analog disabled":
-        state==Mix87ModeState::Failed?L"admission/communication failed; see log; pause and resume to retry activation":L"checking firmware / preparing analog");
+    swprintf_s(out->status,L"%ls: %ls",model.shortName,state==Mix87ModeState::Enabled?(out->connected?UiText(L"analog active; automatically disabled on pause or exit"):
+        UiText(L"analog mode enabled; waiting for first sample")):
+        state==Mix87ModeState::Disabled?UiText(L"analog disabled"):
+        state==Mix87ModeState::Failed?UiText(L"admission/communication failed; see log; pause and resume to retry activation"):UiText(L"checking firmware / preparing analog"));
 }
 }
 #include "mchose_ace68iii_self_test.h"

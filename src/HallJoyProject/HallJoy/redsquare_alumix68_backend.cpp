@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -380,10 +381,10 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
             halljoy::layout_identity::Token("redsquare-alumix68", "RSQ20058-0C45-80A2");
     wcscpy_s(out->deviceName, L"Red Square Alumix 68");
     wcscpy_s(out->status, Connected()
-        ? L"Alumix 68: analog depth table active (firmware v1.30)"
+        ? UiText(L"Alumix 68: analog depth table active (firmware v1.30)")
         : g_blocked.load()
-            ? L"Alumix 68: unrecognized firmware version; not connected (see log)"
-            : L"Alumix 68: checking firmware");
+            ? UiText(L"Alumix 68: unrecognized firmware version; not connected (see log)")
+            : UiText(L"Alumix 68: checking firmware"));
 }
 }  // namespace
 

@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -2723,47 +2724,47 @@ void FillTelemetry(NativeAnalogBackendTelemetry* out)
     if (out->connected)
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"exclusive same-handle proof/poll, active Fn0 map, %u mapped, %u um max",
+            UiText(L"exclusive same-handle proof/poll, active Fn0 map, %u mapped, %u um max"),
             static_cast<unsigned>(out->mappedKeys),
             static_cast<unsigned>(maximum));
     }
     else if (g_ambiguousSelection.load(std::memory_order_relaxed))
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"multiple Aula-family candidates (%u); selection is fail-closed",
+            UiText(L"multiple Aula-family candidates (%u); selection is fail-closed"),
             static_cast<unsigned>(g_candidateCount.load(std::memory_order_relaxed)));
     }
     else if (g_invalidEnumeration.load(std::memory_order_relaxed))
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"contradictory SetupAPI identity evidence; device selection is fail-closed");
+            UiText(L"contradictory SetupAPI identity evidence; device selection is fail-closed"));
     }
     else if (g_retainedIdentityMissing.load(std::memory_order_relaxed))
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"retained Aula identity is absent; restart backend to choose another unit");
+            UiText(L"retained Aula identity is absent; restart backend to choose another unit"));
     }
     else if (g_firmwareSerialMismatch.load(std::memory_order_relaxed))
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"Aula firmware serial differs from retained proof identity");
+            UiText(L"Aula firmware serial differs from retained proof identity"));
     }
     else if (out->present &&
         g_lastOpenError.load(std::memory_order_relaxed) == ERROR_SHARING_VIOLATION)
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"Aula keyboard found; another program holds its vendor HID (web driver/configurator); retrying every second");
+            UiText(L"Aula keyboard found; another program holds its vendor HID (web driver/configurator); retrying every second"));
     }
     else if (out->present)
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"Aula-family candidate present; waiting for capability proof (error %u)",
+            UiText(L"Aula-family candidate present; waiting for capability proof (error %u)"),
             static_cast<unsigned>(g_lastOpenError.load(std::memory_order_relaxed)));
     }
     else
     {
         _snwprintf_s(out->status, kNativeAnalogBackendStatusChars, _TRUNCATE,
-            L"waiting for Aula/SparkPlayJoy 6x21 protocol family");
+            UiText(L"waiting for Aula/SparkPlayJoy 6x21 protocol family"));
     }
 }
 }

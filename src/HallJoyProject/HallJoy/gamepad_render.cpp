@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#include "ui_language.h"
 #include <windows.h>
 
 #include "gamepad_render.h"
@@ -120,6 +121,6 @@ std::wstring GamepadRender_ButtonsToString(WORD w)
     add(XUSB_GAMEPAD_DPAD_LEFT, L"DL");
     add(XUSB_GAMEPAD_DPAD_RIGHT, L"DR");
 
-    if (s.empty()) s = L"(none)";
+    if (s.empty()) s = UiText(L"(none)");
     return s;
 }

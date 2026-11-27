@@ -1966,31 +1966,31 @@ static void Remap_RenderMidi(HWND hWnd, HDC hdc, const RECT& full, RemapPanelSta
     CustomPage_DrawRoundRect(g, card, LerpColor(UiTheme::Color_PanelBg(), RGB(178, 150, 240), 0.10f),
         LerpColor(UiTheme::Color_Border(), RGB(178, 150, 240), 0.36f), (float)S(hWnd, 10), 232);
     RECT title{S(hWnd, 12), top, S(hWnd, 118), top + S(hWnd, 22)};
-    CustomPage_DrawText(hdc, L"MIDI device", title, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    CustomPage_DrawText(hdc, UiText(L"MIDI device"), title, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     RECT power = Remap_MidiRect(hWnd, st, REMAP_ID_REMOVE_MIDI);
     CustomPage_DrawRoundRect(g, power, RGB(52, 44, 62), UiTheme::Color_Border(), (float)S(hWnd, 5));
     DrawDisableGamepadPowerGlyph(hWnd, hdc, power, UiTheme::Color_Text());
     RECT preset = Remap_MidiRect(hWnd, st, REMAP_ID_MIDI_PRESET);
-    CustomPage_DrawButton(g, hdc, preset, L"Piano preset...",
+    CustomPage_DrawButton(g, hdc, preset, UiText(L"Piano preset..."),
         st->hotItem == REMAP_ID_MIDI_PRESET, st->pressedItem == REMAP_ID_MIDI_PRESET, true);
     RECT info{S(hWnd, 12), top + S(hWnd, 27), full.right - S(hWnd, 30), top + S(hWnd, 48)};
     const auto midiStatus = MidiOutput_Status();
     CustomPage_DrawText(hdc, midiStatus.c_str(), info, UiTheme::Color_TextMuted(),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     RECT portLabel{S(hWnd, 12), top + S(hWnd, 52), S(hWnd, 72), top + S(hWnd, 80)};
-    CustomPage_DrawText(hdc, L"Output", portLabel, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    CustomPage_DrawText(hdc, UiText(L"Output"), portLabel, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     for (int id : {REMAP_ID_MIDI_REFRESH, REMAP_ID_MIDI_PANIC}) {
         const RECT rect = Remap_MidiRect(hWnd, st, id);
-        CustomPage_DrawButton(g, hdc, rect, id == REMAP_ID_MIDI_REFRESH ? L"Refresh ports" : L"Panic",
+        CustomPage_DrawButton(g, hdc, rect, id == REMAP_ID_MIDI_REFRESH ? UiText(L"Refresh ports") : UiText(L"Panic"),
             st->hotItem == id, st->pressedItem == id, true);
     }
     const RECT settings = Remap_MidiRect(hWnd, st, REMAP_ID_MIDI_SETTINGS);
-    CustomPage_DrawButton(g, hdc, settings, L"Touch settings...",
+    CustomPage_DrawButton(g, hdc, settings, UiText(L"Touch settings..."),
         st->hotItem == REMAP_ID_MIDI_SETTINGS, st->pressedItem == REMAP_ID_MIDI_SETTINGS, true);
     RECT channelLabel{S(hWnd, 12), top + S(hWnd, 86), S(hWnd, 72), top + S(hWnd, 114)};
-    CustomPage_DrawText(hdc, L"Notes", channelLabel, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    CustomPage_DrawText(hdc, UiText(L"Notes"), channelLabel, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     RECT octaveLabel{S(hWnd, 214), top + S(hWnd, 86), S(hWnd, 264), top + S(hWnd, 114)};
-    CustomPage_DrawText(hdc, L"Range", octaveLabel, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    CustomPage_DrawText(hdc, UiText(L"Range"), octaveLabel, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     for (int id : {REMAP_ID_MIDI_CHANNEL, REMAP_ID_MIDI_OCTAVE, REMAP_ID_MIDI_PORT}) {
         RECT rect = Remap_MidiRect(hWnd, st, id);
         PremiumCombo::PaintRetainedFace(Remap_MidiCombo(st, id), hdc, rect, st->hotItem == id);
@@ -2011,7 +2011,7 @@ static void Remap_RenderMidi(HWND hWnd, HDC hdc, const RECT& full, RemapPanelSta
         }
     }
     RECT footer{S(hWnd, 12), card.bottom - S(hWnd, 25), full.right - S(hWnd, 30), card.bottom - S(hWnd, 3)};
-    CustomPage_DrawText(hdc, L"Drag notes onto keyboard keys. Open Touch settings for the live response graph.",
+    CustomPage_DrawText(hdc, UiText(L"Drag notes onto keyboard keys. Open Touch settings for the live response graph."),
         footer, UiTheme::Color_TextMuted(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
@@ -2253,7 +2253,7 @@ static void Remap_RenderCacheContent(HWND hWnd, HDC hdc, const RECT& full, void*
 #ifndef HALLJOY_DISABLE_MIDI
     RECT addMidi{ S(hWnd, 232), S(hWnd, 70), S(hWnd, 442), S(hWnd, 98) };
     const bool hasMidi = halljoy::midi::Get()->enabled;
-    CustomPage_DrawButton(g, hdc, addMidi, hasMidi ? L"MIDI Device (1/1)" : L"Add MIDI Device",
+    CustomPage_DrawButton(g, hdc, addMidi, hasMidi ? UiText(L"MIDI Device (1/1)") : UiText(L"Add MIDI Device"),
         st->hotItem == REMAP_ID_ADD_MIDI, st->pressedItem == REMAP_ID_ADD_MIDI, !hasMidi);
     Remap_RenderMidi(hWnd, hdc, full, st);
 #endif
@@ -2976,9 +2976,9 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
             if (id == REMAP_ID_ADD_MIDI || id == REMAP_ID_REMOVE_MIDI || id == REMAP_ID_MIDI_PRESET) {
                 StopAllPanelAnim_Immediate(hWnd, st);
                 if (id == REMAP_ID_MIDI_PRESET && MessageBoxW(hWnd,
-                    L"Replace this MIDI device's note bindings with the QWERTY piano preset?\n"
-                    L"The selected channel and range will be used. Gamepad bindings are kept.",
-                    L"Piano preset", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 0;
+                    UiText(L"Replace this MIDI device's note bindings with the QWERTY piano preset?\n"
+                    L"The selected channel and range will be used. Gamepad bindings are kept."),
+                    UiText(L"Piano preset"), MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 0;
                 halljoy::midi::Edit([&](halljoy::midi::Profile& value) {
                     if (id == REMAP_ID_MIDI_PRESET) halljoy::midi::PianoPreset(value);
                     else value.enabled = id == REMAP_ID_ADD_MIDI;

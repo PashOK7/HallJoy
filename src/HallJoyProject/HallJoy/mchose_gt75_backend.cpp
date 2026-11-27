@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 // clang-format off: Windows HID dependency order.
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -347,7 +348,7 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
     // This compatibility trial is not an entry in the confirmed model catalog.
     out->genericProtocol=out->connected;
     wcscpy_s(out->deviceName,L"MCHOSE GT75");
-    wcscpy_s(out->status,out->connected?L"MCHOSE GT75: analog trial; hardware validation pending":s.identity?L"MCHOSE GT75 identified; waiting for analog data":L"MCHOSE GT75: searching USB");
+    wcscpy_s(out->status,out->connected?UiText(L"MCHOSE GT75: analog trial; hardware validation pending"):s.identity?UiText(L"MCHOSE GT75 identified; waiting for analog data"):UiText(L"MCHOSE GT75: searching USB"));
 }
 #include "mchose_gt75_self_test.h"
 } // namespace

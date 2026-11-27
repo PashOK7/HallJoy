@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 
 #define NOMINMAX
+#include "ui_language.h"
 #include "support_log.h"
 #include "keyboard_communication_health.h"
 #include "support_notice_catalog.h"
@@ -1978,9 +1979,9 @@ void Telemetry(NativeAnalogBackendTelemetry *out) {
   const auto notices=halljoy::keyboard_support::NativeNotice(protocol,out->verifiedLayoutToken,true,out->productId) &
       halljoy::keyboard_support::NativeBoardNoticeMask(protocol,out->vendorId,out->productId,out->verifiedBoardId);
   _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
-               g_receiver.load()?(g_rfLiveness.Streaming()?L"%s: experimental 2.4 GHz analog stream":L"%s: experimental 2.4 GHz analog snapshots"):
+               g_receiver.load()?(g_rfLiveness.Streaming()?UiText(L"%s: experimental 2.4 GHz analog stream"):UiText(L"%s: experimental 2.4 GHz analog snapshots")):
                model && notices==0
-                 ? L"%s: USB analog stream" : L"%s: USB analog stream; hardware/range validation pending",
+                 ? UiText(L"%s: USB analog stream") : UiText(L"%s: USB analog stream; hardware/range validation pending"),
                model ? model->name : L"RongYuan");
 }
 } // namespace

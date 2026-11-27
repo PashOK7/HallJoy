@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 // clang-format off: Windows HID dependency order.
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -393,7 +394,7 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
     const bool confirmed=boom && s.route==3;
     out->genericProtocol=out->connected && !confirmed;
     wcscpy_s(out->deviceName,boom?L"LANGTU BOOM68-USB":L"AULA F75 HE");
-    wcscpy_s(out->status,boom?(out->connected?(confirmed?L"BOOM68-USB: matrix analog":L"BOOM68-USB: status analog; hardware validation pending"):L"BOOM68-USB identified; checking analog path"):(out->connected?L"AULA F75 HE: analog trial; hardware validation pending":s.identity?L"AULA F75 HE identified; waiting for analog data":L"AULA F75 HE: searching USB and 2.4 GHz"));
+    wcscpy_s(out->status,boom?(out->connected?(confirmed?UiText(L"BOOM68-USB: matrix analog"):UiText(L"BOOM68-USB: status analog; hardware validation pending")):UiText(L"BOOM68-USB identified; checking analog path")):(out->connected?UiText(L"AULA F75 HE: analog trial; hardware validation pending"):s.identity?UiText(L"AULA F75 HE identified; waiting for analog data"):UiText(L"AULA F75 HE: searching USB and 2.4 GHz")));
 }
 #include "aula_f75_self_test.h"
 #include "boom68_self_test.h"

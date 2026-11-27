@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstddef>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -67,3 +68,22 @@ inline std::wstring UiCompose(const wchar_t* english, std::initializer_list<std:
     }
     return result;
 }
+
+// Store a message key and its original value when feedback survives a repaint.
+class UiMessage {
+public:
+    UiMessage() = default;
+    explicit UiMessage(const wchar_t* key) : key_(key) {}
+    UiMessage(const wchar_t* key, std::wstring_view value)
+        : key_(key), value_(value) {}
+
+    bool empty() const noexcept { return !key_ || !*key_; }
+
+    std::wstring Resolve() const {
+        return value_ ? UiCompose(key_, {*value_}) : std::wstring(UiText(key_));
+    }
+
+private:
+    const wchar_t* key_ = nullptr;
+    std::optional<std::wstring> value_;
+};

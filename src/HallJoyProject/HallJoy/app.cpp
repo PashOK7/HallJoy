@@ -1,3 +1,4 @@
+#include "ui_language.h"
 #include "perf_trace.h"
 #include "keychron_onboard_backend.h"
 #include "input_path_diagnostics.h"
@@ -1552,7 +1553,8 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 if (g_hPageInputOverlay) PostMessageW(g_hPageInputOverlay, WM_APP_OVERLAY_STATE_CHANGED, 0, 0);
                 if (!ok) {
                     g_tray.Restore();
-                    const std::wstring error = L"Input Overlay could not complete the action.\n\n" + OverlayServer_GetLastError();
+                    const auto detail = OverlayServer_GetLastError();
+                    const auto error = UiCompose(L"Input Overlay could not complete the action.\n\n{0}", {UiText(detail.c_str())});
                     MessageBoxW(hwnd, error.c_str(), L"HallJoy", MB_OK | MB_ICONWARNING);
                 }
             }
@@ -1673,7 +1675,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         if (!g_hPageMain)
         {
             DebugLog_Write(L"[app] KeyboardUI_CreatePage failed");
-            MessageBoxW(hwnd, L"Failed to create main UI page.", L"Error", MB_ICONERROR);
+            MessageBoxW(hwnd, UiText(L"Failed to create main UI page."), UiText(L"Error"), MB_ICONERROR);
             return -1; // abort window creation
         }
 
@@ -2157,7 +2159,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         if (Settings_GetCloseToTray() && !g_relaunchAfterExit.load(std::memory_order_acquire)) {
             SaveMainWindowPlacement(hwnd);
             if (!g_tray.Hide()) MessageBoxW(hwnd,
-                L"The system tray is unavailable. HallJoy will stay open.", L"HallJoy", MB_OK | MB_ICONWARNING);
+                UiText(L"The system tray is unavailable. HallJoy will stay open."), L"HallJoy", MB_OK | MB_ICONWARNING);
             return 0;
         }
         StabilityTrace_WriteCritical(L"INFO", L"app", L"window.close",
@@ -2208,9 +2210,9 @@ int App_Run(HINSTANCE hInst, int nCmdShow)
             return 1;
 #endif
         MessageBoxW(nullptr,
-            L"HallJoy could not prepare its writable data folder or safely migrate existing settings.\n\n"
-            L"No legacy files were deleted. Check folder permissions and try again.",
-            L"HallJoy storage error",
+            UiText(L"HallJoy could not prepare its writable data folder or safely migrate existing settings.\n\n"
+            L"No legacy files were deleted. Check folder permissions and try again."),
+            UiText(L"HallJoy storage error"),
             MB_ICONERROR | MB_OK);
         return 1;
     }
@@ -2244,9 +2246,9 @@ int App_Run(HINSTANCE hInst, int nCmdShow)
         if (factoryReset.rollbackComplete)
         {
             MessageBoxW(nullptr,
-                L"HallJoy could not safely reset its settings. No partial reset was accepted.\n\n"
-                L"Your original files were restored. Check folder permissions and try again.",
-                L"HallJoy factory reset",
+                UiText(L"HallJoy could not safely reset its settings. No partial reset was accepted.\n\n"
+                L"Your original files were restored. Check folder permissions and try again."),
+                UiText(L"HallJoy factory reset"),
                 MB_ICONERROR | MB_OK);
         }
         else
@@ -2255,7 +2257,7 @@ int App_Run(HINSTANCE hInst, int nCmdShow)
                 L"HallJoy stopped the reset, but Windows also prevented a complete automatic rollback.\n\n"
                 L"Do not remove any files. Check this recovery folder and the HallJoy logs:\n";
             message += factoryReset.backupRoot.empty() ? AppPaths_DataRoot() : factoryReset.backupRoot;
-            MessageBoxW(nullptr, message.c_str(), L"HallJoy factory reset recovery required",
+            MessageBoxW(nullptr, message.c_str(), UiText(L"HallJoy factory reset recovery required"),
                 MB_ICONERROR | MB_OK);
         }
         return 1;
@@ -2392,7 +2394,7 @@ int App_Run(HINSTANCE hInst, int nCmdShow)
         0,
         wc.lpszClassName,
 #if defined(HALLJOY_INPUT_PATH_DIAGNOSTIC)
-        L"HallJoy - Input path diagnostic (automatic logging)",
+        UiText(L"HallJoy - Input path diagnostic (automatic logging)"),
 #else
         L"HallJoy",
 #endif
@@ -2447,21 +2449,21 @@ int App_Run(HINSTANCE hInst, int nCmdShow)
 #if !defined(HALLJOY_ANALOG_SIMULATOR)
     if (startupProfile.recovered || !startupProfile.writable) {
         std::wstring message = startupProfile.writable
-            ? L"HallJoy recovered the settings it could read and reset any unavailable data.\n\n"
-              L"Please check your bindings before playing. Other saved profiles and layouts were not removed."
-            : L"HallJoy is running, but Windows prevented safe recovery or saving.\n\n"
-              L"Your existing files were not replaced without a backup. Changes in this session will not be saved.";
-        if (!startupProfile.backupPath.empty()) message += L"\n\nRecovery files:\n" + startupProfile.backupPath;
-        MessageBoxW(hwnd, message.c_str(), L"HallJoy settings recovery", MB_OK | MB_ICONINFORMATION);
+            ? UiText(L"HallJoy recovered the settings it could read and reset any unavailable data.\n\n"
+              L"Please check your bindings before playing. Other saved profiles and layouts were not removed.")
+            : UiText(L"HallJoy is running, but Windows prevented safe recovery or saving.\n\n"
+              L"Your existing files were not replaced without a backup. Changes in this session will not be saved.");
+        if (!startupProfile.backupPath.empty()) message = UiCompose(L"{0}\n\nRecovery files:\n{1}", {message, startupProfile.backupPath});
+        MessageBoxW(hwnd, message.c_str(), UiText(L"HallJoy settings recovery"), MB_OK | MB_ICONINFORMATION);
     }
 #endif
 
     if (factoryReset.status == FactoryResetApplyStatus::Applied)
     {
-        std::wstring message =
-            L"All HallJoy settings were reset to defaults.\n\nYour previous settings were backed up to:\n";
-        message += factoryReset.backupRoot;
-        MessageBoxW(hwnd, message.c_str(), L"HallJoy factory reset", MB_ICONINFORMATION | MB_OK);
+        const auto message = UiCompose(
+            L"All HallJoy settings were reset to defaults.\n\nYour previous settings were backed up to:\n{0}",
+            {factoryReset.backupRoot});
+        MessageBoxW(hwnd, message.c_str(), UiText(L"HallJoy factory reset"), MB_ICONINFORMATION | MB_OK);
     }
 
     DebugLog_Write(L"[app] RefreshLowLevelHooks begin");

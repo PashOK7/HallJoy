@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -629,12 +630,12 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
     if (out->connected && model.layoutProduct)
         out->verifiedLayoutToken = halljoy::layout_identity::Token("logitech-rapid", model.layoutProduct);
     swprintf_s(out->status, L"%ls: %ls", model.shortName,
-        Connected() ? (g_v2.load() ? L"analog depth stream active (0.01 mm steps)" : L"analog depth stream active (0.1 mm steps)") :
-        g_capturing.load() ? L"recording analog data for the log: press any keys, then Open log" :
-        !Present() ? L"not connected" :
-        g_captureFull.load() ? L"analog data recorded: Open log and send it" :
-        g_formatBlocked.load() ? L"analog event format not supported yet; see log" :
-        L"checking HID++ analog feature; see log if this persists");
+        Connected() ? (g_v2.load() ? UiText(L"analog depth stream active (0.01 mm steps)") : UiText(L"analog depth stream active (0.1 mm steps)")) :
+        g_capturing.load() ? UiText(L"recording analog data for the log: press any keys, then Open log") :
+        !Present() ? UiText(L"not connected") :
+        g_captureFull.load() ? UiText(L"analog data recorded: Open log and send it") :
+        g_formatBlocked.load() ? UiText(L"analog event format not supported yet; see log") :
+        UiText(L"checking HID++ analog feature; see log if this persists"));
 }
 } // namespace
 

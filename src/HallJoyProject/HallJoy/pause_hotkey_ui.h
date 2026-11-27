@@ -19,7 +19,7 @@ static bool Global_SavePauseSettings(HWND hWnd,const unsigned (&shortcuts)[3],bo
     if(SettingsIni_SaveWindow(AppPaths_SettingsIni().c_str())) return true;
     for(unsigned i=0;i<3;++i) Settings_SetPauseShortcut(i,old[i]);
     Settings_SetPauseSeparate(oldSeparate);
-    MessageBoxW(hWnd,L"Could not save shortcuts. The previous settings are unchanged.",L"HallJoy",MB_OK|MB_ICONWARNING);
+    MessageBoxW(hWnd,UiText(L"Could not save shortcuts. The previous settings are unchanged."),L"HallJoy",MB_OK|MB_ICONWARNING);
     return false;
 }
 static bool Global_SavePauseShortcut(HWND hWnd,unsigned slot,unsigned shortcut)

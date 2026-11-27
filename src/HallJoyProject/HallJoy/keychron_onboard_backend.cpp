@@ -1,3 +1,4 @@
+#include "ui_language.h"
 #include "keychron_onboard_identity.h"
 #include "keychron_onboard_gamepad.h"
 #include <stdexcept>
@@ -357,12 +358,12 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
     out->activeKeys=values.Active(GetTickCount64());
     const auto last=lastFrame.load();out->lastUpdateAgeMs=last?static_cast<uint32_t>(GetTickCount64()-last):0;
     const auto s=state.load();
-    const wchar_t* text=s==6?L"K4 HE onboard: worker failed":s==4?L"K4 HE onboard: active":s==3?L"K4 HE onboard: loading profile":
-        s==19?L"K4 HE: distinct action curves exceed firmware profile memory":
-        s==18?L"K4 HE: separate action curves require HJP4 firmware":
-        s==17?L"K4 HE: button threshold requires HJP3 firmware":
-        s>=10?L"K4 HE onboard: profile requires one pad and K4 keys, no mouse":
-        s==2?L"K4 HE onboard: controller off":L"K4 HE onboard: reconnecting";
+    const wchar_t* text=s==6?UiText(L"K4 HE onboard: worker failed"):s==4?UiText(L"K4 HE onboard: active"):s==3?UiText(L"K4 HE onboard: loading profile"):
+        s==19?UiText(L"K4 HE: distinct action curves exceed firmware profile memory"):
+        s==18?UiText(L"K4 HE: separate action curves require HJP4 firmware"):
+        s==17?UiText(L"K4 HE: button threshold requires HJP3 firmware"):
+        s>=10?UiText(L"K4 HE onboard: profile requires one pad and K4 keys, no mouse"):
+        s==2?UiText(L"K4 HE onboard: controller off"):UiText(L"K4 HE onboard: reconnecting");
     wcsncpy_s(out->status,text,_TRUNCATE);
 }
 }

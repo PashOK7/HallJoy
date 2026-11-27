@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_language.h"
 #include <windows.h>
 #include <filesystem>
 #include <algorithm>
@@ -184,13 +185,13 @@ inline bool ValidBundle(const std::wstring& path) {
 // and titles of its rules to `target`. Never applies the profile.
 inline bool Export(const std::wstring& name,const Catalog& catalog,const std::wstring& target,std::wstring& error) {
     error.clear();
-    if(Same(name,GlobalProfiles_GetActiveName())&&!GlobalProfiles_Save(name)) {error=L"Could not save the active profile before export.";return false;}
+    if(Same(name,GlobalProfiles_GetActiveName())&&!GlobalProfiles_Save(name)) {error=UiText(L"Could not save the active profile before export.");return false;}
     const auto settings=GlobalProfiles_GetSettingsPath(name),bindings=GlobalProfiles_GetBindingsPath(name);
     BindingsSnapshot snapshot;std::function<void()> prepared;
     {
         ini::ReadFile pinS(settings.c_str()),pinB(bindings.c_str());
         if(!pinS||!pinB||!SettingsIni_PrepareProfile(settings.c_str(),prepared)||!Profile_PrepareIni(bindings.c_str(),snapshot)) {
-            error=L"This profile could not be read.";return false;
+            error=UiText(L"This profile could not be read.");return false;
         }
     }
     const auto stage=StagePath(L"Export");
@@ -214,20 +215,20 @@ inline bool Export(const std::wstring& name,const Catalog& catalog,const std::ws
     WritePrivateProfileStringW(nullptr,nullptr,nullptr,stage.c_str()); // flush the profile API cache
     ok=ok&&ValidBundle(stage)&&CopyFileW(stage.c_str(),target.c_str(),FALSE)!=FALSE;
     DeleteFileW(stage.c_str());
-    if(!ok&&error.empty())error=L"Could not write the export file.";
+    if(!ok&&error.empty())error=UiText(L"Could not write the export file.");
     return ok;
 }
 struct Imported { std::wstring name; std::vector<Rule> rules; };
 // Validates `source` in staging, then creates a new profile with a unique name.
 inline bool Import(const std::wstring& source,Imported& out,std::wstring& error) {
     error.clear();out={};
-    if(IniUtil_IsSessionReadOnly()){error=L"Profiles cannot be changed in this session.";return false;}
+    if(IniUtil_IsSessionReadOnly()){error=UiText(L"Profiles cannot be changed in this session.");return false;}
     WIN32_FILE_ATTRIBUTE_DATA info{};
     if(!GetFileAttributesExW(source.c_str(),GetFileExInfoStandard,&info)||info.nFileSizeHigh||info.nFileSizeLow>1024*1024) {
-        error=L"This file is not a HallJoy profile.";return false;
+        error=UiText(L"This file is not a HallJoy profile.");return false;
     }
     const auto stage=StagePath(L"Import");
-    if(!CopyFileW(source.c_str(),stage.c_str(),TRUE)){error=L"Could not read the file.";return false;}
+    if(!CopyFileW(source.c_str(),stage.c_str(),TRUE)){error=UiText(L"Could not read the file.");return false;}
     bool ok=ValidBundle(stage);
     std::wstring name;uint32_t count=0;
     if(ok) {
@@ -246,80 +247,80 @@ inline bool Import(const std::wstring& source,Imported& out,std::wstring& error)
         WritePrivateProfileStringW(nullptr,nullptr,nullptr,stage.c_str());
         ok=ValidBundle(stage);
     }
-    if(!ok){DeleteFileW(stage.c_str());error=L"This file is not a valid HallJoy profile.";return false;}
+    if(!ok){DeleteFileW(stage.c_str());error=UiText(L"This file is not a valid HallJoy profile.");return false;}
     out.name=UniqueName(name);
     for(auto& r:out.rules)r.profile=out.name;
     ok=!out.name.empty()&&MoveFileExW(stage.c_str(),GlobalProfiles_GetSettingsPath(out.name).c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_WRITE_THROUGH)!=FALSE;
-    if(!ok){DeleteFileW(stage.c_str());error=L"Could not create the imported profile.";}
+    if(!ok){DeleteFileW(stage.c_str());error=UiText(L"Could not create the imported profile.");}
     return ok;
 }
 
 // ---------------------------------------------------------------------------
 struct Session {
-    Catalog catalog; bool manual=false,readOnly=false;std::wstring error;
+    Catalog catalog; bool manual=false,readOnly=false;UiMessage error;
     std::function<void()> checkpoint;
     // Advisory only: a profile is never refused for backend limits (the user must
     // always be able to reach and fix any profile). Shown after activation.
-    std::function<std::wstring(const std::wstring&)> activationNotice;
+    std::function<UiMessage(const std::wstring&)> activationNotice;
     void Initialize() {
         const auto p=CatalogPath();
         if(GetFileAttributesW(p.c_str())!=INVALID_FILE_ATTRIBUTES&&!ReadCatalog(p.c_str(),catalog)) {
-            readOnly=true;error=L"Game associations could not be read. The original file has been preserved.";
+            readOnly=true;error=UiMessage(L"Game associations could not be read. The original file has been preserved.");
         }
         GlobalProfiles_Prepare(GlobalProfiles_GetActiveName(),checkpoint);
     }
     bool Store(Catalog next) {
-        if(readOnly||!SaveCatalog(next)){error=L"Could not save game associations. Check access to the HallJoy data folder.";return false;}
-        catalog=std::move(next);error.clear();return true;
+        if(readOnly||!SaveCatalog(next)){error=UiMessage(L"Could not save game associations. Check access to the HallJoy data folder.");return false;}
+        catalog=std::move(next);error={};return true;
     }
     bool Assign(Rule rule) {
-        if(!ValidRule(rule)){error=L"This game rule is not valid.";return false;}
+        if(!ValidRule(rule)){error=UiMessage(L"This game rule is not valid.");return false;}
         for(const auto& a:catalog.games)if(SameTarget(a,rule)) {
             if(Same(a.profile,rule.profile))return true;
-            error=L"This game is already assigned to "+a.profile+L". Remove that assignment first.";return false;
+            error=UiMessage(L"This game is already assigned to {0}. Remove that assignment first.", a.profile);return false;
         }
-        if(catalog.games.size()>=kMaxRules){error=L"Too many game assignments.";return false;}
+        if(catalog.games.size()>=kMaxRules){error=UiMessage(L"Too many game assignments.");return false;}
         auto next=catalog;next.games.push_back(std::move(rule));return Store(std::move(next));
     }
     bool SetShortcut(const std::wstring& profile,unsigned shortcut) {
         auto next=catalog;
         next.shortcuts.erase(std::remove_if(next.shortcuts.begin(),next.shortcuts.end(),[&](const auto& s){return Same(s.profile,profile);}),next.shortcuts.end());
         if(shortcut) {
-            if(next.shortcuts.size()>=kMaxProfileShortcuts){error=L"At most 12 profiles can have their own shortcut.";return false;}
+            if(next.shortcuts.size()>=kMaxProfileShortcuts){error=UiMessage(L"At most 12 profiles can have their own shortcut.");return false;}
             next.shortcuts.push_back({profile,shortcut});
         }
         return Store(std::move(next));
     }
     bool Activate(const std::wstring& name,bool byUser) {
-        if(Same(name,GlobalProfiles_GetActiveName())){if(byUser)manual=true;error.clear();return true;}
+        if(Same(name,GlobalProfiles_GetActiveName())){if(byUser)manual=true;error={};return true;}
         std::function<void()> nextCheckpoint;
-        if(!GlobalProfiles_Prepare(name,nextCheckpoint)) {error=L"Could not read profile '"+name+L"'. The previous profile is still active.";return false;}
-        if(!GlobalProfiles_Switch(name)) {error=L"Could not save or apply profile '"+name+L"'. The previous profile is still active.";return false;}
+        if(!GlobalProfiles_Prepare(name,nextCheckpoint)) {error=UiMessage(L"Could not read profile '{0}'. The previous profile is still active.", name);return false;}
+        if(!GlobalProfiles_Switch(name)) {error=UiMessage(L"Could not save or apply profile '{0}'. The previous profile is still active.", name);return false;}
         checkpoint=std::move(nextCheckpoint);if(byUser)manual=true;
-        error=activationNotice?activationNotice(name):std::wstring{};return true;
+        error=activationNotice?activationNotice(name):UiMessage{};return true;
     }
     bool Undo() {
-        if(!checkpoint){error=L"No editing checkpoint is available.";return false;}
+        if(!checkpoint){error=UiMessage(L"No editing checkpoint is available.");return false;}
         {profile_runtime::CommitLease lease;if(!lease)return false;checkpoint();profile_runtime::Changed();}
-        GlobalProfiles_SetDirty(true);error.clear();return true;
+        GlobalProfiles_SetDirty(true);error={};return true;
     }
     bool Remove(const std::wstring& name) {
         if(GlobalProfiles_IsDefault(name)||Same(name,GlobalProfiles_GetActiveName())) {
-            error=L"Activate another profile before deleting this one.";return false;
+            error=UiMessage(L"Activate another profile before deleting this one.");return false;
         }
-        if(!Archive(name)){error=L"Could not back up this profile; it has not been deleted.";return false;}
+        if(!Archive(name)){error=UiMessage(L"Could not back up this profile; it has not been deleted.");return false;}
         auto previous=catalog,next=catalog;ForgetProfile(next,name);
         if(!Store(next))return false;
-        if(!GlobalProfiles_Delete(name)){Store(previous);error=L"Could not delete the profile. A recovery copy is retained.";return false;}
+        if(!GlobalProfiles_Delete(name)){Store(previous);error=UiMessage(L"Could not delete the profile. A recovery copy is retained.");return false;}
         return true;
     }
     bool Rename(const std::wstring& old,const std::wstring& name) {
-        if(GlobalProfiles_IsDefault(old)||!NewName(name)){error=L"Choose a unique valid name. Default cannot be renamed.";return false;}
-        if(!Duplicate(old,name)) {error=L"Could not create the renamed profile.";return false;}
+        if(GlobalProfiles_IsDefault(old)||!NewName(name)){error=UiMessage(L"Choose a unique valid name. Default cannot be renamed.");return false;}
+        if(!Duplicate(old,name)) {error=UiMessage(L"Could not create the renamed profile.");return false;}
         auto previous=catalog,next=catalog;RenameProfile(next,old,name);
         if(!Store(next)){GlobalProfiles_Delete(name);return false;}
         if(Same(old,GlobalProfiles_GetActiveName())&&!Activate(name,false)) {Store(previous);GlobalProfiles_Delete(name);return false;}
-        if(!Archive(old)||!GlobalProfiles_Delete(old)) {error=L"The new name is ready, but the old copy could not be removed.";return false;}
+        if(!Archive(old)||!GlobalProfiles_Delete(old)) {error=UiMessage(L"The new name is ready, but the old copy could not be removed.");return false;}
         return true;
     }
 };

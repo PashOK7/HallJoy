@@ -452,7 +452,7 @@ if ($backendText -notmatch 'void Backend_GetAnalogTelemetry' -or
     $keyboardSubpagesText -notmatch 'Analog input: SayoDevice' -or
     $keyboardSubpagesText -notmatch 'Analog input: Wooting Analog SDK' -or
     $backendText -notmatch 'NativeAnalogBackends_GetTelemetry' -or
-    $keyboardSubpagesText -notmatch 'Native protocol %S:' -or
+    $keyboardSubpagesText -notmatch 'Native protocol %ls:' -or
     $keyboardSubpagesText -notmatch 'nativeProtocolCount') {
     throw 'UI telemetry preflight failed: Configuration/Gamepad Tester routes do not cover MAD68, Hex80, Addressed, Spark, Sayo and UAP/Wooting.'
 }

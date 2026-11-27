@@ -1,6 +1,7 @@
 #if defined(HALLJOY_AULA_MINI60_DIAGNOSTIC) || defined(HALLJOY_AULA_MINI60_NATIVE)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -788,12 +789,12 @@ void NativeTelemetry(NativeAnalogBackendTelemetry* out){
         out->present=true;out->productId=Ak980Pid;
         out->verifiedLayoutToken=halljoy::layout_identity::Token("sonix-driveall","AK980MAX-0C45-8043");
         wcscpy_s(out->deviceName,L"AJAZZ AK980 MAX HE");
-        wcscpy_s(out->status,L"AK980 MAX HE: checking read-only depth status");
+        wcscpy_s(out->status,UiText(L"AK980 MAX HE: checking read-only depth status"));
         return;
     }
     const auto product=nativeProduct.load();
     if(product==halljoy::mini60::Ak820Pid)wcscpy_s(out->deviceName,L"AJAZZ AK820 MAX HE (0C45:80B1)");
-    wcscpy_s(out->status,product==0x8032?L"MINI60 HE: wired analog; per-key freshness 50 ms":product==0x80a1?L"MINI60 HE MAX: wired analog; per-key freshness 50 ms":product==halljoy::mini60::Ak820Pid?L"AJAZZ AK820 MAX HE 0C45:80B1: wired analog; per-key freshness 50 ms":L"MINI60 HE Pro: wired analog; per-key freshness 50 ms");
+    wcscpy_s(out->status,product==0x8032?UiText(L"MINI60 HE: wired analog; per-key freshness 50 ms"):product==0x80a1?UiText(L"MINI60 HE MAX: wired analog; per-key freshness 50 ms"):product==halljoy::mini60::Ak820Pid?UiText(L"AJAZZ AK820 MAX HE 0C45:80B1: wired analog; per-key freshness 50 ms"):UiText(L"MINI60 HE Pro: wired analog; per-key freshness 50 ms"));
 }
 
 void Supervise() noexcept {

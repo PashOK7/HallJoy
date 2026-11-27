@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -199,8 +200,8 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
  out->successfulUpdates=g_ok.load();out->failedUpdates=g_bad.load();
  out->lastUpdateAgeMs=last && now>=last?static_cast<std::uint32_t>(std::min<std::uint64_t>(0xffffffff,now-last)):0;
  wcscpy_s(out->deviceName,L"Razer Tartarus Pro");
- wcscpy_s(out->status,Connected()?L"Tartarus Pro: 20 physical analog keys; hardware test pending":
-                              L"Tartarus Pro: requires Razer Synapse and an analog report");
+ wcscpy_s(out->status,Connected()?UiText(L"Tartarus Pro: 20 physical analog keys; hardware test pending"):
+                              UiText(L"Tartarus Pro: requires Razer Synapse and an analog report"));
 }
 }
 const NativeAnalogBackendDescriptor& Tartarus_GetNativeBackendDescriptor() {

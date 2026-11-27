@@ -775,7 +775,7 @@ static void DrawButtonThreshold(HWND parent, HDC hdc, Gdiplus::Graphics& g) {
     RECT text = ButtonRow(parent,310,22); text.right -= S(parent,90);
     CustomPage_DrawText(hdc,label,Ksp_ToViewRect(parent,text),UiTheme::Color_Text(),DT_SINGLELINE|DT_VCENTER);
     RECT reset = ButtonRow(parent,310,24); reset.left = reset.right-S(parent,82);
-    CustomPage_DrawButton(g,hdc,Ksp_ToViewRect(parent,reset),L"Reset 10%",false,false,true);
+    CustomPage_DrawButton(g,hdc,Ksp_ToViewRect(parent,reset),UiCompose(L"Reset {0}", {L"10%"}),false,false,true);
     const RECT slider = Ksp_ToViewRect(parent,ButtonRow(parent,340,24));
     CustomPage_DrawSlider(g,parent,slider,1,1000,
         (int)std::lround(KeySettingsPanel_ButtonThreshold()*1000.0f));
@@ -856,7 +856,7 @@ static void DrawCurveActions(HWND parent,HDC hdc,Gdiplus::Graphics& g) {
         const auto toggle=SeparateCurveToggleRect(parent);
         RECT notice{S(parent,12),toggle.top+S(parent,30),S(parent,532),toggle.top+S(parent,56)};
         const auto status=KeychronOnboard_ProfileNotice();
-        CustomPage_DrawText(hdc,*status?status:L"Update K4 firmware to use distinct action curves.",Ksp_ToViewRect(parent,notice),
+        CustomPage_DrawText(hdc,*status?status:UiText(L"Update K4 firmware to use distinct action curves."),Ksp_ToViewRect(parent,notice),
             UiTheme::Color_TextMuted(),DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     }
     unsigned pad=0,action=0;if(!KeySettingsPanel_ActiveBinding(&pad,&action))return;

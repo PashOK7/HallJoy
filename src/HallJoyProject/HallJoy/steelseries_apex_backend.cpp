@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -600,10 +601,10 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
  // The original full-size Apex Pro uses its fixed official GG layout.
  if(Connected() && out->productId==tp::kPid)
   out->verifiedLayoutToken=halljoy::layout_identity::Token("steelseries-apex","APEXPRO-1038-1610");
- wcscpy_s(out->status,Connected()?L"Apex Pro: analog sensors connected":
-                              out->productId==mp::kPid?L"Apex Pro Mini Wireless: waiting for USB firmware 3.24.1 and live sensors":
-                              out->productId==tg::kPid?L"Apex Pro TKL Gen 3: waiting for reviewed firmware 1.19.7 and live sensors":
-                              L"Apex Pro: waiting for firmware 4.16.8 and calibrated sensor data");
+ wcscpy_s(out->status,Connected()?UiText(L"Apex Pro: analog sensors connected"):
+                              out->productId==mp::kPid?UiText(L"Apex Pro Mini Wireless: waiting for USB firmware 3.24.1 and live sensors"):
+                              out->productId==tg::kPid?UiText(L"Apex Pro TKL Gen 3: waiting for reviewed firmware 1.19.7 and live sensors"):
+                              UiText(L"Apex Pro: waiting for firmware 4.16.8 and calibrated sensor data"));
 }
 }
 

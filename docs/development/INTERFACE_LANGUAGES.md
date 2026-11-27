@@ -38,14 +38,17 @@ without these additional explanatory tooltips.
 
 ## Translation boundaries
 
-The embedded catalog covers main tabs and common controls, profile-management
-controls and descriptions, Global settings, curve controls, overlay controls,
-Remap instructions and the factory-reset confirmation. Detailed protocol
-telemetry, some uncommon editor/error messages, legal text and diagnostic logs
-remain in English. Unknown UI strings fall back to their original English text.
-The translations have not been reviewed by native speakers; corrections are
-welcome. This is an initial localization catalog, not a claim of complete
-native-language coverage of every diagnostic or specialist editor.
+The embedded catalog covers HallJoy's tabs, controls, editor feedback, support
+banners, Gamepad Tester and Configuration telemetry, recovery prompts, and
+Input Overlay controls, errors and browser title. Profile and curve-preset
+feedback keeps its message key and values so an existing message follows
+language changes. The browser receives the localized title when it requests the
+overlay page.
+
+Windows supplies its own controls in the system language, including the standard
+file picker and confirmation buttons. License bodies, diagnostic log records and
+protocol identifiers are kept in their original form. The translations are
+maintained in the project and remain open to native-speaker feedback.
 
 ## System fonts and readability
 
@@ -118,7 +121,9 @@ The source files are under `src/HallJoyProject/HallJoy/`:
 - `ui_language_win32.h`: explicit native-label registration, refresh broadcast
   and retained-page hover help.
 
-Use `UiText` explicitly at presentation boundaries. Do not apply it to settings
+Use `UiText` explicitly at presentation boundaries and `UiCompose` for messages
+with runtime values. Use `UiMessage` when a status stays visible across language
+changes, and resolve it where it is shown. Do not apply translation to settings
 keys, names stored by the user, protocol values or serialized data. Use
 `PremiumCombo::AddUiString` for fixed UI options: it translates their appearance
 while keeping canonical item text and indices for existing logic. Continue using
@@ -146,15 +151,14 @@ merge-readiness check separately:
     python src/HallJoyProject/tests/ui_localization_coverage_static_audit.py
     python src/HallJoyProject/tests/ui_localization_coverage_static_audit.py --require-complete
 
-The audit checks nine non-empty cells per catalog row, unique message keys and
-matching interpolation fields. It scans explicit localization calls, recognized
-native rendering and window-control arguments, selected composed profile text,
-Windows resource captions and the browser overlay's static HTML copy. The
-first command rejects new gaps and stale entries in ui_localization_pending.json.
-The second fails while any inventoried item remains. A passing incremental
-audit is evidence of coverage within these paths. Complete translation also
-requires tracing dynamic producers such as generated profile errors, Keyboard
-Layout Editor state, OS-owned controls and browser JavaScript text.
+The audit requires nine non-empty cells per catalog row and unique message keys.
+It compares named-by-index interpolation fields and ordered printf arguments.
+It scans explicit localization calls, known native rendering and control
+arguments, and indirect producers for profile feedback, support banners, analog
+diagnostics, native keyboard status, overlay errors and resource/browser
+captions. The inventory command also detects stale allowlist entries. The
+strict command requires an empty inventory. The audit covers the listed sources
+and patterns, so connect new UI text producers to these checks.
 
 Keep system-created profile identifiers (including Default), user-entered
 profile names, app names, executable paths, URLs, physical key legends and

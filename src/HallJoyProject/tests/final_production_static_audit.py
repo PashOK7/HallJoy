@@ -49,7 +49,7 @@ checks = {
     'UAP host file log is diagnostic-only': bool(re.search(r'void HostLog\(const wchar_t\* fmt, \.\.\.\).*?#if !defined\(HALLJOY_DIAGNOSTIC\).*?return;', host, re.S)),
     'quiet native A9 watchdog remains': all(x in debug for x in ('Production watchdog is intentionally silent', 'Mad68ProR_EmergencyRestoreInputOnce', 'defined(HALLJOY_MAD68PR_NATIVE)')),
     'telemetry aggregator remains': all(x in backend for x in ('void Backend_GetAnalogTelemetry', 'NativeAnalogBackends_GetTelemetry', 'AnalogHostClient_GetTelemetry')),
-    'generic native UI telemetry remains': ('nativeProtocolCount' in backend and 'Native protocol %S:' in ui),
+    'generic native UI telemetry remains': ('nativeProtocolCount' in backend and 'UiText(L"Native protocol %ls:' in ui and 'Config_Utf8ToWide(native.id).c_str(), native.name' in ui),
     'configuration covers MADLIONS native A0': 'MADLIONS native A0: VID 373B / PID' in ui and 'native A0 stream' in ui,
     'configuration covers Hex80': 'ATK x QK Hex80:' in ui,
     'configuration covers Addressed': 'Addressed Analog 09/94/02:' in ui,

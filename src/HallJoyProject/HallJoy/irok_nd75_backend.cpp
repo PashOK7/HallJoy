@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -924,7 +925,7 @@ void Telemetry(NativeAnalogBackendTelemetry* out)
         ? static_cast<std::uint32_t>(std::min<std::uint64_t>(now - last,
             0xffffffffull)) : 0;
     _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
-        L"IROK ND75 M484 experimental, 81 mapped, raw 0..40, range_errors=%llu",
+        UiText(L"IROK ND75 M484 experimental, 81 mapped, raw 0..40, range_errors=%llu"),
         static_cast<unsigned long long>(g_outOfRange.load()));
 }
 }

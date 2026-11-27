@@ -172,7 +172,7 @@ LRESULT CALLBACK KeyboardSubpages_TesterPageProc(HWND hWnd, UINT msg, WPARAM wPa
         state = new TesterPageState();
         SetWindowLongPtrW(hWnd, GWLP_USERDATA, (LONG_PTR)state);
 #if HALLJOY_CAMERA_LATENCY_TEST_ENABLED
-        { HWND button=CreateWindowExW(0,L"BUTTON",L"Camera latency test",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,S(hWnd,12),S(hWnd,6),S(hWnd,170),S(hWnd,26),hWnd,reinterpret_cast<HMENU>(19001),GetModuleHandleW(nullptr),nullptr);
+        { HWND button=CreateWindowExW(0,L"BUTTON",UiText(L"Camera latency test"),WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,S(hWnd,12),S(hWnd,6),S(hWnd,170),S(hWnd,26),hWnd,reinterpret_cast<HMENU>(19001),GetModuleHandleW(nullptr),nullptr);
           SendMessageW(button,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE); }
 #endif
         return 0;
@@ -500,7 +500,7 @@ LRESULT CALLBACK KeyboardSubpages_TesterPageProc(HWND hWnd, UINT msg, WPARAM wPa
             GamepadRender_DrawTriggerBar01(memDC, barRT, r.bRightTrigger);
             y += trigH + S(hWnd, 6);
 
-            textLine(x0, y, L"Buttons: " + GamepadRender_ButtonsToString(r.wButtons), lineH);
+            textLine(x0, y, UiCompose(L"Buttons: {0}", {GamepadRender_ButtonsToString(r.wButtons)}), lineH);
         }
 
 #ifndef HALLJOY_DISABLE_MIDI
@@ -1325,7 +1325,7 @@ static void OverlayPage_Update(InputOverlayPageState* st)
     {
         std::wstring status = UiText(running ? L"Server running" : L"Server stopped");
         if (!err.empty())
-            status += L" (" + err + L")";
+            status = UiCompose(L"{0} ({1})", {status, UiText(err.c_str())});
         SetWindowTextW(st->lblStatus, status.c_str());
     }
     if (st->btnToggle)
@@ -1983,7 +1983,8 @@ static void OverlayCustom_RebuildLayout(HWND hWnd, OverlayCustomState* st)
 
     // Primary actions come first, in reading/tab order as well as on screen.
     const bool running = OverlayServer_IsRunning();
-    const std::wstring serverError = OverlayServer_GetLastError();
+    const auto rawServerError = OverlayServer_GetLastError();
+    const std::wstring serverError = UiText(rawServerError.c_str());
     OverlayCustom_AddItem(st, 12, OverlayCustomKind::Status,
         RECT{ x, y, x + w, y + valueH }, running ? L"Server running" : L"Server stopped");
     st->items.back().value = running ? 1 : 0;
@@ -2135,7 +2136,7 @@ static void OverlayCustom_RebuildLayout(HWND hWnd, OverlayCustomState* st)
     {
         OverlayCustom_AddItem(st, OVERLAY_ID_LABEL_COLOR_PREVIEW, OverlayCustomKind::ColorPreview, RECT{ x, y, x + preview, y + preview });
         OverlayCustom_AddItem(st, OVERLAY_ID_LABEL_COLOR_HUE, OverlayCustomKind::Hue, RECT{ x + preview + gap, y, x + preview + gap + labelHueW, y + paletteH });
-        OverlayCustom_AddItem(st, 18, OverlayCustomKind::Label, RECT{ x + preview + gap + labelHueW + gap, y, x + preview + gap + labelHueW + gap + hexLabelW, y + editH }, L"HEX");
+        OverlayCustom_AddItem(st, 18, OverlayCustomKind::Label, RECT{ x + preview + gap + labelHueW + gap, y, x + preview + gap + labelHueW + gap + hexLabelW, y + editH }, UiText(L"HEX"));
         OverlayCustom_AddItem(st, OVERLAY_ID_LABEL_COLOR_HEX, OverlayCustomKind::Edit, RECT{ x + preview + gap + labelHueW + gap + hexLabelW, y, x + preview + gap + labelHueW + gap + hexLabelW + hexW, y + editH }, st->labelHexText);
         y += paletteH + rowGap;
     }
@@ -2144,7 +2145,7 @@ static void OverlayCustom_RebuildLayout(HWND hWnd, OverlayCustomState* st)
         OverlayCustom_AddItem(st, OVERLAY_ID_LABEL_COLOR_PREVIEW, OverlayCustomKind::ColorPreview, RECT{ x, y, x + preview, y + preview });
         OverlayCustom_AddItem(st, OVERLAY_ID_LABEL_COLOR_HUE, OverlayCustomKind::Hue, RECT{ x + preview + gap, y, x + w, y + paletteH });
         y += paletteH + S(hWnd, 8);
-        OverlayCustom_AddItem(st, 18, OverlayCustomKind::Label, RECT{ x, y, x + hexLabelW, y + editH }, L"HEX");
+        OverlayCustom_AddItem(st, 18, OverlayCustomKind::Label, RECT{ x, y, x + hexLabelW, y + editH }, UiText(L"HEX"));
         OverlayCustom_AddItem(st, OVERLAY_ID_LABEL_COLOR_HEX, OverlayCustomKind::Edit, RECT{ x + hexLabelW, y, x + hexLabelW + hexW, y + editH }, st->labelHexText);
         y += editH + rowGap;
     }
@@ -2169,7 +2170,7 @@ static void OverlayCustom_RebuildLayout(HWND hWnd, OverlayCustomState* st)
     {
         OverlayCustom_AddItem(st, OVERLAY_ID_COLOR_PREVIEW, OverlayCustomKind::ColorPreview, RECT{ x, y, x + preview, y + preview });
         OverlayCustom_AddItem(st, OVERLAY_ID_COLOR_HUE, OverlayCustomKind::Hue, RECT{ x + preview + gap, y, x + preview + gap + hueW, y + paletteH });
-        OverlayCustom_AddItem(st, 8, OverlayCustomKind::Label, RECT{ x + preview + gap + hueW + gap, y, x + preview + gap + hueW + gap + hexLabelW, y + editH }, L"HEX");
+        OverlayCustom_AddItem(st, 8, OverlayCustomKind::Label, RECT{ x + preview + gap + hueW + gap, y, x + preview + gap + hueW + gap + hexLabelW, y + editH }, UiText(L"HEX"));
         OverlayCustom_AddItem(st, OVERLAY_ID_COLOR_HEX, OverlayCustomKind::Edit, RECT{ x + preview + gap + hueW + gap + hexLabelW, y, x + preview + gap + hueW + gap + hexLabelW + hexW, y + editH }, st->hexText);
         y += paletteH + rowGap;
     }
@@ -2178,7 +2179,7 @@ static void OverlayCustom_RebuildLayout(HWND hWnd, OverlayCustomState* st)
         OverlayCustom_AddItem(st, OVERLAY_ID_COLOR_PREVIEW, OverlayCustomKind::ColorPreview, RECT{ x, y, x + preview, y + preview });
         OverlayCustom_AddItem(st, OVERLAY_ID_COLOR_HUE, OverlayCustomKind::Hue, RECT{ x + preview + gap, y, x + w, y + paletteH });
         y += paletteH + S(hWnd, 8);
-        OverlayCustom_AddItem(st, 8, OverlayCustomKind::Label, RECT{ x, y, x + hexLabelW, y + editH }, L"HEX");
+        OverlayCustom_AddItem(st, 8, OverlayCustomKind::Label, RECT{ x, y, x + hexLabelW, y + editH }, UiText(L"HEX"));
         OverlayCustom_AddItem(st, OVERLAY_ID_COLOR_HEX, OverlayCustomKind::Edit, RECT{ x + hexLabelW, y, x + hexLabelW + hexW, y + editH }, st->hexText);
         y += editH + rowGap;
     }
@@ -3675,7 +3676,7 @@ LRESULT CALLBACK KeyboardSubpages_InputOverlayPageProc(HWND hWnd, UINT msg, WPAR
         st->hueBar = CreateWindowW(L"BUTTON", L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             0, 0, 180, 26, hWnd, (HMENU)(INT_PTR)OVERLAY_ID_COLOR_HUE, hInst, nullptr);
-        st->lblHex = CreateWindowW(L"STATIC", L"HEX",
+        st->lblHex = CreateWindowW(L"STATIC", UiText(L"HEX"),
             WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, 0, 0, 34, 24, hWnd, nullptr, hInst, nullptr);
         st->edtHex = CreateWindowW(L"EDIT", L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_UPPERCASE,
@@ -3689,7 +3690,7 @@ LRESULT CALLBACK KeyboardSubpages_InputOverlayPageProc(HWND hWnd, UINT msg, WPAR
         st->lblStatus = CreateWindowW(L"STATIC", L"",
             WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS, 0, 0, 100, 20, hWnd, nullptr, hInst, nullptr);
         st->lblHint = CreateWindowW(L"STATIC",
-            L"Add the URL to OBS as a Browser Source. The page renders the current HallJoy keyboard layout and HE analog depth.",
+            UiText(L"Add the URL to OBS as a Browser Source. The page renders the current HallJoy keyboard layout and HE analog depth."),
             WS_CHILD | WS_VISIBLE, 0, 0, 100, 20, hWnd, nullptr, hInst, nullptr);
         st->btnToggle = CreateWindowW(L"BUTTON", L"",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 100, 28, hWnd, (HMENU)(INT_PTR)OVERLAY_ID_TOGGLE, hInst, nullptr);
@@ -4177,7 +4178,7 @@ static void Layout_UpdateUniformSpacingButton(LayoutPageState* st)
     if (!st || !st->btnUniformSpacing) return;
     Layout_SetWindowTextIfChanged(
         st->btnUniformSpacing,
-        st->uniformSpacingEnabled ? L"Auto spacing: On" : L"Auto spacing: Off");
+        st->uniformSpacingEnabled ? UiText(L"Auto spacing: On") : UiText(L"Auto spacing: Off"));
 }
 
 static void Layout_UpdateHintText(LayoutPageState* st)
@@ -4186,12 +4187,12 @@ static void Layout_UpdateHintText(LayoutPageState* st)
     if (st->uniformSpacingEnabled)
     {
         Layout_SetWindowTextIfChanged(st->lblHint,
-            L"Wheel: zoom  |  Right-drag: pan\nExact values use layout pixels.");
+            UiText(L"Wheel: zoom  |  Right-drag: pan\nExact values use layout pixels."));
     }
     else
     {
         Layout_SetWindowTextIfChanged(st->lblHint,
-            L"Drag rulers: guides  |  Alt: no snapping\nWheel: zoom  |  Right-drag: pan");
+            UiText(L"Drag rulers: guides  |  Alt: no snapping\nWheel: zoom  |  Right-drag: pan"));
     }
 }
 
@@ -4361,7 +4362,7 @@ static void Layout_SetUnsaved(LayoutPageState* st, bool on)
     }
     if (st->btnUndo) EnableWindow(st->btnUndo, st->history.CanUndo());
     if (st->btnRedo) EnableWindow(st->btnRedo, st->history.CanRedo());
-    Layout_SetWindowTextIfChanged(st->lblStatus, on ? L"Unsaved changes" : L"All changes saved");
+    Layout_SetWindowTextIfChanged(st->lblStatus, on ? UiText(L"Unsaved changes") : UiText(L"All changes saved"));
     if (st->btnSave)
     {
         const HWND host = GetParent(GetParent(st->btnSave));
@@ -4397,9 +4398,9 @@ static void Layout_UpdateMetaControls(LayoutPageState* st)
     }
     Layout_SetWindowTextIfChanged(st->lblWidth, UiText(shaped ? L"Width" : L"Width (px)"));
     Layout_SetWindowTextIfChanged(st->lblHeight, UiText(shaped ? L"Height" : L"Height (px)"));
-    Layout_SetWindowTextIfChanged(st->btnPrecision, st->preciseY ? L"Vertical: exact pixels" : L"Vertical: keyboard rows");
-    Layout_SetWindowTextIfChanged(st->btnSnap, st->snap ? L"Snap to 8 px: On" : L"Snap to 8 px: Off");
-    Layout_SetWindowTextIfChanged(st->lblY, st->preciseY ? L"Y (px)" : L"Row");
+    Layout_SetWindowTextIfChanged(st->btnPrecision, st->preciseY ? UiText(L"Vertical: exact pixels") : UiText(L"Vertical: keyboard rows"));
+    Layout_SetWindowTextIfChanged(st->btnSnap, st->snap ? UiText(L"Snap to 8 px: On") : UiText(L"Snap to 8 px: Off"));
+    Layout_SetWindowTextIfChanged(st->lblY, st->preciseY ? UiText(L"Y (px)") : UiText(L"Row"));
     bool labelHasFocus = (st->edtLabel && GetFocus() == st->edtLabel);
     bool posHasFocus = (st->edtPos && GetFocus() == st->edtPos);
     bool widthHasFocus = (st->edtWidth && GetFocus() == st->edtWidth);
@@ -4531,7 +4532,7 @@ static void Layout_StartBindCapture(HWND hWnd, LayoutPageState* st)
     st->bindArmed = true;
     BackendUI_SetBindCapture(true);
     if (st->btnBindKey && IsWindow(st->btnBindKey))
-        Layout_SetWindowTextIfChanged(st->btnBindKey, L"Press Physical Key...");
+        Layout_SetWindowTextIfChanged(st->btnBindKey, UiText(L"Press Physical Key..."));
     if (st->lblBindState)
         Layout_SetWindowTextIfChanged(st->lblBindState, UiText(L"Waiting for key press..."));
 }
@@ -4626,7 +4627,7 @@ static bool Layout_SaveDraft(HWND hWnd, LayoutPageState* st)
         st->draftLabels, true, st->uniformSpacingEnabled, st->uniformSpacingGap))
     {
         Layout_SetWindowTextIfChanged(st->lblHint,
-            L"Could not save. Your changes are safe.\nCheck folder access and try again.");
+            UiText(L"Could not save. Your changes are safe.\nCheck folder access and try again."));
         InvalidateRect(hWnd, nullptr, FALSE);
         return false;
     }
@@ -5254,7 +5255,7 @@ static void Layout_ApplyDrag(HWND hWnd, LayoutPageState* st, POINT point)
         std::vector<int> positions; Layout_BuildDisplayXMap(st, positions);
         if (std::any_of(positions.begin(), positions.end(), [](int x) { return x < 0 || x > 4000; })) {
             Layout_SetWindowTextIfChanged(st->lblHint,
-                L"Automatic spacing exceeds the editable range.\nReduce spacing before dragging keys.");
+                UiText(L"Automatic spacing exceeds the editable range.\nReduce spacing before dragging keys."));
             return;
         }
     }
@@ -5420,7 +5421,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             Layout_RefreshPresetCombo(st); Layout_NotifyMainPage(hWnd); Layout_RequestSave(hWnd);
         } else {
             Layout_RefreshPresetCombo(st);
-            Layout_SetWindowTextIfChanged(st->lblHint, L"Could not create layout. Use a unique name\nand check that the layouts folder is writable.");
+            Layout_SetWindowTextIfChanged(st->lblHint, UiText(L"Could not create layout. Use a unique name\nand check that the layouts folder is writable."));
         }
         return 0;
     }
@@ -5600,7 +5601,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_BIND_KEY, hInst, nullptr);
         SendMessageW(st->btnBindKey, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->lblPos = CreateWindowW(L"STATIC", L"X (px)", WS_CHILD | WS_VISIBLE,
+        st->lblPos = CreateWindowW(L"STATIC", UiText(L"X (px)"), WS_CHILD | WS_VISIBLE,
             0, 0, 10, 10, hWnd, nullptr, hInst, nullptr);
         SendMessageW(st->lblPos, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -5650,22 +5651,27 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             SendMessageW(control, WM_SETFONT, (WPARAM)hFont, FALSE);
             return control;
         };
+        auto makeLayoutCaption = [&](const wchar_t* cls, const wchar_t* key, int id, DWORD style) {
+            HWND control = make(cls, L"", id, style);
+            UiLabel(control, key);
+            return control;
+        };
         const DWORD buttonStyle = WS_TABSTOP | BS_OWNERDRAW;
-        st->btnUndo = make(L"BUTTON", L"Undo", ID_LAYOUT_UNDO, buttonStyle);
-        st->btnRedo = make(L"BUTTON", L"Redo", ID_LAYOUT_REDO, buttonStyle);
-        st->btnFit = make(L"BUTTON", L"Fit to window", ID_LAYOUT_FIT, buttonStyle);
+        st->btnUndo = makeLayoutCaption(L"BUTTON", L"Undo", ID_LAYOUT_UNDO, buttonStyle);
+        st->btnRedo = makeLayoutCaption(L"BUTTON", L"Redo", ID_LAYOUT_REDO, buttonStyle);
+        st->btnFit = makeLayoutCaption(L"BUTTON", L"Fit to window", ID_LAYOUT_FIT, buttonStyle);
         st->btnActual = make(L"BUTTON", L"100%", ID_LAYOUT_ACTUAL, buttonStyle);
-        st->btnDuplicate = make(L"BUTTON", L"Duplicate", ID_LAYOUT_DUPLICATE, buttonStyle);
+        st->btnDuplicate = makeLayoutCaption(L"BUTTON", L"Duplicate", ID_LAYOUT_DUPLICATE, buttonStyle);
         st->btnPrecision = make(L"BUTTON", L"", ID_LAYOUT_PRECISION, buttonStyle);
         st->btnSnap = make(L"BUTTON", L"", ID_LAYOUT_SNAP, buttonStyle);
         for (HWND button : {st->btnReset, st->btnAdd, st->btnDelete, st->btnSave,
             st->btnUniformSpacing, st->btnBindKey, st->btnUndo, st->btnRedo,
             st->btnFit, st->btnActual, st->btnDuplicate, st->btnPrecision, st->btnSnap})
             SetWindowSubclass(button, Layout_ButtonMouseProc, 1, 0);
-        st->lblStatus = make(L"STATIC", L"All changes saved", 0, SS_RIGHT);
-        st->lblLayoutTools = make(L"STATIC", L"Canvas & spacing", 0, SS_NOPREFIX);
-        st->lblEmpty = make(L"STATIC", L"Select a key on the canvas to edit it.\n\nDrag to move it, or enter exact dimensions here.", 0, 0);
-        st->lblY = make(L"STATIC", L"Row", 0, 0);
+        st->lblStatus = make(L"STATIC", UiText(L"All changes saved"), 0, SS_RIGHT);
+        st->lblLayoutTools = makeLayoutCaption(L"STATIC", L"Canvas & spacing", 0, SS_NOPREFIX);
+        st->lblEmpty = makeLayoutCaption(L"STATIC", L"Select a key on the canvas to edit it.\n\nDrag to move it, or enter exact dimensions here.", 0, 0);
+        st->lblY = makeLayoutCaption(L"STATIC", L"Row", 0, 0);
         st->edtY = make(L"EDIT", L"", ID_LAYOUT_Y, WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_NUMBER);
 
         st->lblHint = CreateWindowW(L"STATIC",
@@ -7854,8 +7860,8 @@ static bool Global_ApplyActiveGlobalProfile(GlobalSettingsPageState* st, HWND hW
 {
     if (!st) return false;
     if (!GlobalProfiles_Switch(name)) {
-        MessageBoxW(hWnd, L"Could not switch profile. Check that its settings and bindings are complete and readable, and that your profiles can be saved.",
-            L"Profiles", MB_ICONWARNING);
+        MessageBoxW(hWnd, UiText(L"Could not switch profile. Check that its settings and bindings are complete and readable, and that your profiles can be saved."),
+            UiText(L"Profiles"), MB_ICONWARNING);
         Global_UpdateUi(st);
         return false;
     }
@@ -8419,7 +8425,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             std::wstring newName = GlobalProfiles_SanitizeName(nameBuf);
             if (newName.empty() || GlobalProfiles_IsDefault(newName))
             {
-                MessageBoxW(hWnd, L"Profile name cannot be empty.", UiText(L"Profiles"), MB_ICONWARNING);
+                MessageBoxW(hWnd, UiText(L"Profile name cannot be empty."), UiText(L"Profiles"), MB_ICONWARNING);
                 return 0;
             }
 
@@ -8429,14 +8435,14 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             {
                 if (FileNamePolicy_Equivalent(n, newName))
                 {
-                    MessageBoxW(hWnd, L"Profile with this name already exists.", UiText(L"Profiles"), MB_ICONWARNING);
+                    MessageBoxW(hWnd, UiText(L"Profile with this name already exists."), UiText(L"Profiles"), MB_ICONWARNING);
                     return 0;
                 }
             }
 
             if (GetFileAttributesW(GlobalProfiles_GetBindingsPath(newName).c_str()) != INVALID_FILE_ATTRIBUTES) {
-                MessageBoxW(hWnd, L"A bindings file with this profile name already exists. Choose another name.",
-                    L"Profiles", MB_ICONWARNING);
+                MessageBoxW(hWnd, UiText(L"A bindings file with this profile name already exists. Choose another name."),
+                    UiText(L"Profiles"), MB_ICONWARNING);
                 return 0;
             }
             const std::wstring prevName = GlobalProfiles_GetActiveName();
@@ -8957,7 +8963,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             // WindowUpdate is atomic and never changes the active input profile.
             if (!SettingsIni_SaveWindow(AppPaths_SettingsIni().c_str())) {
                 if (minimize) Settings_SetMinimizeToTray(oldValue); else Settings_SetCloseToTray(oldValue);
-                MessageBoxW(hWnd, L"Could not save window behavior. The previous setting is unchanged.", L"HallJoy", MB_OK | MB_ICONWARNING);
+                MessageBoxW(hWnd, UiText(L"Could not save window behavior. The previous setting is unchanged."), L"HallJoy", MB_OK | MB_ICONWARNING);
             }
             CustomPageSurface_MarkDirty(hWnd, &st->surface);
             return 0;
@@ -9030,9 +9036,9 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             {
                 wchar_t message[256]{};
                 swprintf_s(message,
-                    L"HallJoy could not prepare the factory reset. No settings were changed.\n\nWindows error: %lu",
+                    UiText(L"HallJoy could not prepare the factory reset. No settings were changed.\n\nWindows error: %lu"),
                     static_cast<unsigned long>(error));
-                MessageBoxW(hWnd, message, L"HallJoy factory reset", MB_ICONERROR | MB_OK);
+                MessageBoxW(hWnd, message, UiText(L"HallJoy factory reset"), MB_ICONERROR | MB_OK);
                 return 0;
             }
 
@@ -9506,8 +9512,8 @@ static void Mouse_UpdateUi(MouseSettingsPageState* st)
         SetWindowTextW(
             st->lblAsiStatus,
             MouseIpc_IsAsiConnected()
-                ? L"ASI bridge: Connected"
-                : L"ASI bridge: Not detected");
+                ? UiText(L"ASI bridge: Connected")
+                : UiText(L"ASI bridge: Not detected"));
     }
 }
 
@@ -9698,9 +9704,9 @@ static void Mouse_DrawVisualization(HWND hWnd, HDC hdc, MouseSettingsPageState* 
 
     wchar_t l1[160]{};
     wchar_t l2[160]{};
-    swprintf_s(l1, L"Target err: X %.1f  Y %.1f   Radius: %.1f", errX, errY, radius);
-    swprintf_s(l2, L"Stick out: X %.2f  Y %.2f   Input: %s",
-        dbg.outputX, dbg.outputY, dbg.usingRawInput ? L"RAW" : L"Cursor");
+    swprintf_s(l1, UiText(L"Target err: X %.1f  Y %.1f   Radius: %.1f"), errX, errY, radius);
+    swprintf_s(l2, UiText(L"Stick out: X %.2f  Y %.2f   Input: %s"),
+        dbg.outputX, dbg.outputY, dbg.usingRawInput ? L"RAW" : UiText(L"Cursor"));
 
     RECT tr1{
         (LONG)std::lround(panel.X + pad),
@@ -9882,7 +9888,7 @@ static void MouseCustom_RebuildLayout(HWND hWnd, MouseCustomState* st)
     y += S(hWnd, 36) + S(hWnd, 8);
 
     MouseCustom_AddItem(st, 5, MouseCustomKind::Label, RECT{ x, y, x + w, y + S(hWnd, 20) },
-        MouseIpc_IsAsiConnected() ? L"ASI bridge: Connected" : L"ASI bridge: Not detected");
+        MouseIpc_IsAsiConnected() ? UiText(L"ASI bridge: Connected") : UiText(L"ASI bridge: Not detected"));
     y += S(hWnd, 20) + S(hWnd, 8);
 
     int visW = std::min(S(hWnd, MOUSE_VIS_FIXED_W), w);
@@ -11047,7 +11053,7 @@ struct ConfigPageState
     int hotCustomId = 0;
     int pressedCustomId = 0;
     int dragCustomId = 0;
-    std::wstring profileStatusText;
+    UiMessage profileStatus;
 
     // analog self-test state
     bool selfTestRunning = false;
@@ -11164,12 +11170,12 @@ static void RequestSave(HWND hWnd)
     if (root) PostMessageW(root, WM_APP_REQUEST_SAVE, 0, 0);
 }
 
-static void SetProfileStatus(ConfigPageState* st, const wchar_t* text)
+static void SetProfileStatus(ConfigPageState* st, UiMessage message)
 {
     if (!st) return;
-    st->profileStatusText = text ? text : L"";
+    st->profileStatus = std::move(message);
     if (st->lblProfileStatus)
-        SetWindowTextW(st->lblProfileStatus, text ? text : L"");
+        SetWindowTextW(st->lblProfileStatus, st->profileStatus.Resolve().c_str());
 }
 
 static const wchar_t* Config_KeycodeModeName(int mode)
@@ -11208,10 +11214,10 @@ static void Config_StartSelfTest(HWND hWnd, ConfigPageState* st)
 
     if (st->btnAnalogSelfTest && IsWindow(st->btnAnalogSelfTest))
     {
-        SetWindowTextW(st->btnAnalogSelfTest, L"Stop Self-Test");
+        SetWindowTextW(st->btnAnalogSelfTest, UiText(L"Stop Self-Test"));
         InvalidateRect(st->btnAnalogSelfTest, nullptr, FALSE);
     }
-    Config_SetSelfTestText(st, L"Self-test running: press and hold several analog keys for 3 seconds...");
+    Config_SetSelfTestText(st, UiText(L"Self-test running: press and hold several analog keys for 3 seconds..."));
     SetTimer(hWnd, ANALOG_SELF_TEST_TIMER_ID, 80, nullptr);
 }
 
@@ -11222,7 +11228,7 @@ static void Config_FinishSelfTest(HWND hWnd, ConfigPageState* st)
     KillTimer(hWnd, ANALOG_SELF_TEST_TIMER_ID);
     if (st->btnAnalogSelfTest && IsWindow(st->btnAnalogSelfTest))
     {
-        SetWindowTextW(st->btnAnalogSelfTest, L"Run Analog Self-Test");
+        SetWindowTextW(st->btnAnalogSelfTest, UiText(L"Run Analog Self-Test"));
         InvalidateRect(st->btnAnalogSelfTest, nullptr, FALSE);
     }
 
@@ -11242,34 +11248,34 @@ static void Config_FinishSelfTest(HWND hWnd, ConfigPageState* st)
     wchar_t msg[512]{};
     if (!t.sdkInitialised)
     {
-        swprintf_s(msg, L"Self-test: SDK is not initialized.");
+        swprintf_s(msg, UiText(L"Self-test: SDK is not initialized."));
     }
     else if (std::max(st->selfTestDeviceCount, t.deviceCount) <= 0)
     {
-        swprintf_s(msg, L"Self-test: no analog keyboard detected by SDK.");
+        swprintf_s(msg, UiText(L"Self-test: no analog keyboard detected by SDK."));
     }
     else if (keyDelta == 0)
     {
-        swprintf_s(msg, L"Self-test: no key presses detected during test.");
+        swprintf_s(msg, UiText(L"Self-test: no key presses detected during test."));
     }
     else if (peakAny <= 2)
     {
         if (t.lastAnalogError < 0)
         {
             swprintf_s(msg,
-                L"Self-test: device detected, but analog stream is zero (SDK err %d). Reinstall Universal Analog Plugin + Wooting SDK.",
+                UiText(L"Self-test: device detected, but analog stream is zero (SDK err %d). Reinstall Universal Analog Plugin + Wooting SDK."),
                 t.lastAnalogError);
         }
         else
         {
             swprintf_s(msg,
-                L"Self-test: keyboard is detected, but analog stream is zero. Reinstall/repair Universal Analog Plugin + Wooting SDK.");
+                UiText(L"Self-test: keyboard is detected, but analog stream is zero. Reinstall/repair Universal Analog Plugin + Wooting SDK."));
         }
     }
     else
     {
         swprintf_s(msg,
-            L"Self-test OK: analog data detected (peak %.1f%%, mode %s).",
+            UiText(L"Self-test OK: analog data detected (peak %.1f%%, mode %s)."),
             (double)peakAny / 10.0,
             Config_KeycodeModeName(t.keycodeMode));
     }
@@ -11514,43 +11520,43 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
     wchar_t line[768]{};
 
     if (halljoy::keyboard_support::GetStatusSnapshot().analogSourceConnected)
-        lines.emplace_back(L"Analog keyboard: connected and visible to HallJoy.");
+        lines.emplace_back(UiText(L"Analog keyboard: connected and visible to HallJoy."));
     else
-        lines.emplace_back(L"Analog keyboard: not currently detected. If you have an analog keyboard, ask for support in Discord.");
+        lines.emplace_back(UiText(L"Analog keyboard: not currently detected. If you have an analog keyboard, ask for support in Discord."));
 
     if (t.mad68Present)
     {
         const wchar_t* state = t.mad68Connected
-            ? (t.mad68Full ? L"full native" : (t.mad68EmergencyWasd ? L"validating (W/A/S/D safety publication)" : L"connected, validating"))
-            : L"detected, waiting for native stream";
+            ? (t.mad68Full ? UiText(L"full native") : (t.mad68EmergencyWasd ? UiText(L"validating (W/A/S/D safety publication)") : UiText(L"connected, validating")))
+            : UiText(L"detected, waiting for native stream");
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"MADLIONS native A0: VID 373B / PID %04X | firmware %04X | %ls | coverage %u/68 | published %u",
+            UiText(L"MADLIONS native A0: VID 373B / PID %04X | firmware %04X | %ls | coverage %u/68 | published %u"),
             (unsigned)t.mad68ProductId, (unsigned)t.mad68FirmwareVersion, state,
             (unsigned)t.mad68Coverage, (unsigned)t.mad68PublishedKeys);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  Analog scale: device raw 0..1600 | HallJoy normalized output %u levels | native A0 stream",
+            UiText(L"  Analog scale: device raw 0..1600 | HallJoy normalized output %u levels | native A0 stream"),
             (unsigned)t.analogOutputLevels);
         lines.emplace_back(line);
     }
 
     if (t.hex80Present)
     {
-        const wchar_t* state = t.hex80Connected ? L"native polling active" : L"detected, waiting for validated polling";
+        const wchar_t* state = t.hex80Connected ? UiText(L"native polling active") : UiText(L"detected, waiting for validated polling");
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"ATK x QK Hex80: VID %04X / PID %04X | firmware %04X | %ls | mapped %u/104 slots",
+            UiText(L"ATK x QK Hex80: VID %04X / PID %04X | firmware %04X | %ls | mapped %u/104 slots"),
             (unsigned)t.hex80VendorId, (unsigned)t.hex80ProductId,
             (unsigned)t.hex80FirmwareVersion, state, (unsigned)t.hex80MappedKeys);
         lines.emplace_back(line);
         if (t.hex80Connected)
         {
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  Native 0x96 polling: chunks %.1f Hz | full matrix %.1f Hz | matrix interval avg/max %u/%u us",
+                UiText(L"  Native 0x96 polling: chunks %.1f Hz | full matrix %.1f Hz | matrix interval avg/max %u/%u us"),
                 (double)t.hex80ChunkHz10 / 10.0, (double)t.hex80MatrixHz10 / 10.0,
                 (unsigned)t.hex80AvgMatrixIntervalUs, (unsigned)t.hex80MaxMatrixIntervalUs);
             lines.emplace_back(line);
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  USB transaction avg/max %u/%u us | packet age %u ms | polls ok/fail/total %llu/%llu/%llu",
+                UiText(L"  USB transaction avg/max %u/%u us | packet age %u ms | polls ok/fail/total %llu/%llu/%llu"),
                 (unsigned)t.hex80AvgTransactionUs, (unsigned)t.hex80MaxTransactionUs,
                 (unsigned)t.hex80LastPacketAgeMs,
                 (unsigned long long)t.hex80PollSuccess,
@@ -11558,13 +11564,13 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
                 (unsigned long long)t.hex80PollAttempts);
             lines.emplace_back(line);
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  Analog scale: travel 0..%u (%u nominal levels) -> HallJoy %u levels | observed %u keys | active %u",
+                UiText(L"  Analog scale: travel 0..%u (%u nominal levels) -> HallJoy %u levels | observed %u keys | active %u"),
                 (unsigned)t.hex80TravelMax, (unsigned)t.hex80TravelMax + 1u,
                 (unsigned)t.analogOutputLevels, (unsigned)t.hex80ObservedKeys,
                 (unsigned)t.hex80ActiveKeys);
             lines.emplace_back(line);
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  HID reports in/out %u/%u bytes | matrix cycles %llu | protocol reads 4 slots/request",
+                UiText(L"  HID reports in/out %u/%u bytes | matrix cycles %llu | protocol reads 4 slots/request"),
                 (unsigned)t.hex80InputReportBytes, (unsigned)t.hex80OutputReportBytes,
                 (unsigned long long)t.hex80MatrixCycles);
             lines.emplace_back(line);
@@ -11573,14 +11579,14 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
 
     if (t.addressedPresent)
     {
-        const wchar_t* state = t.addressedConnected ? L"native polling active" : L"validated, waiting for fresh responses";
+        const wchar_t* state = t.addressedConnected ? UiText(L"native polling active") : UiText(L"validated, waiting for fresh responses");
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"Addressed Analog 09/94/02: VID %04X / PID %04X | %ls | mapped %u keys | active %u",
+            UiText(L"Addressed Analog 09/94/02: VID %04X / PID %04X | %ls | mapped %u keys | active %u"),
             (unsigned)t.addressedVendorId, (unsigned)t.addressedProductId, state,
             (unsigned)t.addressedMappedKeys, (unsigned)t.addressedActiveKeys);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  FF60:0061 addressed polling: ok/fail/total %llu/%llu/%llu | response age %u ms | HID in/out %u/%u bytes",
+            UiText(L"  FF60:0061 addressed polling: ok/fail/total %llu/%llu/%llu | response age %u ms | HID in/out %u/%u bytes"),
             (unsigned long long)t.addressedPollSuccess,
             (unsigned long long)t.addressedPollFail,
             (unsigned long long)t.addressedPollAttempts,
@@ -11589,7 +11595,7 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
             (unsigned)t.addressedOutputReportBytes);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  Up to 9 requested keys per packet | dynamic 0x83 map with QBZ-compatible fallback | HallJoy output %u levels",
+            UiText(L"  Up to 9 requested keys per packet | dynamic 0x83 map with QBZ-compatible fallback | HallJoy output %u levels"),
             (unsigned)t.analogOutputLevels);
         lines.emplace_back(line);
     }
@@ -11597,24 +11603,24 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
     if (t.sparkConnected)
     {
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"SparkLink: VID %04X / PID %04X | rows %d/%d | route %.1f Hz | matrix %.1f Hz",
+            UiText(L"SparkLink: VID %04X / PID %04X | rows %d/%d | route %.1f Hz | matrix %.1f Hz"),
             (unsigned)t.sparkVendorId, (unsigned)t.sparkProductId,
             t.sparkActiveRows, t.sparkRows,
             (double)t.sparkRouteHz10 / 10.0, (double)t.sparkMatrixHz10 / 10.0);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"HE data: avg interval %u us | max %u us | last age %u ms | max row age %u ms | ok %u / fail %u",
+            UiText(L"HE data: avg interval %u us | max %u us | last age %u ms | max row age %u ms | ok %u / fail %u"),
             (unsigned)t.sparkAvgIntervalUs, (unsigned)t.sparkMaxIntervalUs,
             (unsigned)t.sparkLastRouteAgeMs, (unsigned)t.sparkMaxRowAgeMs,
             (unsigned)t.sparkRouteOk, (unsigned)t.sparkRouteFail);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"Last route: row %u, %s | HallJoy polling interval: %u ms",
-            (unsigned)t.sparkLastRouteRow, t.sparkLastRouteOk ? L"ok" : L"failed",
+            UiText(L"Last route: row %u, %s | HallJoy polling interval: %u ms"),
+            (unsigned)t.sparkLastRouteRow, t.sparkLastRouteOk ? UiText(L"ok") : UiText(L"failed"),
             (unsigned)Settings_GetPollingMs());
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"SparkLink debug: tx avg/max %u/%u us | HE mode %u | row limit %u",
+            UiText(L"SparkLink debug: tx avg/max %u/%u us | HE mode %u | row limit %u"),
             (unsigned)t.sparkAvgRouteTxUs, (unsigned)t.sparkMaxRouteTxUs,
             (unsigned)t.sparkPollMode, (unsigned)t.sparkRowLimit);
         lines.emplace_back(line);
@@ -11633,15 +11639,15 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
         if (knownDetailed || (!native.present && !native.connected))
             continue;
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"Native protocol %S: %ls | VID/PID %04X:%04X | %ls | mapped %u | active %u | updates now %.0f Hz, max %.0f Hz",
-            native.id, native.name,
+            UiText(L"Native protocol %ls: %ls | VID/PID %04X:%04X | %ls | mapped %u | active %u | updates now %.0f Hz, max %.0f Hz"),
+            Config_Utf8ToWide(native.id).c_str(), native.name,
             (unsigned)native.vendorId, (unsigned)native.productId,
-            native.connected ? L"connected" : L"detected",
+            native.connected ? UiText(L"connected") : UiText(L"detected"),
             (unsigned)native.mappedKeys, (unsigned)native.activeKeys,
             (double)native.measuredHz10 / 10.0, (double)native.measuredPeakHz10 / 10.0);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  %ls | usage %04X:%04X | HID in/out %u/%u | update age %u ms",
+            UiText(L"  %ls | usage %04X:%04X | HID in/out %u/%u | update age %u ms"),
             native.status,
             (unsigned)native.usagePage, (unsigned)native.usage,
             (unsigned)native.inputReportBytes, (unsigned)native.outputReportBytes,
@@ -11671,22 +11677,22 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
     if (t.pluginHostAvailable && hasVisiblePluginDevice)
     {
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"Analog host: %ls | event-driven snapshot reads %.1f Hz | successful %.1f Hz | publish age %u ms | HallJoy realtime %u ms",
-            t.pluginHostReady ? L"ready" : L"not ready",
+            UiText(L"Analog host: %ls | event-driven snapshot reads %.1f Hz | successful %.1f Hz | publish age %u ms | HallJoy realtime %u ms"),
+            t.pluginHostReady ? UiText(L"ready") : UiText(L"not ready"),
             (double)t.pluginHostPollHz10 / 10.0,
             (double)t.pluginHostSuccessfulPollHz10 / 10.0,
             (unsigned)t.pluginHostLastPublishAgeMs,
             (unsigned)Settings_GetPollingMs());
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  Host counters: successful/total %llu/%llu | restarts %d | invalid snapshots %d",
+            UiText(L"  Host counters: successful/total %llu/%llu | restarts %d | invalid snapshots %d"),
             (unsigned long long)t.pluginHostSuccessfulPolls,
             (unsigned long long)t.pluginHostTotalPolls,
             t.pluginHostRestartCount,
             t.pluginHostInvalidSnapshots);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  Host errors: plugin %d | transport %d | status %d",
+            UiText(L"  Host errors: plugin %d | transport %d | status %d"),
             t.pluginHostLastError, t.pluginHostTransportError, t.pluginHostStatus);
         lines.emplace_back(line);
 
@@ -11700,35 +11706,35 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
             std::wstring deviceName = Config_Utf8ToWide(d.name);
             const std::wstring manufacturer = Config_Utf8ToWide(d.manufacturer);
             if (deviceName.empty()) deviceName = manufacturer;
-            if (deviceName.empty()) deviceName = L"Analog keyboard";
+            if (deviceName.empty()) deviceName = UiText(L"Analog keyboard");
 
-            const wchar_t* transport = L"unknown transport";
-            const wchar_t* rateLabel = L"device updates";
+            const wchar_t* transport = UiText(L"unknown transport");
+            const wchar_t* rateLabel = UiText(L"device updates");
             if ((d.flags & BackendAnalogDeviceFlag_SynchronousHallJoyPoll) != 0)
             {
-                transport = L"synchronous HID polling";
-                rateLabel = L"completed polls";
+                transport = UiText(L"synchronous HID polling");
+                rateLabel = UiText(L"completed polls");
             }
             else if ((d.flags & BackendAnalogDeviceFlag_PolledTransport) != 0)
             {
                 if ((d.flags & BackendAnalogDeviceFlag_DeadlinePacedWorker) != 0)
-                    transport = L"deadline-paced background HID polling";
+                    transport = UiText(L"deadline-paced background HID polling");
                 else if ((d.flags & BackendAnalogDeviceFlag_UnthrottledWorker) != 0)
-                    transport = L"unthrottled background HID polling (diagnostic)";
+                    transport = UiText(L"unthrottled background HID polling (diagnostic)");
                 else
-                    transport = L"background HID polling";
-                rateLabel = L"completed polls";
+                    transport = UiText(L"background HID polling");
+                rateLabel = UiText(L"completed polls");
             }
             else if ((d.flags & BackendAnalogDeviceFlag_StreamTransport) != 0)
             {
-                transport = L"HID report stream";
-                rateLabel = L"received reports";
+                transport = UiText(L"HID report stream");
+                rateLabel = UiText(L"received reports");
             }
 
             if (d.usage != 0)
             {
                 _snwprintf_s(line, _countof(line), _TRUNCATE,
-                    L"%ls: VID %04X / PID %04X | usage %04X:%04X | %ls | %ls",
+                    UiText(L"%ls: VID %04X / PID %04X | usage %04X:%04X | %ls | %ls"),
                     deviceName.c_str(), (unsigned)d.vendorId, (unsigned)d.productId,
                     (unsigned)d.usagePage, (unsigned)d.usage, transport,
                     d.bluetooth ? L"Bluetooth" : L"USB");
@@ -11736,20 +11742,20 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
             else
             {
                 _snwprintf_s(line, _countof(line), _TRUNCATE,
-                    L"%ls: VID %04X / PID %04X | usage page %04X | %ls | %ls",
+                    UiText(L"%ls: VID %04X / PID %04X | usage page %04X | %ls | %ls"),
                     deviceName.c_str(), (unsigned)d.vendorId, (unsigned)d.productId,
                     (unsigned)d.usagePage, transport, d.bluetooth ? L"Bluetooth" : L"USB");
             }
             lines.emplace_back(line);
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  Device ID %016llX | identity %ls",
+                UiText(L"  Device ID %016llX | identity %ls"),
                 (unsigned long long)d.deviceId,
                 (d.flags & BackendAnalogDeviceFlag_DuplicateSafeId) != 0
-                    ? L"stable HID interface path"
-                    : L"enumeration fallback (path unavailable)");
+                    ? UiText(L"stable HID interface path")
+                    : UiText(L"enumeration fallback (path unavailable)"));
             lines.emplace_back(line);
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  Measured %ls %.1f Hz | interval avg/max %u/%u us | age %u ms | updates %llu | active keys %u",
+                UiText(L"  Measured %ls %.1f Hz | interval avg/max %u/%u us | age %u ms | updates %llu | active keys %u"),
                 rateLabel, (double)d.updateHz10 / 10.0,
                 (unsigned)d.averageUpdateIntervalUs, (unsigned)d.maximumUpdateIntervalUs,
                 (unsigned)d.lastUpdateAgeMs, (unsigned long long)d.updateCount,
@@ -11759,38 +11765,38 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
             if (d.rows != 0 && d.columns != 0)
             {
                 _snwprintf_s(line, _countof(line), _TRUNCATE,
-                    L"  Parser layout %ux%u (%u slots) | per-row polling unavailable; one aggregate backend rate is measured",
+                    UiText(L"  Parser layout %ux%u (%u slots) | per-row polling unavailable; one aggregate backend rate is measured"),
                     (unsigned)d.rows, (unsigned)d.columns,
                     (unsigned)(d.layoutKeySlots != 0 ? d.layoutKeySlots : d.rows * d.columns));
             }
             else if (d.layoutKeySlots != 0)
             {
                 _snwprintf_s(line, _countof(line), _TRUNCATE,
-                    L"  Parser layout %u slots | row/column topology and per-row polling unavailable",
+                    UiText(L"  Parser layout %u slots | row/column topology and per-row polling unavailable"),
                     (unsigned)d.layoutKeySlots);
             }
             else
             {
-                wcscpy_s(line, L"  Matrix topology and per-row polling unavailable from this device protocol");
+                wcscpy_s(line, UiText(L"  Matrix topology and per-row polling unavailable from this device protocol"));
             }
             lines.emplace_back(line);
 
             if (d.nominalRawLevels != 0)
             {
                 _snwprintf_s(line, _countof(line), _TRUNCATE,
-                    L"  Analog scale: parser %u levels/key | HallJoy normalized output %u levels",
+                    UiText(L"  Analog scale: parser %u levels/key | HallJoy normalized output %u levels"),
                     (unsigned)d.nominalRawLevels, (unsigned)t.analogOutputLevels);
             }
             else
             {
                 _snwprintf_s(line, _countof(line), _TRUNCATE,
-                    L"  Analog scale: parser does not expose source resolution | HallJoy normalized output %u levels",
+                    UiText(L"  Analog scale: parser does not expose source resolution | HallJoy normalized output %u levels"),
                     (unsigned)t.analogOutputLevels);
             }
             lines.emplace_back(line);
 
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  HID reports in/out/feature %u/%u/%u bytes | distinct plugin output values observed %u",
+                UiText(L"  HID reports in/out/feature %u/%u/%u bytes | distinct plugin output values observed %u"),
                 (unsigned)d.inputReportBytes, (unsigned)d.outputReportBytes,
                 (unsigned)d.featureReportBytes, (unsigned)d.observedDistinctLevels);
             lines.emplace_back(line);
@@ -11798,7 +11804,7 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
             if (d.observedKeys != 0)
             {
                 _snwprintf_s(line, _countof(line), _TRUNCATE,
-                    L"  Observed positions/key min/avg/max %u/%.1f/%u across %u keys (session, 12-bit measurement)",
+                    UiText(L"  Observed positions/key min/avg/max %u/%.1f/%u across %u keys (session, 12-bit measurement)"),
                     (unsigned)d.observedLevelsPerKeyMin,
                     (double)d.observedLevelsPerKeyAverage10 / 10.0,
                     (unsigned)d.observedLevelsPerKeyMax,
@@ -11806,7 +11812,7 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
             }
             else
             {
-                wcscpy_s(line, L"  Observed positions/key: move several keys through full travel to collect session statistics");
+                wcscpy_s(line, UiText(L"  Observed positions/key: move several keys through full travel to collect session statistics"));
             }
             lines.emplace_back(line);
         }
@@ -11815,21 +11821,21 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
     if (t.sayoConnected)
     {
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"SayoDevice: VID %04X / PID %04X | readers %d | writable %u",
+            UiText(L"SayoDevice: VID %04X / PID %04X | readers %d | writable %u"),
             (unsigned)t.sayoVendorId, (unsigned)t.sayoProductId,
             t.sayoReaders, (unsigned)t.sayoWriteCapableReaders);
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  Measured completed depth responses %.1f Hz | interval avg/max %u/%u us | depth/report age %u/%u ms",
+            UiText(L"  Measured completed depth responses %.1f Hz | interval avg/max %u/%u us | depth/report age %u/%u ms"),
             (double)t.sayoDepthHz10 / 10.0,
             (unsigned)t.sayoAvgDepthIntervalUs, (unsigned)t.sayoMaxDepthIntervalUs,
             (unsigned)t.sayoLastDepthAgeMs, (unsigned)t.sayoLastPacketAgeMs);
         lines.emplace_back(line);
-        lines.emplace_back(L"  Matrix topology and per-row polling unavailable from the Sayo O3C protocol");
+        lines.emplace_back(UiText(L"  Matrix topology and per-row polling unavailable from the Sayo O3C protocol"));
         if (t.sayoObservedKeys != 0)
         {
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  Analog scale: source %u levels/key | observed exact positions/key %u/%.1f/%u across %u keys | output %u",
+                UiText(L"  Analog scale: source %u levels/key | observed exact positions/key %u/%.1f/%u across %u keys | output %u"),
                 (unsigned)t.sayoDepthRawLevels,
                 (unsigned)t.sayoObservedPositionsMin,
                 (double)t.sayoObservedPositionsAverage10 / 10.0,
@@ -11840,13 +11846,13 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
         else
         {
             _snwprintf_s(line, _countof(line), _TRUNCATE,
-                L"  Analog scale: source %u levels/key | move keys to measure positions | mapped keys %u | output %u",
+                UiText(L"  Analog scale: source %u levels/key | move keys to measure positions | mapped keys %u | output %u"),
                 (unsigned)t.sayoDepthRawLevels, (unsigned)t.sayoMappedKeys,
                 (unsigned)t.analogOutputLevels);
         }
         lines.emplace_back(line);
         _snwprintf_s(line, _countof(line), _TRUNCATE,
-            L"  Poll writes ok/fail/total %llu/%llu/%llu | depth packets %llu | HID reports in/out %u/%u bytes",
+            UiText(L"  Poll writes ok/fail/total %llu/%llu/%llu | depth packets %llu | HID reports in/out %u/%u bytes"),
             (unsigned long long)t.sayoPollSuccess,
             (unsigned long long)t.sayoPollFail,
             (unsigned long long)t.sayoPollAttempts,
@@ -11856,7 +11862,7 @@ static std::vector<std::wstring> BuildAnalogDiagnosticsLines(
     }
 
     if (lines.empty())
-        lines.emplace_back(L"Analog input: no analog source connected");
+        lines.emplace_back(UiText(L"Analog input: no analog source connected"));
     return lines;
 }
 
@@ -11897,6 +11903,11 @@ static void Config_DrawCustomCombo(HWND hWnd, HDC hdc, Gdiplus::Graphics& g,
     SelectObject(hdc, old);
     DeleteObject(pen);
 }
+
+static constexpr const wchar_t* kSparkRowLimitLabels[]{
+    L"Auto", L"1 row", L"2 rows", L"3 rows", L"4 rows",
+    L"5 rows", L"6 rows", L"7 rows", L"8 rows"
+};
 
 static void Config_DrawCustomControls(HWND hWnd, HDC hdc, ConfigPageState* st)
 {
@@ -11959,10 +11970,8 @@ static void Config_DrawCustomControls(HWND hWnd, HDC hdc, ConfigPageState* st)
         const wchar_t* mode = L"Safe";
         if (Settings_GetSparkPollMode() == SettingsSparkPollMode_FastYield) mode = L"Fast yield";
         else if (Settings_GetSparkPollMode() == SettingsSparkPollMode_MaxBurst) mode = L"Max burst";
-        wchar_t rows[24]{};
-        UINT rowLimit = Settings_GetSparkRowLimit();
-        if (rowLimit == 0) wcscpy_s(rows, L"Auto");
-        else swprintf_s(rows, L"%u row%ls", (unsigned)rowLimit, rowLimit == 1 ? L"" : L"s");
+        const auto rowLimit = std::min(Settings_GetSparkRowLimit(), 8u);
+        const auto* rows = UiText(kSparkRowLimitLabels[rowLimit]);
         Config_DrawCustomCombo(hWnd, hdc, g, st->cmbSparkPollMode,
             Config_ToViewRect(Config_CustomSparkModeRect(hWnd), st), mode, true);
         Config_DrawCustomCombo(hWnd, hdc, g, st->cmbSparkRows,
@@ -11975,8 +11984,8 @@ static void Config_DrawLiveStatus(HWND hWnd, HDC hdc, ConfigPageState* st)
     if (!st || !st->customControls) return;
     RECT row = Config_ToViewRect(Config_CustomStatusRect(hWnd, st), st);
     row.bottom = row.top + S(hWnd, 18);
-    if (!st->profileStatusText.empty())
-        CustomPage_DrawText(hdc, st->profileStatusText, row, UiTheme::Color_TextMuted(),
+    if (!st->profileStatus.empty())
+        CustomPage_DrawText(hdc, st->profileStatus.Resolve(), row, UiTheme::Color_TextMuted(),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
@@ -12722,7 +12731,7 @@ static void DoBeginInlineCreate(HWND hWnd, ConfigPageState* st)
     PremiumCombo::SetCurSel(hCombo, idx, false);
     PremiumCombo::BeginInlineEdit(hCombo, idx, false);
 
-    SetProfileStatus(st, L"Type a name and press Enter to create a new preset.");
+    SetProfileStatus(st, UiMessage(L"Type a name and press Enter to create a new preset."));
 }
 
 static bool DeletePreset_NoPopup_ConfigPage(HWND hWnd, ConfigPageState* st, int idx, bool requireShift)
@@ -12736,19 +12745,19 @@ static bool DeletePreset_NoPopup_ConfigPage(HWND hWnd, ConfigPageState* st, int 
     bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     if (requireShift && !shift)
     {
-        SetProfileStatus(st, L"Hold Shift to delete.");
+        SetProfileStatus(st, UiMessage(L"Hold Shift to delete."));
         return false;
     }
 
     if (KeyboardProfiles::DeletePreset(list[idx].path))
     {
-        SetProfileStatus(st, L"Preset deleted.");
+        SetProfileStatus(st, UiMessage(L"Preset deleted."));
         KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
         RequestSave(hWnd);
         return true;
     }
 
-    SetProfileStatus(st, L"ERROR: Failed to delete preset.");
+    SetProfileStatus(st, UiMessage(L"ERROR: Failed to delete preset."));
     KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
     return false;
 }
@@ -12973,14 +12982,14 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         {
             if (safe.empty())
             {
-                SetProfileStatus(st, L"");
+                SetProfileStatus(st, {});
                 KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
                 return 0;
             }
 
             if (KeyboardProfiles::CreatePreset(safe, curCurve))
             {
-                SetProfileStatus(st, L"Preset created.");
+                SetProfileStatus(st, UiMessage(L"Preset created."));
 
                 // refresh list in KeySettingsPanel
                 KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
@@ -12996,7 +13005,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
             }
             else
             {
-                SetProfileStatus(st, L"ERROR: Failed to create preset.");
+                SetProfileStatus(st, UiMessage(L"ERROR: Failed to create preset."));
                 KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             }
             return 0;
@@ -13005,7 +13014,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         // Case B: rename existing preset
         if (idx < 0 || idx >= (int)list.size())
         {
-            SetProfileStatus(st, L"Rename failed.");
+            SetProfileStatus(st, UiMessage(L"Rename failed."));
             KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             return 0;
         }
@@ -13014,14 +13023,14 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
         if (safe.empty())
         {
-            SetProfileStatus(st, L"");
+            SetProfileStatus(st, {});
             KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             return 0;
         }
 
         if (FileNamePolicy_Equivalent(safe, p.name))
         {
-            SetProfileStatus(st, L"");
+            SetProfileStatus(st, {});
             KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             return 0;
         }
@@ -13031,7 +13040,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         std::wstring newPathText;
         if (!FileNamePolicy_BuildChildPath(dir.wstring(), safe, L".ini", newPathText))
         {
-            SetProfileStatus(st, L"Rename failed: invalid name.");
+            SetProfileStatus(st, UiMessage(L"Rename failed: invalid name."));
             KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             return 0;
         }
@@ -13042,7 +13051,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         {
             if (listIndex != idx && FileNamePolicy_Equivalent(list[listIndex].name, safe))
             {
-                SetProfileStatus(st, L"Rename failed: name already exists.");
+                SetProfileStatus(st, UiMessage(L"Rename failed: name already exists."));
                 KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
                 return 0;
             }
@@ -13050,7 +13059,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
         if (GetFileAttributesW(newPath.wstring().c_str()) != INVALID_FILE_ATTRIBUTES)
         {
-            SetProfileStatus(st, L"Rename failed: name already exists.");
+            SetProfileStatus(st, UiMessage(L"Rename failed: name already exists."));
             KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             return 0;
         }
@@ -13067,19 +13076,19 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
                 // newPath was verified absent above. SavePreset can commit the
                 // curve and then fail while committing the active-name state.
                 DeleteFileW(newPath.wstring().c_str());
-                SetProfileStatus(st, L"Rename failed: could not save new preset.");
+                SetProfileStatus(st, UiMessage(L"Rename failed: could not save new preset."));
                 KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
                 return 0;
             }
 
             if (!DeleteFileW(oldPath.wstring().c_str()))
             {
-                SetProfileStatus(st, L"Rename incomplete: new preset saved, but old preset could not be deleted.");
+                SetProfileStatus(st, UiMessage(L"Rename incomplete: new preset saved, but old preset could not be deleted."));
                 KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
                 return 0;
             }
 
-            SetProfileStatus(st, L"Preset renamed.");
+            SetProfileStatus(st, UiMessage(L"Preset renamed."));
             KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             RequestSave(hWnd);
             return 0;
@@ -13091,12 +13100,12 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
         if (!ok)
         {
-            SetProfileStatus(st, L"Rename failed: file rename error.");
+            SetProfileStatus(st, UiMessage(L"Rename failed: file rename error."));
             KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
             return 0;
         }
 
-        SetProfileStatus(st, L"Preset renamed.");
+        SetProfileStatus(st, UiMessage(L"Preset renamed."));
         KeySettingsPanel_HandleCommand(hWnd, 9999, 0);
         return 0;
     }
@@ -13136,7 +13145,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
             st->pendingDeleteTick = now;
 
             Toast_ShowNearCursor(hWnd, st, L"Click again to confirm delete");
-            SetProfileStatus(st, L""); // don't spam status bar
+            SetProfileStatus(st, {}); // don't spam status bar
             return 0;
         }
 
@@ -13153,7 +13162,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         if (LOWORD(wParam) == (UINT)PremiumCombo::ExtraIconKind::Revert)
         {
             if (KeySettingsPanel_RevertPresetEdits(hWnd))
-                SetProfileStatus(st, L"Unsaved preset changes discarded.");
+                SetProfileStatus(st, UiMessage(L"Unsaved preset changes discarded."));
             if (st) Config_MarkSurfaceDirty(hWnd, st);
             return 0;
         }
@@ -13194,14 +13203,12 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
             if (KeyboardProfiles::SavePreset(p.path, curCurve))
             {
-                std::wstring ok = L"Preset saved: " + p.name;
-                SetProfileStatus(st, ok.c_str());
+                SetProfileStatus(st, UiMessage(L"Preset saved: {0}", p.name));
                 refreshUi();
             }
             else
             {
-                std::wstring err = L"ERROR: Failed to save preset: " + p.name;
-                SetProfileStatus(st, err.c_str());
+                SetProfileStatus(st, UiMessage(L"ERROR: Failed to save preset: {0}", p.name));
                 refreshUi();
             }
             return 0;
@@ -13339,13 +13346,8 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         st->cmbSparkRows = PremiumCombo::Create(hWnd, hInst, 0, 0, 10, 10,
             ID_SPARK_ROW_LIMIT, WS_CHILD | WS_TABSTOP);
         PremiumCombo::SetFont(st->cmbSparkRows, hFont, true);
-        PremiumCombo::AddUiString(st->cmbSparkRows, L"Auto");
-        for (int rows = 1; rows <= 8; ++rows)
-        {
-            wchar_t text[24]{};
-            swprintf_s(text, L"%d row%ls", rows, rows == 1 ? L"" : L"s");
-            PremiumCombo::AddString(st->cmbSparkRows, text);
-        }
+        for (const auto* label : kSparkRowLimitLabels)
+            PremiumCombo::AddUiString(st->cmbSparkRows, label);
         PremiumCombo::SetDropMaxVisible(st->cmbSparkRows, 9);
 
         st->chkSnappy = UiCreateWindow(L"BUTTON", L"Snap Stick",
@@ -13384,14 +13386,14 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
         if (kShowAnalogSelfTestControls)
         {
-            st->btnAnalogSelfTest = CreateWindowW(L"BUTTON", L"Run Analog Self-Test",
+            st->btnAnalogSelfTest = CreateWindowW(L"BUTTON", UiText(L"Run Analog Self-Test"),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                 0, 0, 10, 10,
                 hWnd, (HMENU)(INT_PTR)ID_ANALOG_SELF_TEST, hInst, nullptr);
             SendMessageW(st->btnAnalogSelfTest, WM_SETFONT, (WPARAM)hFont, TRUE);
 
             st->lblAnalogSelfTest = CreateWindowW(L"STATIC",
-                L"Self-test checks SDK, plugin, and analog stream health.",
+                UiText(L"Self-test checks SDK, plugin, and analog stream health."),
                 WS_CHILD | WS_VISIBLE | SS_LEFT,
                 0, 0, 10, 10,
                 hWnd, nullptr, hInst, nullptr);
@@ -13420,7 +13422,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         Config_UpdateSparkCombos(hWnd, st);
         Config_MarkSurfaceDirty(hWnd, st);
 
-        SetProfileStatus(st, L"");
+        SetProfileStatus(st, {});
         return 0;
     }
 

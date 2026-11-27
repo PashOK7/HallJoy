@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -802,7 +803,7 @@ void Telemetry(NativeAnalogBackendTelemetry* out)
     out->inputReportBytes = g_inputBytes.load(); out->outputReportBytes = g_outputBytes.load(); out->updateHz10 = g_hz10.load();
     out->averageIntervalUs = g_avgUs.load(); out->maximumIntervalUs = g_maxUs.load(); out->successfulUpdates = g_updates.load(); out->failedUpdates = g_failures.load();
     const auto last = g_lastMs.load(), now = GetTickCount64(); out->lastUpdateAgeMs = last && now >= last ? static_cast<std::uint32_t>(std::min<std::uint64_t>(now-last, 0xffffffffull)) : 0;
-    _snwprintf_s(out->status, _countof(out->status), _TRUNCATE, L"W669 adaptive stream, %u mapped, max=%u", out->mappedKeys, g_maxTravel.load());
+    _snwprintf_s(out->status, _countof(out->status), _TRUNCATE, UiText(L"W669 adaptive stream, %u mapped, max=%u"), out->mappedKeys, g_maxTravel.load());
 }
 }
 

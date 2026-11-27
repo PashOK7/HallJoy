@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#include "ui_language.h"
 #include <windows.h>
 #include <commctrl.h>
 
@@ -70,7 +71,7 @@ static void UpdateSelectedLabel()
     if (!g_lblSelected) return;
     wchar_t buf[128];
     if (g_selectedHid == 0)
-        swprintf_s(buf, L"Selected HID: (none)");
+        swprintf_s(buf, UiText(L"Selected HID: (none)"));
     else
         swprintf_s(buf, L"Selected HID: 0x%02X (%u)", g_selectedHid, (unsigned)g_selectedHid);
     SetWindowTextW(g_lblSelected, buf);
@@ -94,7 +95,7 @@ HWND BindPanel_Create(HWND parent, HINSTANCE hInst)
     int w = S(parent, 360);
     int h = S(parent, 20);
 
-    g_lblSelected = CreateWindowW(L"STATIC", L"Selected HID: (none)",
+    g_lblSelected = CreateWindowW(L"STATIC", UiText(L"Selected HID: (none)"),
         WS_CHILD | WS_VISIBLE, x, y, w, h, parent, nullptr, hInst, nullptr);
     SendMessageW(g_lblSelected, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -107,11 +108,11 @@ HWND BindPanel_Create(HWND parent, HINSTANCE hInst)
         SendMessageW(g_cbAction, CB_ADDSTRING, 0, (LPARAM)g_actions[i].name);
     SendMessageW(g_cbAction, CB_SETCURSEL, 0, 0);
 
-    g_btnBind = CreateWindowW(L"BUTTON", L"Bind",
+    g_btnBind = CreateWindowW(L"BUTTON", UiText(L"Bind"),
         WS_CHILD | WS_VISIBLE, x, y + S(parent, 58), S(parent, 80), S(parent, 26),
         parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_BIND)), hInst, nullptr);
 
-    g_btnClear = CreateWindowW(L"BUTTON", L"Clear HID",
+    g_btnClear = CreateWindowW(L"BUTTON", UiText(L"Clear HID"),
         WS_CHILD | WS_VISIBLE, x + S(parent, 86), y + S(parent, 58), S(parent, 100), S(parent, 26),
         parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CLEAR)), hInst, nullptr);
 

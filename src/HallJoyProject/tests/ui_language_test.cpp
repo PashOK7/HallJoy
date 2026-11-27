@@ -32,12 +32,30 @@ int main() {
         assert(std::wstring(UiText(nullptr)).empty());
     }
     const wchar_t* fallback = L"When no game is in focus";
+    Set(Language::English);
+    const UiMessage existingError(
+        L"Could not read profile '{0}'. The previous profile is still active.", L"Default {1}");
+    const auto englishError = existingError.Resolve();
     for (unsigned n = 1; n < count; ++n) {
         Set(static_cast<Language>(n));
         assert(std::wstring_view(UiText(fallback)) != fallback);
         auto formatted = UiCompose(L"Window title contains “{0}”", {L"User title {1}"});
         assert(formatted.find(L"User title {1}") != std::wstring::npos);
         assert(formatted.find(L"{0}") == std::wstring::npos);
+        const auto missingProfile = existingError.Resolve();
+        assert(missingProfile != englishError);
+        assert(missingProfile.find(L"Default {1}") != std::wstring::npos);
+        assert(missingProfile.find(L"{0}") == std::wstring::npos);
+        assert(missingProfile.find(L"The previous profile is still active.") == std::wstring::npos);
+        assert(std::wstring_view(UiText(L"Default")) == L"Default");
+        assert(std::wstring_view(UiText(L"Port is already in use")) != L"Port is already in use");
+        const std::wstring_view nativeStatus = UiText(
+            L"Apex Pro Mini Wireless: waiting for USB firmware 3.24.1 and live sensors");
+        assert(nativeStatus.find(L"Apex Pro Mini Wireless") == 0);
+        assert(nativeStatus.find(L"3.24.1") != std::wstring_view::npos);
+        assert(nativeStatus.find(L"waiting for USB firmware") == std::wstring_view::npos);
+        assert(std::wstring_view(UiText(L"Analog input: no analog source connected")) !=
+            L"Analog input: no analog source connected");
     }
     Set(Language::Russian);
     assert(std::wstring(UiText(L"Language")) == L"Язык");

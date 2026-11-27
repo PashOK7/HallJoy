@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -210,8 +211,8 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
  out->successfulUpdates=g_ok.load();out->failedUpdates=g_bad.load();
  out->lastUpdateAgeMs=last && now>=last?static_cast<std::uint32_t>(std::min<std::uint64_t>(0xffffffff,now-last)):0;
  wcscpy_s(out->deviceName,L"Neo65 SONIC HE+");
- wcscpy_s(out->status,Connected()?L"Neo65: full matrix; factory positions; hardware test pending":
-                              L"Neo65: waiting for validated ranges and full matrix");
+ wcscpy_s(out->status,Connected()?UiText(L"Neo65: full matrix; factory positions; hardware test pending"):
+                              UiText(L"Neo65: waiting for validated ranges and full matrix"));
 }
 }
 const NativeAnalogBackendDescriptor& Neo65_GetNativeBackendDescriptor() {

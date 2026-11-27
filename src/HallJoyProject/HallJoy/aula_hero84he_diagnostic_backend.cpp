@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -445,7 +446,7 @@ void Telemetry(NativeAnalogBackendTelemetry* out)
 {
     if (!out) return; *out = {}; out->present = Present(); out->connected = Connected(); out->vendorId = kVendorId; out->productId = kProductId; out->usagePage = kUsagePage; out->usage = kUsage; out->mappedKeys = 4; out->inputReportBytes = g_inputBytes.load(); out->outputReportBytes = g_outputBytes.load(); out->successfulUpdates = g_successful.load(); out->failedUpdates = g_failures.load();
     const auto last = g_lastMs.load(), now = GetTickCount64(); out->lastUpdateAgeMs = last && now >= last ? static_cast<std::uint32_t>(std::min<std::uint64_t>(now - last, 0xffffffffull)) : 0;
-    _snwprintf_s(out->status, _countof(out->status), _TRUNCATE, L"AULA HERO84 HE diagnostic: read-only evidence only; no input ownership");
+    _snwprintf_s(out->status, _countof(out->status), _TRUNCATE, UiText(L"AULA HERO84 HE diagnostic: read-only evidence only; no input ownership"));
 }
 }
 

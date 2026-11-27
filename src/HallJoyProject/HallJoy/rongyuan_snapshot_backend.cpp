@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 // clang-format off: Windows HID headers require this dependency order.
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -769,7 +770,7 @@ void Telemetry(NativeAnalogBackendTelemetry *out) {
   _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
                model && out->connected && !halljoy::keyboard_support::NativeNotice(
                    static_cast<unsigned>(NativeAnalogProtocol::RongYuanSnapshot),out->verifiedLayoutToken,true,out->productId)
-                   ? L"%s: USB matrix snapshots" : L"%s: USB matrix snapshots; hardware/range validation pending",
+                   ? UiText(L"%s: USB matrix snapshots") : UiText(L"%s: USB matrix snapshots; hardware/range validation pending"),
                model ? model->name : L"RongYuan");
 }
 #include "rongyuan_snapshot_self_test.h"

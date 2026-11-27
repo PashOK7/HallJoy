@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_language.h"
 #include <windows.h>
 #include <string>
 #include "Resource.h"
@@ -27,11 +28,13 @@ inline std::wstring HallJoyLegalText(HINSTANCE instance, int id)
 inline INT_PTR CALLBACK HallJoyLegalDialogProc(HWND window, UINT message, WPARAM wParam, LPARAM)
 {
     if (message == WM_INITDIALOG) {
+        SetWindowTextW(window, UiText(L"HallJoy licenses"));
+        SetDlgItemTextW(window, IDOK, UiText(L"Close"));
         auto license = HallJoyLegalText(GetModuleHandleW(nullptr), IDR_HALLJOY_LICENSE);
         auto notices = HallJoyLegalText(GetModuleHandleW(nullptr), IDR_THIRD_PARTY_NOTICES);
         std::wstring text = license.empty() || notices.empty()
-            ? L"License resources could not be loaded. See https://github.com/PashOK7/HallJoy"
-            : notices + L"\r\n\r\nHallJoy license\r\n\r\n" + license;
+            ? UiCompose(L"License resources could not be loaded. See {0}", {L"https://github.com/PashOK7/HallJoy"})
+            : notices + L"\r\n\r\n" + UiText(L"HallJoy license") + L"\r\n\r\n" + license;
         SendDlgItemMessageW(window, IDC_LICENSE_TEXT, EM_SETLIMITTEXT, 0x7ffffffe, 0);
         SetDlgItemTextW(window, IDC_LICENSE_TEXT, text.c_str());
         return TRUE;
@@ -47,5 +50,5 @@ inline void HallJoyShowLicenses(HWND owner)
 {
     if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_LICENSES), owner,
         HallJoyLegalDialogProc, 0) == -1)
-        MessageBoxW(owner, L"Could not open license information.", L"HallJoy", MB_OK | MB_ICONERROR);
+        MessageBoxW(owner, UiText(L"Could not open license information."), L"HallJoy", MB_OK | MB_ICONERROR);
 }

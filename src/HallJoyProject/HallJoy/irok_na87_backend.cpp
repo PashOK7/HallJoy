@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -1572,10 +1573,10 @@ void Telemetry(NativeAnalogBackendTelemetry* out)
         ? static_cast<std::uint32_t>(std::min<std::uint64_t>(now - last,
             0xffffffffull)) : 0;
     _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
-        g_ajazzPlaying.load() ? L"AJAZZ AK820 MAX HE (wired, RGB): USB analog, automatic key range, range_errors=%llu" :
-        g_viperPlaying.load() ? L"ARDOR GAMING Viper: full ADC matrix, provisional automatic range, range_errors=%llu" :
-        hz94Pid ? L"E-YOOSO HZ-94: Witmod trial, device map, raw 0..40, range_errors=%llu" :
-        L"IROK NA87 M484 experimental, device map, raw 0..40, range_errors=%llu",
+        g_ajazzPlaying.load() ? UiText(L"AJAZZ AK820 MAX HE (wired, RGB): USB analog, automatic key range, range_errors=%llu") :
+        g_viperPlaying.load() ? UiText(L"ARDOR GAMING Viper: full ADC matrix, provisional automatic range, range_errors=%llu") :
+        hz94Pid ? UiText(L"E-YOOSO HZ-94: Witmod trial, device map, raw 0..40, range_errors=%llu") :
+        UiText(L"IROK NA87 M484 experimental, device map, raw 0..40, range_errors=%llu"),
         static_cast<unsigned long long>(g_outOfRange.load()));
 }
 }
@@ -2088,20 +2089,20 @@ void IrokNa87_UpdateWindow(HWND window) noexcept
 
     if(state==previous) return;
     previous=state;
-    SetWindowTextW(window,state==10?L"HallJoy - AJAZZ: dynamic key limits (preliminary); logging enabled":
-        state==11?L"HallJoy - AJAZZ sensor diagnostic: depth events received; waiting for raw sensor coverage":
-        state==13?L"HallJoy - AJAZZ: dynamic key limits (preliminary); logging enabled":
-        state==12?L"HallJoy - AJAZZ diagnostic: disconnected; data saved":
-        L"HallJoy - AJAZZ diagnostic: searching; automatic logging enabled");
+    SetWindowTextW(window,state==10?UiText(L"HallJoy - AJAZZ: dynamic key limits (preliminary); logging enabled"):
+        state==11?UiText(L"HallJoy - AJAZZ sensor diagnostic: depth events received; waiting for raw sensor coverage"):
+        state==13?UiText(L"HallJoy - AJAZZ: dynamic key limits (preliminary); logging enabled"):
+        state==12?UiText(L"HallJoy - AJAZZ diagnostic: disconnected; data saved"):
+        UiText(L"HallJoy - AJAZZ diagnostic: searching; automatic logging enabled"));
 #elif defined(HALLJOY_IROK_NA87_NATIVE) && defined(HALLJOY_DIAGNOSTIC)
     static unsigned previous=0;
     const unsigned state=Connected()?1+g_diagnosticStatus.load():Present()?4:0;
     if (state==previous) return;
     previous=state;
-    SetWindowTextW(window,state==1?L"HallJoy - NA87: analog connected":
-        state==2?L"HallJoy - NA87: analog connected; diagnostic data collected":
-        state==3?L"HallJoy - NA87: analog connected; limited diagnostic coverage":
-        state==4?L"HallJoy - NA87: reconnecting":L"HallJoy");
+    SetWindowTextW(window,state==1?UiText(L"HallJoy - NA87: analog connected"):
+        state==2?UiText(L"HallJoy - NA87: analog connected; diagnostic data collected"):
+        state==3?UiText(L"HallJoy - NA87: analog connected; limited diagnostic coverage"):
+        state==4?UiText(L"HallJoy - NA87: reconnecting"):L"HallJoy");
 #else
     (void)window;
 #endif

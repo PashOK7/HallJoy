@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -1042,10 +1043,10 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
     if (Connected()) out->verifiedLayoutToken = halljoy::layout_identity::Token("melgeek-made68air", "MADE68AIR-0416-0114");
     wcscpy_s(out->deviceName, L"MelGeek MADE68 Air");
     wcscpy_s(out->status, Connected()
-        ? (g_statusMode.load() == mg::kReportMode1 ? L"MADE68 Air: live key travel active (report mode 1, under test)"
-                                                    : L"MADE68 Air: live key travel active (low update rate, 20 per second)")
-        : g_modeOn.load() ? L"MADE68 Air: enabling live key travel"
-                          : L"MADE68 Air: checking the vendor protocol (details in the log)");
+        ? (g_statusMode.load() == mg::kReportMode1 ? UiText(L"MADE68 Air: live key travel active (report mode 1, under test)")
+                                                    : UiText(L"MADE68 Air: live key travel active (low update rate, 20 per second)"))
+        : g_modeOn.load() ? UiText(L"MADE68 Air: enabling live key travel")
+                          : UiText(L"MADE68 Air: checking the vendor protocol (details in the log)"));
 }
 }  // namespace
 

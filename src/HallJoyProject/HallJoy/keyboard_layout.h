@@ -24,6 +24,7 @@ struct KeyDef
     // Both zero means rectangular. Otherwise 0 < notchW < w, 0 < notchY < h.
     int notchW = 0;
     int notchY = 0;
+    bool generatedUnassignedLabel = false; // Automatic remap UI only.
 };
 
 inline bool KeyboardLayout_ValidShape(const KeyDef& key)

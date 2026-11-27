@@ -14,6 +14,7 @@ def read(path: Path) -> str:
 version = read(hall / "version.h")
 resource = (hall / "HallJoy.rc").read_text(encoding="utf-16")
 backend = read(hall / "mad68pr_backend.cpp")
+support = read(hall / "support_log.cpp")
 readme = read(repo / "README.md")
 build = read(repo / "tools" / "build.ps1")
 project = read(hall / "HallJoy.vcxproj")
@@ -37,7 +38,11 @@ checks = {
     "runtime build ID is centralized": "HALLJOY_BUILD_ID_W" in version and "HALLJOY_BUILD_ID_W" in backend,
     "file version uses the central tuple": "FILEVERSION HALLJOY_VERSION_TUPLE" in resource,
     "product version uses the central tuple": "PRODUCTVERSION HALLJOY_VERSION_TUPLE" in resource,
-    "about dialog uses the central version": "HALLJOY_ABOUT_VERSION_STRING,IDC_STATIC" in resource,
+    "public image and support report use the central version string": (
+        'VALUE "FileVersion", HALLJOY_VERSION_STRING_FULL' in resource and
+        'VALUE "ProductVersion", HALLJOY_VERSION_STRING_FULL' in resource and
+        '"HallJoy " HALLJOY_VERSION_STRING_FULL " support report' in support
+    ),
     # The owner-approved descriptive heading remains version-independent.
     "README uses the version-independent product name": readme.lstrip().startswith(("# HallJoy\n", "# HallJoy — Gamepad Mode for Analog Keyboards\n", "HallJoy turns ")),
     "README omits the obsolete Russian-only validation links":

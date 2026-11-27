@@ -93,105 +93,103 @@ static bool UnsupportedVisible() {
     return s.unsupportedModel && !s.frozenModels && !s.communicationWarning && !s.analogSourceConnected &&
            halljoy::keyboard_support::UnsupportedName(s.unsupportedModel);
 }
-static const wchar_t* UnsupportedTitle() {
-    static wchar_t title[160]{};
-    swprintf_s(title, L"%ls: not supported",
-        halljoy::keyboard_support::UnsupportedName(halljoy::keyboard_support::GetStatusSnapshot().unsupportedModel));
-    return title;
+static std::wstring UnsupportedTitle() {
+    const auto* name = halljoy::keyboard_support::UnsupportedName(
+        halljoy::keyboard_support::GetStatusSnapshot().unsupportedModel);
+    return UiCompose(L"{0}: not supported", {name ? name : L""});
 }
-static constexpr wchar_t kUnsupportedBody[] = L"HallJoy has checked this keyboard: its firmware does not provide analog key travel that HallJoy can use, so this keyboard will not be supported. It keeps working as a normal keyboard.";
 static const wchar_t* UnsupportedBody() {
     const auto* name=halljoy::keyboard_support::UnsupportedName(halljoy::keyboard_support::GetStatusSnapshot().unsupportedModel);
     if(name && wcscmp(name,L"ASUS ROG Falcata")==0)
-        return L"HallJoy does not support analog input on the reviewed stock firmware (8.00.24). The keyboard still works for normal typing.";
+        return UiText(L"HallJoy does not support analog input on the reviewed stock firmware (8.00.24). The keyboard still works for normal typing.");
     if(name && wcscmp(name,L"AULA F75 HE")==0)
-        return L"No usable analog input was found on the reviewed stock firmware. HallJoy support is unavailable; the keyboard keeps working normally. Research is preserved.";
-    return kUnsupportedBody;
+        return UiText(L"No usable analog input was found on the reviewed stock firmware. HallJoy support is unavailable; the keyboard keeps working normally. Research is preserved.");
+    return UiText(L"HallJoy has checked this keyboard: its firmware does not provide analog key travel that HallJoy can use, so this keyboard will not be supported. It keeps working as a normal keyboard.");
 }
 static int SupportBannerHeight() { return FrozenSupportVisible() || UnsupportedVisible() ? 154 : kSupportBannerHeightPx; }
-static const wchar_t* FrozenSupportTitle() {
-    if(Mix87LimitedVisible()) return L"MCHOSE Mix87 III: limited analog";
-    if(Mad68LimitedVisible()) return L"MAD 68 V2 Dual: low-quality firmware analog";
-    if(KeyboardBusyVisible())return L"Keyboard HID interface is busy";
-    if(CommunicationWarningVisible())return L"Keyboard communication is unstable";
-    if(Alumix68Unverified()) return L"Red Square Alumix 68: unrecognized firmware";
+static std::wstring FrozenSupportTitle() {
+    if(Mix87LimitedVisible()) return UiCompose(L"{0}: limited analog", {L"MCHOSE Mix87 III"});
+    if(Mad68LimitedVisible()) return UiCompose(L"{0}: low-quality firmware analog", {L"MAD 68 V2 Dual"});
+    if(KeyboardBusyVisible())return UiText(L"Keyboard HID interface is busy");
+    if(CommunicationWarningVisible())return UiText(L"Keyboard communication is unstable");
+    if(Alumix68Unverified()) return UiCompose(L"{0}: unrecognized firmware", {L"Red Square Alumix 68"});
     using namespace halljoy::keyboard_support;
-    if(GetStatusSnapshot().frozenModels & WomierDepthPending) return L"Womier M68 HE Pro: waiting for key travel";
-    if(GetStatusSnapshot().frozenModels & MchoseDepthPending) return L"MCHOSE: waiting for key travel";
-    if(GetStatusSnapshot().frozenModels & UrxDepthPending) return L"URX Core 75HE: waiting for key travel";
+    if(GetStatusSnapshot().frozenModels & WomierDepthPending) return UiCompose(L"{0}: waiting for key travel", {L"Womier M68 HE Pro"});
+    if(GetStatusSnapshot().frozenModels & MchoseDepthPending) return UiCompose(L"{0}: waiting for key travel", {L"MCHOSE"});
+    if(GetStatusSnapshot().frozenModels & UrxDepthPending) return UiCompose(L"{0}: waiting for key travel", {L"URX Core 75HE"});
     switch(GetStatusSnapshot().frozenModels) {
-    case RedSquareAlumix68: return L"Red Square Alumix 68: hardware testing incomplete";
-    case Alumix104Research: return L"Alumix 104 Yotei: исследование аналога";
-    case CorsairVanguard: return L"CORSAIR VANGUARD PRO 96: experimental analog";
-    case CorsairVanguardPending: return L"CORSAIR VANGUARD PRO 96: analog not connected";
-    case CorsairK70TklPending: return L"CORSAIR K70 PRO TKL: analog not connected";
-    case FamilyCandidate: return L"Keyboard support is unverified";
-    case NA87: return L"IROK NA87: testing incomplete";
-    case NA87Pro: return L"IROK NA87 Pro: support frozen";
-    case ND75: return L"IROK ND75: support frozen";
-    case Hero84: return L"AULA HERO: hardware testing incomplete";
-    case Mg75Pro: return L"Keyboard: hardware testing incomplete";
-    case Slice75: return L"Chilkey Slice75 HE: hardware testing incomplete";
-    case RongYuan: return L"Akko / MonsGeek / EPOMAKER: hardware testing incomplete";
-    case TartarusPro: return L"Tartarus Pro: hardware testing incomplete";
-    case SteelSeriesApex: return L"SteelSeries Apex Pro: hardware testing incomplete";
-    case AtkHex80Family: return L"ATK: hardware testing incomplete";
-    case MchoseFamily: return L"MCHOSE: hardware testing incomplete";
-    case MadlionsNano68Pro: return L"MADLIONS Nano 68 Pro: experimental analog";
-    case FuryCubeM30: return L"FuryCube M30 HE: experimental analog";
-    case RoyalKludgeHe: return L"Royal Kludge RK68 HE: hardware testing incomplete";
-    case LogitechRapid: return L"Logitech G RAPID: hardware testing incomplete";
-    case MelGeekMade68Air: return L"MelGeek MADE68 Air: hardware testing incomplete";
-    case GenericProtocol: return L"Keyboard not in the list: hardware testing incomplete";
-    case Neo65: return L"Neo65 SONIC HE+: hardware testing incomplete";
-    case SparkLinkV2: return L"Keyboard: hardware testing incomplete";
-    case RongYuanStream: return L"Keyboard: hardware testing incomplete";
-    case AulaRm: return L"AULA: hardware testing incomplete";
-    case GravaStar: return L"GravaStar: hardware testing incomplete";
-    case Ipi: return L"IPI / QBZ: hardware testing incomplete";
-    case Redragon: return L"Redragon: hardware testing incomplete";
-    case NuPhy: return L"NuPhy: compatibility review incomplete";
-    case AttackShark: return L"ATTACK SHARK: testing incomplete";
-    case Azoth96: return L"ROG Azoth 96 HE: support frozen";
-    case X68: return L"Attack Shark X68 HE: support frozen";
-    default: return L"Connected keyboards: support needs testing";
+    case RedSquareAlumix68: return UiCompose(L"{0}: hardware testing incomplete", {L"Red Square Alumix 68"});
+    case Alumix104Research: return UiCompose(L"{0}: analog research", {L"Alumix 104 Yotei"});
+    case CorsairVanguard: return UiCompose(L"{0}: experimental analog", {L"CORSAIR VANGUARD PRO 96"});
+    case CorsairVanguardPending: return UiCompose(L"{0}: analog not connected", {L"CORSAIR VANGUARD PRO 96"});
+    case CorsairK70TklPending: return UiCompose(L"{0}: analog not connected", {L"CORSAIR K70 PRO TKL"});
+    case FamilyCandidate: return UiText(L"Keyboard support is unverified");
+    case NA87: return UiCompose(L"{0}: testing incomplete", {L"IROK NA87"});
+    case NA87Pro: return UiCompose(L"{0}: support frozen", {L"IROK NA87 Pro"});
+    case ND75: return UiCompose(L"{0}: support frozen", {L"IROK ND75"});
+    case Hero84: return UiCompose(L"{0}: hardware testing incomplete", {L"AULA HERO"});
+    case Mg75Pro: return UiCompose(L"{0}: hardware testing incomplete", {UiText(L"Keyboard")});
+    case Slice75: return UiCompose(L"{0}: hardware testing incomplete", {L"Chilkey Slice75 HE"});
+    case RongYuan: return UiCompose(L"{0}: hardware testing incomplete", {L"Akko / MonsGeek / EPOMAKER"});
+    case TartarusPro: return UiCompose(L"{0}: hardware testing incomplete", {L"Tartarus Pro"});
+    case SteelSeriesApex: return UiCompose(L"{0}: hardware testing incomplete", {L"SteelSeries Apex Pro"});
+    case AtkHex80Family: return UiCompose(L"{0}: hardware testing incomplete", {L"ATK"});
+    case MchoseFamily: return UiCompose(L"{0}: hardware testing incomplete", {L"MCHOSE"});
+    case MadlionsNano68Pro: return UiCompose(L"{0}: experimental analog", {L"MADLIONS Nano 68 Pro"});
+    case FuryCubeM30: return UiCompose(L"{0}: experimental analog", {L"FuryCube M30 HE"});
+    case RoyalKludgeHe: return UiCompose(L"{0}: hardware testing incomplete", {L"Royal Kludge RK68 HE"});
+    case LogitechRapid: return UiCompose(L"{0}: hardware testing incomplete", {L"Logitech G RAPID"});
+    case MelGeekMade68Air: return UiCompose(L"{0}: hardware testing incomplete", {L"MelGeek MADE68 Air"});
+    case GenericProtocol: return UiText(L"Keyboard not in the list: hardware testing incomplete");
+    case Neo65: return UiCompose(L"{0}: hardware testing incomplete", {L"Neo65 SONIC HE+"});
+    case SparkLinkV2: return UiCompose(L"{0}: hardware testing incomplete", {UiText(L"Keyboard")});
+    case RongYuanStream: return UiCompose(L"{0}: hardware testing incomplete", {UiText(L"Keyboard")});
+    case AulaRm: return UiCompose(L"{0}: hardware testing incomplete", {L"AULA"});
+    case GravaStar: return UiCompose(L"{0}: hardware testing incomplete", {L"GravaStar"});
+    case Ipi: return UiCompose(L"{0}: hardware testing incomplete", {L"IPI / QBZ"});
+    case Redragon: return UiCompose(L"{0}: hardware testing incomplete", {L"Redragon"});
+    case NuPhy: return UiCompose(L"{0}: compatibility review incomplete", {L"NuPhy"});
+    case AttackShark: return UiCompose(L"{0}: testing incomplete", {L"ATTACK SHARK"});
+    case Azoth96: return UiCompose(L"{0}: support frozen", {L"ROG Azoth 96 HE"});
+    case X68: return UiCompose(L"{0}: support frozen", {L"Attack Shark X68 HE"});
+    default: return UiText(L"Connected keyboards: support needs testing");
     }
 }
 static const wchar_t* FrozenSupportBody() {
-    if(CorsairLimitedVisible()) return L"Stock firmware 2.8.171; 0.1 mm depth steps. Close CORSAIR WEB HUB and other keyboard apps. Do not recalibrate or change switches/settings while HallJoy is active; pause and resume afterwards. Typing latency and USB behavior still need hardware testing.";
-    if(Mix87LimitedVisible()) return L"Very shallow presses are not reported by this firmware. Analog mode is saved in the keyboard and stays enabled after closing HallJoy.";
-    if(Mad68LimitedVisible()) return L"This firmware has no suitable analog protocol. This is the best available method: shallow input is lost, small changes are delayed, and normal typing is blocked. Exit HallJoy to restore typing.";
-    if(KeyboardBusyVisible())return L"Windows reported a sharing or lock violation on a keyboard HID interface. HallJoy will retry automatically. The log records where access failed.";
-    if(CommunicationWarningVisible())return L"Another app may be interfering. Close keyboard configuration apps and browser configurator tabs, then try again. Keep software required for analog input running. If this continues, check the USB connection.";
+    if(CorsairLimitedVisible()) return UiText(L"Stock firmware 2.8.171; 0.1 mm depth steps. Close CORSAIR WEB HUB and other keyboard apps. Do not recalibrate or change switches/settings while HallJoy is active; pause and resume afterwards. Typing latency and USB behavior still need hardware testing.");
+    if(Mix87LimitedVisible()) return UiText(L"Very shallow presses are not reported by this firmware. Analog mode is saved in the keyboard and stays enabled after closing HallJoy.");
+    if(Mad68LimitedVisible()) return UiText(L"This firmware has no suitable analog protocol. This is the best available method: shallow input is lost, small changes are delayed, and normal typing is blocked. Exit HallJoy to restore typing.");
+    if(KeyboardBusyVisible())return UiText(L"Windows reported a sharing or lock violation on a keyboard HID interface. HallJoy will retry automatically. The log records where access failed.");
+    if(CommunicationWarningVisible())return UiText(L"Another app may be interfering. Close keyboard configuration apps and browser configurator tabs, then try again. Keep software required for analog input running. If this continues, check the USB connection.");
     const auto models=halljoy::keyboard_support::GetStatusSnapshot().frozenModels;
     if(models & (halljoy::keyboard_support::WomierDepthPending | halljoy::keyboard_support::MchoseDepthPending | halljoy::keyboard_support::UrxDepthPending))
-        return L"HallJoy identified your keyboard. Press a key to check analog input. If this message stays on screen, click Open log.";
+        return UiText(L"HallJoy identified your keyboard. Press a key to check analog input. If this message stays on screen, click Open log.");
     if(models & halljoy::keyboard_support::CorsairK70TklPending)
-        return L"HallJoy found the keyboard. The analog check requires stock firmware 1.12.54 and ANSI, ISO or JIS. Open log and send HallJoy.log if it fails to connect.";
+        return UiText(L"HallJoy found the keyboard. The analog check requires stock firmware 1.12.54 and ANSI, ISO or JIS. Open log and send HallJoy.log if it fails to connect.");
     if(models & halljoy::keyboard_support::CorsairVanguardPending)
-        return L"HallJoy found the keyboard but has not validated its firmware, layout, calibration and live sensor data. Open log and send HallJoy.log. Only reviewed firmware 2.8.171 and ANSI/ISO/JIS layouts are admitted.";
+        return UiText(L"HallJoy found the keyboard but has not validated its firmware, layout, calibration and live sensor data. Open log and send HallJoy.log. Only reviewed firmware 2.8.171 and ANSI/ISO/JIS layouts are admitted.");
     if(Alumix68Unverified())
-        return L"Red Square Alumix 68 is connected, but this firmware version is not recognized. Analog input is not enabled to avoid reading the wrong data. Report the HallJoy.log on Discord so this version can be added.";
+        return UiText(L"Red Square Alumix 68 is connected, but this firmware version is not recognized. Analog input is not enabled to avoid reading the wrong data. Report the HallJoy.log on Discord so this version can be added.");
     if(models==halljoy::keyboard_support::Alumix104Research)
-        return L"Клавиатура обнаружена. Аналоговый ввод пока не подтверждён. Нажимайте тестовые буквы; когда заголовок окна попросит лог, закройте HallJoy и отправьте HallJoy.log.";
+        return UiText(L"Keyboard detected. Analog input is not confirmed yet. Press the test keys. When the window title asks for the log, close HallJoy and send HallJoy.log.");
     if(models & halljoy::keyboard_support::MadlionsNano68Pro)
-        return L"Tested firmware image: stock v1.08. Close FGG HUB before using HallJoy. Pause HallJoy before changing keyboard settings.";
+        return UiText(L"Tested firmware image: stock v1.08. Close FGG HUB before using HallJoy. Pause HallJoy before changing keyboard settings.");
     if(models & halljoy::keyboard_support::FuryCubeM30)
-        return L"Requires the first keyboard profile and reviewed firmware 1.11. Pause HallJoy before changing keyboard settings.";
+        return UiText(L"Requires the first keyboard profile and reviewed firmware 1.11. Pause HallJoy before changing keyboard settings.");
     if(models==halljoy::keyboard_support::TartarusPro)
-        return L"Support is enabled; hardware testing is incomplete. Keep Razer Synapse running. HallJoy uses factory key positions; Synapse remaps are not imported.";
+        return UiText(L"Support is enabled; hardware testing is incomplete. Keep Razer Synapse running. HallJoy uses factory key positions; Synapse remaps are not imported.");
     if(models==halljoy::keyboard_support::GenericProtocol)
-        return L"This keyboard is not in HallJoy's list, but it uses a supported protocol, so analog input is enabled. Key positions come from the keyboard itself; range and behavior are not verified. Report it on Discord with HallJoy.log so the model can be added.";
+        return UiText(L"This keyboard is not in HallJoy's list, but it uses a supported protocol, so analog input is enabled. Key positions come from the keyboard itself; range and behavior are not verified. Report it on Discord with HallJoy.log so the model can be added.");
     if(models==halljoy::keyboard_support::NuPhy)
-        return L"The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.";
+        return UiText(L"The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.");
     if(models==halljoy::keyboard_support::FamilyCandidate)
-        return L"This USB identity is shared by several keyboard models. Exact model support is unverified. Join Discord to help identify and test it.";
+        return UiText(L"This USB identity is shared by several keyboard models. Exact model support is unverified. Join Discord to help identify and test it.");
     constexpr auto available=halljoy::keyboard_support::ImplementedModels;
     if(models && !(models & ~available))
-        return L"Support is implemented; hardware testing is incomplete. Analog range or behavior may need adjustment. Report problems on Discord.";
+        return UiText(L"Support is implemented; hardware testing is incomplete. Analog range or behavior may need adjustment. Report problems on Discord.");
     if(models & available)
-        return L"Some connected keyboards have unverified support and may not work reliably. Other frozen support is unavailable in this build. Join Discord to help test.";
-    return L"Experimental support is frozen and unavailable in this build. Join Discord to help with testing and development.";
+        return UiText(L"Some connected keyboards have unverified support and may not work reliably. Other frozen support is unavailable in this build. Join Discord to help test.");
+    return UiText(L"Experimental support is frozen and unavailable in this build. Join Discord to help with testing and development.");
 }
 // Mouse settings currently work poorly and are disabled in the UI.
 // Keep the implementation as a foundation for future fixes; do not delete it.
@@ -271,7 +269,7 @@ static constexpr UINT_PTR kSupportLogTimer = 1;
 struct SupportBannerLayout { RECT title{}, body{}, join{}, copy{}, log{}, qr{}, mode{}, close{}; };
 static SupportBannerAction g_supportBannerHot = SupportBannerAction::None;
 static SupportBannerAction g_supportBannerPressed = SupportBannerAction::None;
-static constexpr wchar_t kSupportPrompt[] = L"Want to help add support for your analogue keyboard?";
+static const wchar_t* SupportPrompt() { return UiText(L"Want to help add support for your analogue keyboard?"); }
 
 static HFONT SupportBanner_Font(HWND hwnd, bool heading)
 {
@@ -310,7 +308,8 @@ static SupportBannerLayout SupportBanner_GetLayout(HWND hWnd, const RECT& rc)
     HFONT font = SupportBanner_Font(hWnd, false);
     HGDIOBJ old = font ? SelectObject(dc, font) : nullptr;
     SIZE measured{};
-    GetTextExtentPoint32W(dc, kSupportPrompt, _countof(kSupportPrompt) - 1, &measured);
+    const auto* prompt = SupportPrompt();
+    GetTextExtentPoint32W(dc, prompt, static_cast<int>(wcslen(prompt)), &measured);
     if (old) SelectObject(dc, old);
     if (font) DeleteObject(font);
     ReleaseDC(hWnd, dc);
@@ -481,11 +480,11 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
             (float)S(hWnd, 8));
         RECT accent{S(hWnd, 1), S(hWnd, 13), S(hWnd, 4), rc.bottom - S(hWnd, 13)};
         CustomPage_DrawRoundRect(g, accent, (FrozenSupportVisible() && !KnownLimitedVisible()) ? (ImplementedSupportVisible() ? RGB(239, 179, 70) : RGB(155, 166, 185)) : RGB(214, 103, 122), (FrozenSupportVisible() && !KnownLimitedVisible()) ? (ImplementedSupportVisible() ? RGB(239, 179, 70) : RGB(155, 166, 185)) : RGB(214, 103, 122), 1.0f);
-        CustomPage_DrawText(hdc, FrozenSupportVisible() ? FrozenSupportTitle() : UnsupportedVisible() ? UnsupportedTitle() : UiText(L"No supported analogue keyboard detected"), layout.title,
+        CustomPage_DrawText(hdc, FrozenSupportVisible() ? FrozenSupportTitle() : UnsupportedVisible() ? UnsupportedTitle() : std::wstring(UiText(L"No supported analogue keyboard detected")), layout.title,
             (FrozenSupportVisible() && !KnownLimitedVisible()) ? (ImplementedSupportVisible() ? RGB(255, 205, 112) : RGB(210, 218, 230)) : RGB(245, 164, 182), DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         SelectObject(hdc, bodyFont ? bodyFont : GetStockObject(SYSTEM_FONT));
-        CustomPage_DrawText(hdc, FrozenSupportVisible() ? FrozenSupportBody() : UnsupportedVisible() ? UnsupportedBody() : kSupportPrompt, layout.body, UiTheme::Color_Text(),
+        CustomPage_DrawText(hdc, FrozenSupportVisible() ? FrozenSupportBody() : UnsupportedVisible() ? UnsupportedBody() : SupportPrompt(), layout.body, UiTheme::Color_Text(),
             FrozenSupportVisible() || UnsupportedVisible() ? DT_LEFT | DT_TOP | DT_WORDBREAK : DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         if(Mix87LimitedVisible()) {
             const auto mode=MchoseMix87_GetMode();
@@ -1134,6 +1133,7 @@ static void RebuildKeyboardButtons(HWND hWnd)
 
         SetWindowLongPtrW(b, GWLP_USERDATA, (LONG_PTR)k.hid);
         SetWindowSubclass(b, KeyBtnSubclassProc, 1, (DWORD_PTR)k.hid);
+        if (k.generatedUnassignedLabel) UiLabel(b, L"Unassigned");
         g_keyButtons.push_back(b);
         g_canvasOrderDirty = true;
 
@@ -3049,7 +3049,7 @@ static bool PaintKeyboardCanvas(HWND canvas, ID2D1RenderTarget* rt, void*)
         RECT tr = mr;
         tr.top += S(page, 6);
         tr.bottom = tr.top + S(page, 18);
-        KeyboardRender_DrawTextD2D(rt, L"Mouse Bindings", tr, UiTheme::Color_TextMuted(), (float)S(page, 12));
+        KeyboardRender_DrawTextD2D(rt, UiText(L"Mouse Bindings"), tr, UiTheme::Color_TextMuted(), (float)S(page, 12));
     }
 
     {
@@ -3141,7 +3141,7 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
             tr.bottom = tr.top + S(hWnd, 18);
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, UiTheme::Color_TextMuted());
-            DrawTextW(hdc, L"Mouse Bindings", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            DrawTextW(hdc, UiText(L"Mouse Bindings"), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         EndPaint(hWnd, &ps);
         return 0;

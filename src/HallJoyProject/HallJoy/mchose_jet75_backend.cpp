@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -999,14 +1000,14 @@ void Telemetry(NativeAnalogBackendTelemetry* out){
     if(out->connected)out->verifiedLayoutToken=halljoy::layout_identity::Token(model.layoutProtocol,model.layoutProduct);
     if(Get(ace::Fn))++out->activeKeys;
     const bool nanoShared=model.Nano68Pro() && g_nanoSharedListening.load();
-    const auto* active=nanoShared?L"analog active; shared read only":
-        (model.Ace68Gt() || model.HasFn())?L"analog active; profile flag restored on normal exit":
-        L"analog active; automatically disabled on pause or exit";
+    const auto* active=nanoShared?UiText(L"analog active; shared read only"):
+        (model.Ace68Gt() || model.HasFn())?UiText(L"analog active; profile flag restored on normal exit"):
+        UiText(L"analog active; automatically disabled on pause or exit");
     swprintf_s(out->status,L"%ls: %ls",model.shortName,Connected()?active:
-        nanoShared?L"shared read open; waiting for valid analog reports":
-        out->accessBusy?L"control interface in use":
-        g_genericStreamEnabled.load()?L"analog mode enabled; waiting for first sample":
-        out->present?L"checking firmware / preparing analog; see log if this persists":L"not connected");
+        nanoShared?UiText(L"shared read open; waiting for valid analog reports"):
+        out->accessBusy?UiText(L"control interface in use"):
+        g_genericStreamEnabled.load()?UiText(L"analog mode enabled; waiting for first sample"):
+        out->present?UiText(L"checking firmware / preparing analog; see log if this persists"):UiText(L"not connected"));
 }
 }
 bool MchoseJet75_TestNanoSharedRead() {

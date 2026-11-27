@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -53,7 +54,7 @@ namespace
             details += L"\n\n";
         }
         details += L"Reinstall the same HallJoy build if the embedded runtime remains unavailable. Native protocol backends can continue independently when supported hardware is present.";
-        MessageBoxW(hwnd, details.c_str(), L"HallJoy private analog runtime", MB_OK | MB_ICONWARNING);
+        MessageBoxW(hwnd, details.c_str(), UiText(L"HallJoy private analog runtime"), MB_OK | MB_ICONWARNING);
         DebugLog_Write(
             L"[deps] private UAP issue; system SDK install intentionally unavailable location=%s error=%lu",
             EmbeddedAnalogStack_RuntimeLocationName(), EmbeddedAnalogStack_LastError());
@@ -90,7 +91,7 @@ namespace
             TDF_ALLOW_DIALOG_CANCELLATION |
             TDF_POSITION_RELATIVE_TO_WINDOW;
         dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-        dialog.pszWindowTitle = L"HallJoy dependency required";
+        dialog.pszWindowTitle = UiText(L"HallJoy dependency required");
         dialog.pszMainIcon = TD_SHIELD_ICON;
         dialog.pszMainInstruction =
             L"ViGEmBus is required for the virtual Xbox controller";
@@ -118,11 +119,11 @@ namespace
         }
 
         const int fallback = MessageBoxW(hwnd,
-            L"ViGEmBus is required for the virtual Xbox controller.\n\n"
+            UiText(L"ViGEmBus is required for the virtual Xbox controller.\n\n"
             L"Yes: install the verified copy embedded in HallJoy.\n"
             L"No: open the official ViGEmBus 1.22.0 page.\n"
-            L"Cancel: continue without virtual gamepad output.",
-            L"HallJoy dependency required",
+            L"Cancel: continue without virtual gamepad output."),
+            UiText(L"HallJoy dependency required"),
             MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON1);
         if (fallback == IDYES)
             return VigemUserAction::Install;
@@ -171,7 +172,7 @@ namespace
         {
             text = L"ViGEmBus installation did not complete successfully. You can retry by restarting HallJoy or use the official release page.";
         }
-        MessageBoxW(hwnd, text.c_str(), L"HallJoy ViGEmBus installation",
+        MessageBoxW(hwnd, text.c_str(), UiText(L"HallJoy ViGEmBus installation"),
             MB_OK | MB_ICONWARNING);
     }
 
@@ -195,9 +196,9 @@ namespace
         if (result.status == EmbeddedVigemInstallStatus::RestartRequired)
         {
             MessageBoxW(hwnd,
-                L"ViGEmBus installation completed and Windows requires a restart.\n\n"
-                L"Restart Windows, then launch HallJoy again.",
-                L"HallJoy ViGEmBus installation",
+                UiText(L"ViGEmBus installation completed and Windows requires a restart.\n\n"
+                L"Restart Windows, then launch HallJoy again."),
+                UiText(L"HallJoy ViGEmBus installation"),
                 MB_OK | MB_ICONINFORMATION);
             return DependencyGuidanceResult::ManualInstallRequired;
         }

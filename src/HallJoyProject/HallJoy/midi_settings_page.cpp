@@ -1,3 +1,4 @@
+#include "ui_language.h"
 #include "ui_activity.h"
 #include <windowsx.h>
 #include <commctrl.h>
@@ -245,7 +246,7 @@ void Render(HWND w, HDC dc, const RECT&, void* context) {
     const Layout l(w);
     Graphics g(dc); g.SetSmoothingMode(SmoothingModeAntiAlias);
     Text(dc, l.Row(6, 34), L"MIDI velocity curve");
-    CustomPage_DrawButton(g, dc, l.Rect(Reset), L"Reset curve", st.hot==Reset, st.pressed==Reset, true);
+    CustomPage_DrawButton(g, dc, l.Rect(Reset), UiText(L"Reset curve"), st.hot==Reset, st.pressed==Reset, true);
     Card(g, l.Row(43, 452));
     const RECT plot=l.Plot();
     const auto axis=CurveAxisMaximum(*config);
@@ -311,14 +312,14 @@ void Render(HWND w, HDC dc, const RECT&, void* context) {
     }
     for(int i=0;i<5;++i) {
         const auto action=Point1+i;
-        CustomPage_DrawButton(g,dc,l.Rect(action),i==0?L"Start":i==4?L"End":std::to_wstring(i+1),
+        CustomPage_DrawButton(g,dc,l.Rect(action),i==0?UiText(L"Start"):i==4?UiText(L"End"):std::to_wstring(i+1),
             st.hot==action || st.selectedPoint==unsigned(i),st.pressed==action,true);
     }
     auto helpText=l.Row(418,445);helpText.left+=S(w,14);helpText.right-=S(w,14);
     if (curveClipped) {
         const auto show = l.Rect(ShowFullCurve);
         helpText.right = show.left - S(w, 8);
-        CustomPage_DrawButton(g, dc, show, L"Show full curve", st.hot == ShowFullCurve, st.pressed == ShowFullCurve, true);
+        CustomPage_DrawButton(g, dc, show, UiText(L"Show full curve"), st.hot == ShowFullCurve, st.pressed == ShowFullCurve, true);
     }
     const auto fieldHelp = st.field ? L"Enter to apply  ·  Esc to cancel"
         : !st.feedback.empty() ? st.feedback.c_str()
@@ -329,8 +330,8 @@ void Render(HWND w, HDC dc, const RECT&, void* context) {
     Text(dc, heading, L"When a note starts and stops");
     RECT help = l.Row(493, 511); help.left += S(w, 14);
     Text(dc, help, L"Drag the two markers. Lift the key past the blue marker to play it again.", true);
-    CustomPage_DrawCheckbox(g, dc, w, l.Rect(Expression), L"Depth expression (aftertouch)", config->depthPressure);
-    CustomPage_DrawButton(g, dc, l.Rect(Advanced), st.advanced ? L"Hide advanced settings" : L"Advanced settings...", st.hot == Advanced, st.pressed == Advanced, true);
+    CustomPage_DrawCheckbox(g, dc, w, l.Rect(Expression), UiText(L"Depth expression (aftertouch)"), config->depthPressure);
+    CustomPage_DrawButton(g, dc, l.Rect(Advanced), st.advanced ? UiText(L"Hide advanced settings") : UiText(L"Advanced settings..."), st.hot == Advanced, st.pressed == Advanced, true);
     if (st.advanced) {
         Card(g, l.Row(684, 773));
         RECT noiseLabel{l.left + S(w, 14), S(w, 706), l.left + S(w, 128), S(w, 736)};

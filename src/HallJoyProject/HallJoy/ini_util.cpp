@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#include "ui_language.h"
 #include <windows.h>
 
 #include <atomic>
@@ -309,7 +310,7 @@ void IniUtil_ReportSaveFailure(
             stage,
             static_cast<unsigned long>(result.nativeError),
             path);
-        MessageBoxW(GetActiveWindow(), message, L"HallJoy - save failed", MB_OK | MB_ICONERROR);
+        MessageBoxW(GetActiveWindow(), message, UiText(L"HallJoy - save failed"), MB_OK | MB_ICONERROR);
     }
 #endif
 }

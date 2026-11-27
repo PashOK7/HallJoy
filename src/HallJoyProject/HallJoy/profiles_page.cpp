@@ -324,7 +324,7 @@ void Render(HWND h, HDC hdc, const RECT&, void* user) {
     if (FindHit(st, ID_RETURN_AUTO)) button(ID_RETURN_AUTO, st->returnAuto, UiText(L"Return to automatic"));
     button(ID_UNDO, st->undo, UiText(L"Undo edits"));
     if (st->error.bottom > st->error.top)
-        CustomPage_DrawText(hdc, svc::session.error, st->error, RGB(255, 185, 100), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
+        CustomPage_DrawText(hdc, svc::session.error.Resolve(), st->error, RGB(255, 185, 100), DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
 
     // Profile cards.
     CustomPage_DrawText(hdc, UiText(L"Profiles"), st->leftLabel, muted, one);
@@ -457,7 +457,7 @@ bool StoreRule(HWND h, prof::Rule rule) {
         }
     auto next = svc::session.catalog;
     next.games.push_back(std::move(rule));
-    if (!svc::Store(std::move(next))) { ShowError(h, svc::session.error); return false; }
+    if (!svc::Store(std::move(next))) { ShowError(h, svc::session.error.Resolve()); return false; }
     return true;
 }
 
@@ -566,7 +566,7 @@ void EndEdit(HWND h, Page* st, bool commit) {
         const auto clean = GlobalProfiles_SanitizeName(value);
         if (clean != value || !prof::NewName(value)) ShowError(h, UiText(L"Choose a unique profile name without reserved characters."));
         else if (svc::Rename(st->selected, value)) st->selected = value;
-        else ShowError(h, svc::session.error);
+        else ShowError(h, svc::session.error.Resolve());
     }
     if (commit && kind == Edit::Title && st->editRule < svc::session.catalog.games.size()) {
         auto next = svc::session.catalog;
@@ -576,7 +576,7 @@ void EndEdit(HWND h, Page* st, bool commit) {
         for (std::size_t i = 0; i < next.games.size(); ++i)
             if (i != st->editRule && prof::SameTarget(next.games[i], changed)) clash = true;
         if (clash) ShowError(h, UiText(L"Another rule already uses this program and title."));
-        else if (changed.title != rule.title) { rule = changed; if (!svc::Store(std::move(next))) ShowError(h, svc::session.error); }
+        else if (changed.title != rule.title) { rule = changed; if (!svc::Store(std::move(next))) ShowError(h, svc::session.error.Resolve()); }
     }
     Refresh(h, st);
 }
@@ -615,7 +615,7 @@ void SetShortcut(HWND h, Page* st, Capture which, unsigned shortcut) {
             next.shortcuts.push_back({ st->selected, shortcut });
         }
     }
-    if (!svc::Store(std::move(next))) ShowError(h, svc::session.error);
+    if (!svc::Store(std::move(next))) ShowError(h, svc::session.error.Resolve());
 }
 
 void OnCaptured(HWND h, Page* st, unsigned result) {
@@ -678,7 +678,7 @@ void ImportProfile(HWND h, Page* st) {
         if (clash || next.games.size() >= prof::kMaxRules) { ++skipped; continue; }
         next.games.push_back(rule); ++added;
     }
-    if (added && !svc::Store(std::move(next))) ShowError(h, svc::session.error);
+    if (added && !svc::Store(std::move(next))) ShowError(h, svc::session.error.Resolve());
     std::wstring message = UiCompose(L"Imported profile “{0}”.", {imported.name});
     if (added) message += L" " + UiCompose(L"Games assigned: {0}.", {std::to_wstring(added)});
     if (skipped) message += L" " + UiCompose(L"Games skipped because another profile already uses them: {0}.", {std::to_wstring(skipped)});
@@ -708,7 +708,7 @@ void Command(HWND h, Page* st, int id) {
     } else switch (id) {
     case ID_NEW: NewProfile(h, st); return;
     case ID_IMPORT: ImportProfile(h, st); break;
-    case ID_ACTIVATE: if (!svc::UserActivate(st->selected)) ShowError(h, svc::session.error); break;
+    case ID_ACTIVATE: if (!svc::UserActivate(st->selected)) ShowError(h, svc::session.error.Resolve()); break;
     case ID_DUPLICATE: {
         const auto name = prof::UniqueName(st->selected + L" copy");
         if (name.empty() || !prof::Duplicate(st->selected, name)) { ShowError(h, UiText(L"Could not duplicate this profile.")); break; }
@@ -720,7 +720,7 @@ void Command(HWND h, Page* st, int id) {
     case ID_EXPORT: ExportProfile(h, st); break;
     case ID_DELETE:
         if (MessageBoxW(h, UiCompose(L"Delete profile “{0}” and its game assignments? A recovery copy is kept.", {st->selected}).c_str(),
-                UiText(L"Profiles"), MB_YESNO | MB_ICONQUESTION) == IDYES && !svc::Remove(st->selected)) ShowError(h, svc::session.error);
+                UiText(L"Profiles"), MB_YESNO | MB_ICONQUESTION) == IDYES && !svc::Remove(st->selected)) ShowError(h, svc::session.error.Resolve());
         break;
     case ID_ADD_RUNNING: AddRunningApp(h, st, st->addRunning); break;
     case ID_ADD_BROWSE: BrowseExe(h, st); break;
@@ -730,8 +730,8 @@ void Command(HWND h, Page* st, int id) {
     case ID_SHORTCUT_CLEAR: if (st->capture == Capture::Profile) StopCapture(h, st); else SetShortcut(h, st, Capture::Profile, 0); break;
     case ID_NEXT_SC_CLEAR: if (st->capture == Capture::Next) StopCapture(h, st); else SetShortcut(h, st, Capture::Next, 0); break;
     case ID_AUTO_SC_CLEAR: if (st->capture == Capture::Auto) StopCapture(h, st); else SetShortcut(h, st, Capture::Auto, 0); break;
-    case ID_AUTOMATIC: { auto next = catalog; next.automatic = !next.automatic; if (!svc::Store(std::move(next))) ShowError(h, svc::session.error); break; }
-    case ID_NOTIFY: { auto next = catalog; next.notify = !next.notify; if (!svc::Store(std::move(next))) ShowError(h, svc::session.error); break; }
+    case ID_AUTOMATIC: { auto next = catalog; next.automatic = !next.automatic; if (!svc::Store(std::move(next))) ShowError(h, svc::session.error.Resolve()); break; }
+    case ID_NOTIFY: { auto next = catalog; next.notify = !next.notify; if (!svc::Store(std::move(next))) ShowError(h, svc::session.error.Resolve()); break; }
     case ID_FOCUS_COMBO:
         if (st->combo) {
             RECT view = CustomPageSurface_ContentToClient(&st->surface, st->focusCombo);
@@ -805,7 +805,7 @@ LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             const int id = HitTest(st, pt);
             if (m == WM_LBUTTONDBLCLK && id >= ID_CARD && id < ID_RULE_TITLE) {
                 const std::size_t i = static_cast<std::size_t>(id - ID_CARD);
-                if (i < st->names.size() && !svc::UserActivate(st->names[i])) ShowError(h, svc::session.error);
+                if (i < st->names.size() && !svc::UserActivate(st->names[i])) ShowError(h, svc::session.error.Resolve());
                 Refresh(h, st);
                 return 0;
             }
@@ -863,7 +863,7 @@ LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (st && LOWORD(w) == kComboId && HIWORD(w) == CBN_SELCHANGE) {
             auto next = svc::session.catalog;
             next.focusLoss = PremiumCombo::GetCurSel(st->combo) == 1 ? prof::FocusLoss::FollowFocus : prof::FocusLoss::KeepWhileRunning;
-            if (next.focusLoss != svc::session.catalog.focusLoss && !svc::Store(std::move(next))) ShowError(h, svc::session.error);
+            if (next.focusLoss != svc::session.catalog.focusLoss && !svc::Store(std::move(next))) ShowError(h, svc::session.error.Resolve());
             SyncCombo(st);
             Refresh(h, st);
             return 0;
@@ -909,7 +909,7 @@ void ModeClick(HWND h) {
     if (svc::Automatic() && svc::Manual()) { svc::ReturnToAutomatic(); return; }
     auto next = svc::session.catalog;
     next.automatic = !next.automatic;
-    if (!svc::Store(std::move(next))) MessageBoxW(h, svc::session.error.c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
+    if (!svc::Store(std::move(next))) MessageBoxW(h, svc::session.error.Resolve().c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
 }
 
 std::wstring ChipText(bool compact) {
@@ -978,12 +978,12 @@ void ShowProfileMenu(HWND h, const RECT& anchorClient) {
     else if (id == kMenuAutomatic) {
         auto next = svc::session.catalog;
         next.automatic = !next.automatic;
-        if (!svc::Store(std::move(next))) MessageBoxW(h, svc::session.error.c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
+        if (!svc::Store(std::move(next))) MessageBoxW(h, svc::session.error.Resolve().c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
     }
     else if (id == kMenuManage) PostMessageW(GetParent(h), WM_APP_PROFILES_OPEN_TAB, 0, 0);
     else if (id >= kMenuProfileBase && id - kMenuProfileBase < names.size()) {
         if (!svc::UserActivate(names[id - kMenuProfileBase]))
-            MessageBoxW(h, svc::session.error.c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
+            MessageBoxW(h, svc::session.error.Resolve().c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
     }
 }
 
@@ -1060,7 +1060,7 @@ LRESULT CALLBACK SelectorProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (sel == count - 1) { SelectorFill(h); PostMessageW(GetParent(h), WM_APP_PROFILES_OPEN_TAB, 0, 0); return 0; }
             wchar_t name[260]{};
             PremiumCombo::GetLBText(s->combo, sel, name, 260);
-            if (!svc::UserActivate(name)) MessageBoxW(h, svc::session.error.c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
+            if (!svc::UserActivate(name)) MessageBoxW(h, svc::session.error.Resolve().c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
             SelectorFill(h);
             return 0;
         }

@@ -1,3 +1,4 @@
+#include "ui_language.h"
 #include "input_path_diagnostics.h"
 #if defined(HALLJOY_ATTACKSHARK_PRO_DIAGNOSTIC) || defined(HALLJOY_ATTACKSHARK_NATIVE)
 #define WIN32_LEAN_AND_MEAN
@@ -940,7 +941,7 @@ void SharkTelemetry(NativeAnalogBackendTelemetry* out){
  out->activeKeys=nativeValues.Active(GetTickCount64())+fnValues.Active(GetTickCount64());out->nominalRawLevels=shared?static_cast<unsigned>(Load(shared->units))*35/10+1:0;
  out->inputReportBytes=65;out->outputReportBytes=65;out->successfulUpdates=nativeUpdates.load();
  const auto last=nativeLast.load();out->lastUpdateAgeMs=last?static_cast<std::uint32_t>(GetTickCount64()-last):0;
- wcscpy_s(out->status,profile && (profile->id==3123 || profile->id==2308)?L"ATTACK SHARK: wired analog; factory Fn layer":L"ATTACK SHARK: factory Fn layer; provisional 3.5 mm range; testing incomplete");
+ wcscpy_s(out->status,profile && (profile->id==3123 || profile->id==2308)?UiText(L"ATTACK SHARK: wired analog; factory Fn layer"):UiText(L"ATTACK SHARK: factory Fn layer; provisional 3.5 mm range; testing incomplete"));
 }
 }
 const NativeAnalogBackendDescriptor& Shark_GetNativeBackendDescriptor(){

@@ -1,5 +1,6 @@
 ﻿#define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "ui_language.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -410,7 +411,7 @@ static std::string OverlayBuildStateJson()
             ? BackendUI_GetAnalogMilli(k.hid) : 0;
         if (i != 0) ss += ',';
         ss += "{\"label\":\"";
-        ss += JsonEscape(Utf8FromWide(k.label));
+        ss += JsonEscape(Utf8FromWide(k.generatedUnassignedLabel ? UiText(L"Unassigned") : k.label));
         ss += "\",\"hid\":";
         AppendUInt(ss, (unsigned)k.hid);
         ss += ",\"row\":";
@@ -453,7 +454,7 @@ static const char* OverlayHtml()
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HallJoy Input Overlay</title>
+<title></title>
 <style>
 html,body{margin:0;background:transparent;overflow:hidden}
 #c{position:fixed;inset:0;width:100vw;height:100vh;display:block}
@@ -1386,7 +1387,19 @@ static bool OverlayHandleClientRequest(SOCKET client, const OverlayHttpRequest& 
     if (path == "/" || path == "/index.html")
     {
         const std::string sessionToken = OverlaySessionTokenCopy();
-        return OverlaySend(client, "200 OK", "text/html; charset=utf-8", OverlayHtml(),
+        std::string page = OverlayHtml();
+        if (const auto title = page.find("</title>"); title != std::string::npos) {
+            const auto localized = Utf8FromWide(UiText(L"HallJoy Input Overlay"));
+            std::string escaped;
+            for (const char ch : localized) {
+                if (ch == '&') escaped += "&amp;";
+                else if (ch == '<') escaped += "&lt;";
+                else if (ch == '>') escaped += "&gt;";
+                else escaped.push_back(ch);
+            }
+            page.insert(title, escaped);
+        }
+        return OverlaySend(client, "200 OK", "text/html; charset=utf-8", page,
             request.keepAlive, responseOrigin, sessionToken);
     }
     else if (path == "/state")

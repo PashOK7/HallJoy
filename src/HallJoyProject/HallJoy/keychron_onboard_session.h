@@ -42,6 +42,14 @@ static inline void hjo_tick(hjo_session *s, uint32_t now_ms) {
         hjo_stop(s);
 }
 
+// A larger staged profile may outlast the total arm interval. Accepted progress
+// refreshes only ARMED, with the current token; silence still expires normally.
+static inline int hjo_prepare_progress(hjo_session *s,uint32_t generation,uint32_t now_ms) {
+    hjo_tick(s,now_ms);
+    if(s->phase!=HJO_ARMED || !generation || s->generation!=generation)return 0;
+    s->refreshed_ms=now_ms;return 1;
+}
+
 // Handshake expires too. A duplicate OPEN cannot replace a live session.
 // The transport must flush queues on USB reset, and retain generation across
 // reset within this boot. A boot has a new USB connection, never old packets.

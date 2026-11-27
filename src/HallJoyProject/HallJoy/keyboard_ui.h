@@ -9,6 +9,7 @@ static constexpr UINT WM_APP_PROFILE_RUNTIME_APPLIED = WM_APP + 483;
 
 HWND KeyboardUI_CreatePage(HWND hParent, HINSTANCE hInst);
 void KeyboardUI_OnTimerTick(HWND hPage);
+bool KeyboardUI_TestNativeSupportNotices() noexcept;
 void KeyboardUI_OnEngineStateChanged();
 // Cancel or failed save vetoes editor destruction and application shutdown.
 bool KeyboardUI_CloseLayoutEditor(bool saveWithoutPrompt = false);
@@ -24,3 +25,5 @@ void KeyboardUI_SetDragHoverHid(uint16_t hid); // 0 = none
 
 // UI thread only: consume latest changed keys without general timer housekeeping.
 void KeyboardUI_OnAnalogPreview();
+// UI thread only. Also called after the display-paced keyboard canvas draws.
+void KeyboardUI_OnGamepadTesterFrame();

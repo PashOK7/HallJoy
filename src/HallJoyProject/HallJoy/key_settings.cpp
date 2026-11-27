@@ -1,5 +1,6 @@
 #include "key_settings.h"
 #include "backend_curve.h"
+#include "button_threshold.h"
 
 #include <algorithm>
 #include <array>
@@ -14,11 +15,15 @@
 // 16-bit values and preserves the distinct UAP Fn/OEM identities.
 static std::array<KeyDeadzone, halljoy::keycode::kCount> g_data{};
 static std::shared_mutex g_dataMutex;
+static std::atomic<std::shared_ptr<const BindingCurveTable>> g_bindingCurves{std::make_shared<const BindingCurveTable>()};
 
 struct FastSnapshot
 {
     std::atomic<uint32_t> seq{ 0 };
     std::atomic<uint8_t> useUnique{ 0 };
+    std::atomic<uint8_t> separateBindings{0};
+    std::atomic<uint8_t> uniqueButtonThreshold{0};
+    std::atomic<int16_t> buttonThresholdM{100};
     std::atomic<uint8_t> invert{ 0 };
     std::atomic<uint8_t> curveMode{ 1 };
     std::atomic<int16_t> lowM{ 80 };
@@ -52,6 +57,9 @@ static void SnapshotStore(uint16_t hid, const KeyDeadzone& s)
     snap.seq.fetch_add(1u, std::memory_order_acq_rel); // odd => writer in progress
 
     snap.useUnique.store(s.useUnique ? 1u : 0u, std::memory_order_relaxed);
+    snap.separateBindings.store(s.separateBindingCurves?1u:0u,std::memory_order_relaxed);
+    snap.uniqueButtonThreshold.store(s.useUniqueButtonThreshold?1u:0u,std::memory_order_relaxed);
+    snap.buttonThresholdM.store(ToMilli(s.buttonPressThreshold),std::memory_order_relaxed);
     snap.invert.store(s.invert ? 1u : 0u, std::memory_order_relaxed);
     snap.curveMode.store((s.curveMode == 0) ? 0u : 1u, std::memory_order_relaxed);
 
@@ -83,6 +91,9 @@ static KeyDeadzone SnapshotLoad(uint16_t hid)
         }
 
         out.useUnique = snap.useUnique.load(std::memory_order_relaxed) != 0;
+        out.separateBindingCurves = snap.separateBindings.load(std::memory_order_relaxed)!=0;
+        out.useUniqueButtonThreshold = snap.uniqueButtonThreshold.load(std::memory_order_relaxed)!=0;
+        out.buttonPressThreshold = FromMilli(snap.buttonThresholdM.load(std::memory_order_relaxed));
         out.invert = snap.invert.load(std::memory_order_relaxed) != 0;
         out.curveMode = (uint8_t)(snap.curveMode.load(std::memory_order_relaxed) == 0 ? 0 : 1);
 
@@ -108,6 +119,9 @@ static KeyDeadzone SnapshotLoad(uint16_t hid)
     // changing this one key; profile transactions remain excluded by their
     // outer commit gate.
     out.useUnique = snap.useUnique.load(std::memory_order_acquire) != 0;
+    out.separateBindingCurves = snap.separateBindings.load(std::memory_order_relaxed)!=0;
+    out.useUniqueButtonThreshold = snap.uniqueButtonThreshold.load(std::memory_order_relaxed)!=0;
+    out.buttonPressThreshold = FromMilli(snap.buttonThresholdM.load(std::memory_order_relaxed));
     out.invert = snap.invert.load(std::memory_order_relaxed) != 0;
     out.curveMode = static_cast<uint8_t>(snap.curveMode.load(std::memory_order_relaxed));
     out.low = FromMilli(snap.lowM.load(std::memory_order_relaxed));
@@ -125,6 +139,7 @@ static KeyDeadzone SnapshotLoad(uint16_t hid)
 
 static KeyDeadzone Normalize(KeyDeadzone s)
 {
+    s.buttonPressThreshold=halljoy::buttons::NormalizeThreshold(s.buttonPressThreshold);
     // Normalize curveMode: only 0 or 1 for now
     s.curveMode = (s.curveMode == 0) ? 0 : 1;
 
@@ -237,6 +252,7 @@ void KeySettings_SetOutputCap(uint16_t hid, float val)
 
 void KeySettings_ClearAll()
 {
+    g_bindingCurves.store(std::make_shared<const BindingCurveTable>(),std::memory_order_release);
     {
         std::unique_lock lock(g_dataMutex);
         for (std::size_t hid = 0; hid < halljoy::keycode::kCount; ++hid)
@@ -257,7 +273,8 @@ static bool IsDefaultLike(const KeyDeadzone& a)
 {
     KeyDeadzone def; // default struct values
 
-    if (a.useUnique != def.useUnique) return false;
+    if (a.useUniqueButtonThreshold != def.useUniqueButtonThreshold || !NearlyEq(a.buttonPressThreshold,def.buttonPressThreshold)) return false;
+    if (a.useUnique != def.useUnique || a.separateBindingCurves != def.separateBindingCurves) return false;
     if (a.invert != def.invert) return false;
     if (a.curveMode != def.curveMode) return false;
 
@@ -309,7 +326,61 @@ void KeySettings_ApplyPrepared(PreparedKeySettings& values) {
     // All allocation occurred in Prepare. Swapping leaves retired data with caller.
     std::unique_lock lock(g_dataMutex);
     g_data = values.values;
+    values.retiredBindings=g_bindingCurves.exchange(values.bindings,std::memory_order_acq_rel);
     for (std::size_t hid = 0; hid < halljoy::keycode::kCount; ++hid)
         SnapshotStore(static_cast<uint16_t>(hid), g_data[hid]);
     BackendCurve_Invalidate();
+}
+
+uint32_t KeySettings_BindingCurveId(uint16_t hid,unsigned pad,unsigned action) {
+    return (uint32_t(hid)*4u+pad)*25u+action;
+}
+std::shared_ptr<const BindingCurveTable> KeySettings_CaptureBindingCurves() {
+    return g_bindingCurves.load(std::memory_order_acquire);
+}
+bool KeySettings_FindBindingCurve(const BindingCurveTable& table,uint16_t hid,unsigned pad,unsigned action,KeyDeadzone& out) {
+    if(!halljoy::keycode::IsSupported(hid) || pad>=4 || action>=25)return false;
+    const auto id=KeySettings_BindingCurveId(hid,pad,action);
+    auto it=std::lower_bound(table.begin(),table.end(),id,[](const BindingCurveEntry& e,uint32_t key){
+        return KeySettings_BindingCurveId(e.hid,e.pad,e.action)<key;
+    });
+    if(it==table.end() || KeySettings_BindingCurveId(it->hid,it->pad,it->action)!=id)return false;
+    out=it->curve;return true;
+}
+bool KeySettings_GetBindingCurve(uint16_t hid,unsigned pad,unsigned action,KeyDeadzone& out) {
+    return KeySettings_FindBindingCurve(*KeySettings_CaptureBindingCurves(),hid,pad,action,out);
+}
+std::shared_ptr<const BindingCurveTable> KeySettings_PrepareBindingCurves(BindingCurveTable values) {
+    for(auto& e:values) {
+        e.curve=Normalize(e.curve);
+        e.curve.useUnique=false;e.curve.separateBindingCurves=false;
+        e.curve.useUniqueButtonThreshold=false;e.curve.buttonPressThreshold=.1f;
+    }
+    std::sort(values.begin(),values.end(),[](const auto& a,const auto& b){
+        return KeySettings_BindingCurveId(a.hid,a.pad,a.action)<KeySettings_BindingCurveId(b.hid,b.pad,b.action);
+    });
+    return std::make_shared<const BindingCurveTable>(std::move(values));
+}
+void KeySettings_SetBindingCurve(uint16_t hid,unsigned pad,unsigned action,const KeyDeadzone& curve) {
+    if(!halljoy::keycode::IsSupported(hid) || pad>=4 || action>=25)return;
+    auto table=*KeySettings_CaptureBindingCurves();
+    const auto id=KeySettings_BindingCurveId(hid,pad,action);
+    table.erase(std::remove_if(table.begin(),table.end(),[&](const auto& e){
+        return KeySettings_BindingCurveId(e.hid,e.pad,e.action)==id;
+    }),table.end());
+    table.push_back({hid,(uint8_t)pad,(uint8_t)action,curve});
+    g_bindingCurves.store(KeySettings_PrepareBindingCurves(std::move(table)),std::memory_order_release);
+    BackendCurve_Invalidate();
+}
+std::shared_ptr<const BindingCurveTable> KeySettings_PrepareCompactedBindingPads(unsigned removedPad) {
+    auto table=*KeySettings_CaptureBindingCurves();
+    table.erase(std::remove_if(table.begin(),table.end(),[&](const auto& e){return e.pad==removedPad;}),table.end());
+    for(auto& e:table)if(e.pad>removedPad)--e.pad;
+    return KeySettings_PrepareBindingCurves(std::move(table));
+}
+void KeySettings_ApplyBindingCurveSnapshot(std::shared_ptr<const BindingCurveTable>& prepared) {
+    prepared=g_bindingCurves.exchange(prepared,std::memory_order_acq_rel);BackendCurve_Invalidate();
+}
+void KeySettings_CompactBindingPads(unsigned removedPad) {
+    auto prepared=KeySettings_PrepareCompactedBindingPads(removedPad);KeySettings_ApplyBindingCurveSnapshot(prepared);
 }

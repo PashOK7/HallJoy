@@ -31,6 +31,10 @@ Write-Output "Evidence: $testRoot"
 if ($process.ExitCode -ne 0 -or -not $evidence.Contains('PROFILE_TRANSACTION_WINDOWS_TEST=PASS')) {
     throw 'Production-linked profile tests failed.'
 }
+# Require the independent historical coverage ledger, including actual UI
+# creation/cancel receipts, before accepting the broad transaction PASS.
+& python (Join-Path $root 'tools/check_regression_contracts.py') --profile-evidence $result
+if ($LASTEXITCODE -ne 0) { throw 'Required executed regression evidence is missing.' }
 
 
 & python (Join-Path $root 'tools/audit_layout_catalog.py') (Join-Path $testRoot 'layout-catalog.tsv') > (Join-Path $testRoot 'layout-catalog-audit.json')

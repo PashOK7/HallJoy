@@ -69,6 +69,17 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(subject.context(self.root, hash_exe=True)["delivery"]["sha256"],
                          hashlib.sha256(b"fixture-exe").hexdigest())
 
+    def test_support_topic_and_search_discover_the_promotion_tools(self):
+        guide = "docs/development/SUPPORT_PROMOTION_TOOL.md"
+        (self.root / guide).write_text("Promote an existing keyboard to Supported\n", encoding="utf8")
+        result = subject.context(self.root, "support")
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["topic"][0], guide)
+        self.assertIn("tools/support_promotion.py", result["topic"])
+        self.assertIn("tools/read_support_sheet.js", result["topic"])
+        hits = subject.search(self.root, "existing keyboard to supported")
+        self.assertEqual([hit["path"] for hit in hits], [guide])
+
     def test_search_reaches_owner_history_and_is_bounded(self):
         archive = self.root / subject.ARCHIVES[0]
         archive.write_text("K552 evidence\n" * 30, encoding="utf8")

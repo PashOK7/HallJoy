@@ -21,6 +21,8 @@
 #pragma comment(lib, "Comctl32.lib")
 
 #include "remap_panel.h"
+#include "key_settings.h"
+#include "profile_runtime_gate.h"
 #ifndef HALLJOY_DISABLE_MIDI
 #include "midi_output.h"
 #include "midi_settings_page.h"
@@ -68,7 +70,7 @@ constexpr wchar_t kRemapHelp[] =
 #else
     L"Drag a gamepad control or MIDI note onto a keyboard key to bind.\n"
 #endif
-    L"Hold Shift while dropping on a key to add another action from the same gamepad.\n"
+    L"Shift-drop a control from the gamepad to keep existing bindings.\n"
     L"Right click a key on the keyboard to unbind.";
 #ifndef HALLJOY_DISABLE_MIDI
 static constexpr int REMAP_ID_ADD_MIDI = 1902;
@@ -2406,14 +2408,13 @@ static void PaintPanelBg(HWND hWnd, UINT msg, WPARAM wParam, RemapPanelState* st
 }
 
 // ---------------- Apply binding helpers ----------------
-// Every key the action's direction holds before the change (repaint targets).
-static std::array<uint16_t, BINDINGS_MAX_AXIS_KEYS + 1> GetOldHidsForAction(int padIndex, BindAction act)
+// Every key of the previous analog binding needs repainting on replacement.
+static AxisKeys GetOldHidsForAction(int padIndex, BindAction act)
 {
-    std::array<uint16_t, BINDINGS_MAX_AXIS_KEYS + 1> out{};
+    AxisKeys out{};
     const auto side = [&](Axis a, bool minus) {
         const AxisBinding b = Bindings_GetAxisForPad(padIndex, a);
-        const AxisKeys& keys = minus ? b.minusHids : b.plusHids;
-        for (std::size_t i = 0; i < keys.size(); ++i) out[i] = keys[i];
+        out = minus ? b.minusHids : b.plusHids;
     };
     switch (act)
     {
@@ -2425,8 +2426,8 @@ static std::array<uint16_t, BINDINGS_MAX_AXIS_KEYS + 1> GetOldHidsForAction(int 
     case BindAction::Axis_RX_Plus:  side(Axis::RX, false); break;
     case BindAction::Axis_RY_Minus: side(Axis::RY, true); break;
     case BindAction::Axis_RY_Plus:  side(Axis::RY, false); break;
-    case BindAction::Trigger_LT:    out[0] = Bindings_GetTriggerForPad(padIndex, Trigger::LT); break;
-    case BindAction::Trigger_RT:    out[0] = Bindings_GetTriggerForPad(padIndex, Trigger::RT); break;
+    case BindAction::Trigger_LT:    out = Bindings_GetTriggerKeysForPad(padIndex, Trigger::LT); break;
+    case BindAction::Trigger_RT:    out = Bindings_GetTriggerKeysForPad(padIndex, Trigger::RT); break;
     default: break;
     }
     return out;
@@ -2995,9 +2996,17 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
                     HINSTANCE hInst = (HINSTANCE)GetWindowLongPtrW(hWnd, GWLP_HINSTANCE);
                     HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
                     const int newCount = std::clamp(st->gamepadPacks - 1, 0, REMAP_MAX_GAMEPADS);
-                    // Disabling the last pad preserves its assignments for re-adding.
-                    if (newCount > 0) Bindings_RemovePadAndCompact(packIdx, st->gamepadPacks);
-                    Settings_SetVirtualGamepadCount(std::max(1, newCount));
+                    // Prepare outside the lease; mappings and action-curve identities
+                    // compact in the same publication so no tick mixes pad identities.
+                    auto curves=newCount>0?KeySettings_PrepareCompactedBindingPads(packIdx):std::shared_ptr<const BindingCurveTable>{};
+                    {
+                        halljoy::profile_runtime::CommitLease lease;
+                        if(!lease)return 0;
+                        // Disabling the last pad preserves assignments/curves.
+                        if(newCount>0){KeySettings_ApplyBindingCurveSnapshot(curves);Bindings_RemovePadAndCompact(packIdx,st->gamepadPacks);}
+                        Settings_SetVirtualGamepadCount(std::max(1,newCount));
+                        halljoy::profile_runtime::Changed();
+                    }
                     Backend_SetVirtualGamepadCount(std::max(1, newCount));
                     Settings_SetVirtualGamepadsEnabled(newCount > 0);
                     Backend_SetVirtualGamepadsEnabled(newCount > 0);

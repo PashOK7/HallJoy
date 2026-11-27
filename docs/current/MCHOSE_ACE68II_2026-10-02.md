@@ -1,5 +1,10 @@
 # MCHOSE Ace 68 (Ace68-II, 41E4:2116): tester build (2026-10-02)
 
+> The 2026-11-23 physical report confirms controller report generation for
+> LX, LT and RT on firmware 1.21. The reported Gamepad Tester and shortcut
+> symptoms are still under investigation. Experimental remains in effect.
+> [Log review](ACE68II_GAMEPAD_TESTER_FEEDBACK_2026-11-24.md).
+
 Owner request: build HallJoy for the tester who owns the MCHOSE Ace 68 behind
 the earlier failed attempts (PID `2116`, see
 [family survey](MCHOSE_FAMILY_SURVEY_2026-10-02.md) and

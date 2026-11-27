@@ -9,8 +9,9 @@ This explicitly resumes layout work after the earlier release pause.
 | MADLIONS MAD68HE ANSI | 68 | Original UAP-supported HE revisions; official gt inherits yt |
 | MADLIONS MAD68R ANSI | 68 | UAP-supported 373B:10A7, official MAD68 R (LL); wt inherits yt |
 | MADLIONS MAD 68 Pro R ANSI | 68 | Official MAD 68 Pro, including native-tested 373B:1109; Sn |
+| MADLIONS NANO68 Pro ANSI | 68 | Official FGG HUB Nano 68 Pro En. Automatic selection for the 373B:106D v1.08 A0 session. [Evidence](MADLIONS_NANO68_PRO_2026-11-25.md) |
 
-Select Layout / Brand MADLIONS. Four named presets remain separate; MAD68HE and
+Select Layout / Brand MADLIONS. The four original presets remain separate; MAD68HE and
 MAD68R share official geometry. No new automatic identity matching is added.
 Other MAD68R revisions 106E/10A8 use the Fire-family wn geometry and are not
 represented by the 10A7 preset. Titan68 Turbo, MAD60/68 V2, LIGHT, FIRE and other

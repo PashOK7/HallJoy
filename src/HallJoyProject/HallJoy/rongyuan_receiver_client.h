@@ -15,6 +15,7 @@ enum class Stage : unsigned {
 inline bool Candidate(unsigned vid,unsigned pid) noexcept {
   return (vid==0x3151 && pid==0x5038) || (vid==0x379a && pid==0x1804);
 }
+inline bool BootstrapIdentitySync(unsigned vid,unsigned pid) noexcept {return vid==0x3151 && pid==0x5038;}
 inline bool Identity(unsigned vid,unsigned pid,unsigned page,unsigned usage,
                      unsigned feature,unsigned interfaceNumber) noexcept {
   return Candidate(vid,pid) && page==0xffff && usage==2 &&
@@ -100,7 +101,8 @@ template<class IO> class Client {
   // F7 can overwrite it before the worker forwards E5. This is a control-path
   // handoff interval, never a sensor age/release rule or interrupt-stream cap.
   static constexpr unsigned kRemoteDispatchUs=10000;
-  explicit Client(IO& io,bool hator=false,unsigned dispatchUs=0):io_(io),hator_(hator),dispatchUs_(dispatchUs){}
+  explicit Client(IO& io,bool hator=false,unsigned dispatchUs=0,bool bootstrapIdentity=false)
+      :io_(io),hator_(hator),dispatchUs_(dispatchUs),bootstrapWanted_(bootstrapIdentity){}
   Stage stage=Stage::None;
   unsigned command=0,statusReads=0,exchanges=0,page=4,snapshotProblem=0,drains=0,resumedPages=0;
   unsigned timeoutUs=200000;
@@ -114,10 +116,15 @@ template<class IO> class Client {
   // Failure of the local read-only marker must not prevent a 1B stream attempt.
   void RequireResponseSync() noexcept {syncWanted_=true;}
   bool ResponseSyncActive() const noexcept {return syncActive_;}
-  bool BeginResponseSync(){
+  bool BeginResponseSync(bool identityBootstrap=false){
     syncWanted_=true;
-    if(!Marker()){if(stage==Stage::MarkerReply){syncUnconfirmed_=true;sync.reason=1;}return false;}
-    syncActive_=true;return true;
+    if(!Marker(identityBootstrap)){if(stage==Stage::MarkerReply){syncUnconfirmed_=true;sync.reason=1;}return false;}
+    // Some receivers have no valid GET response before their first local SET.
+    // The first F0 then primes the mailbox; require a DIFFERENT confirmed tag
+    // before trusting it as the freshness fence. Live table markers never use
+    // this recovery and still require the caller's existing ownership.
+    if(identityBootstrap && bootstrap.unprimed && !Marker())return false;
+    syncActive_=true;stage=Stage::None;return true;
   }
   bool ResponseSyncUnconfirmed() const noexcept {return syncUnconfirmed_;}
   bool TrialNeedsStreamFallback() const noexcept {return snapshotProblem || syncUnconfirmed_;}
@@ -135,6 +142,8 @@ template<class IO> class Client {
   struct SyncEvidence {
     unsigned attempts=0,acks=0,failures=0,markerReads=0,statusWaits=0,fetchWaits=0,version=0,lastKind=0,reason=0,abandonedCommand=0;
   } sync;
+  struct BootstrapEvidence {unsigned attempted=0,confirmed=0,fallback=0,stage=0,unprimed=0;} bootstrap;
+  struct TerminalEvidence {unsigned fetchDrain=0,fetchDrained=0,sent=0;} terminal;
   static bool MarkerWait(Stage s) noexcept {return s==Stage::MarkerReply || s==Stage::FetchPending || s==Stage::SnapshotUnconfirmed;}
   static bool Busy(Stage s) noexcept {return s==Stage::SendReady || s==Stage::ReadReady;}
   static bool Transient(Stage s) noexcept {return Busy(s) || s==Stage::StatusShape || MarkerWait(s);}
@@ -149,6 +158,17 @@ template<class IO> class Client {
   template<class Validate,class BeforeSend=BeforeSendNothing> bool Query(const Report& request,Report& reply,Validate valid,BeforeSend before={}) {
     if(ending_){stage=Stage::Cancelled;return false;}
     stage=Stage::None;command=request[1];
+    if(bootstrapWanted_ && request[1]==0x8f && !bootstrapAttempted_){
+      // A new process cannot trust the receiver's last status/FC mailbox. F0
+      // is a reviewed local read-only fence, before the remote board proof.
+      // An unsupported marker remains optional; it never becomes an admission
+      // gate, and no untagged payload can pass the existing board validator.
+      bootstrapAttempted_=true;++bootstrap.attempted;
+      const bool confirmed=BeginResponseSync(true);
+      bootstrap.confirmed=confirmed?1u:0u;bootstrap.fallback=confirmed?0u:1u;
+      bootstrap.stage=static_cast<unsigned>(stage);
+      if(!confirmed && stage==Stage::Cancelled)return false;
+    }
     if(!syncActive_)markerPending_=false;
     if(!Prepare())return false;
     if(syncActive_ && !Marker())return false;
@@ -210,9 +230,17 @@ template<class IO> class Client {
     // Terminal cleanup: no later table can consume the abandoned untyped reply.
     // Wait for SEND readiness, not for a missing remote query reply. A live
     // session must use SendKeyboard instead and preserve pending ownership.
-    ending_=true;pending_=false;pendingPage_=4;pendingCommand_=0;
+    ending_=true;
+    // A dispatched FC is different from a query that never became READ-ready.
+    // Consume that FC with GETs only before a new F0/F7 can overwrite its result.
+    // On a failed bounded drain, terminal abandonment still permits OFF; no
+    // later query on this Client may publish the abandoned untyped reply.
+    terminal.fetchDrain=fetchPending_?1u:0u;
+    if(fetchPending_)terminal.fetchDrained=Drain()?1u:0u;
+    pending_=false;pendingPage_=4;pendingCommand_=0;
     fetchPending_=false;markerPending_=false;stage=Stage::None;
-    return Ready(false) && Write(disable,Stage::CommandWrite) && DispatchReady();
+    terminal.sent=Ready(false) && Write(disable,Stage::CommandWrite) && DispatchReady();
+    return terminal.sent!=0;
   }
  private:
   IO& io_;
@@ -220,6 +248,7 @@ template<class IO> class Client {
   unsigned dispatchUs_=0;
   std::uint64_t dispatchUntil_=0,pendingStartUs_=0;
   bool selected_=false,pending_=false,ending_=false;
+  bool bootstrapWanted_=false,bootstrapAttempted_=false;
   bool syncWanted_=false,syncActive_=false,syncUnconfirmed_=false,markerPending_=false,fetchPending_=false;
   unsigned pendingPage_=4,pendingCommand_=0,markerTag_=0,fetchTag_=0,pendingUnits_=0;
   Report markerRequest_{};
@@ -231,10 +260,13 @@ template<class IO> class Client {
   static bool IsMarker(const Report& r,unsigned tag) noexcept {
     return r[0]==0 && r[1]==0xf0 && r[8]==tag;
   }
-  bool Marker(){
+  bool Marker(bool allowUnprimed=false){
     if(!markerPending_){
       Report baseline{};
-      if(!Read(baseline,Stage::MarkerRead))return false;
+      if(!Read(baseline,Stage::MarkerRead)){
+        if(!allowUnprimed || stage==Stage::Cancelled)return false;
+        ++bootstrap.unprimed; // Only a local read-only F0 may prime this handle.
+      }
       markerTag_=0x80u|((unsigned(baseline[8])+1u)&0x7fu);
       auto request=Control(0xf0,(255u-markerTag_-0xf0u)&255u);
       request[8]=static_cast<std::uint8_t>(markerTag_);

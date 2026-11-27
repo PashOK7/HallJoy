@@ -324,7 +324,8 @@ def main() -> int:
             "out->accessBusy = out->present && !out->connected" in backend and
             "dst.accessBusy=n.present && !n.connected && n.accessBusy;" in collect and
             "BusyNotice(device.present, device.connected, device.accessBusy)" in ui and
-            "Keyboard found, but another app is using it" in page and
+            "Keyboard HID interface is busy" in page and
+            "Windows reported a sharing or lock violation" in page and
             "access_busy=%d" in support_log,
         "a found keyboard held by another program shows its own notice, not 'no supported keyboard'")
     for name in ("mg75_pro_backend.cpp", "slice75_backend.cpp", "neo65_backend.cpp",

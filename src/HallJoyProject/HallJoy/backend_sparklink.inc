@@ -159,7 +159,7 @@ static void SparkPublicationEnd() noexcept
     g_sparkPublicationSequence.fetch_add(1u, std::memory_order_release);
 }
 
-#include "sparklink_su75.h"
+#include "sparklink_model_layouts.h"
 #include "native_layout_state.h"
 static std::atomic<std::uint64_t> g_sparkModelToken{0};
 static std::atomic<std::uint32_t> g_sparkBoard{0},g_sparkApp{0},g_sparkPcb{0};
@@ -340,7 +340,7 @@ static std::uint32_t SparkBE32(const std::uint8_t* p) noexcept {
 static void SparkObserveInfo(unsigned vid,unsigned pid,const std::uint8_t* rsp) {
     g_sparkIdentity.store((vid<<16)|pid);g_sparkBoard.store(SparkBE32(rsp+4));
     g_sparkApp.store(SparkBE32(rsp+8));g_sparkPcb.store(SparkBE32(rsp+12));
-    g_sparkModelToken.store(halljoy::sparklink::su75::Token(vid,pid,g_sparkBoard.load()));
+    g_sparkModelToken.store(halljoy::sparklink::model_layout::Token(vid,pid,g_sparkBoard.load()));
     SupportLog_SetSparkEvidenceProvider(&SparkEvidence);
     SupportLog_Event("spark.identity_board",g_sparkIdentity.load(),SupportLog_Data(g_sparkBoard.load()));
     SupportLog_Event("spark.app_pcb",g_sparkApp.load(),SupportLog_Data(g_sparkPcb.load()));
@@ -353,10 +353,11 @@ static std::uint16_t SparkModelValue(std::uint16_t hid,bool* owned=nullptr) {
     if(!token || !g_sparkConnected.load(std::memory_order_acquire))return 0;
     const bool remap=halljoy::native_layout::UsesRemapping(token);
     const auto now=GetTickCount64();std::uint16_t value=0;
-    for(std::size_t index=0;index<halljoy::sparklink::su75::Factory.size();++index) {
+    const auto* factoryMap = halljoy::sparklink::model_layout::Factory(token);
+    for (std::size_t index = 0; index < factoryMap->size(); ++index) {
         const auto row=std::uint8_t(index/kSparkColsPerRow);
         if(!SparkRowFresh(row,now,6))continue;
-        const auto factory=halljoy::sparklink::su75::FactoryHid(index);
+        const auto factory = halljoy::sparklink::model_layout::FactoryHid(factoryMap, index);
         const auto key=remap?g_sparkRowColToHid[index].load():factory;
         if(factory && key==hid){if(owned)*owned=true;value=std::max(value,g_sparkPhysicalMilli[index].load());}
     }
@@ -425,18 +426,20 @@ static bool SparkCommitRouteRow(uint8_t row,
     if (row >= kSparkMaxRows) return false;
     SparkPublicationBegin();
     bool physicalChanged=false;
+    const auto modelToken = g_sparkModelToken.load();
+    const auto* factoryMap = halljoy::sparklink::model_layout::Factory(modelToken);
     std::array<uint16_t, kSparkKeyCount> rowValues{};
     std::array<bool, kSparkKeyCount> touched{};
     for (int col = 0; col < kSparkColsPerRow; ++col)
     {
         const auto index=(size_t)row*kSparkColsPerRow+(size_t)col;
-        if(g_sparkModelToken.load() && index<halljoy::sparklink::su75::Factory.size()) {
-            const auto factory=halljoy::sparklink::su75::FactoryHid(index);
+        if (factoryMap) {
+            const auto factory = halljoy::sparklink::model_layout::FactoryHid(factoryMap, index);
             if(factory) {
                 const auto value=SparkNormalizeRouteToMilli(factory,route[(size_t)col]);
                 const auto previous=g_sparkPhysicalMilli[index].exchange(value);
                 physicalChanged=physicalChanged || previous!=value;
-                if(!halljoy::native_layout::UsesRemapping(g_sparkModelToken.load()))g_sparkObservation.Publish(factory,factory,value,previous);
+                if(!halljoy::native_layout::UsesRemapping(modelToken))g_sparkObservation.Publish(factory,factory,value,previous);
                 if(previous && !value)g_sparkPhysicalReleases.fetch_add(1);
                 g_sparkPhysicalSamples.fetch_add(1);
             }
@@ -445,7 +448,7 @@ static bool SparkCommitRouteRow(uint8_t row,
         if (hid == 0) continue;
         touched[hid] = true;
         rowValues[hid] = std::max(rowValues[hid],
-            g_sparkModelToken.load() && index<g_sparkPhysicalMilli.size()?g_sparkPhysicalMilli[index].load():SparkNormalizeRouteToMilli(hid, route[(size_t)col]));
+            factoryMap && index<g_sparkPhysicalMilli.size()?g_sparkPhysicalMilli[index].load():SparkNormalizeRouteToMilli(hid, route[(size_t)col]));
     }
     for (uint16_t hid = 1; hid < kSparkKeyCount; ++hid)
         if (touched[hid])
@@ -1036,6 +1039,7 @@ static void SparkDiscoverLayout()
     g_sparkRowCount.store(0, std::memory_order_relaxed);
 
     const auto modelToken=g_sparkModelToken.load();
+    const auto* factoryMap = halljoy::sparklink::model_layout::Factory(modelToken);
     int highestActiveRow = -1;
     int emptyRun = 0;
     for (uint8_t row = 0; row < (uint8_t)(modelToken?6:kSparkMaxRows); ++row)
@@ -1049,7 +1053,7 @@ static void SparkDiscoverLayout()
         if (!rowRead) {
             if(!modelToken)break;
             g_sparkLayoutMissing.fetch_or(1u<<row);
-            for(int col=0;col<kSparkColsPerRow;++col)codes[col]=halljoy::sparklink::su75::Factory[row*kSparkColsPerRow+col];
+            for(int col=0;col<kSparkColsPerRow;++col)codes[col]=(*factoryMap)[row*kSparkColsPerRow+col];
             SupportLog_Event("spark.layout_metadata_unavailable",row);
         }
 
@@ -1085,10 +1089,11 @@ static void SparkDiscoverLayout()
 
     int rowCount = (highestActiveRow >= 0) ? (highestActiveRow + 1) : 0;
     g_sparkRowCount.store(rowCount, std::memory_order_relaxed);
-    if(modelToken) {
-        std::array<halljoy::native_layout::Key,81> keys{};std::size_t count=0;
-        for(std::size_t i=0;i<halljoy::sparklink::su75::Factory.size();++i) {
-            const auto factory=halljoy::sparklink::su75::FactoryHid(i);
+    if (factoryMap) {
+        std::array<halljoy::native_layout::Key, std::tuple_size_v<halljoy::sparklink::model_layout::FactoryMap>> keys{};
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < factoryMap->size(); ++i) {
+            const auto factory = halljoy::sparklink::model_layout::FactoryHid(factoryMap, i);
             if(factory)keys[count++]={factory,g_sparkRowColToHid[i].load()};
         }
         (void)halljoy::native_layout::Publish(modelToken,keys.data(),count);

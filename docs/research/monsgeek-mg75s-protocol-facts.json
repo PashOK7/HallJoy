@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "model": "MonsGeek MG75S HE",
+  "board": 1674,
+  "rf_version_command": 128,
+  "required_rf_version": 512,
+  "rf_handler": "0x01022F70",
+  "reply_prefix": [
+    128,
+    0,
+    2
+  ],
+  "manufacturer_parent": {
+    "path": ".local/research/monsgeek-20260922/26f7a06d.js",
+    "sha256": "0812bc667ab566b19fadd528b0b4d45da2a1072f76682c6664a9384844a404c6",
+    "locator": "FEA_CMD_GET_RF_VERSION=128; getRFVersion parses bytes1/2 little endian"
+  },
+  "firmware_sha256": "1a4ab7c21d7269ed5a9bdf81f3b25280e1ce91371d7ae0b88b2a719f0e81c525",
+  "evidence": "docs/current/MONSGEEK_MG75S_HE_2026-11-17.md",
+  "scope": "Extracted functional protocol facts, independently pinned to vendor producer/firmware; no vendor code or firmware redistributed.",
+  "nonce_payload_start": 8,
+  "nonce_payload_end": 63,
+  "nonce_handler_changes": [
+    1,
+    2
+  ],
+  "legacy_profile_command": 133,
+  "legacy_profile_handler": "0x01022ECA",
+  "legacy_matrix_command": 137,
+  "legacy_matrix_handler": "0x01022CE6",
+  "legacy_matrix_page_payload_index": 2,
+  "legacy_matrix_flash_base": "0x01040120",
+  "identity_usb_tail_produced": false,
+  "identity_handler": "0x01022F3C",
+  "legacy_producer": {
+    "path": ".local/research/monsgeek-20260922/main_0ed8aa02.js",
+    "sha256": "dc99520f35d96c06a6f663537512032b174a71705374c8729fe903a2689a9b5a",
+    "locator": "Pir -> f6t -> cZt -> Nze -> ZA -> _A -> sA -> Qj -> Mj; GET_PROFILE133, GET_KEYMATRIX137; Qj._getKeyMatrix payload1=profile,payload2=page"
+  }
+}

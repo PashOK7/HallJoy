@@ -176,8 +176,8 @@ def build_and_package(version):
     env = dict(os.environ)
     if LLVM.is_file():
         env['CXX'] = str(LLVM)  # MSVC runtime: no MinGW libstdc++ mix-up from PATH (as CI)
-    run(sys.executable, 'tools/run_native_backend_checks.py', '--require-compiler', env=env)
-    run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tools/build_release.ps1', env=env)
+    run('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        'tools/build_release.ps1', '-RunNativeChecks', env=env)
     out = ROOT / f'build/packages/HallJoy-{version}-Windows-x64'
     if out.exists():
         shutil.rmtree(out)  # a failed earlier attempt; the package is rebuilt from this exact EXE

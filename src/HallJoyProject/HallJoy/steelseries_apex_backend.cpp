@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <mutex>
 #include <process.h>
 #include <string>
@@ -14,6 +15,7 @@
 #include "steelseries_apex_backend.h"
 #include "steelseries_apex_protocol.h"
 #include "steelseries_apex_gen3_protocol.h"
+#include "steelseries_apex_mini_protocol.h"
 #include "debug_log.h"
 #include "support_log.h"
 #include "hid_io_operation.h"
@@ -25,6 +27,8 @@
 namespace {
 namespace tp=halljoy::apex;
 namespace tg=halljoy::apex::gen3;
+namespace mp=halljoy::apex::mini;
+using tp::ExchangeResult;
 std::atomic<std::uint64_t> g_layoutToken{0};
 std::atomic<unsigned> g_maxIntervalUs{0},g_averageIntervalUs{0};
 
@@ -32,7 +36,7 @@ constexpr std::uint64_t kHold=100;
 std::atomic<unsigned> g_pid{0},g_mapped{0};
 std::atomic<bool> g_stop{false},g_running{false},g_present{false},g_connected{false};
 // The last exclusive open failed because another program holds the interface.
-std::atomic<bool> g_busy{false};
+std::atomic<bool> g_busy{false},g_gen3RemapReady{false};
 std::atomic<std::uint64_t> g_ok{0},g_bad{0},g_last{0};
 std::atomic<unsigned> g_bytes{0},g_page{0},g_usage{0};
 std::mutex g_service;
@@ -54,6 +58,13 @@ struct Handle {
  explicit operator bool() const{return v!=INVALID_HANDLE_VALUE;}
 };
 struct Candidate {std::wstring path; HIDP_CAPS caps{};std::uint16_t pid=0;};
+bool AcceptCollection(unsigned pid, const HIDP_CAPS& caps) {
+ const auto page=caps.UsagePage,usage=caps.Usage,in=caps.InputReportByteLength,
+            out=caps.OutputReportByteLength,feature=caps.FeatureReportByteLength;
+ if(pid==mp::kPid)return mp::Collection(page,usage,in,out,feature);
+ if(pid==tg::kPid)return tg::Collection(page,usage,in,out,feature);
+ return tp::SupportedCollection(page,usage,in,out,feature);
+}
 std::vector<Candidate> Enumerate() {
  std::vector<Candidate> out;
  GUID guid{};HidD_GetHidGuid(&guid);
@@ -76,9 +87,7 @@ std::vector<Candidate> Enumerate() {
   if(!HidD_GetAttributes(meta.v,&a) || !tp::SupportedIdentity(a.VendorID,a.ProductID))continue;
   PHIDP_PREPARSED_DATA pp=nullptr;if(!HidD_GetPreparsedData(meta.v,&pp))continue;
   HIDP_CAPS caps{};bool valid=false;
-  valid=HidP_GetCaps(pp,&caps)==HIDP_STATUS_SUCCESS && (a.ProductID==tg::kPid ? tg::Collection(caps.UsagePage,caps.Usage,
-        caps.InputReportByteLength,caps.OutputReportByteLength,caps.FeatureReportByteLength) : tp::SupportedCollection(caps.UsagePage,caps.Usage,
-        caps.InputReportByteLength,caps.OutputReportByteLength,caps.FeatureReportByteLength));
+  valid=HidP_GetCaps(pp,&caps)==HIDP_STATUS_SUCCESS && AcceptCollection(a.ProductID,caps);
   HidD_FreePreparsedData(pp);
   const std::uint64_t shape=(std::uint64_t(caps.UsagePage)<<48)|(std::uint64_t(caps.InputReportByteLength)<<32)|
       (std::uint64_t(caps.OutputReportByteLength)<<16)|caps.FeatureReportByteLength;
@@ -91,39 +100,66 @@ std::vector<Candidate> Enumerate() {
  SetupDiDestroyDeviceInfoList(set);return out;
 }
 void Clear() {
- g_connected.store(false);halljoy::native_layout::Clear(g_layoutToken.exchange(0));
+ g_connected.store(false);g_gen3RemapReady.store(false);halljoy::native_layout::Clear(g_layoutToken.exchange(0));
  g_values.Clear();for(auto& values:g_assigned)values.Clear();g_last.store(0);g_maxIntervalUs.store(0);g_averageIntervalUs.store(0);
 }
-bool Exchange(HANDLE handle,const tp::Report& request,tp::Report& reply,bool modern=false) {
- // Legacy replies have no command/bank echo. Exclusive access, one transaction,
- // exact length and immediate disconnect on any failure prevent page misattribution.
- if(!(modern?tg::ReadOnlyRequest(request):tp::ReadOnlyRequest(request)))return false;
+enum class RequestFlavor { Legacy, Gen3, Mini };
+using LateReply = bool (*)(const tp::Report&);
+ExchangeResult ExchangeReport(HANDLE handle,const tp::Report& request,tp::Report& reply,RequestFlavor flavor, LateReply lateReply=nullptr) {
+ const bool allowed = flavor==RequestFlavor::Mini ? mp::ReadOnlyRequest(request) :
+                      flavor==RequestFlavor::Gen3 ? tg::ReadOnlyRequest(request) :
+                                                   tp::ReadOnlyRequest(request);
+ if(!allowed || g_stop.load())return ExchangeResult::Failed;
  HidIoOperation write(handle),read(handle);DWORD done=0,error=0;
- auto finish=[&](HidIoOperation& op,HidIoOperation::StartResult start,std::uint64_t deadline) {
-  if(start==HidIoOperation::StartResult::Failed)return false;
-  if(start==HidIoOperation::StartResult::Pending) {
-   HANDLE events[]={op.Event(),g_wake};
-   while(!g_stop.load()) {
-    const auto now=GetTickCount64();if(now>=deadline)break;
-    const auto wait=WaitForMultipleObjects(2,events,FALSE,static_cast<DWORD>(deadline-now));
-    if(wait==WAIT_OBJECT_0)return op.Finish(&done,&error,false);
-    if(wait==WAIT_FAILED || wait==WAIT_TIMEOUT)break;
-   }
-   op.CancelAndDrain(&done,&error);if(!g_stop.load())error=ERROR_TIMEOUT;return false;
-  }
-  return op.Finish(&done,&error,false);
- };
  const auto deadline=GetTickCount64()+100;
- if(g_stop.load())return false;
- if(!finish(write,write.StartWrite(request.data(),65,&error),deadline) || done!=65) {
-  SupportLog_Event("apex.write_failed",(std::uint64_t(request[1])<<48)|(std::uint64_t(request[2])<<32)|done,SupportLog_Win32(error));
-  DebugLog_Write(L"[steelseries_apex] write failed cmd=%02x arg=%u bytes=%lu error=%lu",request[1],request[2],done,error);return false;
+ bool timedOut=false;
+ auto finish=[&](HidIoOperation& op,HidIoOperation::StartResult start) {
+  if(start==HidIoOperation::StartResult::Failed)return false;
+  if(start==HidIoOperation::StartResult::Completed)return op.Finish(&done,&error,false);
+  HANDLE events[]={op.Event(),g_wake};
+  DWORD wait=WAIT_TIMEOUT,waitError=ERROR_SUCCESS;
+  while(!g_stop.load()) {
+   const auto now=GetTickCount64();if(now>=deadline){wait=WAIT_TIMEOUT;break;}
+   wait=WaitForMultipleObjects(2,events,FALSE,static_cast<DWORD>(deadline-now));
+   if(wait==WAIT_OBJECT_0)return op.Finish(&done,&error,false);
+   if(wait==WAIT_FAILED){waitError=GetLastError();break;}
+   if(wait==WAIT_TIMEOUT)break;
+  }
+  op.CancelAndDrain(&done,&error);
+  if(g_stop.load()){error=ERROR_OPERATION_ABORTED;return false;}
+  if(wait==WAIT_FAILED){error=waitError;return false;}
+  if(error==ERROR_SUCCESS)return true; // Completion won the race with cancellation.
+  timedOut=error==ERROR_OPERATION_ABORTED && wait==WAIT_TIMEOUT;
+  if(timedOut)error=ERROR_TIMEOUT;
+  return false;
+ };
+ const auto command=(std::uint64_t(request[1])<<48)|(std::uint64_t(request[2])<<32);
+ if(!finish(write,write.StartWrite(request.data(),65,&error)) || done!=65) {
+  SupportLog_Event("apex.write_failed",command|done,SupportLog_Win32(error));
+  DebugLog_Write(L"[steelseries_apex] write failed cmd=%02x arg=%u bytes=%lu error=%lu",request[1],request[2],done,error);
+  return ExchangeResult::Failed;
  }
- if(!finish(read,read.StartRead(reply.data(),65,&error),deadline) || done!=65 || reply[0]!=0) {
-  SupportLog_Event("apex.reply_failed",(std::uint64_t(request[1])<<48)|(std::uint64_t(request[2])<<32)|done,SupportLog_Win32(error));
-  DebugLog_Write(L"[steelseries_apex] reply failed cmd=%02x arg=%u bytes=%lu error=%lu",request[1],request[2],done,error);return false;
+ auto readReply=[&]{
+  done=0;
+  if(!finish(read,read.StartRead(reply.data(),65,&error)))
+   return timedOut?ExchangeResult::ReadTimeout:ExchangeResult::Failed;
+  return done==65 && !reply[0]?ExchangeResult::Received:ExchangeResult::InvalidReply;
+ };
+ auto result=readReply();
+ if(result==ExchangeResult::Received && lateReply && lateReply(reply)){
+  // One earlier optional request can still have a queued answer. Read again
+  // without sending another command or extending the transaction deadline.
+  SupportLog_Event("apex.late_metadata_discarded",command);
+  result=readReply();
  }
- return true;
+ if(result!=ExchangeResult::Received){
+  SupportLog_Event("apex.reply_failed",command|done,SupportLog_Win32(error));
+  DebugLog_Write(L"[steelseries_apex] reply failed cmd=%02x arg=%u bytes=%lu error=%lu",request[1],request[2],done,error);
+ }
+ return result;
+}
+bool Exchange(HANDLE handle,const tp::Report& request,tp::Report& reply){
+ return ExchangeReport(handle,request,reply,RequestFlavor::Legacy)==ExchangeResult::Received;
 }
 bool ReadRanges(HANDLE h,tp::Ranges& ranges) {
  tp::Ranges next{};tp::Report reply{};
@@ -147,11 +183,12 @@ std::uint64_t Gen3NowUs(){
  const auto ticks=static_cast<std::uint64_t>(t.QuadPart);
  return (ticks/frequency)*1000000+(ticks%frequency)*1000000/frequency;
 }
-bool Gen3Ranges(HANDLE h,unsigned layout,tp::Ranges& ranges) {
+template<class ExchangeGen3>
+bool Gen3Ranges(ExchangeGen3& exchange,unsigned layout,tp::Ranges& ranges) {
  tp::Ranges next{};tp::Report reply{};
  for(unsigned start=0;start<68;start+=tg::kRangeCount){
   const auto count=std::min(tg::kRangeCount,68-start);
-  if(!Exchange(h,tg::RangeRequest(start,count),reply,true))return false;
+  if(exchange(tg::RangeRequest(start,count),reply)!=ExchangeResult::Received)return false;
   const auto why=tg::ParseRanges(reply,start,count,next);
   if(why!=tg::Refusal::None){
    SupportLog_Event("apex.gen3_ranges_refused",(std::uint64_t(start)<<32)|unsigned(why),SupportLog_Protocol(reply[2]));
@@ -161,19 +198,6 @@ bool Gen3Ranges(HANDLE h,unsigned layout,tp::Ranges& ranges) {
  tg::PhysicalRanges(layout,next);
  for(unsigned i=0;i<68;++i)if(tp::kMap[i]>=4 && tp::kMap[i]<=29 && next[i].high<=next[i].low){SupportLog_Event("apex.gen3_calibration_unusable",i);return false;}
  ranges=next;return true;
-}
-bool Gen3Mappings(HANDLE h,tg::Mappings& maps){
- tg::Mappings next{};tp::Report reply{};
- for(unsigned start=0;start<68;start+=tg::kMappingCount){
-  const auto count=std::min(tg::kMappingCount,68-start);
-  if(!Exchange(h,tg::MappingRequest(start,count),reply,true))return false;
-  const auto why=tg::ParseMappings(reply,start,count,next);
-  if(why!=tg::Refusal::None){
-   SupportLog_Event("apex.gen3_mapping_refused",(std::uint64_t(start)<<32)|unsigned(why),SupportLog_Protocol(reply[2]));
-   DebugLog_Write(L"[steelseries_apex] Gen3 mapping rejected start=%u count=%u reason=%S status=%u",start,count,tg::RefusalName(why),reply[2]);return false;
-  }
- }
- maps=next;return true;
 }
 bool Gen3PublishMappings(std::uint64_t token,const tg::Mappings& maps,const tp::Ranges& ranges,const tp::Matrix& values,std::uint64_t now,unsigned layout){
  const auto index=1u-g_assignedIndex.load();auto& assigned=g_assigned[index];assigned.Clear();
@@ -191,39 +215,47 @@ bool Gen3PublishMappings(std::uint64_t token,const tg::Mappings& maps,const tp::
   }
  }
  if(!halljoy::native_layout::Publish(token,keys.data(),keyCount))return false;
- g_layoutToken.store(token);g_assignedIndex.store(index);SupportLog_Event("apex.gen3_remap_ready",remapped,SupportLog_Data(special));return true;
+ g_assignedIndex.store(index);
+ g_gen3RemapReady.store(true);
+ SupportLog_Event("apex.gen3_remap_ready",remapped,SupportLog_Data(special));return true;
 }
-void RunGen3(HANDLE h,const Candidate& c) {
+void Gen3UseFactory(std::uint64_t token,unsigned reason){
+ if(g_gen3RemapReady.exchange(false))halljoy::native_layout::Clear(token);
+ SupportLog_Event("apex.gen3_factory_mapping",reason);
+}
+template<class ExchangeGen3,class Claim,class Clock>
+void RunGen3(ExchangeGen3&& exchange,Claim&& claim,Clock&& clock,unsigned refreshDelayMs=2000) {
  SupportLog_Event("apex.gen3_revision",1);
  SupportLog_Event("apex.gen3_stage",1);
  tp::Report reply{};
- if(!Exchange(h,tp::VersionRequest(),reply,true)){++g_bad;return;}
+ if(exchange(tp::VersionRequest(),reply)!=ExchangeResult::Received){++g_bad;return;}
  std::uint64_t version=0;for(unsigned i=0;i<8;++i)version|=std::uint64_t(reply[i+3])<<(i*8);
  SupportLog_Event("apex.gen3_firmware_ascii_le",version,SupportLog_Protocol(reply[2]));
  if(!tg::Version(reply)){SupportLog_Event("apex.gen3_firmware_not_admitted",version);++g_bad;return;}
  SupportLog_Event("apex.gen3_stage",2);
  unsigned layout=255,region=255;
- if(!Exchange(h,tg::LayoutRequest(),reply,true) || !tg::Layout(reply,layout)){
+ if(exchange(tg::LayoutRequest(),reply)!=ExchangeResult::Received || !tg::Layout(reply,layout)){
   SupportLog_Event("apex.gen3_layout_refused",reply[2]);++g_bad;return;
  }
- if(!Exchange(h,tg::RegionRequest(),reply,true) || !tg::Region(reply,region)){
-  SupportLog_Event("apex.gen3_region_refused",reply[2]);++g_bad;return;
- }
+ const auto regionResult=exchange(tg::RegionRequest(),reply);
+ if(regionResult!=ExchangeResult::Received || !tg::Region(reply,region))
+  SupportLog_Event("apex.gen3_region_refused",static_cast<unsigned>(regionResult),SupportLog_Protocol(reply[2]));
  const auto token=halljoy::layout_identity::Token("steelseries-apex",tg::LayoutProduct(layout));
- if(!token){SupportLog_Event("apex.gen3_layout_missing",layout);++g_bad;return;}
+ if(!token)SupportLog_Event("apex.gen3_layout_missing",layout);
  SupportLog_Event("apex.gen3_layout_region",(std::uint64_t(layout)<<32)|region);
  SupportLog_Event("apex.gen3_stage",3);
- tp::Ranges ranges{};if(!Gen3Ranges(h,layout,ranges)){++g_bad;return;}
+ tp::Ranges ranges{};if(!Gen3Ranges(exchange,layout,ranges)){++g_bad;return;}
  SupportLog_Event("apex.gen3_stage",4);
- tg::Mappings maps{};if(!Gen3Mappings(h,maps)){++g_bad;return;}
- bool mappingChanged=true;
+ tg::Mappings maps{};
+ bool mappingChanged=false;
  unsigned mapped=0,spanMin=4096,spanMax=0;
  for(unsigned i=0;i<68;++i)if(ranges[i].high>ranges[i].low){
   if(!g_values.Bind(static_cast<std::uint8_t>(i+1),static_cast<std::uint16_t>(tg::FactoryHid(i)))){++g_bad;return;}
   ++mapped;const unsigned span=ranges[i].high-ranges[i].low;spanMin=std::min(spanMin,span);spanMax=std::max(spanMax,span);
  }
  SupportLog_Event("apex.gen3_calibrated_keys",mapped,SupportLog_Data((std::uint64_t(spanMin)<<32)|spanMax));
- g_mapped.store(mapped);auto summary=GetTickCount64(),nextRefresh=summary+2000,previousPublishUs=std::uint64_t{0};
+ g_mapped.store(mapped);auto summary=clock(),nextRefresh=summary;
+ std::uint64_t previousPublishUs=0;
  std::uint64_t frames=0,changes=0,releases=0,intervalSumUs=0;unsigned refreshPart=0;
  tp::Ranges pendingRanges{};tg::Mappings pendingMaps{};
  unsigned maxUs=0,observedMin=4096,observedMax=0;tp::Matrix previous{};
@@ -235,33 +267,37 @@ void RunGen3(HANDLE h,const Candidate& c) {
   DebugLog_Write(L"[steelseries_apex] Gen3 frames=%llu sensor_changes=%llu returned_to_low=%llu average_update_interval_us=%u max_update_interval_us=%u",frames,changes,releases,g_averageIntervalUs.load(),maxUs);
  };
  while(!g_stop.load()){
-  const auto startMs=GetTickCount64();
+  const auto startMs=clock();
   tp::Matrix values{};bool valid=true;
   for(unsigned start=0;start<68;start+=tg::kDepthCount){
    const auto count=std::min(tg::kDepthCount,68-start);
-   if(!Exchange(h,tg::DepthRequest(start,count),reply,true)){valid=false;break;}
+   if(exchange(tg::DepthRequest(start,count),reply)!=ExchangeResult::Received){valid=false;break;}
    const auto why=tg::ParseDepth(reply,start,count,values);
    if(why!=tg::Refusal::None){
     SupportLog_Event("apex.gen3_depth_refused",(std::uint64_t(start)<<32)|unsigned(why),SupportLog_Protocol(reply[2]));
     DebugLog_Write(L"[steelseries_apex] Gen3 depth rejected start=%u count=%u reason=%S status=%u",start,count,tg::RefusalName(why),reply[2]);valid=false;break;
    }
   }
-  const auto now=GetTickCount64(),nowUs=Gen3NowUs();const auto elapsed=static_cast<unsigned>(std::min<std::uint64_t>(0xffffffff,now-startMs));
+  const auto now=clock(),nowUs=Gen3NowUs();const auto elapsed=static_cast<unsigned>(std::min<std::uint64_t>(0xffffffff,now-startMs));
+  if(g_stop.load())break;
   if(!valid || elapsed>100){if(elapsed>100)SupportLog_Event("apex.gen3_frame_expired",elapsed);++g_bad;break;}
   const auto sensorFaults=tg::SensorFaults(layout,values,ranges);
   if(sensorFaults){SupportLog_Event("apex.gen3_sensor_faults",sensorFaults);++g_bad;break;}
-  if(mappingChanged){if(!Gen3PublishMappings(token,maps,ranges,values,now,layout)){++g_bad;break;}mappingChanged=false;}
+  if(mappingChanged){
+   if(!Gen3PublishMappings(token,maps,ranges,values,now,layout))Gen3UseFactory(token,1);
+   mappingChanged=false;
+  }
   if(!g_connected.load()){
-   if(!NativeAnalogRouting_Claim(tp::kVid,c.pid,c.path.c_str(),NativeAnalogProtocol::SteelSeriesApex) &&
-      !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::SteelSeriesApex))break;
+   if(!claim())break;
    g_layoutToken.store(token);SupportLog_Event("apex.gen3_stage",5);SupportLog_Event("apex.gen3_analog_connected",mapped);
    DebugLog_Write(L"[steelseries_apex] exact wired Gen3 1038:1642 firmware 1.19.7; live sensor reads, layout=%u region=%u keys=%u",layout,region,mapped);
   }
+  auto* assigned=g_gen3RemapReady.load()?&g_assigned[g_assignedIndex.load()]:nullptr;
   for(unsigned i=0;i<68;++i){
    const auto value=tp::Normalize(values[i],ranges[i]);
    if(ranges[i].high>ranges[i].low){observedMin=std::min(observedMin,unsigned(values[i]));observedMax=std::max(observedMax,unsigned(values[i]));changes+=values[i]!=previous[i];releases+=previous[i]>ranges[i].low && values[i]<=ranges[i].low;}
    g_values.Publish(static_cast<std::uint8_t>(i+1),value,now);
-   g_assigned[g_assignedIndex.load()].Publish(static_cast<std::uint8_t>(i+1),value,now);
+   if(assigned)assigned->Publish(static_cast<std::uint8_t>(i+1),value,now);
   }
   previous=values;
   if(previousPublishUs){
@@ -271,39 +307,132 @@ void RunGen3(HANDLE h,const Candidate& c) {
   }
   previousPublishUs=nowUs;g_maxIntervalUs.store(maxUs);g_last.store(now);++g_ok;++frames;g_connected.store(true);
   if(frames==1 || frames==100 || frames==1000 || now-summary>=30000){log();summary=now;}
-  // Publish input first. Amortize a read-only metadata sweep over 14 input
-  // frames, one extra transaction per frame, instead of a 14-request pause.
-  if(now>=nextRefresh){
-   constexpr unsigned rangeParts=(68+tg::kRangeCount-1)/tg::kRangeCount;
-   constexpr unsigned mapParts=(68+tg::kMappingCount-1)/tg::kMappingCount;
-   tg::Refusal why=tg::Refusal::None;bool exchanged=false;
-   if(refreshPart<rangeParts){
-    const unsigned start=refreshPart*tg::kRangeCount,count=std::min(tg::kRangeCount,68-start);
-    exchanged=Exchange(h,tg::RangeRequest(start,count),reply,true);
-    if(exchanged)why=tg::ParseRanges(reply,start,count,pendingRanges);
-   }else{
-    const unsigned start=(refreshPart-rangeParts)*tg::kMappingCount,count=std::min(tg::kMappingCount,68-start);
-    exchanged=Exchange(h,tg::MappingRequest(start,count),reply,true);
-    if(exchanged)why=tg::ParseMappings(reply,start,count,pendingMaps);
-   }
-   if(!exchanged || why!=tg::Refusal::None){
+  // Spread optional mappings and required calibration over live frames.
+  if(now<nextRefresh)continue;
+  constexpr unsigned rangeParts=(68+tg::kRangeCount-1)/tg::kRangeCount;
+  constexpr unsigned mapParts=(68+tg::kMappingCount-1)/tg::kMappingCount;
+  if(refreshPart<rangeParts){
+   const unsigned start=refreshPart*tg::kRangeCount,count=std::min(tg::kRangeCount,68-start);
+   const auto result=exchange(tg::RangeRequest(start,count),reply);
+   const auto why=result==ExchangeResult::Received?tg::ParseRanges(reply,start,count,pendingRanges):tg::Refusal::None;
+   if(result!=ExchangeResult::Received || why!=tg::Refusal::None){
     SupportLog_Event("apex.gen3_refresh_refused",refreshPart,SupportLog_Protocol(unsigned(why)));++g_bad;break;
    }
-   if(++refreshPart==rangeParts+mapParts){
-    tg::PhysicalRanges(layout,pendingRanges);bool same=true,usable=true;
-    for(unsigned i=0;i<68;++i){
-     if((ranges[i].high>ranges[i].low)!=(pendingRanges[i].high>pendingRanges[i].low))same=false;
-     if(tp::kMap[i]>=4 && tp::kMap[i]<=29 && pendingRanges[i].high<=pendingRanges[i].low)usable=false;
-    }
-    if(!same || !usable){SupportLog_Event("apex.gen3_population_changed",mapped);++g_bad;break;}
-    ranges=pendingRanges;mappingChanged=maps!=pendingMaps;maps=pendingMaps;
-    refreshPart=0;nextRefresh=GetTickCount64()+2000;
+   if(++refreshPart!=rangeParts)continue;
+   tg::PhysicalRanges(layout,pendingRanges);
+   bool same=true,usable=true;
+   for(unsigned i=0;i<68;++i){
+    if((ranges[i].high>ranges[i].low)!=(pendingRanges[i].high>pendingRanges[i].low))same=false;
+    if(tp::kMap[i]>=4 && tp::kMap[i]<=29 && pendingRanges[i].high<=pendingRanges[i].low)usable=false;
+   }
+   if(!same || !usable){SupportLog_Event("apex.gen3_population_changed",mapped);++g_bad;break;}
+   ranges=pendingRanges;
+   if(token)continue;
+  }else{
+   const unsigned start=(refreshPart-rangeParts)*tg::kMappingCount,count=std::min(tg::kMappingCount,68-start);
+   const auto result=exchange(tg::MappingRequest(start,count),reply);
+   const auto why=result==ExchangeResult::Received?tg::ParseMappings(reply,start,count,pendingMaps):tg::Refusal::None;
+   if(result!=ExchangeResult::Received || why!=tg::Refusal::None){
+    SupportLog_Event("apex.gen3_mapping_refused",(std::uint64_t(start)<<32)|unsigned(why),SupportLog_Data(unsigned(result)));
+    Gen3UseFactory(token,2);
+   }else{
+    if(++refreshPart!=rangeParts+mapParts)continue;
+    mappingChanged=!g_gen3RemapReady.load() || maps!=pendingMaps;
+    maps=pendingMaps;
    }
   }
+  refreshPart=0;
+  nextRefresh=clock()+refreshDelayMs;
  }
  log();SupportLog_Event("apex.gen3_session_end",g_stop.load()?1:0);
 }
-void Run(const Candidate& c) {
+
+bool RunMini(HANDLE handle, const Candidate& candidate) {
+    SupportLog_Event("apex.mini_begin", candidate.pid);
+    mp::Session session;
+    bool firstRead = true;
+    auto exchange = [&](const tp::Report& request, tp::Report& reply, bool layoutMayBePending=false) {
+        if (firstRead && request[2] == 0xa2) {
+            firstRead = false;
+            SupportLog_Event("apex.mini_first_request", 0xa2);
+        }
+        const auto result = ExchangeReport(handle, request, reply, RequestFlavor::Mini,
+                                           layoutMayBePending ? mp::IsLateLayoutReply : nullptr);
+        if (result == ExchangeResult::Received &&
+            (request == mp::NordicVersionRequest() || request == mp::StmVersionRequest()))
+            SupportLog_Event("apex.mini_firmware", FirmwareBytes(reply), SupportLog_Data(request[1]));
+        if (request == mp::LayoutRequest() && result != ExchangeResult::Received)
+            SupportLog_Event("apex.mini_layout_unavailable", static_cast<unsigned>(result));
+        return result;
+    };
+    auto refuse = [&](const mp::Outcome& outcome) {
+        if (g_stop.load()) return;
+        ++g_bad;
+        SupportLog_Event("apex.mini_refused", static_cast<unsigned>(outcome.stage),
+                         SupportLog_Data((std::uint64_t(outcome.error) << 32) | outcome.page));
+        if (outcome.envelope)
+            SupportLog_Event("apex.mini_reply_shape", outcome.envelope, SupportLog_Data(outcome.page));
+    };
+    auto outcome = session.Start(exchange);
+    if (!outcome) {
+        refuse(outcome);
+        return false;
+    }
+    if (g_stop.load()) return false;
+    if (!NativeAnalogRouting_Claim(tp::kVid, candidate.pid, candidate.path.c_str(), NativeAnalogProtocol::SteelSeriesApex) &&
+        !NativeAnalogRouting_IsClaimedBy(candidate.path.c_str(), NativeAnalogProtocol::SteelSeriesApex)) {
+        SupportLog_Event("apex.mini_ownership_refused", candidate.pid);
+        return false;
+    }
+    session.Bind(g_values);
+    if (session.Ansi())
+        g_layoutToken.store(halljoy::layout_identity::Token("steelseries-apex", mp::kAnsiProduct));
+    g_mapped.store(session.Mapped());
+    SupportLog_Event("apex.mini_first_sample", session.Mapped(), SupportLog_Data(session.Ansi()));
+    std::uint64_t frames = 0, releases = 0;
+    unsigned simultaneous = 0;
+    auto lastLog = GetTickCount64();
+    auto log = [&] {
+        SupportLog_Event("apex.mini_frames", frames, SupportLog_Data(simultaneous));
+        SupportLog_Event("apex.mini_releases", releases);
+    };
+    auto previousUs = Gen3NowUs();
+    while (!g_stop.load()) {
+        const auto now = GetTickCount64(), nowUs = Gen3NowUs();
+        if (frames) {
+            const auto interval = static_cast<unsigned>(std::min<std::uint64_t>(nowUs - previousUs, 0xffffffff));
+            g_maxIntervalUs.store(std::max(g_maxIntervalUs.load(), interval));
+            const auto avg = g_averageIntervalUs.load();
+            g_averageIntervalUs.store(avg ? static_cast<unsigned>((std::uint64_t(avg) * 7 + interval) / 8) : interval);
+        }
+        previousUs = nowUs;
+        simultaneous = std::max(simultaneous, session.Publish(g_values, now, releases));
+        ++frames;
+        ++g_ok;
+        g_last.store(now);
+        g_connected.store(true);
+        if (now - lastLog >= 1000) {
+            log();
+            lastLog = now;
+        }
+        // The stock USB tunnel waits synchronously for STM ready. Keep requests
+        // serialized and leave slack for typing and other controller work.
+        WaitForSingleObject(g_wake, 8);
+        if (g_stop.load()) break;
+        const auto started = GetTickCount64();
+        outcome = session.ReadFrame(exchange);
+        if (!outcome || GetTickCount64() - started > kHold) {
+            if (outcome) outcome = {mp::Stage::Live, mp::Error::Transport};
+            refuse(outcome);
+            break;
+        }
+    }
+    Clear();
+    log();
+    return g_stop.load();
+}
+
+void Run(const Candidate& c,std::vector<std::wstring>& miniBlocked) {
  Clear();g_pid.store(c.pid);g_bytes.store(65);g_page.store(c.caps.UsagePage);g_usage.store(c.caps.Usage);
  Handle input(CreateFileW(c.path.c_str(),GENERIC_READ|GENERIC_WRITE,0,
                          nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr));
@@ -322,14 +451,29 @@ void Run(const Candidate& c) {
  }
  PHIDP_PREPARSED_DATA openedPp=nullptr;HIDP_CAPS openedCaps{};
  const bool gotCaps=HidD_GetPreparsedData(input.v,&openedPp)!=FALSE;
- const bool validCaps=gotCaps && HidP_GetCaps(openedPp,&openedCaps)==HIDP_STATUS_SUCCESS &&
-  (c.pid==tg::kPid?tg::Collection(openedCaps.UsagePage,openedCaps.Usage,openedCaps.InputReportByteLength,openedCaps.OutputReportByteLength,openedCaps.FeatureReportByteLength):
-                   tp::SupportedCollection(openedCaps.UsagePage,openedCaps.Usage,openedCaps.InputReportByteLength,openedCaps.OutputReportByteLength,openedCaps.FeatureReportByteLength));
+ const bool validCaps=gotCaps && HidP_GetCaps(openedPp,&openedCaps)==HIDP_STATUS_SUCCESS && AcceptCollection(c.pid,openedCaps);
  if(openedPp)HidD_FreePreparsedData(openedPp);
  if(!validCaps){SupportLog_Event("apex.opened_caps_refused",c.pid);++g_bad;return;}
  SupportLog_Event("apex.device",c.pid);
  if(!HidD_FlushQueue(input.v)) {SupportLog_Event("apex.flush_failed",0,SupportLog_Win32(GetLastError()));++g_bad;DebugLog_Write(L"[steelseries_apex] input queue flush failed error=%lu",GetLastError());return;}
- if(c.pid==tg::kPid){RunGen3(input.v,c);Clear();return;}
+ if(c.pid==mp::kPid) {
+  if(!RunMini(input.v,c) && !g_stop.load())miniBlocked.push_back(c.path);
+  Clear();
+  SupportLog_Event("apex.mini_cleanup",g_stop.load()?1:0);
+  return;
+ }
+ if(c.pid==tg::kPid){
+  auto exchange=[&](const tp::Report& request,tp::Report& reply){
+   // Required Gen3 sensor replies echo F3; a late F5 or B6 is never sensor data.
+   const LateReply late=request[1]==0xf3?+[](const tp::Report& p){return p[1]==0xf5 || p[1]==0xb6;}:nullptr;
+   return ExchangeReport(input.v,request,reply,RequestFlavor::Gen3,late);
+  };
+  RunGen3(exchange,[&]{
+   return NativeAnalogRouting_Claim(tp::kVid,c.pid,c.path.c_str(),NativeAnalogProtocol::SteelSeriesApex) ||
+          NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::SteelSeriesApex);
+  },[]{return static_cast<std::uint64_t>(GetTickCount64());});
+  Clear();return;
+ }
  tp::Report reply{};
  SupportLog_Event("apex.version_query",0x90);
  if(!Exchange(input.v,tp::VersionRequest(),reply)) {++g_bad;return;}
@@ -381,13 +525,20 @@ void Run(const Candidate& c) {
 }
 unsigned __stdcall Worker(void*) {
  try {
+  std::vector<std::wstring> miniBlocked;
   while(!g_stop.load()) {
    const auto devices=Enumerate();g_present.store(!devices.empty());
+   miniBlocked.erase(std::remove_if(miniBlocked.begin(),miniBlocked.end(),[&](const auto& path) {
+    return std::none_of(devices.begin(),devices.end(),[&](const Candidate& c) { return c.path==path; });
+   }),miniBlocked.end());
    for(const auto& c:devices) {
     if(g_stop.load())break;
     if(NativeAnalogRouting_IsClaimed(c.path.c_str()) &&
-       !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::SteelSeriesApex))continue;
-    Run(c);
+       !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::SteelSeriesApex)) {
+     if(c.pid==mp::kPid)SupportLog_Event("apex.mini_ownership_refused",c.pid);
+     continue;
+    }
+    if(std::find(miniBlocked.begin(),miniBlocked.end(),c.path)==miniBlocked.end())Run(c,miniBlocked);
    }
    // A transient metadata/open failure must not strand an already attached device.
    if(!g_stop.load())WaitForSingleObject(g_wake,devices.empty()?2000:1000);
@@ -425,7 +576,8 @@ void Notify(){std::lock_guard<std::mutex> lock(g_service);if(g_wake)SetEvent(g_w
 bool Present(){return g_present.load();}
 bool Connected(){return g_connected.load();}
 const halljoy::physical_analog::Publication& ActiveValues(){
- return halljoy::native_layout::UsesRemapping(g_layoutToken.load())?g_assigned[g_assignedIndex.load()]:g_values;
+ return g_pid.load()==tg::kPid && g_gen3RemapReady.load() &&
+        halljoy::native_layout::UsesRemapping(g_layoutToken.load())?g_assigned[g_assignedIndex.load()]:g_values;
 }
 bool Owns(std::uint16_t hid){return Connected() && ActiveValues().Owns(hid);}
 std::uint16_t Get(std::uint16_t hid){return Owns(hid)?ActiveValues().Read(hid,GetTickCount64(),kHold).milli:0;}
@@ -444,15 +596,173 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
  out->maximumIntervalUs=g_maxIntervalUs.load();
  out->averageIntervalUs=g_averageIntervalUs.load();
  out->updateHz10=out->averageIntervalUs?10000000u/out->averageIntervalUs:0;
- if(Connected() && out->productId==tg::kPid)out->verifiedLayoutToken=g_layoutToken.load();
- // Only the original full-size Apex Pro has a verified layout (official GG geometry).
+ if(Connected() && (out->productId==tg::kPid || out->productId==mp::kPid))out->verifiedLayoutToken=g_layoutToken.load();
+ // The original full-size Apex Pro uses its fixed official GG layout.
  if(Connected() && out->productId==tp::kPid)
   out->verifiedLayoutToken=halljoy::layout_identity::Token("steelseries-apex","APEXPRO-1038-1610");
  wcscpy_s(out->status,Connected()?L"Apex Pro: analog sensors connected":
+                              out->productId==mp::kPid?L"Apex Pro Mini Wireless: waiting for USB firmware 3.24.1 and live sensors":
                               out->productId==tg::kPid?L"Apex Pro TKL Gen 3: waiting for reviewed firmware 1.19.7 and live sensors":
                               L"Apex Pro: waiting for firmware 4.16.8 and calibrated sensor data");
 }
 }
+
+int SteelSeriesApex_TestMini() {
+    enum class Scenario { Ansi, Region, UnknownLayout, SparseCalibration, OutsideAnsiSlots, LayoutTimeout, LateLayout,
+                          NordicFirmware, StmFirmware, Transport, LayoutDisconnected, UnsynchronizedLayout,
+                          CalibrationReply, SensorReply, NoCalibration };
+    const auto knownToken = halljoy::layout_identity::Token("steelseries-apex", mp::kAnsiProduct);
+    if (!knownToken || !halljoy::layout_identity::Match(knownToken) ||
+        halljoy::layout_identity::Token("steelseries-apex", "APEXPROMINIWIRELESS-1038-1624-ANSI") ||
+        halljoy::layout_identity::Token("steelseries-apex", "APEXPROMINIWIRELESS-1038-1626-ISO"))
+        return 1;
+    HIDP_CAPS caps{};
+    caps.UsagePage = 0xffc0;
+    caps.Usage = 1;
+    caps.InputReportByteLength = 65;
+    caps.OutputReportByteLength = 65;
+    caps.FeatureReportByteLength = 642;
+    if (!tp::SupportedIdentity(tp::kVid, mp::kPid) || !AcceptCollection(mp::kPid, caps)) return 2;
+    if (tp::SupportedIdentity(tp::kVid, 0x1624) || tp::SupportedIdentity(tp::kVid, 0x1627) ||
+        tp::SupportedIdentity(0x3151, mp::kPid)) return 3;
+    caps.UsagePage = 0xffc1;
+    if (AcceptCollection(mp::kPid, caps)) return 4;
+    caps.UsagePage = 0xffc0;
+    caps.FeatureReportByteLength = 643;
+    if (AcceptCollection(mp::kPid, caps)) return 5;
+    if (mp::ReadOnlyRequest(mp::StmPage(0x20, 0, 1)) ||
+        mp::ReadOnlyRequest(mp::StmPage(0xa2, 0, 33)) ||
+        mp::ReadOnlyRequest(mp::StmPage(0xb1, 64, 6))) return 6;
+
+    for (const auto scenario : {Scenario::Ansi, Scenario::Region, Scenario::UnknownLayout,
+                                Scenario::SparseCalibration, Scenario::OutsideAnsiSlots, Scenario::LayoutTimeout,
+                                Scenario::LateLayout, Scenario::NordicFirmware, Scenario::StmFirmware,
+                                Scenario::Transport, Scenario::LayoutDisconnected, Scenario::UnsynchronizedLayout,
+                                Scenario::CalibrationReply, Scenario::SensorReply, Scenario::NoCalibration}) {
+        mp::Session session;
+        halljoy::physical_analog::Publication values;
+        bool invalidCommand = false;
+        unsigned step = 0, analogRequests = 0, frame = 0;
+        auto exchange = [&](const tp::Report& request, tp::Report& reply, bool layoutMayBePending=false) {
+            reply.fill(0);
+            ++step;
+            const bool layoutTimedOut = scenario == Scenario::LayoutTimeout || scenario == Scenario::LateLayout ||
+                                        scenario == Scenario::UnsynchronizedLayout;
+            if (!mp::ReadOnlyRequest(request) || (layoutMayBePending != (layoutTimedOut && step == 4))) {
+                invalidCommand = true;
+                return ExchangeResult::Failed;
+            }
+            const auto put = [&](unsigned index, unsigned value) {
+                reply[index] = static_cast<unsigned char>(value & 0xff);
+                reply[index + 1] = static_cast<unsigned char>(value >> 8);
+            };
+            if (request == mp::NordicVersionRequest() || request == mp::StmVersionRequest()) {
+                if (scenario == Scenario::Transport) return ExchangeResult::Failed;
+                const bool unexpected = (scenario == Scenario::NordicFirmware && step == 1) ||
+                                        (scenario == Scenario::StmFirmware && step == 2);
+                std::memcpy(reply.data() + 1, unexpected ? "3.24.0" : "3.24.1", 7);
+                return ExchangeResult::Received;
+            }
+            if (request == mp::LayoutRequest()) {
+                if (scenario == Scenario::LayoutDisconnected) return ExchangeResult::Failed;
+                if (layoutTimedOut) return ExchangeResult::ReadTimeout;
+                if (scenario == Scenario::UnknownLayout) reply[1] = 0xff;
+                if (scenario == Scenario::Region) reply[5] = 0xff;
+                return ExchangeResult::Received;
+            }
+            const unsigned count = request[3], offset = request[4];
+            if (request[2] == 0xb1) {
+                if (layoutMayBePending && scenario == Scenario::UnsynchronizedLayout)
+                    return ExchangeResult::ReadTimeout;
+                if (layoutMayBePending && scenario == Scenario::LateLayout && !mp::IsLateLayoutReply(reply))
+                    return ExchangeResult::Failed;
+                reply[1] = 0xb1;
+                reply[2] = static_cast<unsigned char>(count);
+                reply[3] = static_cast<unsigned char>(offset);
+                if (scenario == Scenario::CalibrationReply) ++reply[3];
+                if (layoutMayBePending && mp::IsLateLayoutReply(reply)) return ExchangeResult::Failed;
+                if (scenario == Scenario::NoCalibration) {
+                    reply[4] = 7;
+                    return ExchangeResult::Received;
+                }
+                for (unsigned i = 0; i < count; ++i) {
+                    if (scenario == Scenario::SparseCalibration && offset + i == 1) continue;
+                    put(5 + 4 * i, 700);
+                    put(7 + 4 * i, 3200);
+                }
+                return ExchangeResult::Received;
+            }
+            ++analogRequests;
+            for (unsigned i = 0; i < count; ++i) {
+                const auto slot = offset + i;
+                unsigned sample = 700;
+                if (frame == 1 && slot == 16) sample = 1700;
+                if (frame == 1 && slot == 29) sample = 2700;
+                if (scenario == Scenario::OutsideAnsiSlots && !mp::kAnsiMap[slot]) sample = 65535;
+                if (scenario == Scenario::SensorReply && slot == 29) sample = 65535;
+                put(1 + 2 * i, sample);
+            }
+            return ExchangeResult::Received;
+        };
+        const auto result = session.Start(exchange);
+        if (invalidCommand) return 7;
+        switch (scenario) {
+        case Scenario::NordicFirmware:
+            if (result.error != mp::Error::Firmware || result.stage != mp::Stage::NordicVersion ||
+                step != 1 || analogRequests) return 8;
+            continue;
+        case Scenario::StmFirmware:
+            if (result.error != mp::Error::Firmware || result.stage != mp::Stage::StmVersion ||
+                step != 2 || analogRequests) return 9;
+            continue;
+        case Scenario::Transport:
+            if (result.error != mp::Error::Transport || step != 1 || analogRequests) return 10;
+            continue;
+        case Scenario::LayoutDisconnected:
+            if (result.error != mp::Error::Transport || result.stage != mp::Stage::Layout ||
+                step != 3 || analogRequests) return 19;
+            continue;
+        case Scenario::UnsynchronizedLayout:
+            if (result.error != mp::Error::Transport || result.stage != mp::Stage::Calibration ||
+                step != 4 || analogRequests) return 20;
+            continue;
+        case Scenario::CalibrationReply:
+            if (result.error != mp::Error::CalibrationEnvelope || result.envelope != 8 || analogRequests) return 11;
+            continue;
+        case Scenario::SensorReply:
+            if (result.error != mp::Error::SensorEnvelope || result.envelope != 2 || analogRequests != 1) return 12;
+            continue;
+        case Scenario::NoCalibration:
+            if (result.error != mp::Error::NoCalibration || analogRequests != 3) return 13;
+            continue;
+        default:
+            break;
+        }
+        const bool ansi = scenario != Scenario::UnknownLayout && scenario != Scenario::LayoutTimeout &&
+                          scenario != Scenario::LateLayout;
+        const unsigned mapped = ansi ? (scenario == Scenario::SparseCalibration ? 60 : 61) : 54;
+        if (!result || analogRequests != 3 || session.Ansi() != ansi || session.Mapped() != mapped)
+            return 14;
+        session.Bind(values);
+        std::uint64_t releases = 0;
+        if (session.Publish(values, 1, releases) != 0 || values.Read(26, 1).milli ||
+            !values.Read(26, 1).fresh || values.Owns(49) != ansi) return 15;
+        frame = 1;
+        if (!session.ReadFrame(exchange) || session.Publish(values, 2, releases) != 2 ||
+            values.Read(26, 2).milli != 400 || values.Read(4, 2).milli != 800) return 16;
+        frame = 2;
+        if (!session.ReadFrame(exchange) || session.Publish(values, 3, releases) != 0 ||
+            releases != 2 || values.Read(26, 3).milli || values.Read(4, 3).milli) return 17;
+        values.Clear();
+        if (values.Owns(26) || values.Owns(4) || values.Read(4, 3).fresh || invalidCommand) return 18;
+    }
+    std::puts("APEX_MINI_USB_SELF_TEST=PASS scenarios=7 negatives=10 physical_channels=61 layout_fallback=1 "
+              "proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 hardware_opened=0");
+    return 0;
+}
+
+#include "steelseries_apex_gen3_self_test.h"
+
 const NativeAnalogBackendDescriptor& SteelSeriesApex_GetNativeBackendDescriptor() {
  static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
  "steelseries_apex",L"SteelSeries Apex Pro",NativeAnalogProtocol::SteelSeriesApex,

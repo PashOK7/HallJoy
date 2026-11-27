@@ -134,6 +134,7 @@ struct DeviceProfile
     std::vector<addressed::PollKeyConfig> keys;
     std::wstring source;
     std::size_t mapEntries = 0;
+    std::vector<halljoy::native_layout::Key> fullLayout;
     const ipi::Model* ipiModel = nullptr;
     std::array<ipi::Calibration, 256> calibration{};
     // BY/IPI keyboard outside the catalog: physical IDs, live map and
@@ -572,6 +573,119 @@ bool ReadGenericIpiProfile(const HidPath& path, Transport& transport, HANDLE han
     return true;
 }
 
+constexpr bool IsTac75Usb(const HidPath& path) noexcept
+{
+    return path.attrs.VendorID == 0x38EE && path.attrs.ProductID == 0x0016;
+}
+
+// Three ATC75 descriptors in the manufacturer's BY driver share this 83-position matrix.
+constexpr auto kTac75Ids = [] {
+    std::array<std::uint8_t, 83> ids{};
+    for (unsigned i = 0; i < 77; ++i) ids[i] = static_cast<std::uint8_t>(i + 1);
+    for (unsigned i = 77; i < ids.size(); ++i) ids[i] = static_cast<std::uint8_t>(i + 21);
+    return ids;
+}();
+constexpr ipi::Model kTac75[] = {
+    {0x11000000004Dull, L"Akko TAC75 HE", "11000000004D", kTac75Ids.data(), kTac75Ids.size()},
+    {0x11000000004Eull, L"Akko TAC75 HE", "11000000004E", kTac75Ids.data(), kTac75Ids.size()},
+    {0x110000000059ull, L"Akko TAC75 HE", "110000000059", kTac75Ids.data(), kTac75Ids.size()},
+};
+
+constexpr const ipi::Model* FindTac75(std::uint64_t uuid) noexcept
+{
+    for (const auto& model : kTac75)
+        if (model.uuid == uuid) return &model;
+    return nullptr;
+}
+
+enum class Tac75Refusal : unsigned { UuidUnavailable=1, OtherUuid, LiveUnavailable, CalibrationUnavailable };
+bool Tac75Refuse(Tac75Refusal reason, std::uint64_t uuid)
+{
+    SupportLog_Event("tac75.admission_refused", static_cast<unsigned>(reason), SupportLog_Data(uuid));
+    return false;
+}
+
+template <class Exchange>
+bool ReadTac75Profile(Exchange&& exchange, DeviceProfile& profile)
+{
+    std::uint64_t uuid = 0;
+    if (!exchange(ipi::UuidRequest(), [&](const ipi::Frame& reply) {
+            uuid = ipi::ParseUuid(reply);
+            return uuid != 0;
+        }))
+        return Tac75Refuse(Tac75Refusal::UuidUnavailable, 0);
+    const auto* model = FindTac75(uuid);
+    if (!model) return Tac75Refuse(Tac75Refusal::OtherUuid, uuid);
+    SupportLog_Event("tac75.uuid_verified", uuid, SupportLog_Data(kTac75Ids.size()));
+    profile = {};
+    profile.ipiModel = model;
+    profile.source = L"Akko TAC75 HE BY saved calibration";
+    std::array<std::uint16_t, 256> assignment{};
+    for (const auto id : kTac75Ids) assignment[id] = ipi::factoryHids[id];
+
+    for (size_t start = 0; start < kTac75Ids.size(); start += ipi::kBatchKeys)
+    {
+        const auto* ids = kTac75Ids.data() + start;
+        const auto count = std::min(ipi::kBatchKeys, kTac75Ids.size() - start);
+        ipi::Frame request{};
+        ipi::Request(0x94, 5, ids, count, request);
+        exchange(request, [&](const ipi::Frame& reply) {
+            const unsigned bytes = reply[6];
+            if (!bytes || bytes % 6 || bytes > count * 6 ||
+                !ipi::Header(reply, 0x94, 5, bytes)) return false;
+            std::array<bool, 256> seen{};
+            for (unsigned off = 0; off < bytes; off += 6)
+            {
+                const auto id = ipi::BE16(reply.data() + 7 + off);
+                if (id > 255 || seen[id] || std::find(ids, ids + count, id) == ids + count)
+                    return false;
+                seen[id] = true;
+            }
+            for (unsigned off = 0; off < bytes; off += 6)
+            {
+                const auto* record = reply.data() + 7 + off;
+                const ipi::Calibration values{ipi::BE16(record + 2), ipi::BE16(record + 4)};
+                if (ipi::Valid(values)) profile.calibration[ipi::BE16(record)] = values;
+            }
+            return true;
+        });
+    }
+
+    std::array<std::uint8_t, 4> proof{};
+    size_t proofCount = 0;
+    for (const auto id : kTac75Ids)
+        if (ipi::Valid(profile.calibration[id]) && proofCount < proof.size())
+            proof[proofCount++] = id;
+    const bool calibrated = proofCount != 0;
+    if (!calibrated) { proof[0] = kTac75Ids.front(); proofCount = 1; }
+    ipi::Frame live{};
+    ipi::Request(0x94, 2, proof.data(), proofCount, live);
+    SupportLog_Event("tac75.live_attempt", uuid, SupportLog_Data(proofCount));
+    if (!exchange(live, [&](const ipi::Frame& reply) {
+            std::array<ipi::Sample, ipi::kBatchKeys> samples{};
+            return ipi::Samples(reply, proof.data(), proofCount, samples);
+        }))
+        return Tac75Refuse(Tac75Refusal::LiveUnavailable, uuid);
+    if (!calibrated) return Tac75Refuse(Tac75Refusal::CalibrationUnavailable, uuid);
+
+    for (size_t start = 0; start < kTac75Ids.size(); start += ipi::kBatchKeys)
+    {
+        const auto* ids = kTac75Ids.data() + start;
+        const auto count = std::min(ipi::kBatchKeys, kTac75Ids.size() - start);
+        ipi::Frame request{};
+        ipi::Request(0x83, 0, ids, count, request);
+        if (exchange(request, [&](const ipi::Frame& reply) { return ipi::Map(reply, ids, count, assignment); }))
+            profile.mapEntries += count;
+    }
+    for (const auto id : kTac75Ids)
+    {
+        profile.fullLayout.push_back({ipi::factoryHids[id], assignment[id]});
+        if (ipi::Valid(profile.calibration[id])) profile.keys.push_back({id, assignment[id]});
+    }
+    SupportLog_Event("tac75.profile", profile.keys.size(), SupportLog_Data(profile.mapEntries));
+    return true;
+}
+
 enum class IpiProfileResult { Unidentified, Ready, Rejected };
 IpiProfileResult ReadIpiProfile(const HidPath& path, Transport& transport,
                                 HANDLE handle, DeviceProfile& profile)
@@ -787,10 +901,49 @@ bool ProbeCandidate(const HidPath& path, DeviceProfile& outProfile, std::uint32_
 {
     auto read = OpenPath(path.path, GENERIC_READ | GENERIC_WRITE, true);
     if (!read) read = OpenPath(path.path, GENERIC_READ, true);
-    if (!read) return false;
+    if (!read)
+    {
+        if (IsTac75Usb(path)) SupportLog_Event("tac75.open_failed", path.attrs.ProductID, SupportLog_Win32(GetLastError()));
+        return false;
+    }
     if (!HidD_SetNumInputBuffers(read.value, 64))
         SupportLog(L"probe input-buffer tuning unavailable err=%lu", GetLastError());
     Transport transport(path);
+    if (IsTac75Usb(path))
+    {
+        const bool ready = ReadTac75Profile([&](const ipi::Frame& request, auto&& accept) {
+            const auto begin = NowUs();
+            if (!transport.Send(request))
+            {
+                SupportLog_Event("tac75.send_failed", request[1], SupportLog_Win32(GetLastError()));
+                return false;
+            }
+            const auto deadline = GetTickCount64() + kProbeResponseWindowMs;
+            unsigned observed = 0;
+            while (const auto remaining = halljoy::monotonic_time::RemainingTimeoutMs(GetTickCount64(), deadline))
+            {
+                if (g_running.load(std::memory_order_acquire) && g_stop.load(std::memory_order_acquire))
+                {
+                    SupportLog_Event("tac75.exchange_cancelled", request[1], SupportLog_Data(request[2]));
+                    return false;
+                }
+                ipi::Frame reply{};
+                if (!ReadNextPayload(read.value, path, remaining, reply)) continue;
+                observed = (unsigned(reply[0]) << 24) | (unsigned(reply[1]) << 16) |
+                           (unsigned(reply[2]) << 8) | reply[6];
+                if (accept(reply))
+                {
+                    if (request[1] == 0x94 && request[2] == 2)
+                        outRttUs = static_cast<std::uint32_t>(NowUs() - begin);
+                    return true;
+                }
+            }
+            SupportLog_Event("tac75.exchange_incomplete", (unsigned(request[1]) << 8) | request[2],
+                             SupportLog_Data(observed));
+            return false;
+        }, outProfile);
+        return ready;
+    }
 
     DeviceProfile ipiProfile{};
     const auto ipiResult = ReadIpiProfile(path, transport, read.value, ipiProfile);
@@ -852,12 +1005,18 @@ bool TryClaimCandidate(const HidPath& candidate)
     const bool alreadyOurs = NativeAnalogRouting_IsClaimedBy(
         candidate.path.c_str(), NativeAnalogProtocol::Addressed09402);
     if (NativeAnalogRouting_IsClaimed(candidate.path.c_str()) && !alreadyOurs)
+    {
+        if (IsTac75Usb(candidate)) SupportLog_Event("tac75.interface_owned", candidate.attrs.ProductID);
         return false;
+    }
     // After UAP starts, only a previously proven interface may be re-opened.
     // A newly attached protocol candidate requires restart so ownership can be
     // recalculated before the UAP child enumerates HID paths.
     if (g_routingPrepared.load(std::memory_order_acquire) && !alreadyOurs)
+    {
+        if (IsTac75Usb(candidate)) SupportLog_Event("tac75.routing_deferred", candidate.attrs.ProductID);
         return false;
+    }
     {
         std::lock_guard<std::mutex> lock(g_claimMutex);
         if (g_claim.valid) return SamePath(g_claim.device.path, candidate.path);
@@ -886,7 +1045,10 @@ bool TryClaimCandidate(const HidPath& candidate)
 
     if (!NativeAnalogRouting_Claim(candidate.attrs.VendorID, candidate.attrs.ProductID,
             candidate.path.c_str(), NativeAnalogProtocol::Addressed09402))
+    {
+        if (IsTac75Usb(candidate)) SupportLog_Event("tac75.claim_failed", candidate.attrs.ProductID);
         return false;
+    }
     {
         std::lock_guard<std::mutex> lock(g_claimMutex);
         if (g_claim.valid) return SamePath(g_claim.device.path, candidate.path);
@@ -938,8 +1100,18 @@ std::uint16_t FactoryHid(const DeviceProfile& profile, const addressed::PollKeyC
     return key.hidUsage;
 }
 
+// The fault path can neutralize a session while its reader is exiting.
+struct Tac75SessionEvidence {
+    std::atomic<unsigned> active{0}, peak{0}, releases{0};
+} g_tac75Evidence;
 void ResetPublished(const DeviceProfile* profile = nullptr) noexcept
 {
+    const auto previousUuid = g_ipiUuid.load(std::memory_order_acquire);
+    if (FindTac75(previousUuid))
+        SupportLog_Event("tac75.session_end", g_tac75Evidence.releases, SupportLog_Data(g_tac75Evidence.peak));
+    g_tac75Evidence.active.store(0);
+    g_tac75Evidence.peak.store(0);
+    g_tac75Evidence.releases.store(0);
     g_connected.store(false, std::memory_order_release);
     halljoy::native_layout::Clear(g_verifiedLayoutToken.load(std::memory_order_acquire));
     const bool factoryChanged = g_factoryPublication.Clear();
@@ -970,8 +1142,9 @@ void ResetPublished(const DeviceProfile* profile = nullptr) noexcept
                 g_bottomRawByKey[key.keyId].store(c.bottom, std::memory_order_relaxed);
             }
         }
-        if (profile->ipiModel && !remaps.empty())
-            halljoy::native_layout::Publish(g_verifiedLayoutToken.load(), remaps.data(), remaps.size());
+        const auto& layout = profile->fullLayout.empty() ? remaps : profile->fullLayout;
+        if (profile->ipiModel && !layout.empty())
+            halljoy::native_layout::Publish(g_verifiedLayoutToken.load(), layout.data(), layout.size());
     }
     g_lastResponseMs.store(0, std::memory_order_release);
     g_connected.store(false, std::memory_order_release);
@@ -1194,6 +1367,8 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
     const std::uint32_t rtt = receiveUs >= sendUs
         ? static_cast<std::uint32_t>(std::min<std::uint64_t>(0xffffffffu, receiveUs - sendUs)) : 0;
     const ULONGLONG nowMs = GetTickCount64();
+    const auto uuid = g_ipiUuid.load(std::memory_order_acquire);
+    const bool tac75 = FindTac75(uuid) != nullptr;
     std::array<std::uint16_t, addressed::kMaxKeysPerPacket> rawValues{};
     std::array<std::uint16_t, addressed::kMaxKeysPerPacket> milliValues{};
     bool analogueChanged = false;
@@ -1209,6 +1384,25 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
             if (g_scheduler) hid = g_scheduler->HidForKeyId(keyId);
         }
         const std::uint16_t milli = Normalise(keyId, raw);
+        if (tac75)
+        {
+            const bool wasPressed = g_factoryPublication.PhysicalMilli(keyId) != 0;
+            if (milli && !wasPressed)
+            {
+                const unsigned active = ++g_tac75Evidence.active;
+                if (active > g_tac75Evidence.peak.load())
+                {
+                    g_tac75Evidence.peak.store(active);
+                    SupportLog_Event("tac75.multikey_peak", active);
+                }
+            }
+            else if (!milli && wasPressed)
+            {
+                if (g_tac75Evidence.active.load()) --g_tac75Evidence.active;
+                const auto releases = ++g_tac75Evidence.releases;
+                if (!(releases & (releases - 1))) SupportLog_Event("tac75.releases", releases);
+            }
+        }
         analogueChanged = g_factoryPublication.Publish(keyId, milli, nowMs) || analogueChanged;
         if (hid && hid < ipi::kHidCount)
         {
@@ -1229,6 +1423,8 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
         if (rtt) RecordRtt(rtt);
     }
     g_lastResponseMs.store(nowMs, std::memory_order_release);
+    if (tac75 && !g_connected.load(std::memory_order_acquire))
+        SupportLog_Event("tac75.first_sample", uuid, SupportLog_Data(plan.count));
     g_connected.store(true, std::memory_order_release);
     g_pollSuccess.fetch_add(1, std::memory_order_relaxed);
     if (analogueChanged) RealtimeLoop_NotifyInputChanged();
@@ -1409,6 +1605,17 @@ void LogSummary(std::uint64_t windowStartUs, std::uint64_t nowUs, const SessionS
         static_cast<unsigned long long>(current.lateResponses - before.lateResponses),
         static_cast<unsigned long long>(current.invalidResponses - before.invalidResponses));
 
+    if (FindTac75(g_ipiUuid.load()))
+    {
+        char line[176]{};
+        _snprintf_s(line,_TRUNCATE,
+            "evidence.tac75.poll ok=%llu timeouts=%llu invalid=%llu write_failures=%llu",
+            static_cast<unsigned long long>(current.responses),
+            static_cast<unsigned long long>(current.timeouts),
+            static_cast<unsigned long long>(current.invalidResponses),
+            static_cast<unsigned long long>(current.writeFailures));
+        SupportLog_Evidence(line,false);
+    }
     if (current.invalidResponses > before.invalidResponses) DumpTrace(L"invalid addressed response");
     else if (sched.maxBoundAgeUs > 20000 || sched.maxActiveAgeUs > 40000 || sched.maxBackgroundAgeUs > 150000)
         DumpTrace(L"scheduler age anomaly");
@@ -1962,3 +2169,5 @@ const NativeAnalogBackendDescriptor& AddressedAnalog_GetNativeBackendDescriptor(
      nullptr, +[](halljoy::observation::Sink sink) { (halljoy::native_layout::UsesRemapping(g_verifiedLayoutToken.load()) ? g_publication : g_factoryPublication).Observations(sink); }};
     return descriptor;
 }
+
+#include "akko_tac75_self_test.h"

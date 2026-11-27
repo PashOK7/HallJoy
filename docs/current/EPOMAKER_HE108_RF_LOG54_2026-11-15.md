@@ -401,3 +401,20 @@ stream-first handling, cleanup and ordinary bounded evidence. This supersedes
 all earlier pending multikey/release/repeat-start gates in this note. The agent
 claims source/tests/build checks, not independent hardware testing. See
 [1.6.16 preparation](RELEASE_1.6.16_PREPARATION_2026-11-16.md).
+
+
+## Log62 intermittent restart regression —2026-11-17
+
+Owner reports that closing/reopening HallJoy can lose wireless analog until a PC
+reboot. This is a Supported HE108 restart regression, not a reversal to an
+unsupported protocol. Log62 (81011bytes) finds the control/input collections and
+opens the channel, but never completes8F identity: StatusRead/ReadReady/ResponseShape
+with13, board0/units0. It does not reproduce log60's sharing conflict or prove an
+external holder. The preceding shutdown is absent from the report.
+
+Host recovery and new persistent-receiver regression cases are documented in
+[log62 investigation](HE108_RESTART_LOG62_2026-11-17.md). The current1.6.19 source
+fences identity before untagged F7/FC reads and drains dispatched FC before
+terminal OFF. Complete64/65-byte report-ID-zero results are accepted; malformed
+input remains rejected. Actual tester confirmation of this restart fix is pending.
+USB/2.4GHz remain the owner's approved support scope; Bluetooth is unchanged.

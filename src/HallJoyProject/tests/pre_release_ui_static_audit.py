@@ -49,8 +49,17 @@ require("analogHash != s_lastAnalogHash" in timer,
         "unchanged telemetry must not schedule a repaint")
 require("InvalidateDirtyBits(bits, chunk);" in dirty_keys and "g_activeSubTab" not in dirty_keys,
         "the always-visible keyboard preview must invalidate on every tab")
-require(timer.index("// Gamepad bars are animation-rate UI") < timer.index("HashGamepadReports()"),
-        "gamepad report sampling must run at UI cadence outside the 100 ms telemetry gate")
+tester_refresh = section(UI, "void KeyboardUI_OnGamepadTesterFrame", "bool KeyboardUI_SaveBindingsAfterUserChange")
+canvas = (ROOT / "HallJoy" / "keyboard_canvas.cpp").read_text(encoding="utf-8")
+require("HashGamepadReports()" in tester_refresh and "IsWindowVisible(tester)" in tester_refresh
+        and "KeyboardUI_OnGamepadTesterFrame();" in timer,
+        "gamepad report sampling must remain visible-only with a timer fallback")
+require("PaintKeyboardCanvas, nullptr, KeyboardUI_OnGamepadTesterFrame" in PAGE_MAIN
+        and canvas.index("const HRESULT hr = st.target->EndDraw()") < canvas.index("st.presented();"),
+        "gamepad tester must get a display-paced callback after keyboard rendering")
+tester_paint = section(PAGES, "case WM_APP_TESTER_LIVE_REFRESH:", "case WM_MOUSEWHEEL:")
+require("RDW_UPDATENOW" in tester_paint and "state->nextDiagnosticsAt = now + 100" in tester_paint,
+        "changed pad reports must paint promptly with diagnostics at a bounded cadence")
 require("Config_CustomStatusRect" in PAGES and "InvalidateRect(hWnd, &status, FALSE)" in PAGES,
         "configuration telemetry must invalidate only its live status region")
 
@@ -65,7 +74,7 @@ require("KeySettingsPanel_DrawGraphViewportOverlay(memDC, rc)" in config_paint a
         config_paint.index("KeySettingsPanel_DrawGraphViewportOverlay"),
         "the live graph layer must be composed after presenting retained content")
 viewport_overlay = section(KEY_GRAPH, "static void DrawGraphViewportOverlay", "void Ksp_GraphDrawRetainedContent")
-require(viewport_overlay.index("DrawLiveMarkerOverlay") < viewport_overlay.index("DrawHandle"),
+require(viewport_overlay.index("DrawLiveMarkerOverlay") < viewport_overlay.index("DrawCurveHandles"),
         "graph handles must remain above the live marker after splitting retained and viewport layers")
 config_marker_tick = section(UI, "static void TickConfigLiveMarker", "// NEW: gear animation invalidation")
 require("KeySettingsPanel_GetGraphRect" in config_marker_tick and

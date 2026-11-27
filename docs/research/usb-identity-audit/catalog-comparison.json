@@ -291,6 +291,19 @@
           "record": "{id:3613,vid:12625,pid:20564,keyLayout:u.Common82_GK8642_v2,name:\"ry5088_jc_8642_tmr_3m_8k_8k\",displayName:\"HE75 V2 TMR\",type:\"keyboard\",company:\"EPOMAKER\",layer:2,fnSysLayer:{win:1,mac:1},magnetism:!0,lightLayout:v,sideLightLayout:Jt,other:{knobKeyCodes:[\"AudioVolumeDown\",\"AudioVolumeMute\",\"AudioVolumeUp\"],isSwitchReplaceable:!0,supportedSwitchTypes:[\"云玉磁轴\",\"泰山轴\",\"磁玉pro\",\"万磁王\"],sleep24:{sleep:{min:1*60,max:1*60*60}},sleepBT:{sleep:{min:1*60,max:1*60*60},deep:{min:10*60,max:1*60*60}},travelSetting:{travel:{min:.1,max:3.3,step:.01,default:2}}}}"
         }
       ]
+    },
+    {
+      "board": 3719,
+      "vid": 14763,
+      "pid": 36886,
+      "decision": "approved: exact GearHub Womier board 3719 record and wired interface, device inventory in log64",
+      "evidence": [
+        {
+          "source": "docs/research/epomaker-layouts/sources/index.ad43be22.js",
+          "sha256": "5754e5fe88d8b9cc673f79b7a84ab9ab8c5570904f3368722d567826be416c1e",
+          "record": "id:3719,vid:14763,pid:36886,keyLayout:u.Common67_K2506MA,name:\"ry5088_womier_m68_he_pro_1m_8k\",displayName:\"M68 HE PRO\""
+        }
+      ]
     }
   ]
 }

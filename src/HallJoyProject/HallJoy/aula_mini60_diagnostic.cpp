@@ -33,6 +33,7 @@
 #include "realtime_loop.h"
 #include "support_log.h"
 #include "input_trace.h"
+#include "generated/layout_pipeline/identities.h"
 #pragma comment(lib,"setupapi.lib")
 #pragma comment(lib,"hid.lib")
 namespace {
@@ -51,6 +52,7 @@ std::thread supervisor;
 struct Shared {
     volatile LONG keys=0,released=0,held=0,lastChange=0,topology=0;
     volatile LONG nativeReady=0,mapReady=0,mapRevision=0,heartbeat=0,productId=0;
+    volatile LONG ak980Identified=0;
     volatile LONG releaseFloor=0; // AK820 top dead zone, 0.01 mm (GET_GAME_MODE)
     volatile LONG assigned[126]{};
     alignas(8) volatile LONG64 samples[126]{};
@@ -82,7 +84,8 @@ void Event(const char* name,unsigned error=0){Line(std::string(name)+" error="+s
 std::wstring ThisExe(){wchar_t b[32768]{};auto n=GetModuleFileNameW(nullptr,b,_countof(b));if(!n || n>=_countof(b))throw 1;return {b,n};}
 std::wstring Quote(const std::wstring& s){return L"\""+s+L"\"";}
 struct Device {std::wstring path;unsigned productId=0;bool namedPro=false;};
-std::vector<Device> Find(){
+struct Ak980Inventory {unsigned named=0;HIDP_CAPS last{};};
+std::vector<Device> Find(bool ak980Only=false,Ak980Inventory* inspected=nullptr){
     std::vector<Device> result;unsigned receiver=0,wired=0,rejected=0;
     GUID guid{};HidD_GetHidGuid(&guid);
     HDEVINFO list=SetupDiGetClassDevsW(&guid,nullptr,nullptr,DIGCF_PRESENT|DIGCF_DEVICEINTERFACE);
@@ -97,7 +100,9 @@ std::vector<Device> Find(){
         if(!SetupDiGetDeviceInterfaceDetailW(list,&item,detail,size,nullptr,nullptr))continue;
         std::wstring path=detail->DevicePath;std::wstring lower=path;
         std::transform(lower.begin(),lower.end(),lower.begin(),towlower);
-        if(lower.find(L"vid_0c45&pid_8032")==std::wstring::npos && lower.find(L"vid_0c45&pid_80a2")==std::wstring::npos && lower.find(L"vid_0c45&pid_80a1")==std::wstring::npos && lower.find(L"vid_0c45&pid_80b1")==std::wstring::npos && lower.find(L"vid_0c45&pid_fefe")==std::wstring::npos && lower.find(L"vid_0c45&pid_fefc")==std::wstring::npos)continue;
+        const bool exactAk980=lower.find(L"vid_0c45&pid_8043")!=std::wstring::npos;
+        if(ak980Only && !exactAk980)continue;
+        if(!ak980Only && lower.find(L"vid_0c45&pid_8032")==std::wstring::npos && lower.find(L"vid_0c45&pid_80a2")==std::wstring::npos && lower.find(L"vid_0c45&pid_80a1")==std::wstring::npos && lower.find(L"vid_0c45&pid_80b1")==std::wstring::npos && lower.find(L"vid_0c45&pid_fefe")==std::wstring::npos && lower.find(L"vid_0c45&pid_fefc")==std::wstring::npos)continue;
         Handle meta(CreateFileW(path.c_str(),0,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr));
         if(!meta){Event("metadata_open_failed",GetLastError());continue;}
         HIDD_ATTRIBUTES attr{};attr.Size=sizeof(attr);
@@ -106,6 +111,16 @@ std::vector<Device> Find(){
         if(!HidD_GetPreparsedData(meta.h,&prep)){Event("descriptor_failed",GetLastError());continue;}
         auto status=HidP_GetCaps(prep,&caps);HidD_FreePreparsedData(prep);
         if(status!=HIDP_STATUS_SUCCESS){Event("caps_failed",static_cast<unsigned>(status));continue;}
+        if(ak980Only) {
+            if(attr.ProductID!=Ak980Pid)continue;
+            wchar_t name[126]{};
+            if(!HidD_GetProductString(meta.h,name,sizeof(name)) || _wcsicmp(name,L"AK980 MAX")!=0)continue;
+            if(inspected){++inspected->named;inspected->last=caps;}
+            if(caps.UsagePage==0xff68 && caps.Usage==0x61 &&
+               caps.InputReportByteLength==65 && caps.OutputReportByteLength==65)
+                result.push_back({path,attr.ProductID,false});
+            continue;
+        }
         if(attr.ProductID==0xfefe || attr.ProductID==0xfefc){++receiver;continue;}
         if(!halljoy::mini60::SupportedProduct(attr.ProductID))continue;
         ++wired;
@@ -114,6 +129,7 @@ std::vector<Device> Find(){
         char line[320];sprintf_s(line,"descriptor vid=0c45 pid=%04x bcd=%04x usage=%04x:%04x in=%u out=%u feature=%u name_pro=%d",attr.ProductID,attr.VersionNumber,caps.UsagePage,caps.Usage,caps.InputReportByteLength,caps.OutputReportByteLength,caps.FeatureReportByteLength,namedPro?1:0);Line(line);
         if(caps.UsagePage==0xff68 && caps.Usage==0x61 && caps.InputReportByteLength==65 && caps.OutputReportByteLength==65)result.push_back({path,attr.ProductID,namedPro});else ++rejected;
     }
+    if(ak980Only)return result;
     Line("inventory wired_collections="+std::to_string(wired)+" receiver_collections="+std::to_string(receiver)+" rejected_collections="+std::to_string(rejected)+" eligible="+std::to_string(result.size())+" receiver_commands=0");
     return result;
 }
@@ -122,9 +138,10 @@ struct Session {
     unsigned phase=0,readErrors=0,timeouts=0,acks=0;std::array<unsigned,256> unknownCommands{};unsigned chordPackets=0;std::map<unsigned,unsigned> malformedShapes;
     // AK820 0x68 probe: the latest 0x68 reply and each key's latest stream travel.
     std::array<std::uint8_t,64> statusReply{};bool statusSeen=false;std::array<unsigned,126> lastTravel{};
+    DWORD openError=ERROR_SUCCESS;
     bool vendorDecode=false; // AK820: Driveall packet rule; packets the MINI60 rule rejects are logged
-    explicit Session(const std::wstring& path):device(CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr)){
-        if(!device)Event("data_open_failed",GetLastError());
+    explicit Session(const std::wstring& path,DWORD share=FILE_SHARE_READ|FILE_SHARE_WRITE):device(CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE,share,nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr)){
+        if(!device){openError=GetLastError();Event("data_open_failed",openError);}
         else {bool ok=HidD_SetNumInputBuffers(device.h,512)!=FALSE;Line("input_queue requested=512 ok="+std::to_string(ok));}
     }
     bool Send(unsigned cmd,unsigned len=0,unsigned off=0){
@@ -235,6 +252,109 @@ struct Session {
         for(unsigned i=0;i<256;++i)if(unknownCommands[i])Line("other_report command="+std::to_string(i)+" count="+std::to_string(unknownCommands[i]));
     }
 };
+// This read-only probe runs alongside the MINI60 worker but never sets its
+// analog-ready flag, publishes a sample, enters calibration, or starts a stream.
+struct Ak980Result {
+    bool identity=false,unexpected=false;
+    unsigned samples=0,maximumHeld=0,releases=0,independentReleases=0,missing=0,echoes=0;
+};
+Ak980Result ProbeAk980(Session& s,std::stop_token stop) {
+    Ak980Result result;
+    std::array<std::uint8_t,64> reply{};
+    if(!s.Exchange(0x10,48,0,&reply) || !Ak980Identity(reply)) {
+        Line("ak980 identity result=unproved commands_after_info=0");
+        return result;
+    }
+    result.identity=true;
+    InterlockedExchange(&shared->ak980Identified,1);
+    char identity[144];
+    sprintf_s(identity,"ak980 identity vid=0C45 pid=8043 version=%02x:%02x frame=%u precision=%u",
+        reply[16],reply[17],reply[38],reply[37]);
+    Line(identity);
+    const auto request=StatusRequest(Ak980Positions.data(),unsigned(Ak980Positions.size()));
+    std::array<unsigned,4> previous{};
+    auto nextLog=GetTickCount64();
+    auto log=[&](const char* stage) {
+        char message[200];
+        sprintf_s(message,"ak980 %s samples=%u simultaneous_max=%u releases=%u independent_releases=%u replies_missing=%u echoes=%u",
+            stage,result.samples,result.maximumHeld,result.releases,result.independentReleases,result.missing,result.echoes);
+        Line(message);
+    };
+    while(!stop.stop_requested() && !Stop()) {
+        s.statusSeen=false;
+        if(!s.SendFrame(request,0x68,32,0)) {
+            Line("ak980 status reason=output_failed command=104");break;
+        }
+        const auto deadline=GetTickCount64()+450;
+        while(!s.statusSeen && !s.ioBroken && !Stop() && !stop.stop_requested() && GetTickCount64()<deadline)
+            s.Pump();
+        if(Stop() || stop.stop_requested())break;
+        if(!s.statusSeen) {++result.missing;break;}
+        const auto& frame=s.statusReply;
+        if(!Reply(frame,0x68,32,0)) {
+            char shape[132];
+            sprintf_s(shape,"ak980 status reason=unexpected_reply length=%u offset=%u",frame[2],U16(frame.data()+3));
+            Line(shape);result.unexpected=true;break;
+        }
+        std::array<unsigned,4> stroke{};
+        if(!Ak980Depth(frame,stroke)) {++result.echoes;break;}
+        unsigned held=0,ended=0;
+        for(unsigned i=0;i<stroke.size();++i) {
+            held+=stroke[i]!=0;
+            ended+=previous[i]!=0 && stroke[i]==0;
+        }
+        previous=stroke;
+        result.maximumHeld=std::max(result.maximumHeld,held);
+        result.releases+=ended;
+        if(held)result.independentReleases+=ended;
+        ++result.samples;
+        if(const auto now=GetTickCount64();now>=nextLog || (ended && result.releases==ended)) {
+            log("status");
+            nextLog=now+1000;
+        }
+        WaitForSingleObject(childCancel,100);
+    }
+    log("finished");
+    return result;
+}
+
+void RunAk980Probe(std::stop_token stop) noexcept {
+    try {
+        std::wstring attempted;
+        bool ambiguous=false,wrongShape=false;
+        while(!Stop() && !stop.stop_requested()) {
+            Ak980Inventory inspected;
+            const auto candidates=Find(true,&inspected);
+            const bool unexpected=inspected.named && candidates.empty();
+            if(unexpected && !wrongShape) {
+                char evidence[184];
+                sprintf_s(evidence,"ak980 inventory reason=wrong_collection expected=FF68:0061_65_65 observed=%04X:%04X_%u_%u named=%u commands=0",
+                    inspected.last.UsagePage,inspected.last.Usage,inspected.last.InputReportByteLength,
+                    inspected.last.OutputReportByteLength,inspected.named);
+                Line(evidence);
+            }
+            wrongShape=unexpected;
+            if(candidates.size()!=1) {
+                InterlockedExchange(&shared->ak980Identified,0);
+                if(candidates.empty())attempted.clear();
+                if(candidates.size()>1 && !ambiguous)Line("ak980 inventory reason=multiple_collections commands=0");
+                ambiguous=candidates.size()>1;
+            } else if(candidates.front().path!=attempted) {
+                attempted=candidates.front().path;
+                InterlockedExchange(&shared->ak980Identified,0);
+                {
+                    Session session(attempted,0);
+                    if(session.device)ProbeAk980(session,stop);
+                    else Line("ak980 open result=failed commands=0 win32="+std::to_string(session.openError));
+                }
+                Line("ak980 cleanup handle_closed=1 settings_changed=0");
+            }
+            for(unsigned i=0;i<10 && !Stop() && !stop.stop_requested();++i)Sleep(100);
+        }
+    } catch(...) {Line("ak980 worker result=exception");}
+    InterlockedExchange(&shared->ak980Identified,0);
+}
+
 int Capture(bool cleanupOnly){
     if(liveWorker){InterlockedExchange(&shared->nativeReady,0);InterlockedExchange(&shared->mapReady,0);}
 
@@ -420,6 +540,10 @@ void ForwardIdentity(const std::string& line){
 void ReceiveLine(const std::string& line){
     if(line=="waiting_for_device")return; // Liveness only; no idle log growth.
     if(line.size()>2000){StabilityTrace_AppendPlain(L"[mini60] oversized_worker_record dropped=1");return;}
+    if(line.starts_with("ak980 ")) {
+        SupportLog_Evidence(("evidence."+line).c_str(),false);
+        return;
+    }
     ForwardAk820(line);
     if(!ak820Worker)ForwardIdentity(line);
     std::wstring wide(line.begin(),line.end());StabilityTrace_AppendPlain((L"[mini60] "+wide).c_str());
@@ -660,6 +784,13 @@ void NativeTelemetry(NativeAnalogBackendTelemetry* out){
     out->inputReportBytes=65;out->outputReportBytes=65;out->nominalRawLevels=341;
     out->successfulUpdates=nativeUpdates.load();
     if(out->connected)out->verifiedLayoutToken=NativeToken();
+    else if(!parentStop.load() && shared && Load(shared->ak980Identified)) {
+        out->present=true;out->productId=Ak980Pid;
+        out->verifiedLayoutToken=halljoy::layout_identity::Token("sonix-driveall","AK980MAX-0C45-8043");
+        wcscpy_s(out->deviceName,L"AJAZZ AK980 MAX HE");
+        wcscpy_s(out->status,L"AK980 MAX HE: checking read-only depth status");
+        return;
+    }
     const auto product=nativeProduct.load();
     if(product==halljoy::mini60::Ak820Pid)wcscpy_s(out->deviceName,L"AJAZZ AK820 MAX HE (0C45:80B1)");
     wcscpy_s(out->status,product==0x8032?L"MINI60 HE: wired analog; per-key freshness 50 ms":product==0x80a1?L"MINI60 HE MAX: wired analog; per-key freshness 50 ms":product==halljoy::mini60::Ak820Pid?L"AJAZZ AK820 MAX HE 0C45:80B1: wired analog; per-key freshness 50 ms":L"MINI60 HE Pro: wired analog; per-key freshness 50 ms");
@@ -672,6 +803,7 @@ void Supervise() noexcept {
         do {
             attemptedMode=false;
             DWORD result=RunChild(L"play",MAXDWORD);
+            InterlockedExchange(&shared->ak980Identified,0);
             ClearNative();
             if(attemptedMode && result!=0 && result!=103)RunChild(L"cleanup",1800,true);
             StabilityTrace_WriteCritical(L"INFO",L"mini60",L"native_session",L"exit=%lu updates=%llu stale_releases=%llu",result,nativeUpdates.load(),nativeExpired.load());
@@ -704,6 +836,82 @@ void DigitalSummary(){
     }
 }
 void Require(bool v){if(!v)throw 1;}
+using Ak980Report=std::array<std::uint8_t,65>;
+bool Ak980FixtureTransfer(HANDLE pipe,Ak980Report& report,bool write) {
+    HidIoOperation op(pipe);
+    DWORD done=0,error=0;
+    const auto status=write?op.StartWrite(report.data(),65,&error):op.StartRead(report.data(),65,&error);
+    if(status==HidIoOperation::StartResult::Failed)return false;
+    if(status==HidIoOperation::StartResult::Pending && op.Wait(2000)!=WAIT_OBJECT_0)return false;
+    return op.Finish(&done,&error,false) && done==65;
+}
+void Ak980SelfTest() {
+    Handle cancel(CreateEventW(nullptr,TRUE,FALSE,nullptr));
+    Require(static_cast<bool>(cancel));childCancel=cancel.h;
+    for(unsigned variant=0;variant<5;++variant) {
+        InterlockedExchange(&shared->ak980Identified,0);
+        const auto path=std::wstring(L"\\\\.\\pipe\\HallJoy-AK980-")+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(variant);
+        Handle pipe(CreateNamedPipeW(path.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED|FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE|PIPE_READMODE_BYTE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS,1,4096,4096,0,nullptr));
+        Require(static_cast<bool>(pipe));
+        bool served=false;
+        std::jthread responder([&] {
+            Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));
+            OVERLAPPED connect{};connect.hEvent=event.h;
+            if(!ConnectNamedPipe(pipe.h,&connect)) {
+                const auto error=GetLastError();
+                DWORD done=0;
+                if(error!=ERROR_PIPE_CONNECTED && (error!=ERROR_IO_PENDING ||
+                   WaitForSingleObject(event.h,2000)!=WAIT_OBJECT_0 ||
+                   !GetOverlappedResult(pipe.h,&connect,&done,FALSE))) {
+                    CancelIoEx(pipe.h,&connect);GetOverlappedResult(pipe.h,&connect,&done,TRUE);
+                    return;
+                }
+            }
+            Ak980Report io{};
+            if(!Ak980FixtureTransfer(pipe.h,io,false) || io!=Request(0x10,48))return;
+            io[1]=0x55;io[13]=0x45;io[14]=0x0c;
+            io[15]=variant==2?0x44:0x43;io[16]=0x80;
+            io[39]=variant==1?0:1; // Firmware generation is evidence, not admission.
+            if(!Ak980FixtureTransfer(pipe.h,io,true))return;
+            const auto status=StatusRequest(Ak980Positions.data(),unsigned(Ak980Positions.size()));
+            if(variant==2) {
+                // The client should return immediately after the other VID/PID reply.
+                served=!Ak980FixtureTransfer(pipe.h,io,false);return;
+            }
+            const unsigned samples=variant<=1?4:0;
+            for(unsigned frame=0;frame<=samples;++frame) {
+                if(!Ak980FixtureTransfer(pipe.h,io,false) || io!=status)return;
+                if(variant==4){Sleep(550);break;}
+                io[1]=0x55;
+                if(variant==3)io[4]=1;
+                if(frame<samples) {
+                    std::fill(io.begin()+9,io.end(),std::uint8_t{0});
+                    io[12]=frame==1?123:0;
+                    io[20]=frame==1 || frame==2?243:0;
+                    if(variant==1)io[9]=1; // Benign calibration status variation.
+                }
+                if(!Ak980FixtureTransfer(pipe.h,io,true))return;
+            }
+            served=true;
+        });
+        Ak980Result result;
+        {
+            Session session(path,0);
+            if(session.device)result=ProbeAk980(session,{});
+        }
+        responder.join();
+        Require(served && Load(shared->nativeReady)==0 && Load(shared->mapReady)==0);
+        Require(result.identity==(variant!=2));
+        Require(Load(shared->ak980Identified)==static_cast<LONG>(variant!=2));
+        if(variant<=1)Require(result.samples==4 && result.maximumHeld==2 && result.releases==2 &&
+                              result.independentReleases==1 && result.echoes==1);
+        else if(variant==3)Require(result.unexpected && result.samples==0);
+        else if(variant==4)Require(result.missing==1 && result.samples==0);
+    }
+    InterlockedExchange(&shared->ak980Identified,0);childCancel=nullptr;
+    Line("AK980_DIAGNOSTIC_SELF_TEST=PASS scenarios=2 negatives=3 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 diagnostic_only=1 hardware_opened=0");
+}
 void SelfTest(unsigned product){
     const bool ak820=product==halljoy::mini60::Ak820Pid;const auto& factory=halljoy::mini60::FactoryFor(product);
     Require(halljoy::mini60::Identity(product,0x0c45,product,0x0166,0x110c));
@@ -797,9 +1005,11 @@ bool Mini60Diagnostic_TryRunCommand(int& result) noexcept {
     int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);if(!argv)return false;
     bool worker=argc>=5 && wcscmp(argv[1],L"--halljoy-mini60-worker")==0;
     bool test=argc==2 && wcscmp(argv[1],L"--halljoy-mini60-self-test")==0;
-    if(!worker && !test){LocalFree(argv);return false;}
+    const bool ak980Test=argc==2 && wcscmp(argv[1],L"--halljoy-ak980-diagnostic-self-test")==0;
+    if(!worker && !test && !ak980Test){LocalFree(argv);return false;}
     try{
-        if(test){CreateShared();SelfTest(0x80a2);SelfTest(0x80a1);SelfTest(0x8032);if(halljoy::mini60::Ak820Admitted)SelfTest(halljoy::mini60::Ak820Pid);result=0;}
+        if(ak980Test){CreateShared();Ak980SelfTest();result=0;}
+        else if(test){CreateShared();SelfTest(0x80a2);SelfTest(0x80a1);SelfTest(0x8032);if(halljoy::mini60::Ak820Admitted)SelfTest(halljoy::mini60::Ak820Pid);result=0;}
         else{
             childCancel=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(argv[3],nullptr,10)));
             DWORD flags=0;if(!childCancel || !GetHandleInformation(childCancel,&flags))throw 1;
@@ -810,7 +1020,12 @@ bool Mini60Diagnostic_TryRunCommand(int& result) noexcept {
             else if(mode==L"test-hang"){Sleep(INFINITE);result=19;}
             else if(mode==L"test-cancel"){while(!Stop())Sleep(5);result=0;}
             else if(mode==L"test-failure")result=19;
-            else if(mode==L"capture" || mode==L"cleanup" || mode==L"play"){liveWorker=mode==L"play";result=Capture(mode==L"cleanup");}
+            else if(mode==L"capture" || mode==L"cleanup" || mode==L"play"){
+                liveWorker=mode==L"play";
+                std::jthread ak980;
+                if(liveWorker)ak980=std::jthread(RunAk980Probe);
+                result=Capture(mode==L"cleanup");
+            }
             else result=19;
         }
     }catch(...){Line("worker_exception partial_log_retained=1");result=20;}
@@ -824,6 +1039,7 @@ void Mini60Diagnostic_Start() noexcept {
     parentStop=false;collecting=false;uiState=1;
     StabilityTrace_WriteCritical(L"INFO",L"mini60",L"start",L"schema=2 build=20260919-native-2 mode=continuous_analog no_test_deadline=1 stale_release_ms=50 scope=0c45:80a2,80a1,8032,80b1:ff68:0061 wireless_commands=0 gamepad_unchanged=1 firmware_writes=0 calibration=0 typed_text=0");
     try{CreateShared();
+        InterlockedExchange(&shared->ak980Identified,0);
         InterlockedExchange(&shared->nativeReady,0);InterlockedExchange(&shared->mapReady,0);
         keyCount=0;releaseCount=0;maximumHeld=0;
         {std::lock_guard<std::mutex> lock(digitalMutex);digital.clear();}

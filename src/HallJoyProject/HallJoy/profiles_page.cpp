@@ -100,7 +100,7 @@ std::vector<std::size_t> RulesOf(const std::wstring& profile) {
 
 std::wstring ModeText() {
     if (!svc::Automatic()) return L"Automatic switching is off";
-    return svc::Manual() ? L"Manual: chosen by you" : L"Automatic: follows the game in focus";
+    return svc::Manual() ? L"Automatic: editing this profile until a game gains focus" : L"Automatic: follows the game in focus";
 }
 
 HICON IconFor(Page* st, const std::wstring& exe) {
@@ -413,7 +413,7 @@ void Render(HWND h, HDC hdc, const RECT&, void* user) {
             }
         }
     }
-    CustomPage_DrawText(hdc, L"Profile shortcut (switches to this profile, manual mode)", st->shortcutLabel, text, one);
+    CustomPage_DrawText(hdc, L"Profile shortcut (Auto resumes when a game gains focus)", st->shortcutLabel, text, one);
     button(ID_SHORTCUT, st->shortcutBtn, CaptureText(st, Capture::Profile, prof::ShortcutFor(catalog, st->selected)));
     button(ID_SHORTCUT_CLEAR, st->shortcutClear, st->capture == Capture::Profile ? L"Cancel" : L"Clear");
 
@@ -888,12 +888,12 @@ LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 // --- Header selector -------------------------------------------------------------
 // Always visible at the right end of the tab strip, in the width that is left:
-//   Full    - profile drop-down + mode button "Auto" / "Manual" / "Auto off"
-//   Compact - narrower drop-down + mode button "Auto" / "Manual" / "Off"
+//   Full    - profile drop-down + mode button "Auto" / "Auto edit" / "Auto off"
+//   Compact - narrower drop-down + mode button "Auto" / "Auto edit" / "Off"
 //   Icon    - profile button (initial; opens the profile menu) + square mode
 //             button (status dot)
 // The mode button always works the same: Auto -> automatic switching off,
-// Off -> on, Manual -> return to automatic.
+// Off -> on, Auto edit -> follow the current game now.
 constexpr int kSelectorCombo = 7811;
 enum class SelectorMode { Full, Compact, Icon };
 // hot: 0 none, 1 mode button, 2 profile button (icon mode)
@@ -910,7 +910,7 @@ void ModeClick(HWND h) {
 
 std::wstring ChipText(bool compact) {
     if (!svc::Automatic()) return compact ? L"Off" : L"Auto off";
-    return svc::Manual() ? L"Manual" : L"Auto";
+    return svc::Manual() && !compact ? L"Auto edit" : L"Auto";
 }
 COLORREF StatusColor() {
     if (!svc::Automatic()) return UiTheme::Color_TextMuted();
@@ -1129,6 +1129,19 @@ bool ProfilesPage_Test() {
         HWND root = CreateWindowW(L"STATIC", L"Profiles test", WS_POPUP, 0, 0, 900, 640, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         HWND view = ProfilesPage_Create(root, GetModuleHandleW(nullptr));
         bool ok = view != nullptr && ProfilesPage_Window() == view;
+        // Actual selector/service entry: a manual choice must keep Auto armed.
+        const auto savedSession=svc::session;const auto savedPolicy=svc::policy;
+        svc::session.catalog.automatic=true;svc::session.catalog.focusLoss=prof::FocusLoss::FollowFocus;
+        svc::session.catalog.games={{L"edit-game.exe",L"",L"Editing test"}};
+        ok &= svc::UserActivate(GlobalProfiles_GetActiveName()) && svc::Automatic() && svc::Manual();
+        prof::Focus own;own.ownWindow=true;
+        svc::policy.ManualSelection(own);
+        ok &= svc::TargetForFocus(own).empty() && svc::Manual() && ChipText(false)==L"Auto edit";
+        prof::Focus desktop;desktop.exe=L"explorer.exe";desktop.pid=21;
+        ok &= svc::TargetForFocus(desktop).empty() && svc::Manual();
+        prof::Focus game;game.exe=L"edit-game.exe";game.pid=22;
+        ok &= svc::TargetForFocus(game)==L"Editing test" && !svc::Manual() && svc::Automatic() && ChipText(false)==L"Auto";
+        svc::session=savedSession;svc::policy=savedPolicy;
         if (view) {
             Page* st = State(view);
             const auto before = GlobalProfiles_GetActiveName();

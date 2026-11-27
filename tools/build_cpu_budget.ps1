@@ -1,10 +1,11 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][int]$AttachProcessId)
+param([Parameter(Mandatory=$true)][int]$AttachProcessId,
+      [Parameter(Mandatory=$true)][string]$JobName)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# One named job per Windows session: nested build entry points join the SAME
-# budget, so limits do not multiply (90% of90%). No kill-on-close or affinity.
+# A serialized compiler tree owns one named job; nested entries join the SAME
+# budget, so limits do not multiply. Independent outer jobs wait in Python.
 if (-not ('HallJoy.BuildCpuBudget' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -12,7 +13,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 namespace HallJoy {
     public static class BuildCpuBudget {
-        const string Name = @"Local\HallJoy.BuildCpuBudget90.v1";
+
         [StructLayout(LayoutKind.Sequential)]
         struct CpuInfo { public uint Flags, Rate; }
         [StructLayout(LayoutKind.Sequential)]
@@ -45,20 +46,27 @@ namespace HallJoy {
         static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr source, IntPtr targetProcess, out IntPtr target, uint access, bool inherit, uint options);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
         static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
-        public static ulong Attach(int pid) {
-            IntPtr job=CreateJobObjectW(IntPtr.Zero,Name);
+        public static ulong Attach(int pid, string name) {
+            IntPtr job=CreateJobObjectW(IntPtr.Zero,name);
             Check(job!=IntPtr.Zero);
             try {
                 var cpu=new CpuInfo { Flags=5, Rate=9000 }; // ENABLE|HARD_CAP
-                Check(SetInformationJobObject(job,15,ref cpu,(uint)Marshal.SizeOf(typeof(CpuInfo))));
-                var limits=new BasicLimits { Flags=0x20, Priority=0x4000 }; // BELOW_NORMAL
-                Check(SetInformationJobObject(job,2,ref limits,(uint)Marshal.SizeOf(typeof(BasicLimits))));
+                // Existing jobs already contain live compiler processes. Do not
+                // reconfigure their limits; Windows can refuse this while active.
+                CpuInfo configured; BasicLimits configuredLimits;
+                Check(QueryInformationJobObject(job,15,out configured,(uint)Marshal.SizeOf(typeof(CpuInfo)),IntPtr.Zero));
+                Check(QueryInformationJobObject(job,2,out configuredLimits,(uint)Marshal.SizeOf(typeof(BasicLimits)),IntPtr.Zero));
+                if (configured.Flags==0 && configuredLimits.Flags==0) {
+                    Check(SetInformationJobObject(job,15,ref cpu,(uint)Marshal.SizeOf(typeof(CpuInfo))));
+                    var limits=new BasicLimits { Flags=0x20, Priority=0x4000 }; // BELOW_NORMAL
+                    Check(SetInformationJobObject(job,2,ref limits,(uint)Marshal.SizeOf(typeof(BasicLimits))));
+                }
                 IntPtr process=OpenProcess(0x1341,false,pid); // query, set/quota, terminate
                 Check(process!=IntPtr.Zero);
                 try {
                     bool member;
                     Check(IsProcessInJob(process,job,out member));
-                    if (!member) Check(AssignProcessToJobObject(job,process));
+                    if (!member && !AssignProcessToJobObject(job,process)) throw new Win32Exception(Marshal.GetLastWin32Error(), "AssignProcessToJobObject: incompatible parent job or process access");
                     Check(IsProcessInJob(process,job,out member));
                     if (!member) throw new InvalidOperationException("Build did not join CPU budget");
                     CpuInfo actual; BasicLimits actualLimits;
@@ -78,5 +86,15 @@ namespace HallJoy {
 }
 '@
 }
-$retainedHandle = [HallJoy.BuildCpuBudget]::Attach($AttachProcessId)
-Write-Output "BUILD_CPU_BUDGET=90 priority=BelowNormal pid=$AttachProcessId readback=1 handle=$retainedHandle"
+$guard = New-Object System.Threading.Mutex($false, 'Local\HallJoy.BuildCpuBudget90.Configuration.v1')
+$locked = $false
+try {
+    try { $locked = $guard.WaitOne(15000) }
+    catch [System.Threading.AbandonedMutexException] { $locked = $true }
+    if (-not $locked) { throw 'Build CPU budget initialization timed out.' }
+    $retainedHandle = [HallJoy.BuildCpuBudget]::Attach($AttachProcessId, $JobName)
+    Write-Output "BUILD_CPU_BUDGET=90 priority=BelowNormal pid=$AttachProcessId readback=1 handle=$retainedHandle"
+} finally {
+    if ($locked) { $guard.ReleaseMutex() }
+    $guard.Dispose()
+}

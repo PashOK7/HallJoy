@@ -49,6 +49,20 @@ inline bool DecodeVendor(std::span<const std::uint8_t> r,Sample& s){
 inline bool Reply(std::span<const std::uint8_t> p,unsigned c,unsigned n,unsigned offset){
     return p.size()==64 && p[0]==0x55 && p[1]==c && p[2]==n && U16(p.data()+3)==offset;
 }
+inline constexpr unsigned Ak980Pid = 0x8043;
+inline constexpr std::array<std::uint8_t,4> Ak980Positions{34,49,50,51}; // Official 8043 factory W/A/S/D positions.
+inline bool Ak980Identity(std::span<const std::uint8_t> p) {
+    return Reply(p,0x10,48,0) && U16(p.data()+12)==0x0c45 && U16(p.data()+14)==Ak980Pid;
+}
+inline bool Ak980Depth(std::span<const std::uint8_t> p,std::array<unsigned,4>& stroke) {
+    if(!Reply(p,0x68,32,0))return false;
+    auto request=StatusRequest(Ak980Positions.data(),unsigned(Ak980Positions.size()));
+    if(std::equal(p.begin()+8,p.begin()+40,request.begin()+9))return false;
+    std::array<unsigned,4> values{};
+    for(unsigned i=0;i<values.size();++i)values[i]=U16(p.data()+11+8*i);
+    stroke=values;
+    return true;
+}
 struct Key {
     std::uint64_t count=0,zero=0,increase=0,decrease=0,equal=0,gap50=0,gap250=0,last=0,maxGap=0;
     unsigned minTravel=65535,maxTravel=0,minAdc=65535,maxAdc=0,previous=0;

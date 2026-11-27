@@ -25,7 +25,7 @@ int main()
     configuration.axes[1] = AxisBinding::Single(22, 26);
     configuration.axes[2] = AxisBinding::Single(27, 29);
     configuration.axes[3] = AxisBinding::Single(6, 25);
-    configuration.triggers = { 8, 9 };
+    configuration.triggers = { AxisKeys{8}, AxisKeys{9} };
     BindButton(configuration, 0, 10); // A
     BindButton(configuration, 8, halljoy::keycode::kFn); // Guide
     BindButton(configuration, 14, 12); // D-pad right

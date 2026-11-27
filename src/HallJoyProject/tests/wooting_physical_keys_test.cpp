@@ -59,8 +59,8 @@ int main() {
     assert(Bindings_ButtonHasHidForPad(0,GameButton::A,kCenterFn));
     assert(!Bindings_ButtonHasHidForPad(0,GameButton::A,kRightFn));
     configured_xusb::PadConfiguration configuration{};
-    configuration.triggers[0]=Bindings_GetTriggerForPad(0,Trigger::LT);
-    configuration.triggers[1]=Bindings_GetTriggerForPad(0,Trigger::RT);
+    configuration.triggers[0]=Bindings_GetTriggerKeysForPad(0,Trigger::LT);
+    configuration.triggers[1]=Bindings_GetTriggerKeysForPad(0,Trigger::RT);
     for(unsigned b=0;b<2;++b)for(unsigned c=0;c<keycode::kMaskChunkCount;++c)
         configuration.buttonMasks[b][c]=Bindings_GetButtonMaskChunkForPad(0,static_cast<GameButton>(b),c);
     configured_xusb::BuilderState state{};

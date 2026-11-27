@@ -475,7 +475,7 @@ unsigned BindingActionMask(std::uint16_t hid, int pad) {
             mask |= 1u << (axis + 4);
     }
     for (unsigned trigger = 0; trigger < 2; ++trigger)
-        if (Bindings_GetTriggerForPad(pad, static_cast<Trigger>(trigger)) == hid)
+        if (Bindings_TriggerHasHidForPad(pad, static_cast<Trigger>(trigger), hid))
             mask |= 1u << (trigger + 8);
     for (unsigned button = 0; button < 15; ++button)
         if (Bindings_ButtonHasHidForPad(pad, static_cast<GameButton>(button), hid))

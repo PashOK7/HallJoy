@@ -155,6 +155,7 @@ struct Focus {
 class Policy {
 public:
     std::wstring OnFocus(const Catalog& c, const Focus& f, bool manual) {
+        ownFocused_ = f.ownWindow;
         if (f.ownWindow || f.exe.empty()) return {};
         lastExternal_ = f;
         if (!c.automatic || manual) return {};
@@ -171,22 +172,38 @@ public:
     std::wstring OnGameExit(const Catalog& c, std::uint32_t pid, bool manual) {
         if (pid == 0 || pid != gamePid_) return {};
         gamePid_ = 0;
-        if (!c.automatic || manual) return {};
+        if (!c.automatic || manual || ownFocused_) return {};
         if (lastExternal_.pid == pid) return kDefaultProfile; // the game's own window was last
         return OnFocus(c, lastExternal_, manual);
     }
     // Automatic mode resumed or rules changed: decide from the last window.
     std::wstring Reevaluate(const Catalog& c, bool manual) {
-        if (lastExternal_.exe.empty() || !c.automatic || manual) return {};
+        if (lastExternal_.exe.empty() || !c.automatic || manual || ownFocused_) return {};
         const Focus last = lastExternal_;
         return OnFocus(c, last, manual);
+    }
+    // A manual choice is an editing hold, not an indefinite disable of Auto.
+    void ManualSelection(const Focus& focus) {
+        manualAnchor_=focus;leftManualContext_=focus.ownWindow;
+    }
+    bool ResumeAfterManual(const Catalog& c,const Focus& focus) {
+        if(!c.automatic)return false;
+        if(focus.ownWindow){leftManualContext_=true;return false;}
+        if(focus.exe.empty())return false;
+        const int rule=Match(c,focus.exe,focus.title);
+        const bool changed=focus.pid!=manualAnchor_.pid || !Same(focus.exe,manualAnchor_.exe) ||
+            rule!=Match(c,manualAnchor_.exe,manualAnchor_.title);
+        if(rule>=0 && (leftManualContext_ || changed))return true;
+        if(changed)leftManualContext_=true;
+        return false;
     }
     std::uint32_t GamePid() const { return gamePid_; }
     const Focus& LastExternal() const { return lastExternal_; }
     void ForgetGame() { gamePid_ = 0; }
 private:
     std::uint32_t gamePid_ = 0;
-    Focus lastExternal_;
+    Focus lastExternal_,manualAnchor_;
+    bool ownFocused_=false,leftManualContext_=false;
 };
 
 } // namespace halljoy::profiles

@@ -89,3 +89,17 @@ for script in ("run_gravastar_v75_diagnostic_smoke.ps1", "run_drunkdeer_diagnost
     require(smoke, "'HallJoy.portable'", f"{script} isolates runtime state")
     if smoke.index("'HallJoy.portable'") > smoke.index("Start-Process"):
         raise SystemExit(f"FAIL: {script} isolates state too late")
+
+# The September curve-creation repair and its executable tests were once lost
+# together. Independently require their registration and consumed build receipts.
+profile_test = read(ROOT / "tests" / "profile_transaction_windows_test.cpp")
+profile_runner = read(REPO / "tools" / "run_profile_transaction_tests.ps1")
+require(profile_test, 'KeyboardProfiles::CreatePreset(L"Curve Creation Probe"', "curve creation is executed, not just file roundtrip")
+require(profile_test, "KeyboardSubpages_TestCurvePresetCreation()", "curve creation uses the production UI test")
+require(subpages, "int KeyboardSubpages_TestCurvePresetCreation()", "curve Create/name/Enter event test exists")
+for receipt in ("curve_preset_create_collision_alias=PASS", "curve_preset_creation_ui=PASS"):
+    require(profile_test, receipt, "profile suite emits the required curve creation receipt")
+    require(read(REPO / "docs" / "development" / "regression_contracts.json"), receipt, "independent ledger preserves the curve creation receipt")
+
+require(profile_runner, "check_regression_contracts.py", "ordinary build checks the independent ledger")
+require(profile_runner, "--profile-evidence", "ordinary build consumes actual profile evidence")

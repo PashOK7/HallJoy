@@ -22,7 +22,7 @@ inline int SlotForHid(std::uint16_t hid) noexcept {
     for (unsigned i=0;i<HJO_SLOTS;++i) if (kSlotHid[i]==hid) return static_cast<int>(i);
     return -1;
 }
-enum class ProfileResult { Ready, Busy, MultiplePads, Mouse, UnknownKey, Invalid };
+enum class ProfileResult { Ready, Busy, MultiplePads, Mouse, UnknownKey, Invalid, BindingCurveCapacity, MultipleTriggerKeys };
 // Bounded configuration work only, never called from the keyboard sample path.
 // Destination remains unchanged on failure; unknown bindings are not dropped.
 ProfileResult CaptureProfile(hjo_profile& destination);

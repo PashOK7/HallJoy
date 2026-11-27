@@ -1,9 +1,13 @@
 #pragma once
 // Isolated queued-control fixtures for the production receiver Client. No HID I/O.
 #include "rongyuan_receiver_client.h"
+#include "rongyuan_receiver_start.h"
+#include "rongyuan_feature_result.h"
 #include "physical_analog_state.h"
 #include "keydous_rf_release_trace.h"
 #include <cstring>
+#include <cwchar>
+#include "generated/layout_pipeline/identities.h"
 #include <vector>
 namespace halljoy::receiver_sync_cases {
 using ry_receiver::Report;
@@ -12,7 +16,7 @@ struct Queued {
     std::array<std::uint16_t,128> depth{};
     unsigned delayMarker=0,delayStatus=0,delayFetch=0,left=0,kind=0;
     unsigned operations=0,checks=0,failAt=0,cancelAt=0,version=0x0801;
-    unsigned enabled=0,disabled=0,drainedPage=4,analog=0;
+    unsigned enabled=0,disabled=0,drainedPage=4,analog=0,board=3793;
     bool pending=false,selected=false,good=true,noMarker=false,wrongEcho=false,echoMarker=false,invalid=false,offline=false,holdRemote=false,cancelOnDispatch=false;
     std::uint64_t clock=0;
     std::vector<unsigned> writes;
@@ -47,7 +51,7 @@ struct Queued {
         else if(r[1]==0xfc){scheduled=cached;kind=0xfc;left=delayFetch;}
         else if(r[1]==0x1b){if(r[2])++enabled;else ++disabled;}
         else if(r[1]==0x8f){
-            cached={};cached[1]=0x8f;cached[2]=std::uint8_t(3793);cached[3]=std::uint8_t(3793>>8);pending=true;
+            cached={};cached[1]=0x8f;cached[2]=std::uint8_t(board);cached[3]=std::uint8_t(board>>8);pending=true;
         }else if(r[1]==0xe6){pending=false;} // Optional metadata with no reply.
         else if(r[1]==0xe5){
             if(!selected || r[4]>=4){good=false;return false;}
@@ -248,6 +252,111 @@ inline bool RecoveryNegative(unsigned which){
     for(auto value:values)if(value!=77)return false;
     return io.analog==sent && (which==2?c.stage==ry_receiver::Stage::Cancelled:c.stage==ry_receiver::Stage::ResponseShape);
 }
+// Physical receiver state survives Client destruction. Only an explicitly
+// abandoned prior-process FC may be superseded by the fresh local F0 fence;
+// overwriting any FC owned by the current Client remains a fixture error.
+struct RestartRadio : Queued {
+    bool orphaned=false,streaming=false,unprimed=false;
+    unsigned orphanFences=0,reportedBytes=64;
+    RestartRadio(){board=3365;}
+    bool Write(const Report& r){
+        if(orphaned && kind==0xfc){
+            if(r[1]!=0xf0){good=false;return false;}
+            kind=0;orphaned=false;++orphanFences;
+        }
+        const bool ok=Queued::Write(r);
+        if(ok && r[1]==0x1b)streaming=r[2]!=0;
+        return ok;
+    }
+    bool Read(Report& r){
+        if(unprimed){unprimed=false;Step();return false;}
+        return Queued::Read(r) && !ry_receiver::FeatureReadShape(reportedBytes,r[0]);
+    }
+};
+inline bool RestartProof(RestartRadio& io,ry_receiver::Client<RestartRadio>& c){
+    Report identity{};
+    return c.Query(ry_stream::Request(0x8f),identity,[](const Report& r){
+        const auto* model=ry_receiver::Model(ry_stream::Board(r),0x3151,0x5038);
+        return model && model->board==3365;
+    }) && io.good;
+}
+inline bool RestartLive(RestartRadio& io,ry_receiver::Client<RestartRadio>& c){
+    if(!RestartProof(io,c) || !c.bootstrap.confirmed)return false;
+    const auto* model=ry_receiver::Model(3365);
+    const auto* layout=layout_identity::Match(layout_identity::Token("rongyuan-stream",model->product));
+    if(!layout || std::wcscmp(layout,L"EPOMAKER HE108 ANSI"))return false;
+    physical_analog::Publication publication;
+    unsigned a=128,w=128,mapped=0;
+    for(unsigned slot=0;slot<128;++slot){
+        const auto hid=ry_stream::Decode(model->matrix.data()+slot*4);
+        if(!hid)continue;
+        if(!publication.Bind(std::uint8_t(slot+1),hid))return false;
+        ++mapped;if(hid==4)a=slot;if(hid==26)w=slot;
+    }
+    if(mapped!=104 || a==128 || w==128)return false;
+    struct Pump {
+        RestartRadio& io;ry_receiver::Client<RestartRadio>& c;
+        unsigned analogBefore;bool reader=false;
+        bool Start(){reader=true;return io.analog==analogBefore && c.SendKeyboard(ry_stream::Request(0x1b,1));}
+        void Stop(){reader=false;}
+    } pump{io,c,io.analog};
+    bool attempted=false,active=false;
+    if(!ry_receiver::StartBeforeTable(0x3151,0x5038,3365,true,attempted,active,pump,[]{}) ||
+        !attempted || !active || !pump.reader || !io.streaming)return false;
+    std::array<std::uint16_t,128> frame{};
+    auto publish=[&](unsigned now){
+        if(!c.Frame(200,frame))return false;
+        for(unsigned slot=0;slot<128;++slot)publication.Publish(std::uint8_t(slot+1),ry_stream::Normalize(frame[slot],200,3300),now);
+        return true;
+    };
+    io.depth.fill(0);if(!publish(100) || publication.Read(4,100).milli)return false;
+    io.depth[a]=132;io.depth[w]=330;
+    if(!publish(101) || publication.Read(4,101).milli!=200 || publication.Read(26,101).milli!=500)return false;
+    io.depth[w]=0;if(!publish(102) || publication.Read(26,102).milli || publication.Read(4,102).milli!=200)return false;
+    io.depth[a]=0;if(!publish(103) || publication.Read(4,103).milli)return false;
+    pump.Stop();if(!c.EndStream(ry_stream::Request(0x1b,0)) || io.streaming)return false;
+    publication.Clear();
+    return io.good && !publication.Read(4,104).milli;
+}
+inline bool He108Restart(unsigned scenario){
+    RestartRadio io;
+    const auto make=[&]{return ry_receiver::Client<RestartRadio>(io,false,10000,
+        ry_receiver::BootstrapIdentitySync(0x3151,0x5038));};
+    if(scenario==3 || scenario==4){
+        if(scenario==3)io.cancelAt=1;else io.reportedBytes=63;
+        auto c=make();if(RestartProof(io,c))return false;
+        for(auto command:io.writes)if(command==0x8f || command==0x1b || command==0xe5)return false;
+        return scenario==3?c.stage==ry_receiver::Stage::Cancelled:c.stage==ry_receiver::Stage::StatusRead;
+    }
+    if(scenario==5){io.reportedBytes=65;auto c=make();return RestartLive(io,c);}
+    if(scenario==6){
+        io.unprimed=true;io.delayStatus=7;io.delayFetch=11;auto c=make();
+        return RestartLive(io,c) && c.bootstrap.unprimed==1 && c.sync.acks>=2;
+    }
+    if(scenario==0){
+        // The previous unfenced identity attempt stalls despite a healthy link.
+        // Do not reset this receiver object before opening the corrected Client.
+        io.delayStatus=7;io.delayFetch=11;
+        ry_receiver::Client<RestartRadio> old(io,false,10000);old.timeoutUs=9000;
+        if(RestartProof(io,old) || !io.good)return false;
+        auto fresh=make();return RestartLive(io,fresh);
+    }
+    if(scenario!=1 && scenario!=2)return false;
+    {
+        auto old=make();if(!RestartProof(io,old) || !old.SendKeyboard(ry_stream::Request(0x1b,1)))return false;
+        io.delayFetch=18;old.timeoutUs=9000;rongyuan::Values page{};
+        if(old.Page(0,200,page) || !old.FetchOutstanding() || !io.good)return false;
+        if(scenario==1){
+            old.timeoutUs=100000;
+            if(!old.EndStream(ry_stream::Request(0x1b,0)) || !old.terminal.fetchDrain ||
+               !old.terminal.fetchDrained || io.streaming || !io.good)return false;
+        } // scenario2 simulates a dead process with FC still queued in hardware.
+    }
+    io.orphaned=scenario==2;io.delayStatus=7;io.delayFetch=11;
+    auto fresh=make();
+    return RestartLive(io,fresh) && (scenario!=2 || io.orphanFences==1);
+}
+
 struct Result {unsigned positive=0,negative=0;};
 inline Result Run(){
     Result r;for(unsigned i=0;i<16;++i)if(Positive(i))++r.positive;

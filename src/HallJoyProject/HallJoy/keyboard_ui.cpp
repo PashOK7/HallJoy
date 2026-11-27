@@ -27,12 +27,16 @@
 #include "keyboard_ui_internal.h"
 #include "keyboard_ui_state.h"
 #include "keyboard_support_status.h"
+#include "rongyuan_stream_backend.h"
+#include "mchose_mix87_backend.h"
+#include "mchose_jet75_backend.h"
 #include "support_log.h"
 #include "support_notice_catalog.h"
 #include "generated/layout_pipeline/identities.h"
 #include "aula_rm_family.h"
 #include "attackshark_pro_layout_identity.h"
 #include "native_layout_devices.h"
+#include "native_analog_routing.h"
 #include "irok_na87_identity.h"
 #include "settings.h"
 #include "profile_ini.h"
@@ -213,7 +217,7 @@ static void TickOverrideGearAnim()
 
 static uint32_t HashGamepadReports()
 {
-    int pads = std::clamp(Backend_GetVirtualGamepadCount(), 1, 4);
+    const int pads = Backend_GetVirtualGamepadsEnabled() ? std::clamp(Backend_GetVirtualGamepadCount(), 1, 4) : 0;
     uint32_t h = 2166136261u ^ (uint32_t)pads;
     for (int i = 0; i < pads; ++i)
     {
@@ -230,6 +234,34 @@ static uint32_t HashGamepadReports()
         mix((uint32_t)r.bLeftTrigger | ((uint32_t)r.bRightTrigger << 8));
     }
     return h;
+}
+
+void KeyboardUI_OnGamepadTesterFrame()
+{
+    const HWND tester = g_hPageTester;
+    if (g_activeSubTab != 2 || !tester || !IsWindowVisible(tester) || IsIconic(GetAncestor(tester, GA_ROOT)))
+        return;
+
+    static HWND lastTester = nullptr;
+    static uint32_t lastHash = 0;
+#ifndef HALLJOY_DISABLE_MIDI
+    static std::uint64_t lastMidiGeneration = 0;
+    const auto midiGeneration = MidiOutput_Generation();
+#endif
+    const auto hash = HashGamepadReports();
+    if (lastTester == tester && hash == lastHash
+#ifndef HALLJOY_DISABLE_MIDI
+        && midiGeneration == lastMidiGeneration
+#endif
+        )
+        return;
+
+    lastTester = tester;
+    lastHash = hash;
+#ifndef HALLJOY_DISABLE_MIDI
+    lastMidiGeneration = midiGeneration;
+#endif
+    SendMessageW(tester, WM_APP_TESTER_LIVE_REFRESH, 0, 0);
 }
 
 bool KeyboardUI_SaveBindingsAfterUserChange(HWND sourceWindow)
@@ -324,6 +356,60 @@ void KeyboardUI_OnAnalogPreview()
     TickConfigLiveMarker();
 }
 
+#ifdef _MSC_VER
+__declspec(noinline)
+#endif
+static halljoy::keyboard_support::NoticeMask NativeSupportNotices(const BackendAnalogTelemetry& telemetry) noexcept
+{
+    halljoy::keyboard_support::NoticeMask notices = 0;
+    // An indirect call enforces the standard x64 ABI across incremental LTCG.
+    // A reused caller held the research notice in R11 across a regenerated predicate.
+    const auto volatile nativeNotice = &halljoy::keyboard_support::NativeNotice;
+    for (int i=0;i<std::clamp(telemetry.nativeProtocolCount,0,kBackendMaxNativeProtocols);++i) {
+        const auto& device=telemetry.nativeProtocols[i];
+        const auto research=halljoy::keyboard_support::ResearchNotice(device.protocol, device.vendorId, device.productId, device.present, device.connected, device.accessBusy,device.name);
+        notices |= nativeNotice(device.protocol, device.verifiedLayoutToken, device.connected, device.productId) &
+            halljoy::keyboard_support::NativeBoardNoticeMask(device.protocol,device.vendorId,device.productId,device.verifiedBoardId);
+        notices |= research;
+        notices |= halljoy::keyboard_support::GenericNotice(device.connected, device.genericProtocol);
+        notices |= halljoy::keyboard_support::BusyNotice(device.present, device.connected, device.accessBusy);
+    }
+    return notices;
+}
+
+bool KeyboardUI_TestNativeSupportNotices() noexcept
+{
+    using namespace halljoy::keyboard_support;
+    BackendAnalogTelemetry telemetry{};
+    telemetry.nativeProtocolCount = 2;
+    auto& akko = telemetry.nativeProtocols[0];
+    akko.protocol = static_cast<std::uint16_t>(NativeAnalogProtocol::RongYuanStream);
+    akko.vendorId = 0x38ee;
+    akko.productId = 1;
+    akko.present = akko.connected = true;
+    akko.verifiedLayoutToken = halljoy::layout_identity::Token("rongyuan-stream","RY1B-3951");
+    auto& other = telemetry.nativeProtocols[1];
+    other.protocol = static_cast<std::uint16_t>(NativeAnalogProtocol::Mad68DualTrial);
+    other.vendorId = 0x28e9;
+    other.productId = 0x3265;
+    if (!akko.verifiedLayoutToken || NativeSupportNotices(telemetry) != RongYuanStream)
+        return false; // Unknown board must keep its yellow notice.
+    akko.verifiedBoardId = 3951;
+    if (NativeSupportNotices(telemetry) != 0) return false;
+    akko.verifiedBoardId = 3779; // Same USB ID and ANSI layout as 3951.
+    if (NativeSupportNotices(telemetry) != RongYuanStream) return false;
+
+    other.protocol = static_cast<std::uint16_t>(NativeAnalogProtocol::CorsairK70Tkl);
+    other.vendorId = 0x1b1c;
+    other.productId = 0x2b14;
+    other.present = true;
+    if (NativeSupportNotices(telemetry) != (RongYuanStream | CorsairK70TklPending))
+        return false;
+
+    akko.connected = false;
+    return NativeSupportNotices(telemetry) == CorsairK70TklPending;
+}
+
 void KeyboardUI_OnTimerTick(HWND)
 {
     halljoy::perf::Scope perfScope("ui.timer_tick");
@@ -358,14 +444,14 @@ void KeyboardUI_OnTimerTick(HWND)
     const bool analogSourceConnected = HasSupportedAnalogSource(telemetry);
     const bool publishedAnalogSourceConnected = searchCompleted && analogSourceConnected;
     auto frozenModels = NativeLayoutDevices_QueryFrozen();
-    for (int i=0;i<std::clamp(telemetry.nativeProtocolCount,0,kBackendMaxNativeProtocols);++i) {
-        const auto& device=telemetry.nativeProtocols[i];
-        const auto research=halljoy::keyboard_support::ResearchNotice(device.protocol, device.vendorId, device.productId, device.present, device.connected, device.accessBusy,device.name);
-        frozenModels |= halljoy::keyboard_support::NativeNotice(device.protocol, device.verifiedLayoutToken, device.connected, device.productId);
-        frozenModels |= research;
-        frozenModels |= halljoy::keyboard_support::GenericNotice(device.connected, device.genericProtocol);
-        frozenModels |= halljoy::keyboard_support::BusyNotice(device.present, device.connected, device.accessBusy);
-    }
+    if (!analogSourceConnected && RongYuanStream_WomierWaitingForDepth())
+        frozenModels |= halljoy::keyboard_support::WomierDepthPending;
+    if (!analogSourceConnected && RongYuanStream_UrxWaitingForDepth())
+        frozenModels |= halljoy::keyboard_support::UrxDepthPending;
+    if (!analogSourceConnected && (MchoseMix87_GetMode().state == Mix87ModeState::Enabled ||
+                                    MchoseJet75_IsWaitingForDepth()))
+        frozenModels |= halljoy::keyboard_support::MchoseDepthPending;
+    frozenModels |= NativeSupportNotices(telemetry);
     // An ambiguous USB family is advisory only when no working source exists.
     // It must not mark a verified active sibling model as frozen.
     if(analogSourceConnected || (frozenModels & ~halljoy::keyboard_support::FamilyCandidate))
@@ -420,9 +506,8 @@ void KeyboardUI_OnTimerTick(HWND)
 
     static ULONGLONG s_nextLiveSampleAt = 0;
     static uint64_t s_lastAnalogHash = 0;
-    static uint32_t s_lastTesterHash = 0;
 #ifndef HALLJOY_DISABLE_MIDI
-    static std::uint64_t s_lastMidiGeneration = 0, s_lastMidiStatus = ~std::uint64_t{0};
+    static std::uint64_t s_lastMidiStatus = ~std::uint64_t{0};
 #endif
     const ULONGLONG now = GetTickCount64();
     if ((g_activeSubTab == 1 || g_activeSubTab == 2) && now >= s_nextLiveSampleAt)
@@ -448,25 +533,8 @@ void KeyboardUI_OnTimerTick(HWND)
         if (g_hPageRemap) PostMessageW(g_hPageRemap, WM_APP + 43, 0, 0);
     }
 #endif
-    // Gamepad bars are animation-rate UI, not slow diagnostic telemetry.
-    // Sample their compact report hash on every UI tick so the tester follows
-    // the configured refresh cadence instead of being capped at 10 FPS.
-    if (g_activeSubTab == 2 && g_hPageTester)
-    {
-        const uint32_t testerHash = HashGamepadReports();
-#ifndef HALLJOY_DISABLE_MIDI
-        const auto midiGeneration = MidiOutput_Generation();
-        if (testerHash != s_lastTesterHash || midiGeneration != s_lastMidiGeneration)
-#else
-        if (testerHash != s_lastTesterHash)
-#endif
-        {
-            s_lastTesterHash = testerHash;
-#ifndef HALLJOY_DISABLE_MIDI
-            s_lastMidiGeneration = midiGeneration;
-#endif
-            PostMessageW(g_hPageTester, WM_APP_TESTER_LIVE_REFRESH, 0, 0);
-        }
-    }
+    // Fallback for static keyboards, mouse-only changes and the owners of
+    // classic per-key painting. Animated input also gets a display-paced call.
+    KeyboardUI_OnGamepadTesterFrame();
 
 }

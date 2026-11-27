@@ -1,10 +1,22 @@
+**MonsGeek MG75S HE — Supported** for board 1674, USB 3151:5009, RF v2.00 and ANSI. Karvin confirmed gameplay in Rocket League. Log30 records 83 mapped channels, 37 used and released, four simultaneous keys and both stick and trigger output. The alternate USB 3151:4035 remains experimental. Depth uses the firmware's quantized current cache. [Hardware evidence](current/MONSGEEK_MG75S_HE_2026-11-17.md).
+
+> 2026-11-25 **FuryCube M30HE — Experimental** for wired USB `19F5:FB28`, exact stock firmware 1.11 (Nov 24 2025 build), first onboard profile. HallJoy reads independent per-key depth and selects the built-in 29-key layout. The firmware replay verifies first-profile enable and cleanup. Typing coexistence, full input range and releases require the tester's hardware run. [Firmware and build evidence](current/FURYCUBE_M30HE_LOG_2026-11-25.md).
+
+> 2026-11-24 **ASUS ROG Falcata — No usable analog found** on stock M703 8.00.24 over USB or SpeedNova. The regular monitor exposes one key and the service acquisition can return stale or invalid readings without a timeout indicator. The app shows a named red notice on the dedicated wired USB identity. [Firmware review](current/ROG_FALCATA_M703_2026-11-24.md).
+
+> 2026-11-27 **Akko 5075 V5 HE-B — Supported** over USB 38EE:0001 for board 3951, with automatic ANSI layout. Fen4xz verified analog travel, simultaneous keys, releases and gameplay on firmware 5.01. Boards 3779 (ANSI), 3964 and 4060 (ISO) retain Experimental status. [Hardware evidence](current/AKKO_5075_V5_HE_2026-11-24.md).
+
+> 2026-11-27 **URX Core 75HE — Supported** over USB 39AB:9016 with automatic ANSI layout for boards 4175, 4248 and 4325. Hardware confirmation covers board 4325 on firmware 5.00. The other two boards passed the production-path fixtures with their factory matrices. [Hardware evidence](current/URX_CORE_75HE_2026-11-26.md).
+
+> 2026-11-17 HE1082.4GHz restart regression: log62 opens the receiver but fails before remote identity after a prior HallJoy session. Local1.6.19 adds fresh-channel identity fencing and pending-FC shutdown cleanup; tester confirmation is pending. USB/2.4GHz Supported scope remains the owner-approved decision. [Investigation and verification](current/HE108_RESTART_LOG62_2026-11-17.md).
+
 > 2026-11-16 owner-approved Supported update for1.6.16: EPOMAKER HE108 over USB and2.4GHz, MonsGeek FUN60 Pro over USB, and MCHOSE Ace68 Air II/III over USB. Positive tester reports supersede the earlier pending-trial descriptions below. Exact built-in layouts and automatic identities are retained/added; testing notices are removed only for these tuples. Ace68 Air2 and Everglide SU75 Pro V2 are separate models and are not promoted by this feedback. [Release preparation and scope](current/RELEASE_1.6.16_PREPARATION_2026-11-16.md).
 
 > 2026-11-14 **LANGTU BOOM68-USB ANSI — Supported** on USB stock firmware 1.10. Tester confirmed it works. The log verified the stock RAM route and all 67 physical channels, up to three keys active together and every exercised key returning to zero. The status getter on other firmware retains the trial notice. [Hardware evidence](current/BOOM68_USB_2026-11-14.md).
 
 > 2026-11-14 **MCHOSE GT75 USB ANSI — Experimental**. Exact3837:302D backend uses04/05 state and a guarded06 debug-bit transaction;81 physical A0 channels includingFn, built-in auto-layout. V1.08 branch replay passes. The tester reported the November 14 build works on their keyboard. Detailed HallJoy.log and functional coverage remain pending. Source suppresses depths<=9 and snaps the last5 units to full. Normal exit restores HallJoy-owned debug flag; crash can leave it enabled. [Review](current/MCHOSE_GT75_2026-11-14.md).
 
-> 2026-11-16 **Akko MOD007 V5 HE board3113** — Experimental USB3151:5029 E5/FE snapshots,80 physical keys and automatic ANSI layout. Log58 identifies this newer revision; the old2453 stream implementation remains separate. Retained4mm reference; stock firmware filters depth below20 raw units. Physical range/typing/gamepad confirmation pending. [Review](current/AKKO_MOD007_V5_HE_2026-11-16.md).
+> 2026-11-16 **Akko MOD007 V5 HE board3113** — Experimental USB3151:5029 E5/FE snapshots,80 physical keys and automatic ANSI layout. Log58 identifies this newer revision; the old2453 stream implementation remains separate. Retained4mm reference; stock firmware filters depth below20 raw units. Tester confirms working analog in log63; intermittent host communication failures reproduced in software and fixed locally, awaiting hardware retest. Range normalization remains qualified. [Review](current/AKKO_MOD007_V5_HE_2026-11-16.md).
 
 > 2026-11-16 **AULA F75 HE — No usable analog found** (red). The owner ended stock trials after wired/receiver1.55 returned68 echoes and66 ACKs without depth, and deeper current-configurator/firmware review found no selected usable stock path. Normal builds show an exact-model red notice and do not issue F75 vendor requests. BOOM68-USB stays enabled. Research and in-memory firmware experiments are retained; this is not a proof of permanent impossibility. [Evidence](current/AULA_F75_HE_2026-11-13.md).
 
@@ -89,6 +101,7 @@ to synthesize analogue depth.
 | Irok | **MG75 Max**, **MG75 Pro (experimental)**, **NA87** | NA87 support added in 1.5.3, with tester feedback and logs. **NA87 Pro is a different model; exact JingTai V1 USB revisions now have local experimental support (see below).** MG75 Pro uses native SparkLink V1 travel reads with automatic layout and base-layer remaps; hardware testing is pending and an amber Discord testing notice is shown. |
 | Redragon | **K673RGB-M**, **K673WB-RGB-M** | Exact W669 profiles exist for K673RGB-M BR/UK and K673WB-RGB-M US. BR has physical evidence; UK/US have source-profile and automated evidence. Other compatible magnetic models may work but are untested. |
 | MADLIONS | **MAD 68 Pro R**, **MAD60HE**, **MAD68HE**, **MAD68R** | — |
+| MADLIONS (wired USB) | **NANO68 Pro** | Experimental on 373B:106D for stock 1.08 (Nov 8 2024) and 1.10 (Apr 8 2025). The test build selects the built-in 68-key ANSI layout after a valid A0 report. Shared access listens for an active stream. Physical confirmation remains pending. [Firmware review and tester scope](current/MADLIONS_NANO68_PRO_2026-11-25.md). |
 | ATK | **Hex80** | — |
 | ATK (experimental, wired USB) | **EDGE 60 HE**, **60 RX**, **EDGE 63 HE**, **RS63 Air**, **RS6**, **RS6 Ultra**, **RS6+**, **RS6 Ultra+**, **RS6 Cube**, **68 V3**, **68 RX**, **RS6 Air**, **EDGE 75 HE**, **RS7 V2**, **RS7 V2 Ultra**, **RS7 Air**, **RS7 Turbo**, **RS7**, **68 V2 Pro** | Same `02 96 1C` travel buffer as Hex80 (ATK hub: BITYUAN and DUCKBREAD controllers), read-only; exact PIDs from the ATK hub; matrix size from the hub device filter; automatic layouts. Yellow notice; no tester yet. 75% boards: one top-row key without a reliable identity is not mapped. Not included: 68, 68 V2 (different controller), 68 V2 S, 75, RS7 Pro. [Details](current/ATK_HEX80_FAMILY_2026-10-01.md). |
 | MCHOSE (wired USB) | **Jet 75 II** | Supported after tester confirmation (2026-10-02, "works perfectly", firmware 1.17). Exact `41E4:211A`; any firmware version whose protocol data checks pass (version is logged). Same M HUB analog report and saved analog-mode flag as Mix 87 III: enabled automatically at start/resume, disabled at pause/exit; 79 keys plus Fn, automatic ANSI layout; no testing notice. If the keyboard was just flashed or factory reset, it restarts once when the mode changes. [Details](current/MCHOSE_JET75_2026-10-02.md) |
@@ -109,6 +122,10 @@ to synthesize analogue depth.
 | Wooting | **60HE**, **60HE+**, **60HE v2**, **80HE**, **80HE+**, **One**, **Two**, **Two HE**, **UwU / UwU RGB** | Bundled analogue runtime. New v2 / Split / UwU layouts are in the 1.6.0 development build; see below. |
 | YUNZII (wired USB) | **RT75 Pro** (`3151:5030`, boards 2865 / 3755) | Supported after a user's log (2026-10-28, HallJoy 1.6.11: connected through the rongyuan-stream path, board 2865, 81 keys, analog streaming, 0 failures; user confirmed working). Built-in **approximate** layout "YUNZII RT75 Pro ANSI" (81 keys): the vendor RT75 PRO geometry module was not captured, so geometry is adapted from the identical-key-set rongyuan 75% sibling Rampage ZENITH PRO with the Home key removed, and the key set is verified equal to the boards 2865/3755 factory matrix; positions are borrowed, no visual test claimed. Boards 3100 and 2445 are also sold as RT75 PRO but are different internal layouts (84 / 86 keys) and keep the protocol-match path only. [Details](current/YUNZII_RT75PRO_2026-10-28.md) |
 
+**Akko TAC75 HE (BY) — Supported** for wired 38EE:0016 with a verified ATC75
+BY UUID and automatic 83-key ANSI layout. The tester reported successful
+operation after the corrected build. [Review and retest](current/AKKO_TAC75_HE_BY_2026-11-24.md).
+
 ## Local additions after 1.6.2 (unreleased)
 
 The following wired USB integrations are enabled with yellow notices in the
@@ -118,10 +135,11 @@ are implemented. No physical testing of these models is claimed.
 
 | Brand | Models | Exact reviewed boards |
 |---|---|---|
-| Akko | TAC75 HE | 2782 |
+| Akko (experimental) | TAC75 HE (RongYuan) | Board 2782 on 3151:502D retains hardware testing. [Research](current/AKKO_TAC75_HE_BY_2026-11-24.md). |
 | GamaKay | TK75 TMR | 3590 ANSI, 3591 ISO |
 | Keydous | NJ80-CP V3 HE, NJ81-CP V3 HE, NJ98-CP V4 HE | 3466, 3459, 3496 respectively |
 | MonsGeek | FUN60 Pro | 2600/2785/2304 |
+| MonsGeek | FUN68 HE | Wired ANSI 3151:5029, board 3091. The tester verified analog travel and release through the read-only snapshot backend. Automatic FUN68 HE ANSI layout. [Hardware evidence](current/FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md). |
 | Womier | SK75 TMR | 2518, 3804 |
 
 Second local batch (same enabled stream, distinct factory maps):
@@ -130,10 +148,10 @@ Second local batch (same enabled stream, distinct factory maps):
 |---|---|---|
 | Akko | MOD 007 V5 HE; Ray68 HE | 2453; 2743/2924 |
 | GamaKay | NS68; TK75 HE | 2572/2638; 2334/2501 |
-| MonsGeek | FUN68 HE; M3 V5 HE | 2811; 2874 |
-| Womier | M68 HE Pro | 3719 |
+| MonsGeek | FUN68 HE (board 2811); M3 V5 HE | 2811 (3151:5030); 2874. Board 2811 retains the stream route. [Board and tester evidence](current/FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md). |
+| Womier | [M68 HE Pro](current/WOMIER_M68_HE_PRO_2026-11-17.md), wired ANSI | 3719 on 3151:5029 or 39AB:9016, automatic 67-key layout with display-only knob. Log65 confirms live travel and stick output on 39AB:9016, USB firmware 5.02. The tester build checks the live depth table on startup and alongside travel events. The latest tester log confirms idle depth detection before the first interrupt report. The tester still reports intermittent sticking. [Log review](current/KEYBOARD_TESTER_LOGS_2026-11-21.md). |
 
-These eight additions use manual layouts/factory-position bindings. They retain
+The initial batch used manual layouts/factory-position bindings. The Womier tester build now includes automatic layout selection and live assignment handling. They retain
 the same yellow status, wired-only scope and provisional 4 mm full-travel scale.
 No automatic geometry or physical-device test is claimed for this batch.
 
@@ -148,6 +166,12 @@ switch positions only; mechanical switches do not gain analog sensing.
 Wireless receivers/Bluetooth are not included.
 
 Evidence and validation: [integration record](current/RESEARCH_STREAM_INTEGRATION_2026-09-24.md).
+
+## AJAZZ AK980 MAX HE (USB 0C45:8043)
+
+The exact wired magnetic model has an official 101-position ANSI preset and a
+read-only diagnostic for multi-position depth. The current evidence does not
+establish usable analog input on the stock firmware. [Probe and tester evidence](current/FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md).
 
 ## Local Tartarus Pro addition (unreleased)
 
@@ -577,7 +601,7 @@ Experimental wired USB support, enabled detection/analog/bindings/gamepad with y
 | GAMEBOOSTER RAPID HE | 3278 |
 | Oniverse Maegnus | 3267 |
 | Rampage KAISEL | 3114 |
-| Rampage ZENITH PRO | 2310 (3151:502D, USB). The official US batch 112025 driver matches the existing HallJoy factory matrix and automatic ANSI preset. Live depth still needs a device test. [Revision and axis details](current/RAMPAGE_ZENITH_PRO_2026-11-05.md) |
+| Rampage ZENITH PRO | Supported: board 2310, USB 3151:502D, firmware 0307; tester confirms normal operation on 2026-11-23. Analog and gamepad release are logged; three late zero-depth corrections are retained in the report. Built-in ANSI layout; board 2466 remains unconfirmed. [Revision and axis details](current/RAMPAGE_ZENITH_PRO_2026-11-05.md) |
 | Valkyrie VK Mag68 | 2320, 3390 |
 | Valkyrie VK Mag68 Max | 3194 |
 | Valkyrie VK Mag75 | 2246 |
@@ -607,6 +631,7 @@ Experimental wired USB support, full detection/analog/bindings/gamepad path, yel
 | SARU KX69HE | 3166 | 3300 |
 | SARU KX78HE | 3243 | 3400 |
 | Titan Nation TITAN68HE | 2116 | 3400 |
+| URX Core 75HE | 4175, 4248, 4325 (USB 39AB:9016) | 3300 |
 | URX Core68 HE | 3513 | 3400 |
 | Veekos Shine60 HE | 2836, 2832 | 4000 |
 
@@ -805,7 +830,7 @@ Ordinary switches outside the analog section do not gain analog capability.
 Both models are enabled through bindings and virtual gamepad output, with yellow
 notices for remaining physical range/noise validation. Original1610 remains
 Supported with no yellow notice. No automatic visual layout added.
-Mini, TKL2023 and Wireless are not aliases and remain unadmitted.
+Each supported Apex Pro revision has a separate admission path.
 See current/STEELSERIES_FAMILY_REVIEW_2026-09-25.md for firmware evidence.
 
 2026-11-06: **wired Apex Pro TKL Gen 3 (1038:1642), firmware1.19.7** now has a
@@ -832,6 +857,16 @@ unknown. Roblox stutter, game-side input, slow hold/release, ordinary
 typing, and GG coexistence still need a functional check. Close GG/Engine/Prism for that check because HallJoy opens
 the vendor collection exclusively.
 See [current investigation](current/STEELSERIES_APEX_PRO_TKL_GEN3_REVERSE_2026-11-06.md).
+
+### Apex Pro Mini Wireless (2022)
+
+Experimental wired USB 1038:1626 with Nordic and STM firmware 3.24.1.
+The read-only STM tunnel supplies factory calibration and current ADC pages.
+B4 factory ANSI proof selects the official 61-key GG layout after a complete
+live sample. The receiver and Bluetooth transports remain under research.
+Physical USB polling, typing coexistence and travel range await first hardware
+validation. Factory physical assignments provide HallJoy channels in this trial.
+See [issue #13 research and implementation](current/STEELSERIES_APEX_PRO_MINI_WIRELESS_ISSUE13_2026-11-25.md).
 
 
 
@@ -923,17 +958,14 @@ warning 0x20000000 is a classification notice, not failed analog. The log has
 empty gamepad bindings; the tester's successful-use report is separate evidence.
 No firmware revision, region, exact game or agent hardware test is claimed.
 
-The existing generic path is already enabled. Keep experimental/manual-layout
-classification because no exact Flash 75 PRO built-in preset exists yet; the
-older BY IPI presets are different models. This preserves the hardware-confirmed
-result without violating the owner's no-Supported-without-layout rule. Other
-IPI PIDs/transports and the BY Flash75/Thunder V2 are not newly confirmed.
+On 2026-11-24, added the 82-key ANSI layout using tables from two official
+IPI firmware versions and the configurator's geometry encoding. USB
+\`1CA6:1A10\`, device-info board \`001A0010\`, automatically selects this preset
+after live SparkLink depth proof. Other IPI PIDs and transports keep their
+existing classification. The compiled layout and the green Supported entry
+in Main!C388 were verified after the ordinary build.
 
-[Feedback, log interpretation and pending layout](current/IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md).
-Google Sheet synchronized 2026-11-03: new IPI / QBZ / Flash 75 PRO / Gemini
-Seven-Star row, Main!A386:C386, Implemented; layout pending (yellow). Dropdown,
-32px row, outlines and base/effective colors verified. No Supported promotion.
-See [Sheet readback](current/SHEETS_RECONNECT_2026-11-03.md).
+[Tester feedback and exact layout evidence](current/IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md).
 
 ## ARDOR GAMING Viper wired trial
 

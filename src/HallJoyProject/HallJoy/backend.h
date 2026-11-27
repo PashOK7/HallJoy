@@ -105,6 +105,7 @@ struct BackendNativeProtocolTelemetry
     std::uint32_t lifecycleState = 0, lifecycleError = 0, lifecycleOperation = 0, nativeError = 0;
     std::uint64_t generation = 0;
     std::uint64_t verifiedLayoutToken = 0;
+    std::uint32_t verifiedBoardId = 0;
     bool present = false;
     bool connected = false;
     bool genericProtocol = false; // NativeAnalogBackendTelemetry::genericProtocol

@@ -6,10 +6,15 @@
 #include <cstdint>
 #include <vector>
 #include <utility>
+#include <memory>
 
 struct KeyDeadzone
 {
     bool useUnique = false;
+    bool separateBindingCurves = false;
+    // Button threshold inheritance is independent of curve inheritance.
+    bool useUniqueButtonThreshold = false;
+    float buttonPressThreshold = 0.10f;
 
     // NEW: invert input (x = 1 - x). Useful for "default pressed, release on press".
     bool invert = false;
@@ -64,8 +69,29 @@ void KeySettings_SetOutputCap(uint16_t hid, float val);
 void KeySettings_ClearAll();
 void KeySettings_Enumerate(std::vector<std::pair<uint16_t, KeyDeadzone>>& out);
 
+// Stable action identity uses BindAction values0..24 and pad slots0..3.
+struct BindingCurveEntry {
+    uint16_t hid = 0;
+    uint8_t pad = 0, action = 0;
+    KeyDeadzone curve{};
+};
+using BindingCurveTable = std::vector<BindingCurveEntry>;
+uint32_t KeySettings_BindingCurveId(uint16_t hid, unsigned pad, unsigned action);
+std::shared_ptr<const BindingCurveTable> KeySettings_CaptureBindingCurves();
+bool KeySettings_FindBindingCurve(const BindingCurveTable&, uint16_t hid,
+    unsigned pad, unsigned action, KeyDeadzone& out);
+bool KeySettings_GetBindingCurve(uint16_t hid, unsigned pad, unsigned action, KeyDeadzone& out);
+void KeySettings_SetBindingCurve(uint16_t hid, unsigned pad, unsigned action, const KeyDeadzone&);
+void KeySettings_CompactBindingPads(unsigned removedPad);
+std::shared_ptr<const BindingCurveTable> KeySettings_PrepareCompactedBindingPads(unsigned removedPad);
+// Caller owns the profile commit lease. Retired data stays with the caller.
+void KeySettings_ApplyBindingCurveSnapshot(std::shared_ptr<const BindingCurveTable>& prepared);
+std::shared_ptr<const BindingCurveTable> KeySettings_PrepareBindingCurves(BindingCurveTable values);
+
 struct PreparedKeySettings {
     std::array<KeyDeadzone, halljoy::keycode::kCount> values{};
+    std::shared_ptr<const BindingCurveTable> bindings = std::make_shared<const BindingCurveTable>();
+    std::shared_ptr<const BindingCurveTable> retiredBindings;
 };
 PreparedKeySettings KeySettings_Prepare(const std::vector<std::pair<uint16_t, KeyDeadzone>>& values);
 void KeySettings_ApplyPrepared(PreparedKeySettings& values);

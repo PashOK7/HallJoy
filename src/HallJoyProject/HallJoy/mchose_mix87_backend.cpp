@@ -81,9 +81,9 @@ std::vector<Candidate> Enumerate(){
     }
     return out;
 }
-bool Io(HANDLE handle,bool write,void* bytes,DWORD count,DWORD timeout){
+bool WriteReport(HANDLE handle,const void* bytes,DWORD count,DWORD timeout){
     HidIoOperation op(handle);DWORD error=0,done=0;
-    const auto start=write?op.StartWrite(bytes,count,&error):op.StartRead(bytes,count,&error);
+    const auto start=op.StartWrite(bytes,count,&error);
     if(start==HidIoOperation::StartResult::Failed){SetLastError(error);return false;}
     if(start==HidIoOperation::StartResult::Pending && op.Wait(timeout)!=WAIT_OBJECT_0){
         op.CancelAndDrain(&done,&error);
@@ -97,18 +97,50 @@ bool Io(HANDLE handle,bool write,void* bytes,DWORD count,DWORD timeout){
 }
 class Session {
     Handle handle;
+    std::array<std::uint8_t,65> input{};
+    HidIoOperation inputRead{handle.v};
+    bool inputPending=false;
+
+    void CancelReceive() {
+        if(inputPending)inputRead.CancelAndDrain(nullptr,nullptr);
+        inputPending=false;
+    }
 public:
     explicit Session(const Candidate& c):handle(CreateFileW(c.path.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr)){}
     bool Valid()const{return bool(handle);}
     bool Receive(Report& report,DWORD timeout){
-        std::array<std::uint8_t,65> wire{};
-        if(!Io(handle.v,false,wire.data(),65,timeout))return false;
-        if(wire[0]){SetLastError(ERROR_INVALID_DATA);return false;}
-        std::copy(wire.begin()+1,wire.end(),report.begin());return true;
+        DWORD error=ERROR_SUCCESS,done=0;
+        if(!inputPending) {
+            const auto start=inputRead.StartRead(input.data(),static_cast<DWORD>(input.size()),&error);
+            if(start==HidIoOperation::StartResult::Failed){SetLastError(error);return false;}
+            inputPending=start==HidIoOperation::StartResult::Pending;
+        }
+        if(inputPending) {
+            const auto result=inputRead.Wait(timeout);
+            // Leave a read posted across quiet intervals. The device only sends
+            // depth changes, and a command or shutdown drains the pending read.
+            if(result==WAIT_TIMEOUT){SetLastError(WAIT_TIMEOUT);return false;}
+            if(result!=WAIT_OBJECT_0) {
+                error=GetLastError();
+                CancelReceive();
+                SetLastError(error);
+                return false;
+            }
+        }
+        inputPending=false;
+        if(!inputRead.Finish(&done,&error,false)) {
+            inputPending=error==ERROR_IO_INCOMPLETE;
+            SetLastError(inputPending?WAIT_TIMEOUT:error);
+            return false;
+        }
+        if(done!=input.size()){SetLastError(ERROR_BAD_LENGTH);return false;}
+        if(input[0]){SetLastError(ERROR_INVALID_DATA);return false;}
+        std::copy(input.begin()+1,input.end(),report.begin());return true;
     }
     bool Exchange(const Report& request,Report& reply){
+        CancelReceive();
         std::array<std::uint8_t,65> wire{};std::copy(request.begin(),request.end(),wire.begin()+1);
-        if(!Io(handle.v,true,wire.data(),65,300)){Failure("mix87.send_failed",SupportLog_Win32(GetLastError()));return false;}
+        if(!WriteReport(handle.v,wire.data(),65,300)){Failure("mix87.send_failed",SupportLog_Win32(GetLastError()));return false;}
         const auto end=GetTickCount64()+800;
         while(GetTickCount64()<end){
             if(!Receive(reply,50)){
@@ -154,7 +186,8 @@ bool MatchesHash(std::vector<std::uint8_t>& bytes,const char* expected){
     for(unsigned i=0;i<32;++i)if(expected[i*2]!=hex[digest[i]>>4] || expected[i*2+1]!=hex[digest[i]&15])return false;
     return true;
 }
-bool Verify(Session& session,const tp::Model& model,std::array<bool,256>& map,bool& exact){
+template<class Transport>
+bool Verify(Transport& session,const tp::Model& model,std::array<bool,256>& map,bool& exact){
     exact=false;
     Report info{},reply{};info[0]=0x55;info[1]=3;info[4]=31;info[3]=tp::Checksum(info);
     // Not version-bound (owner decision for the M HUB family, 2026-10-02):
@@ -184,7 +217,8 @@ bool Verify(Session& session,const tp::Model& model,std::array<bool,256>& map,bo
     exact=true;
     return std::count(map.begin(),map.end(),true)==86;
 }
-bool LoadMode(Session& session,tp::Base& base,bool& enabled,unsigned& profile){
+template<class Transport>
+bool LoadMode(Transport& session,tp::Base& base,bool& enabled,unsigned& profile){
     tp::Settings settings{};
     if(!session.ReadBytes(tp::BaseAddress,base.data(),base.size()) || !tp::Profile(base,profile) ||
        !session.ReadBytes(tp::SettingsAddress,settings.data(),settings.size()))return false;
@@ -192,14 +226,15 @@ bool LoadMode(Session& session,tp::Base& base,bool& enabled,unsigned& profile){
     if(!session.ReadBytes(tp::BaseAddress,check.data(),check.size()) || check!=base)return false;
     enabled=(settings[profile*64+7]&8)!=0;return true;
 }
-tp::ChangeResult ChangeMode(Session& session,const tp::Base& base,bool enabled,bool cleanup){
+template<class Transport>
+tp::ChangeResult ChangeMode(Transport& session,const tp::Base& base,bool enabled,bool cleanup){
     const auto deadline=GetTickCount64()+10000;
     return tp::ChangeFlag(base,enabled,
         [&](std::uint32_t a,std::uint8_t* p,std::size_t n){return GetTickCount64()<deadline && session.ReadBytes(a,p,n,true,deadline);},
         [&](const Report& q,Report& r){if(!cleanup && g_stop.load())return false;return session.Exchange(q,r);});
 }
-struct ModeLease {
-    Session& session; tp::Base base; bool armed=false;
+template<class Transport> struct ModeLease {
+    Transport& session; tp::Base base; bool armed=false;
     ~ModeLease(){
         if(!armed)return;
         Clear(); // No gamepad input while the keyboard changes mode.
@@ -209,20 +244,26 @@ struct ModeLease {
             Failure("mix87.mode_may_remain_enabled",SupportLog_Protocol(static_cast<unsigned>(result)));
     }
 };
-void Run(const Candidate& c){
+template<class Transport,class Claim>
+void RunSession(const Candidate& c,Transport& session,Claim claim) {
     Clear();for(auto& owned:g_owned)owned.store(false);
     {std::lock_guard<std::mutex> l(g_control);++g_mode.session;g_mode.state=Mix87ModeState::Checking;g_request=-1;}
     struct End{~End(){Clear();std::lock_guard<std::mutex> l(g_control);g_request=-1;++g_mode.session;g_mode.state=Mix87ModeState::Failed;}} end;
     const auto& model=*c.model;g_model.store(c.model);g_keyCount.store(0);
-    Session session(c);if(!session.Valid()){Failure("mix87.open_failed",SupportLog_Win32(GetLastError()));return;}
+    if(!session.Valid()){Failure("mix87.open_failed",SupportLog_Win32(GetLastError()));return;}
     std::array<bool,256> map{};bool exact341=false;
     if(!Verify(session,model,map,exact341)){SupportLog_Event("mix87.admission_failed",1);return;}
     g_keyCount.store(static_cast<unsigned>(std::count(map.begin(),map.end(),true)));
-    if(!NativeAnalogRouting_Claim(model.vid,model.pid,c.path.c_str(),NativeAnalogProtocol::MchoseMix87) &&
-       !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::MchoseMix87))return;
+    if(!claim()) {
+        SupportLog_Event("mix87.claim_failed",model.pid);
+        return;
+    }
     bool enabled=false;unsigned profile=0;tp::Base base{};
-    if(!LoadMode(session,base,enabled,profile))return;
-    ModeLease lease{session,base,enabled};
+    if(!LoadMode(session,base,enabled,profile)) {
+        SupportLog_Event("mix87.mode_read_failed",model.pid,SupportLog_Win32(GetLastError()));
+        return;
+    }
+    ModeLease<Transport> lease{session,base,enabled};
     if(!enabled){
         if(g_stop.load())return;
         if(g_autoAttempted){SupportLog_Event("mix87.auto_enable_retry_blocked",profile);return;}
@@ -238,9 +279,11 @@ void Run(const Candidate& c){
     {std::lock_guard<std::mutex> l(g_control);g_base=base;g_mode.profile=profile;g_mode.state=enabled?Mix87ModeState::Enabled:Mix87ModeState::Disabled;}
     SupportLog_Event("mix87.mode_enabled",enabled);
     SupportLog_Event("mix87.profile",profile);
-    // The stream is event-only: an untouched keyboard sends nothing. An
-    // admitted session with the mode on is a live source with all keys at 0.
-    g_connected.store(enabled);
+    // A quiet, event-only stream stays armed while waiting for its first sample.
+    const bool trace=model.vid==0x3837 && model.pid==0x3003;
+    unsigned frames=0,validFrames=0,ignoredFrames=0,idleWaits=0;
+    auto nextSummary=GetTickCount64()+1000;
+    if(trace)SupportLog_Event("mix87.ace68iii.read_started",profile);
     // Device-change notifications are system-wide (another USB device, our own
     // virtual gamepad appearing) and do not end a healthy session: removal of
     // this keyboard fails the next read (stream_failed) instead.
@@ -257,13 +300,22 @@ void Run(const Candidate& c){
             SupportLog_Event("mix87.explicit_mode_result",static_cast<unsigned>(result));
             if(result!=tp::ChangeResult::Verified && result!=tp::ChangeResult::Unchanged)return;
             enabled=request!=0;SetState(enabled?Mix87ModeState::Enabled:Mix87ModeState::Disabled);
-            g_connected.store(enabled);
         }
         Report report{};
         if(!session.Receive(report,50)){
-            if(GetLastError()==WAIT_TIMEOUT)continue; // idle is valid, never expire held keys
-            Failure("mix87.stream_failed",SupportLog_Win32(GetLastError()));return;
+            const auto error=GetLastError();
+            if(error==WAIT_TIMEOUT) {
+                if(trace && GetTickCount64()>=nextSummary) {
+                    ++idleWaits;
+                    SupportLog_Event("mix87.ace68iii.stream_frames",frames,SupportLog_Data(validFrames));
+                    SupportLog_Event("mix87.ace68iii.stream_idle",idleWaits,SupportLog_Data(ignoredFrames));
+                    nextSummary=GetTickCount64()+30000;
+                }
+                continue; // A quiet, change-driven stream is valid.
+            }
+            Failure("mix87.stream_failed",SupportLog_Win32(error));return;
         }
+        if(trace)++frames;
         if(report[0]==0xa2 || report[0]==0xa3 || report[0]==0xaa || report[0]==0xab){
             // Profile/configurator activity may stop debug output without a USB
             // disconnect. Neutralize and require a new admission (pause/resume).
@@ -272,9 +324,21 @@ void Run(const Candidate& c){
         if(!enabled)continue;
         tp::Sample sample{};
         if(tp::Decode(report,map,sample,exact341)){
+            if(trace && ++validFrames==1)
+                SupportLog_Event("mix87.ace68iii.first_sample",frames,SupportLog_Data(ignoredFrames));
             g_observation.Store(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.milli);g_last.store(GetTickCount64());++g_good;g_connected.store(true);
         }else if(report[0]==0xa0 && report[1]==0x10){Failure("mix87.invalid_analog",SupportLog_Protocol(1));return;}
+        else if(trace && ++ignoredFrames==1)
+            SupportLog_Event("mix87.ace68iii.ignored_frame",report[0]==0xa0);
     }
+    if(trace)SupportLog_Event("mix87.ace68iii.read_ended",frames,SupportLog_Data(validFrames));
+}
+void Run(const Candidate& c) {
+    Session session(c);
+    RunSession(c,session,[&] {
+        return NativeAnalogRouting_Claim(c.model->vid,c.model->pid,c.path.c_str(),NativeAnalogProtocol::MchoseMix87) ||
+               NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::MchoseMix87);
+    });
 }
 unsigned __stdcall Worker(void*) noexcept{
     try{
@@ -316,11 +380,13 @@ void Telemetry(NativeAnalogBackendTelemetry* out){
     // Published only after firmware admission; selects the official M HUB layout.
     if(out->connected)out->verifiedLayoutToken=halljoy::layout_identity::Token(model.layoutProtocol,model.layoutProduct);
     const auto state=MchoseMix87_GetMode().state;
-    swprintf_s(out->status,L"%ls: %ls",model.shortName,state==Mix87ModeState::Enabled?L"analog active; automatically disabled on pause or exit":
+    swprintf_s(out->status,L"%ls: %ls",model.shortName,state==Mix87ModeState::Enabled?(out->connected?L"analog active; automatically disabled on pause or exit":
+        L"analog mode enabled; waiting for first sample"):
         state==Mix87ModeState::Disabled?L"analog disabled":
         state==Mix87ModeState::Failed?L"admission/communication failed; see log; pause and resume to retry activation":L"checking firmware / preparing analog");
 }
 }
+#include "mchose_ace68iii_self_test.h"
 Mix87ModeSnapshot MchoseMix87_GetMode(){std::lock_guard<std::mutex> l(g_control);return g_mode;}
 bool MchoseMix87_RequestMode(Mix87ModeSnapshot expected,bool enabled){
     std::lock_guard<std::mutex> l(g_control);

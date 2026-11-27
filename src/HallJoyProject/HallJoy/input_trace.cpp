@@ -54,7 +54,7 @@ void AppendKey(char*& p, char* end, std::uint16_t hid, bool globalInvert) {
     if (unique) inverted = KeySettings_Get(hid).invert;
     p += std::max(0, snprintf(p, end - p, "%x%s%s", hid, inverted ? "!" : "", unique ? "*" : ""));
 }
-// Every key of one axis side, separated by '+'.
+// Every key of one analog action, separated by '+'.
 void AppendSideKeys(char*& p, char* end, const AxisKeys& keys, bool globalInvert) {
     bool any = false;
     for (const std::uint16_t hid : keys) {
@@ -84,7 +84,7 @@ std::size_t BindingsText(char* text, std::size_t capacity) {
         }
         for (int t = 0; t < 2 && p < end; ++t) {
             p += std::max(0, snprintf(p, end - p, " %s=", t ? "rt" : "lt"));
-            AppendKey(p, end, Bindings_GetTriggerForPad(pad, static_cast<Trigger>(t)), invert);
+            AppendSideKeys(p, end, Bindings_GetTriggerKeysForPad(pad, static_cast<Trigger>(t)), invert);
         }
         for (int button = 0; button < 15 && p < end; ++button) {
             bool first = true;
@@ -104,9 +104,12 @@ std::size_t BindingsText(char* text, std::size_t capacity) {
     return static_cast<std::size_t>(p - text);
 }
 
+constexpr std::size_t kTriggerSlot = 4 * 2 * BINDINGS_MAX_AXIS_KEYS;
+constexpr std::size_t kAnalogSlots = kTriggerSlot + 2 * BINDINGS_MAX_AXIS_KEYS;
+
 struct PadState {
     InputTracePad last{};
-    std::array<std::uint16_t, 4 * 2 * BINDINGS_MAX_AXIS_KEYS + 2> lastAnalog{}; // see the layout below
+    std::array<std::uint16_t, kAnalogSlots> lastAnalog{}; // see the layout below
     ULONGLONG lastEmit = 0;
     bool pending = false, emitted = false;
 };
@@ -143,9 +146,8 @@ void InputTrace_Pad(int pad, const InputTracePad& out, const float* raw, const f
             }
         }
         // Analog targets: axis directions and triggers.
-        // Layout: 4 axes x 2 sides x kAxisKeys slots, then LT and RT.
-        constexpr std::size_t kTriggerSlot = static_cast<std::size_t>(4 * 2 * BINDINGS_MAX_AXIS_KEYS);
-        std::array<std::uint16_t, kTriggerSlot + 2> keys{};
+        // Layout: 8 stick directions followed by LT and RT, one key list each.
+        std::array<std::uint16_t, kAnalogSlots> keys{};
         for (int a = 0; a < 4; ++a) {
             const AxisBinding b = Bindings_GetAxisForPad(pad, static_cast<Axis>(a));
             for (std::size_t i = 0; i < b.minusHids.size(); ++i) {
@@ -153,9 +155,11 @@ void InputTrace_Pad(int pad, const InputTracePad& out, const float* raw, const f
                 keys[(a * 2 + 1) * BINDINGS_MAX_AXIS_KEYS + i] = b.plusHids[i];
             }
         }
-        keys[kTriggerSlot] = Bindings_GetTriggerForPad(pad, Trigger::LT);
-        keys[kTriggerSlot + 1] = Bindings_GetTriggerForPad(pad, Trigger::RT);
-        std::array<std::uint16_t, kTriggerSlot + 2> analog{};
+        for (int t = 0; t < 2; ++t) {
+            const auto bound = Bindings_GetTriggerKeysForPad(pad, static_cast<Trigger>(t));
+            std::copy(bound.begin(), bound.end(), keys.begin() + kTriggerSlot + t * BINDINGS_MAX_AXIS_KEYS);
+        }
+        std::array<std::uint16_t, kAnalogSlots> analog{};
         for (std::size_t i = 0; i < keys.size(); ++i)
             if (keys[i] && keys[i] < count) analog[i] = static_cast<std::uint16_t>(Milli(raw[keys[i]]));
         auto& s = g_pads[static_cast<std::size_t>(pad)];

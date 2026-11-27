@@ -211,7 +211,21 @@ unsigned Body() {
                 hjo_profile profile{};
                 const auto captured=CaptureProfile(profile);
                 if(captured!=ProfileResult::Busy) {nextProfile=now+100;appliedRevision=revision;}
-                if(captured==ProfileResult::Ready) {
+                if(captured==ProfileResult::Ready && hjo_profile_has_binding_curves(&profile) && K4FirmwareBindingCurves().load()==0) {
+                    if(client.Active()){healthy=client.Close();ClearPad();}
+                    if(state.exchange(18)!=18)SupportLog_Event("k4.binding_curves_firmware_required",4);
+                } else if(captured==ProfileResult::MultipleTriggerKeys) {
+                    if(client.Active()){healthy=client.Close();ClearPad();}
+                    if(state.exchange(20)!=20)SupportLog_Event("k4.multiple_trigger_keys_unsupported",0);
+                } else if(captured==ProfileResult::BindingCurveCapacity) {
+                    if(client.Active()){healthy=client.Close();ClearPad();}
+                    if(state.exchange(19)!=19)SupportLog_Event("k4.binding_curves_profile_capacity",HJO_BINDING_CURVE_BYTES);
+                } else if(captured==ProfileResult::Ready && hjo_mapping_needs_v3(&profile.mapping) &&
+                    K4FirmwareButtonThresholds().load()==0) {
+                    // The host cannot change the firmware's physical XInput report.
+                    if(client.Active()) {healthy=client.Close();ClearPad();}
+                    if(state.exchange(17)!=17) SupportLog_Event("k4.threshold_firmware_required",3);
+                } else if(captured==ProfileResult::Ready) {
                     // Older firmware rejects unknown mapping flags; only send the
                     // Alt/Tab passthrough to firmware that advertises it.
                     if(!client.SupportsKeepAltTab()) profile.mapping.flags=static_cast<uint8_t>(profile.mapping.flags & ~HJO_KEEP_ALT_TAB);
@@ -344,6 +358,9 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
     const auto last=lastFrame.load();out->lastUpdateAgeMs=last?static_cast<uint32_t>(GetTickCount64()-last):0;
     const auto s=state.load();
     const wchar_t* text=s==6?L"K4 HE onboard: worker failed":s==4?L"K4 HE onboard: active":s==3?L"K4 HE onboard: loading profile":
+        s==19?L"K4 HE: distinct action curves exceed firmware profile memory":
+        s==18?L"K4 HE: separate action curves require HJP4 firmware":
+        s==17?L"K4 HE: button threshold requires HJP3 firmware":
         s>=10?L"K4 HE onboard: profile requires one pad and K4 keys, no mouse":
         s==2?L"K4 HE onboard: controller off":L"K4 HE onboard: reconnecting";
     wcsncpy_s(out->status,text,_TRUNCATE);
@@ -381,3 +398,11 @@ const NativeAnalogBackendDescriptor& KeychronOnboard_GetNativeBackendDescriptor(
 }
 
 bool KeychronOnboard_WorkerHealthy() noexcept {return state.load()!=6;}
+
+const wchar_t* KeychronOnboard_ProfileNotice() noexcept {
+    const auto current=state.load();
+    return current==20?L"K4 onboard mode needs one key per trigger; controller is off.":
+        current==19?L"K4 action curves exceed profile RAM; reduce distinct curves to restore output.":
+        current==18?L"Update K4 firmware to use distinct action curves; controller is off.":
+        current==17?L"Update K4 firmware to change button thresholds; controller is off.":L"";
+}

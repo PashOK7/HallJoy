@@ -452,7 +452,8 @@ namespace KeyboardProfiles
         if (!EnsureDirExists(dir)) return false;
 
         std::wstring path;
-        if (!FileNamePolicy_MakeUniqueChildPath(dir, safeName, L".ini", safeName, path))
+        std::wstring uniqueName;
+        if (!FileNamePolicy_MakeUniqueChildPath(dir, safeName, L".ini", uniqueName, path))
             return false;
 
         if (SavePreset(path, ks))

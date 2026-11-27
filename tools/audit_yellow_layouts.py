@@ -23,7 +23,11 @@ def audit(catalog):
     profiles=json.loads((ROOT/'docs/research/rongyuan-stream/profiles.json').read_bytes())
     # Supplemental v4 evidence does not rewrite the frozen original client batch.
     from keydous_nj98v4s import checked_profile
+    from akko_5075_v5_profiles import checked_akko5075_profiles
+    from urx_core75he_profiles import checked_urx_core75he
     profiles.append(checked_profile())
+    profiles.extend(checked_akko5075_profiles())
+    profiles.extend(checked_urx_core75he())
     held={r['product']:r['reason'] for r in json.loads((ROOT/'docs/research/rongyuan-layouts/inventory.json').read_bytes())['held']}
     aliases={('ATTACK SHARK','X65'):'ATTACK SHARK X65 Pro HE ANSI',
              ('AULA','WIN 68 HE MAX'):'Aula WIN 68 HE PRO / MAX ANSI',

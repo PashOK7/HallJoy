@@ -136,6 +136,7 @@ VBlankGrid CompositorGrid()
 struct State {
     HWND hwnd = nullptr;
     PaintCallback paint = nullptr;
+    PresentCallback presented = nullptr;
     void* context = nullptr;
     ID2D1HwndRenderTarget* target = nullptr;
     std::atomic<std::int64_t> lastRender{ 0 };
@@ -229,6 +230,7 @@ void Render(State& st)
         RequestFrame(st.hwnd);
         return;
     }
+    if (SUCCEEDED(hr) && st.presented) st.presented();
     if (animating) RequestFrame(st.hwnd);
 }
 
@@ -327,7 +329,7 @@ void JoinWarmUp()
     g_warmUpThread = nullptr;
 }
 
-HWND Create(HWND parent, PaintCallback paint, void* context)
+HWND Create(HWND parent, PaintCallback paint, void* context, PresentCallback presented)
 {
     if (!parent || !Factory()) return nullptr;
     auto instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(parent, GWLP_HINSTANCE));
@@ -338,6 +340,7 @@ HWND Create(HWND parent, PaintCallback paint, void* context)
     auto* st = new State{};
     st->hwnd = hwnd;
     st->paint = paint;
+    st->presented = presented;
     st->context = context;
     st->kick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     // High-resolution waitable timer (Windows 10 1803+); the default timer

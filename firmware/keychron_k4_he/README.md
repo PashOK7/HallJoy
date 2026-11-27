@@ -19,7 +19,8 @@ six 22-byte fragments of a CRC-protected 130-byte coherent snapshot. Exact
 0..240 travel is preserved; the legacy 12-page transport remains available. See the source
 for byte layouts. HJO1 response magic and USB revision are mandatory admission
 gates; do not send activation/maintenance commands to stock or legacy UAP.
-Profiles use HJP1 + explicit little-endian floats + CRC32; no packed C ABI.
+Profiles use negotiated HJP1/HJP2/HJP3/HJP4 + explicit little-endian floats
+and CRC32; no packed C ABI.
 Profile persistence remains on the PC, active session is never persistent.
 
 r5 keeps the legacy scanner and digital/rapid-trigger processing, but native
@@ -78,5 +79,51 @@ byte8=1 gives phase 3, native descriptor kept, neutral pad, no suppression,
 30 min lease, reopenable by OPEN without re-enumeration. Block toggles and
 pause/resume no longer re-upload 5 KB or re-enumerate the keyboard. See
 docs/current/K4_BLOCK_PAUSE_FREEZE_2026-09-29.md.
+
+HJP3 / button thresholds (2026-11-16): status now announces maximum profile
+size5328. HJP1/HJP2 still decode with10% button thresholds. HJP3 keeps the
+HJP2 payload and adds114 LE uint16 thresholds in thousandths at5096..5323,
+CRC32 at5324. Values1..1000 are validated before publishing the profile.
+Only the digital-button predicate uses these values AFTER hjo_curve_apply;
+axis/SOCD thresholds and continuous axes/triggers are unchanged. Calibration,
+scanner, digital typing, rapid trigger, suppression and descriptors are unchanged.
+The host sends HJP3 only when a bound button key needs a nondefault threshold;
+older firmware is explicitly refused for that profile, never silently ignored.
+
+QMK target build PASS with the pinned base and ARM GCC13.4.0. Local artifact:
+`build/firmware/keychron-k4he-ansi-hjp3-20261116/` (manifest and precautions).
+Not flashed or physically tested. This QMK binary is not a prepared full-device
+image; follow the backup/settings-preservation/readback workflow above before
+any separately authorized installation. See
+`docs/current/GAMEPAD_BUTTON_THRESHOLD_2026-11-16.md` for host tests and scope.
+
+HJP4 / per-action curves (2026-11-16): profiles add a3072-byte extension
+containing exact42-byte curve dictionary entries and sorted3-byte
+(slot,BindAction,index) assignments. Total wire size8400, CRC32 at8396.
+Equal curves are deduplicated; unchanged actions use their key's shared curve.
+All counts, curves, identities, ordering and capacity are validated before
+publication. The host explicitly refuses unsupported firmware or insufficient
+profile memory, never truncating settings or substituting digital input.
+
+Status70 request byte8>=4 advertises the negotiated8400-byte maximum; older
+hosts receive5328. HJP1/2/3 decoding and default profiles remain compatible.
+Fresh calibrated sensor depth is read once per bound key; each assigned action
+uses its own curve before mapping. Button thresholds remain per key and apply
+after the action curve; sticks and triggers stay continuous. The scanner,
+digital typing, rapid trigger, calibration, suppression and USB descriptors
+are unchanged. Accepted staging commands72..74 with the current token renew
+only the ARMED preparation lease. Progress may exceed5s total; silence expiry,
+active heartbeats and crash cleanup retain their previous rules.
+
+Local HJP4 artifact and manifest: build/firmware/keychron-k4he-ansi-hjp4-20261116/.
+The generic QMK binary is not a prepared full-device image. On explicit owner
+request2026-11-16, a separate image preserving the freshly read internal settings
+was installed on the owner's ANSI K4. Full256KiB readback, boot, HJP4 neutral
+session/watchdog and100 saved calibration pairs PASS. Physical bound per-action
+analog/latency validation remains owner-pending. The QMK .vectors region belongs
+to the application; STM32 ROM DFU, option bytes and external EEPROM are untouched.
+Use the exact-device backup/settings-preservation/readback workflow above for
+any separately authorized installation. Implementation and validation record:
+docs/current/GAMEPAD_BINDING_CURVES_2026-11-16.md.
 
 Licensing: see [scope and shared-header grant](LICENSING.md) and [GPL text](COPYING).

@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+import uuid
 from unittest.mock import patch
 
 TOOLS=Path(__file__).resolve().parents[1]
@@ -14,7 +15,7 @@ sys.path.insert(0,str(TOOLS))
 import build_cpu_budget as budget
 
 PROBE=r'''
-import ctypes,json,sys,subprocess
+import ctypes,json,sys,subprocess,os
 from ctypes import wintypes as w
 from build_cpu_budget import apply_current
 apply_current() # Rejoining must not create a second90% quota.
@@ -25,7 +26,7 @@ k.OpenJobObjectW.argtypes=[w.DWORD,w.BOOL,w.LPCWSTR];k.OpenJobObjectW.restype=w.
 k.IsProcessInJob.argtypes=[w.HANDLE,w.HANDLE,ctypes.POINTER(w.BOOL)]
 k.QueryInformationJobObject.argtypes=[w.HANDLE,ctypes.c_int,ctypes.c_void_p,w.DWORD,ctypes.c_void_p]
 class Cpu(ctypes.Structure):_fields_=[('flags',w.DWORD),('rate',w.DWORD)]
-job=k.OpenJobObjectW(4,False,'Local\\HallJoy.BuildCpuBudget90.v1'.replace('\\\\','\\'))
+job=k.OpenJobObjectW(4,False,os.environ['HALLJOY_BUILD_CPU_JOB'])
 assert job,ctypes.get_last_error()
 cpu=Cpu();assert k.QueryInformationJobObject(job,15,ctypes.byref(cpu),ctypes.sizeof(cpu),None)
 member=w.BOOL();assert k.IsProcessInJob(k.GetCurrentProcess(),job,ctypes.byref(member))
@@ -56,6 +57,40 @@ class BuildCpuBudgetTests(unittest.TestCase):
         result=subprocess.run([sys.executable,str(TOOLS/'build_cpu_budget.py'),'--run',
             sys.executable,'-c','raise SystemExit(17)'],capture_output=True,text=True,timeout=20)
         self.assertEqual(result.returncode,17,result.stdout+result.stderr)
+
+    @unittest.skipUnless(os.name=='nt','Windows kernel job test')
+    @unittest.skipIf(bool(os.environ.get('HALLJOY_BUILD_CPU_JOB')),
+                     'Independent-tree probe runs before the runner acquires its compiler slot')
+    def test_independent_compiler_trees_wait_for_one_budget(self):
+        env=dict(os.environ,PYTHONPATH=str(TOOLS))
+        env.pop('HALLJOY_BUILD_CPU_JOB',None)
+        # Exercise the real mutex/job implementation with a private fixture
+        # name. A real build is allowed to acquire the production slot between
+        # holder and second; it must not turn this ten-second unit assertion
+        # into a timeout. Production has no environment/CLI mutex override.
+        name='Local\\HallJoy.CpuBudgetTest.'+uuid.uuid4().hex
+        launch='import build_cpu_budget as b;b._COMPILER_MUTEX_NAME='+repr(name)+';b.main()'
+        command=[sys.executable,'-c',launch,'--run',sys.executable,'-u','-c']
+        holder=subprocess.Popen(command+["print('READY',flush=True);input()"],stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env)
+        second=None
+        try:
+            while True:
+                line=holder.stdout.readline()
+                self.assertTrue(line,'holder exited before budget ready')
+                if line.strip()=='READY':break
+            second=subprocess.Popen(command+["print('SECOND',flush=True)"],stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,text=True,env=env)
+            self.assertIn('waiting for compiler slot',second.stdout.readline())
+            with self.assertRaises(subprocess.TimeoutExpired):second.communicate(timeout=.3)
+            holder.communicate('\n',timeout=10)
+            output,_=second.communicate(timeout=10)
+            self.assertEqual(second.returncode,0,output)
+            self.assertIn('SECOND',output)
+        finally:
+            for process in (holder,second):
+                if process and process.poll() is None:
+                    process.kill();process.communicate()
 
     def test_failed_budget_never_starts_command(self):
         with patch.object(sys,'argv',['budget','--run','compiler']), \

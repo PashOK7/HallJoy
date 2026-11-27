@@ -2018,7 +2018,8 @@ bool KeyboardLayout_UpdateAutomatic(bool searchCompleted, const BackendAnalogTel
         unsigned pending=0;
         for(int i=0;i<t.nativeProtocolCount && i<kBackendMaxNativeProtocols;++i) {
             const auto& n=t.nativeProtocols[i];
-            if(n.present && !n.connected && n.verifiedLayoutToken && (strcmp(n.id,"aula-f75")==0 || strcmp(n.id,"mchose-gt75")==0)) {
+            if(n.present && !n.connected && n.verifiedLayoutToken && (strcmp(n.id,"aula-f75")==0 || strcmp(n.id,"mchose-gt75")==0 ||
+               (strcmp(n.id,"aula-mini60-he-pro")==0 && n.vendorId==0x0c45 && n.productId==0x8043))) {
                 ++pending;token=n.verifiedLayoutToken;name=halljoy::layout_identity::Match(token);
             }
         }
@@ -2354,20 +2355,79 @@ bool KeyboardLayout_TestAutomatic()
         ok &= !g_automaticLocked && !g_automaticPreview && g_automaticStatus==AutomaticStatus::Multiple && g_currentPresetIdx==2;
         KeyboardLayout_SetAutomatic(false);
     }
-    // Revision-specific SU75 selectors appear only after a live sample. Reconnect
-    // and Manual restore use the same common automatic-layout consumer.
-    for(const auto* product:{"SU75PRO-3002-00300002-ANSI","SU75ULTRA-3007-00300007-ANSI"}) {
+    // The AK980 identity can preview the official geometry while the
+    // read-only probe is still evaluating whether depths are usable.
+    {
+        KeyboardLayout_SetAutomatic(false);KeyboardLayout_SetPresetIndex(2);KeyboardLayout_SetAutomatic(true);
+        BackendAnalogTelemetry ak980{};ak980.nativeProtocolCount=1;
+        auto& n=ak980.nativeProtocols[0];n.present=true;n.vendorId=0x0c45;n.productId=0x8044;
+        n.verifiedLayoutToken=halljoy::layout_identity::Token("sonix-driveall","AK980MAX-0C45-8043");
+        strcpy_s(n.id,"aula-mini60-he-pro");
+        KeyboardLayout_UpdateAutomatic(true,ak980);
+        ok &= !g_automaticPreview && !g_automaticLocked && g_currentPresetIdx==2;
+        n.productId=0x8043;
+        KeyboardLayout_UpdateAutomatic(true,ak980);
+        ok &= n.verifiedLayoutToken && g_automaticPreview && !g_automaticLocked && g_activeKeys.size()==101 &&
+              g_automaticStatus==AutomaticStatus::WaitingAnalog && halljoy::native_layout::activeToken.load()==0;
+        ak980.nativeProtocolCount=2;ak980.nativeProtocols[1]=n;
+        KeyboardLayout_UpdateAutomatic(true,ak980);
+        ok &= !g_automaticPreview && !g_automaticLocked && g_currentPresetIdx==2 &&
+              g_automaticStatus==AutomaticStatus::Multiple;
+        KeyboardLayout_SetAutomatic(false);
+    }
+    // Exact SparkLink selectors appear after a live sample, and recover on reconnect.
+    for (const auto& [product, count] : {
+            std::pair{"SU75PRO-3002-00300002-ANSI", 81u},
+            std::pair{"SU75ULTRA-3007-00300007-ANSI", 81u},
+            std::pair{"FLASH75PRO-1A10-001A0010-ANSI", 82u}}) {
         KeyboardLayout_SetAutomatic(false);KeyboardLayout_SetPresetIndex(2);KeyboardLayout_SetAutomatic(true);
         const auto token=halljoy::layout_identity::Token("sparklink",product);
         BackendAnalogTelemetry t{};t.deviceCount=1;t.nativeIdentityDeviceCount=1;t.nativeProtocolCount=1;
         auto& n=t.nativeProtocols[0];n.present=true;n.connected=true;n.verifiedLayoutToken=token;strcpy_s(n.id,"sparklink");
         KeyboardLayout_UpdateAutomatic(true,t);
-        ok &= token && g_automaticLocked && !g_automaticPreview && g_activeKeys.size()==81 &&
+        ok &= token && g_automaticLocked && !g_automaticPreview && g_activeKeys.size()==count &&
             FindPresetByName(halljoy::layout_identity::Match(token))==g_currentPresetIdx;
         n.connected=false;n.verifiedLayoutToken=0;t.deviceCount=0;
         KeyboardLayout_UpdateAutomatic(true,t);ok &= !g_automaticLocked;
         n.connected=true;n.verifiedLayoutToken=token;t.deviceCount=1;
-        KeyboardLayout_UpdateAutomatic(true,t);ok &= g_automaticLocked && g_activeKeys.size()==81;
+        KeyboardLayout_UpdateAutomatic(true,t);ok &= g_automaticLocked && g_activeKeys.size()==count;
+        KeyboardLayout_SetAutomatic(false);ok &= g_currentPresetIdx==2;
+    }
+    {
+        KeyboardLayout_SetAutomatic(false);
+        KeyboardLayout_SetPresetIndex(2);
+        KeyboardLayout_SetAutomatic(true);
+        BackendAnalogTelemetry telemetry{};
+        telemetry.deviceCount=1;
+        telemetry.nativeIdentityDeviceCount=1;
+        telemetry.nativeProtocolCount=1;
+        auto& native=telemetry.nativeProtocols[0];
+        native.present=true;
+        native.connected=true;
+        strcpy_s(native.id,"steelseries_apex");
+        const auto token=halljoy::layout_identity::Token("steelseries-apex","APEXPROMINIWIRELESS-1038-1626-ANSI");
+        native.verifiedLayoutToken=token;
+        KeyboardLayout_UpdateAutomatic(true,telemetry);
+        ok &= token && g_automaticLocked && g_activeKeys.size()==61 &&
+            FindPresetByName(L"SteelSeries Apex Pro Mini Wireless ANSI")==g_currentPresetIdx;
+        native.verifiedLayoutToken=0;
+        KeyboardLayout_UpdateAutomatic(true,telemetry);
+        ok &= !g_automaticLocked;
+        KeyboardLayout_SetAutomatic(false);
+    }
+    for(const auto& [protocol,product]:{
+            std::pair{"mchose-ace68","ACE68III-3837-3003"},
+            std::pair{"rongyuan-stream","RY1B-2729"}}) {
+        KeyboardLayout_SetAutomatic(false);KeyboardLayout_SetPresetIndex(2);KeyboardLayout_SetAutomatic(true);
+        BackendAnalogTelemetry proof{};
+        proof.deviceCount=1;proof.nativeIdentityDeviceCount=1;proof.nativeProtocolCount=1;
+        auto& provider=proof.nativeProtocols[0];
+        provider.present=true;provider.connected=true;
+        provider.verifiedLayoutToken=halljoy::layout_identity::Token(protocol,product);
+        strcpy_s(provider.id,protocol);
+        KeyboardLayout_UpdateAutomatic(true,proof);
+        ok &= provider.verifiedLayoutToken && g_automaticLocked && g_activeKeys.size()==68 &&
+            FindPresetByName(halljoy::layout_identity::Match(provider.verifiedLayoutToken))==g_currentPresetIdx;
         KeyboardLayout_SetAutomatic(false);ok &= g_currentPresetIdx==2;
     }
     // GT75 preview has81 magnetic keys plus two display-only RT controls.

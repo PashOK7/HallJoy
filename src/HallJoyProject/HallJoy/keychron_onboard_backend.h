@@ -21,3 +21,5 @@ bool KeychronOnboard_WorkerHealthy() noexcept;
 // generation does not own it (it was absent or busy at startup). The
 // application then starts a fresh generation so the onboard route takes it.
 bool KeychronOnboard_NeedsTakeover() noexcept;
+
+const wchar_t* KeychronOnboard_ProfileNotice() noexcept;

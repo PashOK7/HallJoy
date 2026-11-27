@@ -69,6 +69,10 @@ bool Settings_GetInputInvert();
 // Apply current input deadzones to value in [0..1]
 float Settings_ApplyInputDeadzones(float v01);
 
+// Digital buttons use output AFTER the curve. Range0.1..100%, default10%.
+void Settings_SetButtonPressThreshold(float value);
+float Settings_GetButtonPressThreshold();
+
 // Fixed 1ms input scheduling request; legacy setters are compatibility no-ops.
 void Settings_SetPollingMs(UINT ms);
 UINT Settings_GetPollingMs();

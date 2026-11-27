@@ -41,6 +41,19 @@
       ]
     },
     {
+      "brand": "ASUS ROG",
+      "model": "Falcata",
+      "status": "No usable analog found",
+      "shown": "ASUS ROG Falcata",
+      "evidence": "ROG_FALCATA_M703_2026-11-24.md: stock M703 8.00.24, USB and SpeedNova with receiver 9.00.07. Dedicated wired application VID/PID is verified by the device descriptor and the vendor updater.",
+      "usb": [
+        {
+          "vid": "0B05",
+          "pid": "1C2F"
+        }
+      ]
+    },
+    {
       "brand": "AULA",
       "model": "F75 HE",
       "status": "No usable analog found",

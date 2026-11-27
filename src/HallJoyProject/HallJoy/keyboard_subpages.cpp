@@ -153,6 +153,8 @@ struct TesterPageState
 {
     CustomPageSurface surface;
     CustomPageScrollController scroll;
+    ULONGLONG nextDiagnosticsAt = 0;
+    std::vector<std::wstring> analogLines;
 };
 
 // ============================================================================
@@ -184,11 +186,15 @@ LRESULT CALLBACK KeyboardSubpages_TesterPageProc(HWND hWnd, UINT msg, WPARAM wPa
         return 1;
 
     case WM_APP_TESTER_LIVE_REFRESH:
-        // Tester is the canonical live diagnostics surface. It repaints only
-        // after a changed gamepad/telemetry hash is posted by the visible-tab gate.
-        UiAuditTraceInvalidation(L"tester", wParam == TESTER_REFRESH_DIAGNOSTICS
-            ? L"telemetry_hash_changed" : L"gamepad_hash_changed");
-        InvalidateRect(hWnd, nullptr, FALSE);
+        if (wParam == TESTER_REFRESH_DIAGNOSTICS) {
+            UiAuditTraceInvalidation(L"tester", L"telemetry_hash_changed");
+            InvalidateRect(hWnd, nullptr, FALSE);
+        } else {
+            UiAuditTraceInvalidation(L"tester", L"gamepad_hash_changed");
+            // Posted canvas frames can outpace ordinary WM_PAINT dispatch.
+            // Present changed pad values on the same UI turn as the canvas.
+            RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_NOCHILDREN);
+        }
         return 0;
 
     case WM_PRINTCLIENT:
@@ -222,9 +228,16 @@ LRESULT CALLBACK KeyboardSubpages_TesterPageProc(HWND hWnd, UINT msg, WPARAM wPa
         const int cardGap = S(hWnd, 12);
         int clientW = (int)(rcClient.right - rcClient.left);
         int clientH = (int)(rcClient.bottom - rcClient.top);
-        BackendAnalogTelemetry analog{};
-        Backend_GetAnalogTelemetry(&analog);
-        const auto analogLines = BuildAnalogDiagnosticsLines(analog);
+        std::vector<std::wstring> uncachedLines;
+        const bool useCache = state && !paintScope.Printing();
+        auto& analogLines = useCache ? state->analogLines : uncachedLines;
+        const auto now = GetTickCount64();
+        if (!useCache || now >= state->nextDiagnosticsAt) {
+            BackendAnalogTelemetry analog{};
+            Backend_GetAnalogTelemetry(&analog);
+            analogLines = BuildAnalogDiagnosticsLines(analog);
+            if (useCache) state->nextDiagnosticsAt = now + 100;
+        }
         const bool showAnalogInfo = !analogLines.empty();
         int analogInfoH = showAnalogInfo ? S(hWnd, 16 + (int)analogLines.size() * 18) : 0;
         int availW = std::max(1, clientW - margin * 2 - cardGap * (cols - 1));
@@ -569,6 +582,91 @@ LRESULT CALLBACK KeyboardSubpages_TesterPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
+
+#if defined(HALLJOY_ANALOG_SIMULATOR)
+extern void Backend_TestPublishGamepadTesterReport(const XUSB_REPORT& report);
+
+static LRESULT CALLBACK CountTesterPaint(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+    UINT_PTR, DWORD_PTR reference)
+{
+    const auto result = DefSubclassProc(window, message, wParam, lParam);
+    if (message == WM_PAINT) ++*reinterpret_cast<unsigned*>(reference);
+    return result;
+}
+
+bool KeyboardSubpages_TestGamepadTesterFrameSync()
+{
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyGamepadTesterSync", [] {
+        const HINSTANCE instance = GetModuleHandleW(nullptr);
+        WNDCLASSW testerClass{};
+        testerClass.hInstance = instance;
+        testerClass.lpfnWndProc = KeyboardSubpages_TesterPageProc;
+        testerClass.lpszClassName = L"HallJoyGamepadTesterSyncPage";
+        if (!RegisterClassW(&testerClass)) return false;
+        const HWND host = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE,
+            0, 0, 640, 440, nullptr, nullptr, instance, nullptr);
+        const HWND tester = host ? CreateWindowExW(0, testerClass.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
+            0, 0, 640, 440, host, nullptr, instance, nullptr) : nullptr;
+        unsigned paints = 0;
+        bool ok = tester && SetWindowSubclass(tester, CountTesterPaint, 1, reinterpret_cast<DWORD_PTR>(&paints));
+        if (ok) {
+            const HWND previousTester = g_hPageTester;
+            const int previousTab = g_activeSubTab;
+            const bool previousEnabled = Backend_GetVirtualGamepadsEnabled();
+            const int previousCount = Backend_GetVirtualGamepadCount();
+            const auto previousReport = Backend_GetLastReportForPad(0);
+
+            g_hPageTester = tester;
+            g_activeSubTab = 2;
+            Backend_SetVirtualGamepadCount(1);
+            Backend_SetVirtualGamepadsEnabled(true);
+            Backend_TestPublishGamepadTesterReport(XUSB_REPORT{});
+            KeyboardUI_OnGamepadTesterFrame();
+            unsigned expected = paints;
+
+            // Exercise the frame path alone, with no timer or queued paint dispatch.
+            for (const SHORT lx : {8110, 16580, 32767, 0}) {
+                XUSB_REPORT report{};
+                report.sThumbLX = lx;
+                Backend_TestPublishGamepadTesterReport(report);
+                KeyboardUI_OnGamepadTesterFrame();
+                ok &= paints == ++expected;
+            }
+            KeyboardUI_OnGamepadTesterFrame();
+            ok &= paints == expected;
+
+            XUSB_REPORT report{};
+            report.bLeftTrigger = 200;
+            g_activeSubTab = 0;
+            Backend_TestPublishGamepadTesterReport(report);
+            KeyboardUI_OnGamepadTesterFrame();
+            ok &= paints == expected;
+            g_activeSubTab = 2;
+            KeyboardUI_OnGamepadTesterFrame();
+            ok &= paints == ++expected;
+
+            ShowWindow(tester, SW_HIDE);
+            expected = paints;
+            Backend_TestPublishGamepadTesterReport(XUSB_REPORT{});
+            KeyboardUI_OnGamepadTesterFrame();
+            ok &= paints == expected;
+            ShowWindow(tester, SW_SHOWNA);
+            expected = paints;
+            KeyboardUI_OnGamepadTesterFrame();
+            ok &= paints == ++expected;
+
+            Backend_TestPublishGamepadTesterReport(previousReport);
+            Backend_SetVirtualGamepadsEnabled(previousEnabled);
+            Backend_SetVirtualGamepadCount(previousCount);
+            g_activeSubTab = previousTab;
+            g_hPageTester = previousTester;
+        }
+        if (host) DestroyWindow(host);
+        UnregisterClassW(testerClass.lpszClassName, instance);
+        return ok;
+    });
+}
+#endif
 
 // ============================================================================
 // Input Overlay page
@@ -11032,7 +11130,7 @@ static void LayoutConfigControls(HWND hWnd, ConfigPageState* st)
     int totalW = S(hWnd, 416);
 
     int x = margin;
-    int y = (S(hWnd, 310) - KeySettingsPanel_HeaderOffsetPx(hWnd));
+    int y = (S(hWnd, 310) - KeySettingsPanel_HeaderOffsetPx(hWnd)) + KeySettingsPanel_ButtonThresholdSectionHeightPx(hWnd) + KeySettingsPanel_GraphExtraHeightPx(hWnd);
     int yAfter = y;
 
     // Snappy toggle
@@ -11120,7 +11218,7 @@ static RECT Config_ToViewRect(RECT rc, ConfigPageState* st)
 static RECT Config_CustomToggleRect(HWND hWnd, int ordinal)
 {
     int x = S(hWnd, 12);
-    int y = (S(hWnd, 310) - KeySettingsPanel_HeaderOffsetPx(hWnd));
+    int y = (S(hWnd, 310) - KeySettingsPanel_HeaderOffsetPx(hWnd)) + KeySettingsPanel_ButtonThresholdSectionHeightPx(hWnd) + KeySettingsPanel_GraphExtraHeightPx(hWnd);
     int h = S(hWnd, 26);
     int gap = S(hWnd, 10);
     ordinal = std::max(0, ordinal);
@@ -11833,6 +11931,9 @@ static void Config_OpenPopupAnchor(HWND hWnd, ConfigPageState* st, HWND combo, R
 static bool Config_HandleCustomControlsMouse(HWND hWnd, ConfigPageState* st, UINT msg, WPARAM wParam, LPARAM contentLParam)
 {
     if (!st || !st->customControls) return false;
+    // The threshold slider owns this capture. In particular do not release it
+    // from a different control's mouse-up handler before its commit runs.
+    if (KeySettingsPanel_ButtonThresholdDragging()) return false;
     POINT pt{ (short)LOWORD(contentLParam), (short)HIWORD(contentLParam) };
 
     auto hit = [&](const RECT& rc) { return pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom; };
@@ -11976,7 +12077,7 @@ static int Config_ComputeBaseContentBottom(HWND hWnd)
     int cpHintBottom = (S(hWnd, 286) - KeySettingsPanel_HeaderOffsetPx(hWnd)) + S(hWnd, 20) + margin;
 
     // Explicit controls below graph
-    int y = (S(hWnd, 310) - KeySettingsPanel_HeaderOffsetPx(hWnd));
+    int y = (S(hWnd, 310) - KeySettingsPanel_HeaderOffsetPx(hWnd)) + KeySettingsPanel_ButtonThresholdSectionHeightPx(hWnd) + KeySettingsPanel_GraphExtraHeightPx(hWnd);
     int bottom = y
         + (S(hWnd, 26) + S(hWnd, 10)) // Snap Stick
         + (S(hWnd, 26) + S(hWnd, 10)) // Last Key Priority + sensitivity slider
@@ -12548,6 +12649,9 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         }
         return 0;
     }
+    if (msg == WM_CAPTURECHANGED || msg == WM_CANCELMODE || msg == WM_KILLFOCUS ||
+        msg == WM_DESTROY || (msg == WM_SHOWWINDOW && !wParam))
+        KeySettingsPanel_CancelButtonThresholdDrag();
     if (st && st->blockShortcutCapturing &&
         (msg == WM_DESTROY || (msg == WM_SHOWWINDOW && !wParam)))
         Config_EndBlockShortcutCapture(hWnd, st);
@@ -13511,3 +13615,101 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
+
+#if defined(HALLJOY_ANALOG_SIMULATOR)
+int KeyboardSubpages_TestCurvePresetCreation()
+{
+    if (AppPaths_Mode() != AppDataMode::SimulatorOverride) return 1;
+    HDESK previous = GetThreadDesktop(GetCurrentThreadId());
+    wchar_t desktopName[80]{};
+    swprintf_s(desktopName, L"HallJoyCurvePresetTest-%lu", GetCurrentProcessId());
+    HDESK desktop = CreateDesktopW(desktopName, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!desktop) return 2;
+    if (!SetThreadDesktop(desktop)) { CloseDesktop(desktop); return 3; }
+
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = KeyboardSubpages_ConfigPageProc;
+    wc.hInstance = instance;
+    wc.lpszClassName = L"HallJoyCurvePresetTestPage";
+    const bool registered = RegisterClassW(&wc) != 0;
+    HWND owner = registered ? CreateWindowW(L"STATIC", L"", WS_OVERLAPPEDWINDOW,
+        0, 0, 1200, 900, nullptr, nullptr, instance, nullptr) : nullptr;
+    HWND page = owner ? CreateWindowW(wc.lpszClassName, L"", WS_CHILD,
+        0, 0, 1100, 800, owner, nullptr, instance, nullptr) : nullptr;
+    int stage = page ? 0 : 4;
+    if (!stage) {
+        ShowWindow(owner, SW_SHOWNOACTIVATE);
+        ShowWindow(page, SW_SHOW);
+        HWND combo = GetPresetCombo(page);
+        if (!combo) stage = 5;
+        if (!stage) {
+            std::vector<KeyboardProfiles::ProfileInfo> before;
+            KeyboardProfiles::RefreshList(before);
+            SendMessageW(page, WM_APP_PROFILE_BEGIN_CREATE, 0, 0);
+            auto* comboState = PremiumComboInternal::Get(combo);
+            if (!comboState || !PremiumCombo::IsEditingItem(combo) ||
+                !comboState->hwndEdit || GetFocus() != comboState->hwndEdit) stage = 6;
+            if (!stage) {
+                SetWindowTextW(comboState->hwndEdit, L"Curve UI Probe");
+                MSG enter{};
+                enter.hwnd = comboState->hwndEdit;
+                enter.message = WM_KEYDOWN;
+                enter.wParam = VK_RETURN;
+                if (!halljoy::main_input::Allow(enter, owner)) stage = 7;
+                if (!stage) DispatchMessageW(&enter);
+                if (!stage && comboState->committedText != L"Curve UI Probe") stage = 8;
+                MSG commit{};
+                if (!stage && !PeekMessageW(&commit, page, PremiumCombo::MsgItemTextCommit(),
+                    PremiumCombo::MsgItemTextCommit(), PM_REMOVE)) stage = 9;
+                if (!stage) DispatchMessageW(&commit);
+                MSG duplicate{};
+                if (!stage && PeekMessageW(&duplicate, page, PremiumCombo::MsgItemTextCommit(),
+                    PremiumCombo::MsgItemTextCommit(), PM_REMOVE)) stage = 16;
+                std::vector<KeyboardProfiles::ProfileInfo> after;
+                const int activeIndex = KeyboardProfiles::RefreshList(after);
+                if (!stage && after.size() != before.size() + 1) {
+                    wchar_t status[160]{};
+                    auto* pageState = reinterpret_cast<ConfigPageState*>(GetWindowLongPtrW(page, GWLP_USERDATA));
+                    if (pageState && pageState->lblProfileStatus)
+                        GetWindowTextW(pageState->lblProfileStatus, status, 160);
+                    stage = wcscmp(status, L"ERROR: Failed to create preset.") == 0 ? 12 :
+                        wcscmp(status, L"Rename failed.") == 0 ? 13 :
+                        wcscmp(status, L"Preset created.") == 0 ? 14 : 10;
+                }
+                if (!stage && (activeIndex < 0 || activeIndex >= static_cast<int>(after.size()) ||
+                    after[activeIndex].name != L"Curve UI Probe" ||
+                    PremiumCombo::GetCurSel(combo) != activeIndex)) stage = 15;
+                if (!stage) {
+                    KeyDeadzone saved{};
+                    if (!KeyboardProfiles::LoadPreset(after[activeIndex].path, saved)) stage = 17;
+                }
+                if (!stage) {
+                    // Escape must not become a focus-loss commit while its
+                    // native EDIT/host is being destroyed.
+                    SendMessageW(page, WM_APP_PROFILE_BEGIN_CREATE, 0, 0);
+                    if (!PremiumCombo::IsEditingItem(combo)) stage = 18;
+                    if (!stage) {
+                        SetWindowTextW(comboState->hwndEdit, L"Cancelled Curve Probe");
+                        MSG escape{};escape.hwnd=comboState->hwndEdit;
+                        escape.message=WM_KEYDOWN;escape.wParam=VK_ESCAPE;
+                        if (!halljoy::main_input::Allow(escape,owner)) stage = 19;
+                        if (!stage) DispatchMessageW(&escape);
+                        MSG unexpected{};
+                        if (!stage && PeekMessageW(&unexpected,page,PremiumCombo::MsgItemTextCommit(),
+                            PremiumCombo::MsgItemTextCommit(),PM_REMOVE)) stage = 20;
+                        std::vector<KeyboardProfiles::ProfileInfo> cancelled;
+                        KeyboardProfiles::RefreshList(cancelled);
+                        if (!stage && (PremiumCombo::IsEditingItem(combo) || cancelled.size()!=after.size())) stage = 21;
+                    }
+                }
+            }
+        }
+    }
+    if (owner) DestroyWindow(owner);
+    if (registered) UnregisterClassW(wc.lpszClassName, instance);
+    if (!SetThreadDesktop(previous) && !stage) stage = 11;
+    CloseDesktop(desktop);
+    return stage;
+}
+#endif

@@ -2,6 +2,7 @@
 """Validate tester admission contracts and receipts from the exact production EXE."""
 from __future__ import annotations
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -55,28 +56,37 @@ def validate_receipt(output, case):
             raise ValueError(case["id"] + ": receipt mismatch for " + field)
     return {field: int(values[field]) for field in case["required_receipt"]}
 
-def verify_image(exe, cases):
+def run_case(exe, case):
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    completed = subprocess.run([str(exe), case["argument"]], capture_output=True,
+        text=True, errors="replace", timeout=30, creationflags=flags)
+    if completed.returncode:
+        raise ValueError(case["id"] + ": self-test failed: " + completed.stdout[-2000:] + completed.stderr[-1000:])
+    receipt = validate_receipt(completed.stdout, case)
+    return {"id":case["id"],"model":case["model"],"receipt":receipt}
+
+
+def verify_image(exe, cases, jobs=1):
     before = exe.read_bytes()
     digest = hashlib.sha256(before).hexdigest()
-    results = []
-    for case in cases:
-        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        completed = subprocess.run([str(exe), case["argument"]], capture_output=True,
-            text=True, errors="replace", timeout=30, creationflags=flags)
-        if completed.returncode:
-            raise ValueError(case["id"] + ": self-test failed: " + completed.stdout[-2000:] + completed.stderr[-1000:])
-        receipt = validate_receipt(completed.stdout, case)
-        results.append({"id":case["id"],"model":case["model"],"receipt":receipt})
-    if exe.read_bytes() != before: raise ValueError("Candidate changed during verification")
+    if jobs == 1:
+        results = [run_case(exe, case) for case in cases]
+    else:
+        with ThreadPoolExecutor(max_workers=min(jobs, len(cases))) as pool:
+            results = list(pool.map(lambda case: run_case(exe, case), cases))
+    if exe.read_bytes() != before:
+        raise ValueError("Candidate changed during verification")
     return {"schema":1,"sha256":digest,"bytes":len(before),"cases":results}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path)
+    parser.add_argument("--jobs", type=int, choices=range(1, 5), default=1)
     args = parser.parse_args()
     cases = validate_contract(json.loads(CONTRACT.read_text(encoding="utf-8")))
     if args.exe:
-        result = verify_image(args.exe.resolve(),cases)
+        result = verify_image(args.exe.resolve(), cases, args.jobs)
         folder=ROOT/".local/tester-delivery";folder.mkdir(parents=True,exist_ok=True)
         # Content-addressed receipt is immutable, never overwrites another candidate.
         path=folder/(result["sha256"]+".json")

@@ -37,6 +37,7 @@ struct NativeAnalogBackendTelemetry
 {
     // Zero unless the owning live session proved an exact catalog identity.
     std::uint64_t verifiedLayoutToken = 0;
+    std::uint32_t verifiedBoardId = 0; // Zero unless the backend proved a live board ID.
     bool present = false;
     bool connected = false;
     std::uint16_t vendorId = 0;

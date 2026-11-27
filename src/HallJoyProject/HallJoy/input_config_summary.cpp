@@ -46,9 +46,8 @@ void InputConfig_Summary(char* text, std::size_t capacity) noexcept {
                         { ++axisSameKey; break; }
             }
             for (const Trigger trigger : {Trigger::LT, Trigger::RT})
-                if (const std::uint16_t hid = Bindings_GetTriggerForPad(pad, trigger)) {
-                    ++triggers; triggersInverted += inverted(hid) ? 1u : 0u;
-                }
+                for (const std::uint16_t hid : Bindings_GetTriggerKeysForPad(pad, trigger))
+                    if (hid) { ++triggers; triggersInverted += inverted(hid) ? 1u : 0u; }
             std::bitset<halljoy::keycode::kCount> keys;
             for (int button = 0; button <= static_cast<int>(GameButton::DpadRight); ++button)
                 for (int chunk = 0; chunk < Bindings_GetButtonMaskChunkCount(); ++chunk) {

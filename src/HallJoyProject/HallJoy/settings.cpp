@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "input_shortcuts.h"
 #include "backend_curve.h"
+#include "button_threshold.h"
 #include "stability_trace.h"
 
 #include <algorithm>
@@ -320,6 +321,13 @@ UINT Settings_GetInputCurveMode()
 {
     return g_globalCurveMode.load(std::memory_order_acquire);
 }
+
+static std::atomic<int> g_buttonPressThresholdM{100};
+void Settings_SetButtonPressThreshold(float value) {
+    g_buttonPressThresholdM.store(static_cast<int>(std::lround(halljoy::buttons::NormalizeThreshold(value)*1000.0f)),std::memory_order_release);
+    BackendCurve_Invalidate();
+}
+float Settings_GetButtonPressThreshold() {return g_buttonPressThresholdM.load(std::memory_order_acquire)/1000.0f;}
 
 // ---------------- Global invert ----------------
 void Settings_SetInputInvert(bool on)

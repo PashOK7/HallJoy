@@ -57,60 +57,52 @@ Wooting Analog SDK and Universal Analog Plugin do not need to be installed separ
 
 ## Compatible keyboards for gamepad mode
 
-Keyboards are listed in two groups: [Supported](#supported) and
-[Experimental support](#experimental-support). Check both lists for your model.
-
-See the [full keyboard list and support statuses](https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit#gid=0) in Google Sheets.
+The lists cover analog versions of the models below. Firmware, connection and regional requirements are in the [hardware compatibility guide](docs/SUPPORTED_HARDWARE.md). The [keyboard support spreadsheet](https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit#gid=0) also covers models under investigation.
 
 ## Supported
 
-**AJAZZ:** AK680 MAX HE (USB), AK820 MAX HE (wired, RGB)  
+**AJAZZ:** AK680 MAX HE, AK820 MAX HE Wired RGB  
+**Akko:** 5075 V5 HE-B, TAC75 HE (BY)  
 **ATK:** Hex80  
-**ATTACK SHARK:** R85 HE (USB), X65 Pro, X82 HE (USB)  
-**AULA:** AG75, WIN 60 HE MAX, WIN 60 HE, WIN 68 HE, KP-TE153, MINI 60 HE (USB), MINI 60 HE Pro, MINI 60 HE MAX (USB)  
-**CORSAIR:** K70 PRO TKL (USB, stock firmware 1.12.54, ANSI / ISO / JIS)  
+**ATTACK SHARK:** R85 HE, X65 Pro, X82 HE  
+**AULA:** AG75, WIN 60 HE MAX, WIN 60 HE, WIN 68 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX  
+**CORSAIR:** K70 PRO TKL  
 **DrunkDeer:** A75, A75 Pro, G60, G65, G75  
-**E-YOOSO:** HZ-94 (USB, ANSI)  
-**EPOMAKER:** HE108 (USB / 2.4 GHz), HE65 V2 (USB), HE75 V2 TMR (USB)  
-**Everglide:** SU75 Pro (USB, `1CA6:3002`; [V1/V2 details](docs/current/EVERGLIDE_SU75_REVISIONS_2026-11-14.md))  
-**FREEWOLF:** F68 (USB)  
-**GamaKay:** TK75 HE V2 (USB)  
+**E-YOOSO:** HZ-94  
+**EPOMAKER:** HE108, HE65 V2, HE75 V2 TMR  
+**Everglide:** SU75 Pro V1  
+**FREEWOLF:** F68  
+**GamaKay:** TK75 HE V2 US  
 **GravaStar:** Mercury V75  
-**IPI:** QBZ75, Aurora 75  
+**IPI:** QBZ75, Aurora 75, Flash 75 PRO / Gemini Seven-Star  
 **IROK:** MG75 Max, NA87  
-**Keychron:** Q1 HE, Q2 HE (ANSI), Q3 HE, Q4 HE (ANSI), Q5 HE, Q6 HE, Q12 HE, Q1 HE 8K, Q3 HE 8K, Q5 HE 8K, Q6 HE 8K, K2 HE, K3 HE, K4 HE, K6 HE (ANSI), K8 HE, K10 HE — requires compatible [custom firmware](https://analogsense.org/firmware/).  
-**LANGTU:** BOOM68-USB (USB, stock firmware 1.10, ANSI)  
+**Keychron:** Q1 HE, Q2 HE ANSI, Q3 HE, Q4 HE ANSI, Q5 HE, Q6 HE, Q12 HE, Q1 HE 8K, Q3 HE 8K, Q5 HE 8K, Q6 HE 8K, K2 HE, K3 HE, K4 HE, K6 HE ANSI, K8 HE, K10 HE  
+**LANGTU:** BOOM68-USB  
 **Lemokey:** P1 HE  
 **MADLIONS:** MAD 68 Pro R, MAD60HE, MAD68 HE V2 Flagship, MAD68HE, MAD68R  
-**MCHOSE:** Ace 60 Pro, Ace 68 Air (II / III), Ace 68 GT, Jet 75 II, Mix 87 III  
-**MonsGeek:** FUN60 Pro (USB), FUN60 Ultra TMR (USB), M1 V5 TMR (USB), M2 V5 HE (USB)  
+**MCHOSE:** Ace 60 Pro, Ace 68 Air II, Ace 68 Air III, Ace 68 GT, Jet 75 II, Mix 87 III  
+**MonsGeek:** FUN60 Pro, FUN60 Ultra TMR, FUN68 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
 **NuPhy:** Air60 HE, Air75 HE, Field75 HE  
 **Razer:** Huntsman V2 Analog, Huntsman Mini Analog, Huntsman V3 Pro, Huntsman V3 Pro Mini, Huntsman V3 Pro Tenkeyless  
+**Rampage:** ZENITH PRO  
 **Redragon:** K673RGB-M, K686 HE, Kumara RT Magnetic K552-M  
 **Royal Kludge:** RK68 HE  
 **SayoDevice:** O3C  
 **SteelSeries:** Apex Pro  
+**URX:** Core 75HE  
 **Weikav:** EG75 HE  
 **WLMOUSE:** Ying75  
-**Womier:** SK75 TMR (USB)  
-**Wooting:** 60HE, 60HE+, 60HE v2 (including Split), 80HE, 80HE+ (including Split), One, Two, Two HE, UwU, UwU RGB  
-**YUNZII:** RT75 Pro (USB)
-
-Everglide SU75 Pro V2 / SU75 Ultra (`1CA6:3007`) uses the existing generic SparkLink v2 path with a yellow protocol-match notice. Both SU75 revisions include automatic ANSI layouts; [revision details](docs/current/EVERGLIDE_SU75_IMPLEMENTATION_2026-11-15.md).
-
-AULA F75 HE is currently unsupported: no usable analog path was found on the
-reviewed stock firmware. Stock trials are disabled; research is retained.
-See [the findings](docs/current/AULA_F75_HE_2026-11-13.md).
+**Womier:** SK75 TMR  
+**Wooting:** 60HE, 60HE+, 60HE v2, 80HE, 80HE+, One, Two, Two HE, UwU, UwU RGB  
+**YUNZII:** RT75 Pro
 
 ### Experimental support
 
-These keyboards have remaining hardware-testing, layout or firmware limitations.
-Support is enabled: keyboard detection, analog input, bindings and virtual
-gamepad output are implemented. HallJoy shows a yellow notice for these models.
+These models have analog input and gamepad bindings. Hardware validation or layout coverage is still in progress.
 
-**AIM1:** MATATAKI (US)  
+**AIM1:** MATATAKI US  
 **AJAZZ:** AK680MC, ALUX60, ALUX68 AIR, ALUX68 PRO, NS67, NS67 PRO, NS87  
-**Akko:** 5087 V3 HE (board 3131, USB), MOD 007 V5 HE, MOD007B V3 HE, MOD007S V3 HE, Ray68 HE, TAC75 HE  
+**Akko:** 5075 V5 HE, 5087 V3 HE, MOD 007 V5 HE, MOD007B V3 HE, MOD007S V3 HE, Ray68 HE, TAC75 HE (RongYuan)  
 **ANGRYSHARK:** Final 75  
 **ANTGAMER:** AGK75 PRO, AGK75 U2, AGK87  
 **ARDOR GAMING:** Radiant, Viper  
@@ -124,22 +116,23 @@ gamepad output are implemented. HallJoy shows a yellow notice for these models.
 **CHERRY XTRFY:** K5 Pro TMR Compact  
 **Chilkey:** Slice75 HE  
 **COLORFUL:** QY98 Ultra  
-**CORSAIR:** VANGUARD PRO 96 (USB, stock firmware 2.8.171, automatic ANSI / ISO / JIS)  
+**CORSAIR:** VANGUARD PRO 96  
 **DARKFORCE:** Fib(68)  
 **DSPIXEL:** DS KEY, Magic 80  
 **E7:** 68 PRO V2  
 **EDRA:** EK368RT  
 **EPOMAKER:** G84 HE, G84 HE JIS, HE60 Lite, HE60 Wired, HE60 Wireless, HE65 Mag, HE68 Lite, HE68 Mag, HE75 Mag, HE75 V2  
+**Everglide:** SU75 Pro V2 / SU75 Ultra  
 **EvoFox:** Ronin HS65  
-**EWEADN:** DEEP68 HE, DEEP68 Pro HE, DEEP80 HE (magnetic version), DEEP80 Max HE (magnetic version), DEEP80 Pro HE (magnetic version), DK63 HE, DK63 Star HE, DK68 HE, DK68 Pro HE, DK68 Star HE, DK68 V2 HE, DK75 E HE, DK75 HE, DK75 Pro HE, DK80 HE, ES68, ES68 EVO, ES68 Lite, Gamma75 HE (EXX collaboration), SEEK75, SMART 875 HE, V99 (magnetic version), X87HE, ZAP68 HE, ZAP68 SE, ZAP68 Ultra HE, ZAP87 HE  
-**FL ESPORTS:** Blend HE, D75 HE, D98 HE, FL750 (magnetic version), Flame65S, GP75 HE, GP87 HE, MK870 HE, NX108, NX68 Pro, X80 HE  
+**EWEADN:** DEEP68 HE, DEEP68 Pro HE, DEEP80 HE, DEEP80 Max HE, DEEP80 Pro HE, DK63 HE, DK63 Star HE, DK68 HE, DK68 Pro HE, DK68 Star HE, DK68 V2 HE, DK75 E HE, DK75 HE, DK75 Pro HE, DK80 HE, ES68, ES68 EVO, ES68 Lite, Gamma75 HE EXX, SEEK75, SMART 875 HE, V99, X87HE, ZAP68 HE, ZAP68 SE, ZAP68 Ultra HE, ZAP87 HE  
+**FL ESPORTS:** Blend HE, D75 HE, D98 HE, FL750, Flame65S, GP75 HE, GP87 HE, MK870 HE, NX108, NX68 Pro, X80 HE  
 **FREEWOLF:** F68 PRO  
 **Fuego:** GKB904  
 **Funbey:** AST V68, Coke V68  
 **Fury:** Kanabo K6  
-**FuryCube:** M35HE (generic BY/IPI support)  
+**FuryCube:** M30HE, M35HE  
 **G TUNE:** GMK82  
-**GamaKay:** NS68, NS75, TK75 HE, TK75 HE V2 (UK/ISO board 3138), TK75 TMR  
+**GamaKay:** NS68, NS75, TK75 HE, TK75 HE V2 UK ISO, TK75 TMR  
 **Game Arena:** GKX68 MAGNUM  
 **GAMEBOOSTER:** RAPID HE  
 **GAMEPOWER:** Nexa HE60 1K, Tirus HE80  
@@ -150,12 +143,12 @@ gamepad output are implemented. HallJoy shows a yellow notice for these models.
 **HAWK Gaming:** HK550, HK610S  
 **IDEEZ:** SWIFT X85  
 **IDJ:** H60HE  
-**IPI:** AURORA65, AURORA65W, Aurora75 PRO, flash68, Flash 75 PRO (Gemini Seven-Star), QBZ65, RAIN65  
-**IROK:** Mars68 Pro, Mars75, Mars75 Pro, Mercury68, Mercury68 Max, Mercury68 Pro, Mercury68 SE (JingTai V2), MG68 Plus, MG75 Pro, NA87 Pro, ND63, ND63 Ultra, ND68 Pro, RA68  
+**IPI:** AURORA65, AURORA65W, Aurora75 PRO, flash68, QBZ65, RAIN65  
+**IROK:** Mars68 Pro, Mars75, Mars75 Pro, Mercury68, Mercury68 Max, Mercury68 Pro, Mercury68 SE JingTai V2, MG68 Plus, MG75 Pro, NA87 Pro, ND63, ND63 Ultra, ND68 Pro, RA68  
 **IYX:** MU68 Pro  
 **JEDEL:** KL166  
 **JINGSU:** KA67, KB98, KCC04A, KE87  
-**Keydous:** NJ68 Pro-CP, NJ80-CP V3 HE, NJ81-CP, NJ81-CP V3 HE, NJ98-CP, NJ98-CP V4 HE, NJ98-CP V4S TMR (USB confirmed; experimental 2.4 GHz)  
+**Keydous:** NJ68 Pro-CP, NJ80-CP V3 HE, NJ81-CP, NJ81-CP V3 HE, NJ98-CP, NJ98-CP V4 HE, NJ98-CP V4S TMR  
 **KiiBOOM:** Cybrix29  
 **Koda:** A68  
 **KYSONA:** KM82 HE  
@@ -163,26 +156,27 @@ gamepad output are implemented. HallJoy shows a yellow notice for these models.
 **Logitech G:** PRO X2 RAPID  
 **LOMZ:** 75S  
 **M4G:** MAG 68 HE  
-**MageGee:** AIR68, Captain87 JIS, MK-BOX (magnetic version)  
+**MageGee:** AIR68, Captain87 JIS, MK-BOX  
 **MAMBASNAKE:** M82 HE, X60 HE  
-**MCHOSE:** Ace 60 (USB, verified activation on stock 1.20), Ace 60 Pro Nordic, Ace 60X I, Ace 60X II, Ace 68 (I, II, III), Ace 68 Air 2, Ace 68 Turbo 8K, Ace 68 V2 III, Ace 75 8K, GT75, Jet 75 I, Mix 87 I, Zero75X  
+**MADLIONS:** NANO68 Pro  
+**MCHOSE:** Ace 60, Ace 60 Pro Nordic, Ace 60X I, Ace 60X II, Ace 68 I, Ace 68 II, Ace 68 III, Ace 68 Air 2, Ace 68 Turbo 8K, Ace 68 V2 III, Ace 75 8K, GT75, Jet 75 I, Mix 87 I, Zero75X  
 **MechLands:** M75  
 **MEETION:** Magic A68, Magic A75  
 **MelGeek:** MADE68 Air  
 **MICROPACK:** K-68M  
-**MonsGeek:** FUN68 HE, FUN75, M1 V5 HE, M3 V5 HE  
+**MonsGeek:** FUN75, M1 V5 HE, M3 V5 HE  
 **MSI:** STRIKE 700 HE  
-**Neo:** Neo65 Sonic HE+ (ANSI / ISO)  
+**Neo:** Neo65 Sonic HE+  
 **Ninjadog:** Varna Atlas  
-**NOS:** C800 ALU (UK)  
+**NOS:** C800 ALU UK  
 **Nova Gaming:** GK505 Eon  
 **Nyfter:** Nyfboard HE 61K, Nyfboard HE 82K  
 **Oniverse:** Maegnus  
 **OUSAID:** HG68 HE  
 **PIIFOX:** DEFENDER 68, ER75 PRO  
 **PSYCommu:** PSY P1  
-**Rampage:** KAISEL, ZENITH PRO  
-**Razer:** Tartarus Pro (requires Razer Synapse)  
+**Rampage:** KAISEL  
+**Razer:** Tartarus Pro  
 **Redragon:** K617 HE, K673WB-RGB-M  
 **Royal Kludge:** A72HE  
 **ROYALAXE:** X68  
@@ -190,16 +184,16 @@ gamepad output are implemented. HallJoy shows a yellow notice for these models.
 **SARU:** KX69HE, KX78HE  
 **SAVIO:** ASTRAL  
 **Skyloong:** GK61 HE, GK68 HE, GK75 HE  
-**SteelSeries:** Apex Pro Gen 3 (full-size), Apex Pro TKL (original), Apex Pro TKL Gen 3 (wired)  
+**SteelSeries:** Apex Pro Gen 3, Apex Pro Mini Wireless, Apex Pro TKL, Apex Pro TKL Gen 3  
 **Sunsonny:** N-J100  
 **Syntech:** Chronos 68  
 **Titan Nation:** Storm68, TITAN60 PCB, TITAN68HE  
 **UluGames:** Howl 75  
 **URX:** Core68 HE  
-**Valkyrie:** VK 99 Gaming (Naruto), VK Mag68, VK Mag68 Max, VK Mag75, VK Mag75 Lite, VK Mag75 Max, VK Mag75 Pro, VK NB68, VK NB68 Max  
+**Valkyrie:** VK 99 Gaming Naruto, VK Mag68, VK Mag68 Max, VK Mag75, VK Mag75 Lite, VK Mag75 Max, VK Mag75 Pro, VK NB68, VK NB68 Max  
 **Veekos:** Shine60 HE  
 **Womier:** M68 HE Pro, SK61 HE  
-**XINMENG:** Beat65, Beat68, Beat75, X87 TMR, X98 V3 (magnetic version), Zero 68
+**XINMENG:** Beat65, Beat68, Beat75, X87 TMR, X98 V3, Zero 68
 
 ## Support
 

@@ -9,14 +9,18 @@ struct SparkSu75Fixture final : SparkTestTransport {
         ++p;reply.fill(0);reply[1]=p[0];reply[2]=p[1];pending=true;
         if(p[0]==1 && p[1]==2) {
             reply[3]=badType?2:1;
-            const auto board=(variant==9?0x00300055u:pid==0x3002?0x00300002u:0x00300007u);
+            const auto factoryBoard = pid == 0x1a10 ? 0x001a0010u :
+                pid == 0x3002 ? 0x00300002u : 0x00300007u;
+            const auto board = variant == 9 ? factoryBoard + 0x100u : factoryBoard;
             for(int i=0;i<4;++i)reply[5+i]=std::uint8_t(board>>(24-i*8));
             if(variant==8){reply[9]=9;reply[10]=8;reply[11]=7;reply[12]=6;}
         } else if(p[0]==3 && p[1]==1) {
             if(p[3]>=6 || (variant==5 && p[3]==2)){pending=false;return true;}
             reply[3]=p[2];reply[4]=p[3];
             for(unsigned col=0;col<21;++col) {
-                const auto i=p[3]*21+col;auto code=halljoy::sparklink::su75::Factory[i];
+                const auto i=p[3]*21+col;
+                const auto& factory = pid == 0x1a10 ? halljoy::sparklink::model_layout::Flash75ProFactory : halljoy::sparklink::su75::Factory;
+                auto code = factory[i];
                 if(variant==1)code=0;
                 if(variant==2)code=code?26:0;
                 if(variant==3)code=code?0xabcd:0;
@@ -48,7 +52,8 @@ bool Backend_TestSparkSu75() {
     g_sparkTestTransport=&io;g_sparkHandle=reinterpret_cast<HANDLE>(std::uintptr_t(1));
     g_sparkExactInterfaceId.store(0x5355373500000001ull);
     g_sparkInputReportLen=65;g_sparkOutputReportLen=65;g_sparkWriteCapable.store(true);g_sparkUsagePage.store(0xffb0);
-    for(unsigned pid:{0x3002u,0x3007u})for(unsigned variant=0;variant<10;++variant) {
+    for(unsigned pid:{0x3002u,0x3007u,0x1a10u})for(unsigned variant=0;variant<10;++variant) {
+        const auto physicalChannels = pid == 0x1a10 ? 82u : 81u;
         Spark_ResetKeyState();io.pid=pid;io.variant=variant;io.depth.fill(0);
         SU_CHECK(halljoy::sparklink::ProbeInterface(0x1ca6,pid,0xffb0,1));
         std::uint8_t info[64]{};SU_CHECK(SparkQueryDeviceInfo(info) && info[2]==1);
@@ -60,11 +65,14 @@ bool Backend_TestSparkSu75() {
         NativeAnalogBackendTelemetry t{};BackendNative_SparkTelemetry(&t);SU_CHECK(t.verifiedLayoutToken==0);
         for(unsigned r=0;r<6;++r){SU_CHECK(SparkQueryRouteRow(std::uint8_t(r),row));const auto now=GetTickCount64();SparkRecordRouteResult(std::uint8_t(r),true,now);SparkCommitRouteRow(std::uint8_t(r),row,now,6);}
         BackendNative_SparkTelemetry(&t);SU_CHECK(variant==9?t.verifiedLayoutToken==0:t.verifiedLayoutToken==token);
+        SU_CHECK(t.connected && t.genericProtocol == (pid == 0x3007 || (pid == 0x1a10 && variant == 9)));
+        if (pid == 0x1a10 && token)
+            SU_CHECK(token == halljoy::sparklink::model_layout::Flash75ProToken);
         io.depth[0]=1750;io.depth[1]=3500;io.depth[2]=875;
         SU_CHECK(SparkQueryRouteRow(0,row));auto now=GetTickCount64();SparkRecordRouteResult(0,true,now);SU_CHECK(SparkCommitRouteRow(0,row,now,6));
         SU_CHECK(BackendNative_SparkGetMilli(41)==500 && BackendNative_SparkGetMilli(58)==1000 && BackendNative_SparkGetMilli(59)==250);
         if(token) {
-            const auto map=halljoy::native_layout::Read(token);SU_CHECK(map.complete && map.count==81);
+            const auto map=halljoy::native_layout::Read(token);SU_CHECK(map.complete && map.count==physicalChannels);
             SU_CHECK(halljoy::layout_identity::Match(token)!=nullptr);
             halljoy::native_layout::activeToken.store(token);
             if(variant==1 || variant==3)SU_CHECK(!BackendNative_SparkOwnsHid(41));
@@ -74,7 +82,7 @@ bool Backend_TestSparkSu75() {
         }
         using namespace halljoy::analog_provider_v2;
         AnalogSnapshotHeaderV2 header{};std::array<AnalogDeviceV2,1> devices{};std::array<AnalogSampleV2,128> samples{};
-        SU_CHECK(BackendNative_SparkGetSnapshotV2({&header,devices.data(),devices.size(),samples.data(),samples.size()}) && header.deviceCount==1 && header.sampleCount>=81);
+        SU_CHECK(BackendNative_SparkGetSnapshotV2({&header,devices.data(),devices.size(),samples.data(),samples.size()}) && header.deviceCount==1 && header.sampleCount>=physicalChannels);
         io.depth.fill(0);SU_CHECK(SparkQueryRouteRow(0,row));now=GetTickCount64();SparkRecordRouteResult(0,true,now);SU_CHECK(SparkCommitRouteRow(0,row,now,6));
         SU_CHECK(BackendNative_SparkGetMilli(41)==0 && BackendNative_SparkGetMilli(58)==0 && BackendNative_SparkGetMilli(59)==0);
         if(token)SU_CHECK(g_sparkPhysicalReleases.load()==3);
@@ -89,7 +97,7 @@ bool Backend_TestSparkSu75() {
     io.failRead=true;SU_CHECK(!SparkQueryDeviceInfo(info));io.failRead=false;
     }
 finish:
-    printf("SPARK_SU75_SELF_TEST=%s scenarios=20 negatives=6 physical_channels=81 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 hardware_opened=0 line=%d\n",pass?"PASS":"FAIL",line);
+    printf("SPARK_SU75_SELF_TEST=%s scenarios=30 negatives=6 physical_channels=81 ipi_physical_channels=82 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 hardware_opened=0 line=%d\n",pass?"PASS":"FAIL",line);
 #undef SU_CHECK
     return pass;
 }

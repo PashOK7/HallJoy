@@ -18,6 +18,21 @@
    "shownAs": "AK820 MAX HE"
   },
   {
+   "brand": "Akko",
+   "model": "5075 V5 HE-B",
+   "presets": [
+    "Akko 5075 V5 HE ANSI"
+   ],
+   "shownAs": "5075 V5 HE"
+  },
+  {
+   "brand": "Akko",
+   "model": "TAC75 HE",
+   "presets": [
+    "Akko TAC75 HE ANSI"
+   ]
+  },
+  {
    "brand": "ATK",
    "model": "Hex80",
    "presets": [
@@ -209,6 +224,14 @@
    "model": "Aurora 75",
    "presets": [
     "IPI QBZ75 + Aurora 75 ANSI"
+   ]
+  },
+  {
+   "brand": "IPI / QBZ",
+   "model": "Flash 75 PRO / Gemini Seven-Star",
+   "shownAs": "Flash 75 PRO",
+   "presets": [
+    "IPI Flash 75 PRO ANSI"
    ]
   },
   {
@@ -486,6 +509,13 @@
   },
   {
    "brand": "MonsGeek",
+   "model": "FUN68 HE",
+   "presets": [
+    "MonsGeek FUN68 HE ANSI"
+   ]
+  },
+  {
+   "brand": "MonsGeek",
    "model": "M1 V5 TMR",
    "shownAs": "M1 V5 HE / TMR",
    "presets": [
@@ -497,6 +527,13 @@
    "model": "M2 V5 HE",
    "presets": [
     "MonsGeek M2 V5 HE ANSI"
+   ]
+  },
+  {
+   "brand": "MonsGeek",
+   "model": "MG75S HE",
+   "presets": [
+    "MonsGeek MG75S HE ANSI"
    ]
   },
   {
@@ -518,6 +555,13 @@
    "model": "Field75 HE",
    "presets": [
     "NuPhy Field75 HE ANSI"
+   ]
+  },
+  {
+   "brand": "Rampage",
+   "model": "ZENITH PRO",
+   "presets": [
+    "Rampage ZENITH PRO ANSI"
    ]
   },
   {
@@ -610,6 +654,13 @@
    "model": "Apex Pro",
    "presets": [
     "SteelSeries Apex Pro ANSI"
+   ]
+  },
+  {
+   "brand": "URX",
+   "model": "Core 75HE",
+   "presets": [
+    "URX Core 75HE ANSI"
    ]
   },
   {

@@ -32,6 +32,7 @@ bool AddressedAnalog_IsConnected();
 bool AddressedAnalog_OwnsHid(std::uint16_t hidUsage);
 std::uint16_t AddressedAnalog_GetMilli(std::uint16_t hidUsage);
 void AddressedAnalog_GetTelemetry(AddressedAnalogTelemetry* out);
+int AddressedAnalog_TestTac75();
 
 // Standard native-backend registry descriptor.
 const NativeAnalogBackendDescriptor& AddressedAnalog_GetNativeBackendDescriptor();

@@ -4,6 +4,7 @@
 #include <iostream>
 using namespace halljoy::k4_onboard;
 struct Fake : Channel {
+    unsigned exchangeDelay=5;
     uint64_t now=10; bool cancel=false,wrongToken=false,corruptPage=false;
     uint8_t failCommand=0;
     unsigned nextPage=0;
@@ -17,10 +18,11 @@ struct Fake : Channel {
     bool native=false,ready=false,r8=true,stagingCommitted=false;
     unsigned chunks=0,reconnects=0,deltaRefusals=0;
     uint32_t crc=0,scan=0;
-    std::array<uint8_t,HJO_PROFILE_BYTES> upload{};
+    unsigned advertised=HJO_PROFILE_BYTES;
+    std::array<uint8_t,HJO_PROFILE_BYTES_MAX> upload{};
     std::array<uint8_t,HJK4_FRAME_BYTES> frame{};
     bool Exchange(const Packet& q,Packet& r) override {
-        now+=5; hjo_tick(&session,static_cast<uint32_t>(now));
+        now+=exchangeDelay; hjo_tick(&session,static_cast<uint32_t>(now));
         if(q[1]==failCommand) return false;
         const auto token=hjk4_u32(q.data()+4);
         uint8_t status=0;
@@ -39,8 +41,9 @@ struct Fake : Channel {
             std::memcpy(upload.data()+offset,q.data()+11,q[10]); ++chunks; break;
         }
         case 0x74: {
-            hjo_profile p{}; if(!hjo_profile_decode(&p,upload.data(),upload.size())) status=3;
-            else {ready=true; crc=hjk4_u32(upload.data()+5040); ++commits; stagingCommitted=true;} break;
+            const auto size=hjo_profile_size_from_magic(upload.data());
+            hjo_profile p{}; if(!hjo_profile_decode(&p,upload.data(),size)) status=3;
+            else {ready=true; crc=hjk4_u32(upload.data()+size-4); ++commits; stagingCommitted=true;} break;
         }
         case 0x75:
             if(!hjo_start(&session,token,hjk4_u32(q.data()+8),static_cast<uint32_t>(now))) status=4;
@@ -65,6 +68,8 @@ struct Fake : Channel {
             break;
         default: assert(false);
         }
+        if(!status && advertised>=HJO_PROFILE_BYTES_V4 && q[1]>=0x72 && q[1]<=0x74)
+            hjo_prepare_progress(&session,token,static_cast<uint32_t>(now));
         r={}; r[0]=0xa9; r[1]=q[1]; r[2]=status; r[3]=static_cast<uint8_t>(session.phase);
         hjk4_put32(r.data()+4,session.generation+(wrongToken?1:0));
         if(q[1]==0x7B) { FillBurst(r); } else if(q[1]==0x78) {
@@ -75,7 +80,7 @@ struct Fake : Channel {
         } else {
             std::memcpy(r.data()+8,"HJO1",4); hjk4_put32(r.data()+12,crc);
             r[16]=native; r[17]=static_cast<uint8_t>(static_cast<uint8_t>(ready)|(burstSupported?4:0)|(sparseSupported?16:0)|
-                (r8?HJO_CAP_DELTA_UPLOAD|HJO_CAP_PARK:0)); hjk4_put16(r.data()+18,HJO_PROFILE_BYTES);
+                (r8?HJO_CAP_DELTA_UPLOAD|HJO_CAP_PARK:0)); hjk4_put16(r.data()+18,(uint16_t)advertised);
         }
         return true;
     }
@@ -114,6 +119,29 @@ hjo_profile Profile() {
     return p;
 }
 int main() {
+    {
+        auto p=Profile();p.mapping.buttons[4]=1;
+        assert(hjo_profile_add_binding_curve(&p,4,10,&p.curves[4]));
+        Fake old;old.advertised=HJO_PROFILE_BYTES_V3;Client legacy(old);
+        assert(!legacy.Open(p) && !legacy.SupportsBindingCurves() && old.chunks==0 && old.reconnects==0);
+        Fake modern;modern.advertised=HJO_PROFILE_BYTES_V4;modern.exchangeDelay=15;Client client(modern);
+        assert(client.Open(p) && client.SupportsBindingCurves() && modern.now>HJO_ARM_LEASE_MS);
+        assert(hjo_profile_size_from_magic(modern.upload.data())==HJO_PROFILE_BYTES_V4);
+        assert(client.Close());
+    }
+    {
+        auto p=Profile();p.mapping.buttons[4]=1;p.mapping.button_threshold[4]=800;
+        Fake old;Client legacy(old);
+        assert(!legacy.Open(p) && old.reconnects==0 && old.chunks==0);
+        assert(!legacy.SupportsButtonThresholds());
+        Fake modern;modern.advertised=HJO_PROFILE_BYTES_V3;Client client(modern);
+        assert(client.Open(p) && client.SupportsMultiKey() && client.SupportsButtonThresholds());
+        assert(hjo_profile_size_from_magic(modern.upload.data())==HJO_PROFILE_BYTES_V3);
+        p.mapping.button_threshold[4]=375;assert(client.Update(p));
+        hjo_profile decoded{};assert(hjo_profile_decode(&decoded,modern.upload.data(),HJO_PROFILE_BYTES_V3));
+        assert(decoded.mapping.button_threshold[4]==375);
+        assert(client.Close());
+    }
     {
         // r8: toggling one mapping flag sends one chunk; pause parks without
         // re-enumeration; resume reopens and sends only what changed.

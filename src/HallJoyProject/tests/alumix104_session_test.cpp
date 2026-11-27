@@ -118,7 +118,7 @@ AxisBinding Bindings_GetAxisForPad(int pad, Axis axis) {
     if (pad == 0 && axis == Axis::LX) binding.minusHids[0] = 4;
     return binding;
 }
-std::uint16_t Bindings_GetTriggerForPad(int, Trigger) { return 0; }
+bool Bindings_TriggerHasHidForPad(int, Trigger, std::uint16_t) { return false; }
 bool Bindings_ButtonHasHidForPad(int, GameButton, std::uint16_t) { return false; }
 
 int main() {

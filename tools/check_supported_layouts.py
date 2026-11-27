@@ -71,7 +71,11 @@ def check_catalog(models, tsv):
 
 
 def check_sheet(models, path):
-    supported = {(b, m) for b, m, status in sheet_rows(path) if status.startswith('Supported')}
+    return check_sheet_models(models, sheet_rows(path))
+
+
+def check_sheet_models(models, rows):
+    supported = {(b, m) for b, m, status in rows if status.startswith('Supported')}
     known = {(m['brand'], m['model']) for m in models}
     failures = [f'{b} {m}: Supported in the Sheet but has no layout entry' for b, m in sorted(supported - known)]
     failures += [f'{b} {m}: listed but not Supported in the Sheet' for b, m in sorted(known - supported)]

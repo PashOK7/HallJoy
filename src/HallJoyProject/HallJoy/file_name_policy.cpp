@@ -202,9 +202,10 @@ bool FileNamePolicy_MakeUniqueChildPath(
     std::wstring& outStem,
     std::wstring& outPath)
 {
+    // Preserve the input before clearing outputs: requestedStem may alias outStem.
+    const std::wstring base = FileNamePolicy_NormalizeStem(requestedStem);
     outStem.clear();
     outPath.clear();
-    const std::wstring base = FileNamePolicy_NormalizeStem(requestedStem);
     if (base.empty() || !ExtensionIsSafe(extension)) return false;
 
     std::unordered_set<std::wstring> existingKeys;

@@ -115,9 +115,11 @@ owner decision. Local builds are not GitHub publication authorization.
 
 ## Lean checks and releases (owner decision, 2026-10-11)
 
-Checks must cost little compared with the change. For an ordinary change: run
-`tools/run_native_backend_checks.py --require-compiler` once (the test cache is
-valid; never `HALLJOY_NO_TEST_CACHE=1`) and `tools/build_release.ps1` once. Run
+Checks must cost little compared with the change. For an ordinary change, run
+`tools/build_release.ps1 -RunNativeChecks` once. This runs the cached native suite
+and Release build with one shared support diagnostics pass. Native-only work can
+run `tools/run_native_backend_checks.py --require-compiler` separately. Never set
+`HALLJOY_NO_TEST_CACHE=1`. Run
 `research_reference_checks.py --record` only when a referenced source changed.
 Release: write `docs/releases/RELEASE_NOTES_v<version>.md`, then
 `python tools/release.py <version> "v<version>: title" --publish`. It bumps the

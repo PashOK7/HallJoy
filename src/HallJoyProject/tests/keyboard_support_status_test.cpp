@@ -1,4 +1,6 @@
 #include "keyboard_support_status.h"
+#include "akko_tac75_notice_check.h"
+#include "generated/layout_pipeline/identities.h"
 #include "support_notice_catalog.h"
 #include "unsupported_keyboard_catalog.h"
 
@@ -129,6 +131,16 @@ int main()
     assert(FindUnsupported(0x0c45,0xfefe,L"AULA F75 HE DONGLE"));
     assert(!FindUnsupported(0x0c45,0xfefe,L"MINI 60 HE PRO DONGLE"));
     assert(!FindUnsupported(0x0c45,0x80b5,L"BOOM68-USB"));
+    const auto falcata = FindUnsupported(0x0b05, 0x1c2f, L"");
+    assert(falcata && std::wcscmp(UnsupportedName(falcata), L"ASUS ROG Falcata") == 0);
+    assert(FindUnsupported(0x0b05, 0x1c2f, L"ROG FALCATA") == falcata);
+    assert(!FindUnsupported(0x0b05, 0x1ad0, L"ROG SPEEDNOVA 8K RECEIVER"));
+    assert(!FindUnsupported(0x0b05, 0x1c30, L"ROG FALCATA"));
+    assert(!FindUnsupported(0x0b05, 0x1c31, L"ROG FALCATA"));
+    assert(!FindUnsupported(0x0b05, 0x19b6, L"ASUS N-KEY DEVICE"));
+    SetSearchObservation(true, false, 0, false, falcata);
+    assert(GetStatusSnapshot().unsupportedModel == falcata);
+    assert(!ShouldAutoSaveSupportLog(GetStatusSnapshot()));
     const unsigned ak820=FindUnsupported(0x0c45,0x80b1,L"AK820MAX");
     assert(ak820 && std::wcscmp(UnsupportedName(ak820),L"AJAZZ AK820 MAX HE (Sonix 0C45:80B1)")==0);
     assert(FindUnsupported(0x0c45,0x80b1,L"AK820MAX  ")==ak820); // padded USB string
@@ -172,10 +184,28 @@ int main()
     // Red Square Alumix 68 (0C45:80A2): yellow when the verified firmware streams.
     // Alumix 68 is switched off (owner decision 2026-10-12): no catalog notice group is generated for it.
     assert(NativeNotice(31,0,true,0x80a2)==0 && NativeNotice(31,0,false,0x80a2)==0);
+    // FUN68 HE shares the ANSI preset across two different board routes.
+    assert(NativeNotice(21,0x58D32FE0DD99F70Eull,true,0x5029)==0);
+    assert(NativeNotice(21,0x58D32FE0DD99F70Eull,true,0x5030)==RongYuan);
+    assert(NativeNotice(21,0,true,0x5029)==RongYuan);
+    assert(NativeNotice(22,0x58D32FE0DD99F70Eull,true,0x5030)==RongYuanStream);
+    // TAC75 HE BY keeps the exact UUID-derived layout and USB PID boundary.
+    for (const auto* uuid : {"11000000004D", "11000000004E", "110000000059"}) {
+        const auto token = halljoy::layout_identity::Token("ipi-addressed", uuid);
+        assert(token != 0 && halljoy::tester::Tac75NoticeMatches(token));
+    }
+    assert(NativeNotice(22,0,true,0x502D)==RongYuanStream);
+    // MG75S HE RF 2.00 on the USB identity exercised in Rocket League.
+    assert(NativeNotice(21,0xDF4A12B312935A57ull,true,0x5009)==0);
+    assert(NativeNotice(21,0xDF4A12B312935A57ull,true,0x4035)!=0);
+    assert(NativeNotice(21,0,true,0x5009)!=0);
     assert(NativeNotice(22,0x5F95BAB8BCAB36D1ull,true,0x5030)==0);
     assert(NativeNotice(22,0x5F95BAB8BCAB36D1ull,true,0x5038)==0);
     for(auto pid:{0x502du,0x5029u,0x5030u})assert(NativeNotice(22,0x8c54fbb83457e44bull,true,pid)==0);
     assert(NativeNotice(22,0x8c54fbb83457e44bull,true,0x5038)==RongYuanStream);
+    // Core 75HE shares its USB ID with Womier M68 HE Pro.
+    assert(NativeNotice(22,0x56DAC21B6B54F0C5ull,true,0x9016)==0);
+    assert(NativeNotice(22,0x232FD9522BCA70EBull,true,0x9016)==RongYuanStream);
     assert(NativeNotice(29,0xC19BC9D40FAC0AA4ull,true,0x2120)==0);
     assert(NativeNotice(29,0xC19BC9D40FAC0AA4ull,true,0x2116)==MchoseFamily);
 
@@ -237,7 +267,16 @@ int main()
     assert(ShouldAutoSaveSupportLog(GetStatusSnapshot()));
     assert((ImplementedModels & (NA87Pro|ND75|Azoth96|NuPhy|FamilyCandidate))==0);
     // A new high notice bit must not eat the unsupported index or old flags.
-    const auto wide=CorsairVanguard | KeyboardBusy | NA87;
+    SetSearchObservation(true,false,WomierDepthPending);
+    assert(GetStatusSnapshot().frozenModels==WomierDepthPending && !GetStatusSnapshot().analogSourceConnected);
+    assert(!ShouldAutoSaveSupportLog(GetStatusSnapshot()));
+    SetSearchObservation(true,false,MchoseDepthPending);
+    assert(GetStatusSnapshot().frozenModels==MchoseDepthPending && !GetStatusSnapshot().analogSourceConnected);
+    assert(!ShouldAutoSaveSupportLog(GetStatusSnapshot()));
+    SetSearchObservation(true,false,UrxDepthPending);
+    assert(GetStatusSnapshot().frozenModels==UrxDepthPending && !GetStatusSnapshot().analogSourceConnected);
+    assert(!ShouldAutoSaveSupportLog(GetStatusSnapshot()));
+    const auto wide=CorsairVanguard | WomierDepthPending | KeyboardBusy | NA87;
     SetSearchObservation(true,true,wide,true,255);
     auto status=GetStatusSnapshot();
     assert(status.frozenModels==wide && status.unsupportedModel==255 && status.communicationWarning);

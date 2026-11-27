@@ -28,7 +28,8 @@ TOPICS = {
               "tools/build_release.ps1", "tools/run_native_backend_checks.py"],
     "layouts": ["docs/current/LAYOUT_PIPELINE.md", "tools/layout_pipeline.py",
                 "tools/layout_catalog.json", CODE + "keyboard_layout.cpp"],
-    "support": ["docs/development/SUPPORT_STATUS_SYNC.md",
+    "support": ["docs/development/SUPPORT_PROMOTION_TOOL.md", "tools/support_promotion.py",
+                "tools/read_support_sheet.js", "docs/development/SUPPORT_STATUS_SYNC.md",
                 "docs/development/KEYBOARD_SHEET_RULES.md",
                 "docs/development/supported_layouts.json", "tools/support_notice_catalog.py",
                 "tools/check_supported_layouts.py"],
@@ -68,9 +69,11 @@ def search(root: Path, term: str, limit: int = 20):
     if not term.strip():
         return []
     result = []
-    paths = sorted((root / "docs/current").glob("*.md"))
-    paths += [root / ARCHIVES[0]]
-    for path in paths:
+    paths = [root / "docs/README.md"]
+    paths += [root / p for group in TOPICS.values() for p in group if p.endswith(".md")]
+    paths += sorted((root / "docs/current").glob("*.md"))
+    paths.append(root / ARCHIVES[0])
+    for path in dict.fromkeys(paths):
         if not path.is_file():
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):

@@ -83,5 +83,28 @@ int main()
         BuilderState state{};
         assert(stick(BuildReport(configuration, input, state)) == 0);
     }
+    // LT and RT resolve their own action curves, independently of each other.
+    {
+        PadConfiguration configuration{};
+        configuration.triggers[0] = { kD, kF };
+        configuration.triggers[1] = { kD, kG };
+        InputValues input{};
+        std::array<float, halljoy::keycode::kCount> left{}, right{};
+        input.actionFiltered[8] = left.data();
+        input.actionFiltered[9] = right.data();
+        input.filtered[kF] = 1.0f;
+        left[kD] = 0.25f;
+        left[kF] = 0.75f;
+        right[kG] = 0.5f;
+        BuilderState state{};
+        auto frame = BuildReport(configuration, input, state);
+        assert(frame.leftTrigger == 191 && frame.rightTrigger == 128);
+        left[kF] = 0.0f;
+        frame = BuildReport(configuration, input, state);
+        assert(frame.leftTrigger == 64 && frame.rightTrigger == 128);
+        left[kD] = right[kG] = 0.0f;
+        frame = BuildReport(configuration, input, state);
+        assert(frame.leftTrigger == 0 && frame.rightTrigger == 0);
+    }
     return 0;
 }

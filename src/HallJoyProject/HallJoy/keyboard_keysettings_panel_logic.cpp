@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include "keyboard_keysettings_panel_internal.h"
+#include "keyboard_keysettings_panel.h"
 #include "settings.h"
 #include "key_settings.h"
 #include "global_profiles.h"
@@ -17,6 +18,7 @@
 
 // Shared curve math (single source of truth with UI graph + backend)
 #include "curve_math.h"
+#include "profile_runtime_gate.h"
 
 // PremiumCombo replaces WC_COMBOBOXW, so CB_* messages no longer apply.
 #include "premium_combo.h"
@@ -161,6 +163,7 @@ struct UndoHistory
 
 static UndoHistory g_histGlobal;
 static std::unordered_map<uint16_t, UndoHistory> g_histKey;
+static std::unordered_map<uint32_t, UndoHistory> g_histBinding;
 
 static bool g_applyingHistory = false;
 
@@ -182,6 +185,12 @@ bool Ksp_EditingUniqueKey()
 
 static UndoHistory& HistForActiveTarget()
 {
+    static uint64_t historyRevision=0;
+    const auto current=halljoy::profile_runtime::revision.load(std::memory_order_acquire);
+    if(historyRevision!=current){g_histGlobal={};g_histKey.clear();g_histBinding.clear();historyRevision=current;}
+    unsigned pad=0,action=0;
+    if(KeySettingsPanel_ActiveBinding(&pad,&action))
+        return g_histBinding[KeySettings_BindingCurveId(g_kspSelectedHid,pad,action)];
     if (Ksp_EditingUniqueKey() && g_kspSelectedHid != 0)
         return g_histKey[g_kspSelectedHid];
 
@@ -251,7 +260,10 @@ static KeyDeadzone NormalizeForStorage(const KeyDeadzone& in)
 static void ApplyToStorage_NoUndo(const KeyDeadzone& in)
 {
     KeyDeadzone ks = NormalizeForStorage(in);
-
+    unsigned pad=0,action=0;
+    if(KeySettingsPanel_ActiveBinding(&pad,&action)) {
+        KeySettings_SetBindingCurve(g_kspSelectedHid,pad,action,ks);return;
+    }
     if (!Ksp_EditingUniqueKey())
     {
         Settings_SetInputInvert(ks.invert);
@@ -268,6 +280,11 @@ static void ApplyToStorage_NoUndo(const KeyDeadzone& in)
     }
     else
     {
+        // Curve presets/clipboard/undo own curve fields only.
+        const auto current = KeySettings_Get(g_kspSelectedHid);
+        ks.separateBindingCurves = current.separateBindingCurves;
+        ks.useUniqueButtonThreshold = current.useUniqueButtonThreshold;
+        ks.buttonPressThreshold = current.buttonPressThreshold;
         KeySettings_Set(g_kspSelectedHid, ks);
     }
 }
@@ -344,7 +361,7 @@ KspGraphMode Ksp_GetActiveMode()
 {
     if (Ksp_EditingUniqueKey())
     {
-        uint8_t m = KeySettings_Get(g_kspSelectedHid).curveMode;
+        uint8_t m = Ksp_GetActiveSettings().curveMode;
         return (m == 0) ? KspGraphMode::SmoothBezier : KspGraphMode::LinearSegments;
     }
     UINT m = Settings_GetInputCurveMode();
@@ -393,11 +410,18 @@ KeyDeadzone Ksp_GetActiveSettings()
         ks.curveMode = (uint8_t)Settings_GetInputCurveMode();
         return ks;
     }
-    return KeySettings_Get(g_kspSelectedHid);
+    const auto key=KeySettings_Get(g_kspSelectedHid);
+    unsigned pad=0,action=0;KeyDeadzone curve=key;
+    if(KeySettingsPanel_ActiveBinding(&pad,&action) && KeySettings_GetBindingCurve(g_kspSelectedHid,pad,action,curve)) {
+        curve.useUnique=true;curve.separateBindingCurves=key.separateBindingCurves;
+        curve.useUniqueButtonThreshold=key.useUniqueButtonThreshold;curve.buttonPressThreshold=key.buttonPressThreshold;
+    }
+    return curve;
 }
 
 void Ksp_SaveActiveSettings(const KeyDeadzone& in)
 {
+    Ksp_GraphCancelSelectionFade();
     KeyDeadzone ks = NormalizeForStorage(in);
 
     if (g_applyingHistory)

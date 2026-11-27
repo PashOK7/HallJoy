@@ -65,7 +65,10 @@ struct Fake {
   }
 };
 int main(){
-  for(unsigned scenario=0;scenario<11;++scenario)assert(tester_cases::He108RfCase(scenario));
+  for(unsigned scenario=0;scenario<18;++scenario)assert(tester_cases::He108RfCase(scenario));
+  assert(!FeatureReadShape(64,0) && !FeatureReadShape(65,0));
+  for(unsigned n:{0u,1u,63u,66u,100u})assert(FeatureReadShape(n,0)==1);
+  for(unsigned n:{64u,65u})assert(FeatureReadShape(n,1)==2);
   assert(Identity(0x3151,0x5038,0xffff,2,65,2));
   assert(!Identity(0x3151,0x5030,0xffff,2,65,2));
   assert(!Identity(0x3151,0x5038,0xff00,2,65,2));

@@ -87,28 +87,55 @@ def verify_record(root, record):
     return missing_private
 
 
+def changed_checks(root, checks, paths=()):
+    """Find stale audits or audits that a contemplated write will invalidate."""
+    affected = []
+    for script, record in checks.items():
+        if any(item["path"] in paths for item in record):
+            affected.append(script)
+            continue
+        try:
+            verify_record(root, record)
+        except ValueError:
+            affected.append(script)
+    return affected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--record', action='store_true')
+    parser.add_argument('--changed', action='store_true', help='with --record, replay only audits with stale pinned inputs')
     parser.add_argument('--trace', choices=SCRIPTS)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--require-private', action='store_true')
     args = parser.parse_args()
+    if args.changed and not args.record:
+        parser.error('--changed requires --record')
     if args.trace:
         trace(args.trace, args.output)
         return
     if args.record:
         before = MANIFEST.read_bytes() if MANIFEST.exists() else None
+        checks = json.loads(before)['checks'] if args.changed and before is not None else {}
+        if args.changed and set(checks) != set(SCRIPTS):
+            parser.error('Audit list changed or no record exists; use --record')
+        selected = changed_checks(ROOT, checks) if args.changed else SCRIPTS
+        if not selected:
+            print('RESEARCH_REFERENCE=PASS all pinned inputs already match')
+            return
         with tempfile.TemporaryDirectory(prefix='halljoy-research-checks-') as temp:
-            checks = {}
-            for script in SCRIPTS:
+            for script in selected:
                 output = Path(temp) / (script + '.json')
                 subprocess.run([sys.executable, '-X', 'utf8', __file__, '--trace', script, '--output', str(output)], check=True, timeout=120)
                 checks[script] = json.loads(output.read_text(encoding='utf8'))
         if (MANIFEST.read_bytes() if MANIFEST.exists() else None) != before:
             raise RuntimeError('Manifest changed during recording')
+        for record in checks.values():
+            verify_record(ROOT, record)
+        if (MANIFEST.read_bytes() if MANIFEST.exists() else None) != before:
+            raise RuntimeError('Manifest changed during verification')
         MANIFEST.write_text(json.dumps({'schema': 1, 'checks': checks}, indent=2) + '\n', encoding='utf8')
-        print('Full private audit record written: all original checks passed')
+        print(f'Private audit record written: {len(selected)} replayed, {len(checks) - len(selected)} unchanged')
         return
     data = json.loads(MANIFEST.read_text(encoding='utf8'))
     if set(data['checks']) != set(SCRIPTS):

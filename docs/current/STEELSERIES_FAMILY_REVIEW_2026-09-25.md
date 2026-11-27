@@ -99,6 +99,9 @@ of Mini/new TKL and unrelated SteelSeries IDs. Static native audit suite PASS.
 
 ### Newer firmware limits found
 
+[Apex Pro Mini Wireless 3.24.1, issue #13](STEELSERIES_APEX_PRO_MINI_WIRELESS_ISSUE13_2026-11-25.md)
+now has a verified offline candidate for wired multi-key sensor reads.
+
 Mini1.19.7 is based at08009000. Its live USB dispatcher08012178 has a38-entry
 command table08017b84. Replies contain command echo and status followed by payload;
 endpoint82 still sends64 bytes. Thus legacy response parsing is incompatible.

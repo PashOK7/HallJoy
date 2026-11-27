@@ -69,6 +69,29 @@ int main() {
     CHECK(q.Reevaluate(c, false).empty());
     c.automatic = true;
 
+    // A manual selection stays editable, but Auto resumes on the next game context.
+    Policy hold;
+    const auto gameFocus=F(L"D:\\Games\\cs2.exe",L"CS2",100);
+    hold.ManualSelection(own);
+    CHECK(!hold.ResumeAfterManual(c,own));
+    CHECK(!hold.ResumeAfterManual(c,F(L"explorer.exe",L"Desktop",200)));
+    CHECK(hold.ResumeAfterManual(c,gameFocus));
+    hold.ManualSelection(gameFocus);
+    CHECK(!hold.ResumeAfterManual(c,gameFocus)); // same-window/title noise cannot undo a shortcut
+    CHECK(!hold.ResumeAfterManual(c,F(L"D:\\Games\\cs2.exe",L"CS2 FPS 144",100)));
+    CHECK(!hold.ResumeAfterManual(c,F(L"",L"inaccessible",300)));
+    CHECK(!hold.ResumeAfterManual(c,F(L"explorer.exe",L"Desktop",200)));
+    CHECK(hold.ResumeAfterManual(c,gameFocus)); // leaving and returning resumes, even to the same game
+    hold.ManualSelection(gameFocus);
+    CHECK(hold.ResumeAfterManual(c,F(L"javaw.exe",L"Minecraft",400)));
+    c.automatic=false;CHECK(!hold.ResumeAfterManual(c,gameFocus));c.automatic=true;
+    Policy editing;
+    CHECK(editing.OnFocus(c,gameFocus,false)==L"CS2");
+    CHECK(editing.OnFocus(c,own,false).empty());
+    CHECK(editing.Reevaluate(c,false).empty());
+    CHECK(editing.OnGameExit(c,100,false).empty()); // exiting a game cannot unload the profile being edited
+    CHECK(editing.OnFocus(c,F(L"explorer.exe",L"Desktop",200),false)==kDefaultProfile);
+
     // Title change of the focused window (emulator loading a game).
     c.focusLoss = FocusLoss::KeepWhileRunning;
     Policy t;

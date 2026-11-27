@@ -17,6 +17,9 @@ static std::array<unsigned char,8192> settings{};
 static std::array<unsigned char,8> base{0,1,0,0,0,0,0,0};
 static bool pending=false;static unsigned writes=0,stream=0,hashIndex=0,scenario=0;
 void StreamStep(unsigned char*);void StopTest();
+static LPOVERLAPPED delayed=nullptr;
+static unsigned posted=0;
+static bool queueRead=false;
 static HANDLE FakeCreate(LPCWSTR,DWORD,DWORD,LPSECURITY_ATTRIBUTES,DWORD,DWORD,HANDLE){return CreateEventW(nullptr,TRUE,FALSE,nullptr);}
 static BOOL FakeWrite(HANDLE,LPCVOID buf,DWORD n,LPDWORD,LPOVERLAPPED o){
     assert(n==65);const auto* p=static_cast<const unsigned char*>(buf);assert(p[0]==0);
@@ -33,6 +36,7 @@ static BOOL FakeWrite(HANDLE,LPCVOID buf,DWORD n,LPDWORD,LPOVERLAPPED o){
 static BOOL FakeResult(HANDLE,LPOVERLAPPED o,LPDWORD n,BOOL){*n=static_cast<DWORD>(o->InternalHigh);return TRUE;}
 static BOOL FakeRead(HANDLE,LPVOID buf,DWORD n,LPDWORD,LPOVERLAPPED o){
     assert(n==65);auto* wire=static_cast<unsigned char*>(buf);std::memset(wire,0,n);o->InternalHigh=n;auto* p=wire+1;
+    if(queueRead){++posted;delayed=o;p[0]=0xa0;SetLastError(ERROR_IO_PENDING);return FALSE;}
     if(!pending){StreamStep(p);if(!p[0]){SetLastError(WAIT_TIMEOUT);return FALSE;}return TRUE;}
     pending=false;std::memcpy(p,req.data(),64);p[0]=0xaa;
     if(req[1]==3){p[8]=scenario==2?0x23:scenario==10?0x14:0x22;p[9]=1;}
@@ -74,7 +78,8 @@ static NTSTATUS FakeHash(BCRYPT_ALG_HANDLE,PUCHAR,ULONG,PUCHAR,ULONG,PUCHAR out,
 }
 void StreamStep(unsigned char* p){
     ++stream;
-    assert(Connected()); // live before the first key report (idle keyboard)
+    assert(Connected() == (stream>1)); // ownership requires a decoded A0
+    if(stream==1)assert(!Owns(26) && Get(26)==0);
     if(stream==1 && scenario==5){StopTest();return;}
     if(stream==1 && scenario==6){p[0]=0xa0;p[1]=16;p[3]=26;p[6]=0xff;return;}
     if(stream==1 && scenario==9){base[2]=1;StopTest();return;}
@@ -138,5 +143,14 @@ int main(){
     { Session session(Candidate{L"synthetic"});std::uint8_t value=0;
       pending=false;assert(!session.ReadBytes(0x2a000,&value,1,true,GetTickCount64()));
       assert(GetLastError()==WAIT_TIMEOUT && !pending); }
+    {
+        Session session(Candidate{L"synthetic"});Report frame{};
+        queueRead=true;
+        assert(!session.Receive(frame,0) && GetLastError()==WAIT_TIMEOUT && posted==1);
+        assert(!session.Receive(frame,0) && GetLastError()==WAIT_TIMEOUT && posted==1);
+        assert(delayed && SetEvent(delayed->hEvent));
+        assert(session.Receive(frame,0) && frame[0]==0xa0 && posted==1);
+        queueRead=false;
+    }
     puts("Mix87 lifecycle PASS: auto-enable, pre-enabled no redundant enable, normal/early stop cleanup, ambiguous enable cleanup, other version admitted, bad hash, stream rejection, stop during write, disconnect, profile race, no flash retry loop, Ace 75 8K model");
 }

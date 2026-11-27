@@ -63,6 +63,17 @@ def check():
             assert hashlib.sha256(bytes(canonical['matrix'])).hexdigest()==a['matrix_sha256']
             continue
         assert f"id:{a['board']},vid:{a['vid']},pid:{a['pid']}," in record
+        if a.get('kind') == 'web-registry-stream':
+            src=a['source_record']
+            assert key==(3719,14763,36886,12625,20521,3719)
+            web=(ROOT/src['source']).read_bytes()
+            assert hashlib.sha256(web).hexdigest()==src['sha256']
+            assert record.encode() in web and a['interface_record'].encode() in web
+            leaf=(ROOT/a['model_source']).read_text(encoding='utf8')
+            assert 'from"./7a5b12c9.js"' in leaf
+            matrix=json.loads(re.search(r'defaultMatrix=(\[[0-9,]+\])',leaf)[1])
+            assert matrix==canonical['matrix'] and hashlib.sha256(bytes(matrix)).hexdigest()==a['matrix_sha256']
+            continue
         model=a['model_class'];matrix=json.loads(a['matrix_literal']) if a.get('kind')=='firmware-stream' else json.loads(re.search(r'defaultMatrix=(\[[0-9,]+\])',model)[1])
         assert matrix==canonical['matrix']
         assert hashlib.sha256(bytes(matrix)).hexdigest()==a['matrix_sha256']

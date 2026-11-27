@@ -267,6 +267,7 @@ bool GlobalProfiles_Load(const std::wstring& name) {
     halljoy::profile_runtime::CommitLease commit;
     if (!commit) return false;
     apply();
+    halljoy::profile_runtime::Changed();
     return true;
 }
 bool GlobalProfiles_Switch(const std::wstring& name) {

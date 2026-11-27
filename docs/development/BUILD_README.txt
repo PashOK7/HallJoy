@@ -85,14 +85,27 @@ See docs/development/TESTING.md and current OWNER_CONTEXT before delivery.
 
 Windows CPU budget (2026-11-16)
 ------------------------------
-Compiler trees and the native test runner share one Windows job with a90% CPU
+Independent compiler trees share a serialized build slot; each tree uses a Windows job with a90% CPU
 hard cap and BelowNormal priority. Entry points: BUILD.cmd/full build, ordinary
 build_release.ps1, profile simulator, UAP build and run_native_backend_checks.py.
 The wrapper joins before starting a compiler; children inherit the same job, so
-nested entries do not multiply caps. A retained job handle preserves the limit
+nested entries do not multiply caps. Independent entries wait for the slot,
+because Windows cannot nest one job beneath two unrelated launcher jobs.
+A private inherited job name keeps nested callers in the same tree.
+A retained job handle preserves the limit
 after the helper exits. An unavailable limit fails explicitly before compiling.
 MSBuild node reuse is disabled for these wrapped invocations. The build publisher
 and its restored ordinary HallJoy process stay outside the compiler job. Other
 programs can still contribute additional CPU load. Query/readback tests cover
 child/grandchild inheritance, repeated join, priority, arguments and exit codes.
+The native runner executes the independent-tree queue probe before acquiring its
+own compiler slot. That probe skips nested execution beneath an active owner;
+otherwise it would wait on the runner that is waiting for the probe to finish.
 See tools/build_cpu_budget.py and build_cpu_budget.ps1; no extra install required.
+
+2026-11-17: independent-tree CPU-budget regression uses a unique test-only mutex
+name while exercising the same kernel lock/job code. This prevents a concurrent
+real build from overtaking the second fixture and causing its ten-second timeout.
+The production mutex stays Local\HallJoy.CompilerTree90.v2, with no CLI/environment
+override; real compiler trees still share90%/BelowNormal. The fixture workers only
+print/wait. Native/build entry points need no manual ordering workaround.

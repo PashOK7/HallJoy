@@ -1,0 +1,241 @@
+{
+  "schema": 1,
+  "scope": "Preserve independently reviewed regression coverage and its execution gates; not a behavioral or hardware certification. Later intentional replacements require updating this ledger with evidence.",
+  "profile_test": "src/HallJoyProject/tests/profile_transaction_windows_test.cpp",
+  "profile_receipts": [
+    "curve_preset_create_collision_alias=PASS",
+    "curve_preset_creation_ui=PASS",
+    "binding_curves_bundle_identity_legacy_atomic=PASS",
+    "configuration_hidden_controls_layout_selection_resize=PASS",
+    "configuration_preview_deselect_background_key_notch_foreground_fallback=PASS",
+    "window_roundtrip_and_profile_isolation=PASS window_atomic_failure=PASS layout_base_save=PASS",
+    "layout_brand_model_production_events=PASS metadata_roundtrip=PASS",
+    "bundle_failure_stages=5 PASS backend_init_attempts=0",
+    "PROFILE_TRANSACTION_WINDOWS_TEST=PASS"
+  ],
+  "contracts": [
+    {
+      "id": "curve-preset-create-enter",
+      "reason": "September repair, UI/direct tests and documentation were lost together; preserving SavePreset alone is insufficient.",
+      "files": [
+        "src/HallJoyProject/HallJoy/file_name_policy.cpp",
+        "src/HallJoyProject/HallJoy/keyboard_profiles.cpp"
+      ],
+      "markers": {
+        "src/HallJoyProject/tests/profile_transaction_windows_test.cpp": [
+          "KeyboardProfiles::CreatePreset(L\"Curve Creation Probe\"",
+          "KeyboardSubpages_TestCurvePresetCreation()"
+        ],
+        "tools/run_profile_transaction_tests.ps1": [
+          "check_regression_contracts.py",
+          "--profile-evidence"
+        ]
+      }
+    },
+    {
+      "id": "combo-enter-once-escape-cancels",
+      "reason": "November17 production test reproduced duplicate commits during native EDIT destruction.",
+      "files": [
+        "src/HallJoyProject/HallJoy/premium_combo_logic.cpp"
+      ],
+      "markers": {
+        "src/HallJoyProject/HallJoy/keyboard_subpages.cpp": [
+          "MSG duplicate{}",
+          "Cancelled Curve Probe",
+          "MSG unexpected{}"
+        ]
+      }
+    },
+    {
+      "id": "shared-shortcuts-active-and-paused",
+      "reason": "Separate Pause and Block shortcut implementations caused active modifier capture and paused Resume regressions.",
+      "files": [
+        "src/HallJoyProject/HallJoy/input_shortcuts.h",
+        "src/HallJoyProject/HallJoy/input_shortcuts_runtime.h",
+        "src/HallJoyProject/tests/input_shortcuts_test.cpp",
+        "src/HallJoyProject/tests/pause_hotkeys_windows_test.cpp"
+      ],
+      "markers": {
+        "tools/run_native_backend_checks.py": [
+          "\"input_shortcuts_test.cpp\"",
+          "\"pause_hotkeys_windows_test.cpp\""
+        ],
+        "src/HallJoyProject/tests/profile_transaction_windows_test.cpp": [
+          "legacy pause shortcuts did not migrate",
+          "input profile changed global pause shortcuts"
+        ]
+      }
+    },
+    {
+      "id": "bounded-ini-actual-file-read",
+      "reason": "The initial capacity bug silently substituted defaults across curves/settings; actual-file numeric tests are required.",
+      "files": [
+        "src/HallJoyProject/tests/bounded_ini_numeric_test.cpp"
+      ],
+      "markers": {
+        "tools/run_native_backend_checks.py": [
+          "\"bounded_ini_numeric_test.cpp\""
+        ]
+      }
+    },
+    {
+      "id": "cooperative-worker-and-output-lifecycle",
+      "reason": "Preserve worker join, protected generation handles, output producer leases and neutral publication.",
+      "files": [
+        "src/HallJoyProject/tests/worker_lifecycle_test.cpp",
+        "src/HallJoyProject/tests/process_generation_supervisor_test.cpp",
+        "src/HallJoyProject/tests/vigem_output_producer_lease_test.cpp"
+      ],
+      "markers": {
+        "tools/run_native_backend_checks.py": [
+          "\"worker_lifecycle_test.cpp\"",
+          "\"process_generation_supervisor_test.cpp\"",
+          "\"vigem_output_producer_lease_test.cpp\""
+        ]
+      }
+    },
+    {
+      "id": "compiler-shared-cpu-budget",
+      "reason": "Independent compiler trees must share the90% budget; per-process independent quotas are insufficient.",
+      "files": [
+        "tools/build_cpu_budget.py",
+        "tools/tests/test_build_cpu_budget.py"
+      ],
+      "markers": {
+        "tools/run_native_backend_checks.py": [
+          "test_independent_compiler_trees_wait_for_one_budget",
+          "test_build_cpu_budget.py"
+        ],
+        "tools/build_release.ps1": [
+          "build_cpu_budget.py"
+        ]
+      }
+    },
+    {
+      "id": "ordinary-complete-image-and-atomic-replacement",
+      "reason": "Retain full-catalog proof and candidate verification before installed EXE replacement.",
+      "files": [
+        "tools/publish_halljoy_build.ps1",
+        "tools/close_project_halljoy.ps1"
+      ],
+      "markers": {
+        "tools/build_release.ps1": [
+          "--halljoy-require-full-catalog",
+          "check_tester_delivery.py",
+          "run_profile_transaction_tests.ps1",
+          "publish_halljoy_build.ps1"
+        ]
+      }
+    },
+    {
+      "id": "optional-installer-portable-exe",
+      "reason": "PR11 alternate runtime/paired-output/wizard tools were intentionally not integrated.",
+      "files": [
+        "tools/build_windows_installer.ps1",
+        "src/HallJoyProject/tests/optional_installer_static_audit.py"
+      ],
+      "markers": {}
+    },
+    {
+      "id": "independent-preservation-gate",
+      "reason": "The independent guard must survive a rollback that removes both a regression and its old caller.",
+      "files": [
+        "tools/check_regression_contracts.py",
+        "tools/tests/test_regression_contracts.py",
+        "src/HallJoyProject/tests/regression_contracts_static_audit.py"
+      ],
+      "markers": {
+        "tools/build_release.ps1": [
+          "check_regression_contracts.py"
+        ],
+        "tools/run_native_backend_checks.py": [
+          "tests.glob(\"*audit.py\")"
+        ]
+      }
+    }
+  ],
+  "tester_family_minima": {
+    "hz94-admission": {
+      "scenarios": 12,
+      "negatives": 3
+    },
+    "hator-ultima": {
+      "scenarios": 6,
+      "negatives": 7
+    },
+    "ace68gt": {
+      "scenarios": 6,
+      "negatives": 9
+    },
+    "mchose-ace60": {
+      "scenarios": 6,
+      "negatives": 10
+    },
+    "he108-rf": {
+      "scenarios": 12,
+      "negatives": 6,
+      "bootstrap_sync": 1,
+      "restart_without_reset": 1,
+      "pending_fc_cleanup": 1,
+      "feature_report_widths": 1,
+      "unprimed_get_recovery": 1
+    },
+    "keydous-rf-trace": {
+      "scenarios": 26,
+      "negatives": 11,
+      "late_page_publication": 1,
+      "mailbox_handoff": 1
+    },
+    "viper-admission": {
+      "scenarios": 16,
+      "negatives": 4
+    },
+    "akko3131": {
+      "scenarios": 17,
+      "negatives": 13,
+      "late_page": 1,
+      "stale_recovery": 1,
+      "pending_cancel": 1,
+      "header_echo": 1
+    },
+    "aula-f75": {
+      "scenarios": 22,
+      "negatives": 11,
+      "digital_reference_only": 1
+    },
+    "mchose-gt75": {
+      "scenarios": 18,
+      "negatives": 9
+    },
+    "boom68-usb": {
+      "scenarios": 18,
+      "negatives": 14
+    },
+    "spark-su75": {
+      "scenarios": 30,
+      "negatives": 6
+    },
+    "akko3113": {
+      "scenarios": 17,
+      "negatives": 13,
+      "metadata_optional": 1,
+      "late_page": 1,
+      "stale_recovery": 1,
+      "pending_cancel": 1,
+      "header_echo": 1
+    },
+    "monsgeek-mg75s": {
+      "scenarios": 21,
+      "negatives": 15,
+      "nonce_fence": 1,
+      "retained_reply": 1,
+      "legacy_metadata": 1,
+      "two_wire_pages": 1
+    },
+    "womier-m68": {
+      "scenarios": 11,
+      "negatives": 10,
+      "layout_auto": 1
+    }
+  }
+}

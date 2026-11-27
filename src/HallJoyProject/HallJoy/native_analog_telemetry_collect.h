@@ -31,6 +31,7 @@ void CollectNativeAnalogTelemetry(BackendAnalogTelemetry& t, bool diagnostic,
             wcsncpy_s(dst.name,n.deviceName[0]?n.deviceName:d->displayName,_TRUNCATE);
         }
         dst.verifiedLayoutToken=n.verifiedLayoutToken;
+        dst.verifiedBoardId=n.connected?n.verifiedBoardId:0;
         dst.present=n.present; dst.connected=n.connected;
         dst.genericProtocol=n.connected && n.genericProtocol;
         dst.accessBusy=n.present && !n.connected && n.accessBusy;

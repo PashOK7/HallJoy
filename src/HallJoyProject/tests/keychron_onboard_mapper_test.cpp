@@ -21,7 +21,7 @@ int main() {
         config.axes[a] = AxisBinding::Single(static_cast<uint16_t>(2 * a + 1), static_cast<uint16_t>(2 * a + 2));
     }
     p.triggers[0] = 8; p.triggers[1] = 9;
-    config.triggers = {9, 10};
+    config.triggers = {AxisKeys{9}, AxisKeys{10}};
     for (unsigned k = 0; k < HJO_SLOTS; ++k) {
         p.buttons[k] = static_cast<uint16_t>(random() & 0x7fffu);
         for (unsigned b = 0; b < 15; ++b)

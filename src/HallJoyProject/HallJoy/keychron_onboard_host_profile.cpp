@@ -2,8 +2,13 @@
 #include "backend_curve.h"
 #include "profile_runtime_gate.h"
 #include "settings.h"
+#include <cmath>
 
 namespace halljoy::k4_onboard {
+static bool SameCurve(const hjo_curve& a,const hjo_curve& b) {
+    uint8_t first[HJO_CURVE_BYTES],second[HJO_CURVE_BYTES];
+    hjo_encode_curve(first,&a);hjo_encode_curve(second,&b);return memcmp(first,second,sizeof(first))==0;
+}
 ProfileResult CaptureProfile(hjo_profile& destination) {
     halljoy::profile_runtime::ReadLease lease;
     if (!lease) return ProfileResult::Busy;
@@ -33,7 +38,9 @@ ProfileResult CaptureProfile(hjo_profile& destination) {
         }
     }
     for (unsigned t=0;t<2;++t) {
-        const int slot=SlotForHid(bindings.triggers[0][t]);
+        const auto& keys = bindings.triggers[0][t];
+        if (keys[1]) return ProfileResult::MultipleTriggerKeys;
+        const int slot = SlotForHid(keys[0]);
         if (slot<0) return ProfileResult::UnknownKey;
         next.mapping.triggers[t]=static_cast<uint8_t>(slot);
     }
@@ -47,7 +54,19 @@ ProfileResult CaptureProfile(hjo_profile& destination) {
     }
     for (unsigned i=0;i<HJO_SLOTS;++i) {
         BackendCurve_ExportPrepared(kSlotHid[i], next.curves[i]);
+        next.mapping.button_threshold[i] = static_cast<uint16_t>(
+            std::lround(BackendCurve_ButtonPressThresholdByHid(kSlotHid[i]) * 1000.0f));
         if (!hjo_curve_valid(&next.curves[i])) return ProfileResult::Invalid;
+        for(unsigned action=0;action<25;++action) {
+            bool bound=false;
+            if(action<8)bound=hjo_axis_bound(next.mapping.axes[action/2][action%2],i)!=0;
+            else if(action<10)bound=next.mapping.triggers[action-8]==i;
+            else bound=(next.mapping.buttons[i]&(1u<<(action-10)))!=0;
+            hjo_curve curve{};
+            if(bound && BackendCurve_ExportBindingPrepared(kSlotHid[i],0,action,curve) &&
+                !SameCurve(curve,next.curves[i]) &&
+                !hjo_profile_add_binding_curve(&next,(uint8_t)i,(uint8_t)action,&curve))return ProfileResult::BindingCurveCapacity;
+        }
     }
     if (!hjo_mapping_valid(&next.mapping)) return ProfileResult::Invalid;
     destination=next;

@@ -4,6 +4,7 @@
 #include "support_log.h"
 #include "keyboard_communication_health.h"
 #include "support_notice_catalog.h"
+#include "keyboard_support_status.h"
 // clang-format off: Windows HID headers require this dependency order.
 #include <windows.h>
 #include <setupapi.h>
@@ -28,6 +29,7 @@
 #include "rongyuan_stream_reconcile.h"
 #include "rongyuan_stream_protocol.h"
 #include "rongyuan_receiver_client.h"
+#include "rongyuan_feature_result.h"
 #include "rongyuan_receiver_start.h"
 #include "keydous_rf_release_trace.h"
 #include <algorithm>
@@ -47,11 +49,11 @@ namespace mg = halljoy::ry_stream;
 constexpr DWORD kStopTimeoutMs = 3000;
 constexpr ULONGLONG kFreshMs = ~ULONGLONG{0}; // Delta values persist until release/disconnect.
 std::atomic<bool> g_running{false}, g_stop{false}, g_present{false},
-    g_connected{false}, g_mmcss{false};
+    g_connected{false}, g_mmcss{false}, g_accessBusy{false};
 std::atomic<std::uint64_t> g_token{0}, g_ok{0}, g_bad{0}, g_last{0};
 std::atomic<std::uint32_t> g_avgUs{0}, g_maxUs{0};
-std::atomic<unsigned> g_board{0}, g_units{0}, g_mapped{0}, g_vid{0}, g_pid{0};
-std::atomic<bool> g_receiver{false};
+std::atomic<unsigned> g_board{0}, g_units{0}, g_mapped{0}, g_vid{0}, g_pid{0}, g_wiredReportBytes{32};
+std::atomic<bool> g_receiver{false}, g_womierWaiting{false}, g_urxWaiting{false};
 halljoy::ry_receiver::Liveness g_rfLiveness;
 namespace rftrace=halljoy::keydous_rf_trace;
 std::mutex g_rfPublication;
@@ -134,16 +136,6 @@ HANDLE CorrectionEvent() {  // reconciler -> reader: corrections are queued
 constexpr unsigned kReconcileKeptLines = 64;
 unsigned g_reconcileLines = 0;  // reader thread only, whole run
 
-void DrainOsKeys() {
-  unsigned tail = g_osTail.load(std::memory_order_acquire);
-  const unsigned head = g_osHead.load(std::memory_order_acquire);
-  for (; tail != head; ++tail) {
-    const OsKey key = g_osKeys[tail % g_osKeys.size()];
-    halljoy::ry_stream::PressRecord record{};
-    if (g_timing.OsKey(key.hid, key.down, key.us, key.uiMs, record)) WritePress(record);
-  }
-  g_osTail.store(tail, std::memory_order_release);
-}
 bool Remapped() {
   return halljoy::native_layout::UsesRemapping(g_token.load());
 }
@@ -184,24 +176,44 @@ struct Candidate {
   HIDD_ATTRIBUTES attributes{};
   HIDP_CAPS caps{};
   bool receiver=false;
+  bool jedelNamed=false, jedelTravel=false, jedelAlternate=false;
+  unsigned inputBytes=32;
+  bool urxNamed=false;
 };
 
-bool Feature(HANDLE h, bool write, mg::Report &data) {
+bool Shared9016Usb(unsigned vid,unsigned pid) noexcept {
+  return vid==0x39ab && pid==0x9016;
+}
+bool Shared9016Control(const wchar_t* path,const HIDP_CAPS& caps) {
+  std::wstring id(path);
+  std::transform(id.begin(),id.end(),id.begin(),[](wchar_t c){return static_cast<wchar_t>(towlower(c));});
+  return id.find(L"mi_02")!=std::wstring::npos && caps.UsagePage==0xffff &&
+         caps.Usage==2 && caps.FeatureReportByteLength==65;
+}
+bool Feature(HANDLE h, bool write, mg::Report &data,halljoy::ry_receiver::FeatureResult* evidence=nullptr) {
+  if(evidence){*evidence={};evidence->write=write;}
   HidIoOperation op(h);
   DWORD error = 0, done = 0;
   const auto start = op.StartControl(
       write ? IOCTL_HID_SET_FEATURE : IOCTL_HID_GET_FEATURE, data.data(), 65,
       write ? nullptr : data.data(), write ? 0 : 65, &error);
   if (start == HidIoOperation::StartResult::Failed) {
+    if(evidence)evidence->transportError=error;
     SetLastError(error); return false;
   }
   if (start == HidIoOperation::StartResult::Pending &&
       op.Wait(50) != WAIT_OBJECT_0) {
     op.CancelAndDrain(&done, &error);
+    if(evidence){evidence->transportError=ERROR_TIMEOUT;evidence->bytes=done;}
     SetLastError(ERROR_TIMEOUT); return false;
   }
-  if (!op.Finish(&done, &error, false)) {SetLastError(error);return false;}
-  const bool valid=write || (done == 64 && data[0] == 0);
+  if (!op.Finish(&done, &error, false)) {
+    if(evidence){evidence->transportError=error;evidence->bytes=done;}
+    SetLastError(error);return false;
+  }
+  const unsigned shape=write?0:halljoy::ry_receiver::FeatureReadShape(done,data[0]);
+  if(evidence){evidence->completed=true;evidence->bytes=done;evidence->reportId=data[0];evidence->shape=shape;}
+  const bool valid=shape==0;
   SetLastError(valid ? ERROR_SUCCESS : ERROR_INVALID_DATA);
   return valid;
 }
@@ -248,15 +260,39 @@ std::vector<Candidate> Enumerate(bool log, unsigned* visible = nullptr) {
     if (!HidD_GetAttributes(meta.v, &a))continue;
     const bool receiver=halljoy::ry_receiver::Candidate(a.VendorID,a.ProductID);
     if (!receiver && !mg::Candidate(a.VendorID,a.ProductID))continue;
+    const bool jedelUsb=mg::JedelKl166Usb(a.VendorID,a.ProductID);
+    const bool shared9016=Shared9016Usb(a.VendorID,a.ProductID);
+    wchar_t sharedProduct[128]{};
+    const bool urxNamed=shared9016 && log && HidD_GetProductString(meta.v,sharedProduct,sizeof(sharedProduct)) &&
+        _wcsicmp(sharedProduct,L"Core 75HE")==0;
+    unsigned jedelInterface=0;
+    bool jedelNamed=false;
+    if(jedelUsb) {
+      std::wstring path=detail->DevicePath;
+      std::transform(path.begin(),path.end(),path.begin(),[](wchar_t ch){return static_cast<wchar_t>(towlower(ch));});
+      if(path.find(L"&mi_01")!=std::wstring::npos)jedelInterface=1;
+      if(path.find(L"&mi_02")!=std::wstring::npos)jedelInterface=2;
+      if(jedelInterface==2) {
+        wchar_t name[128]{};
+        jedelNamed=HidD_GetProductString(meta.v,name,sizeof(name)) && _wcsicmp(name,L"JEDEL KL166")==0;
+        if(!jedelNamed) {
+          DEVPROPTYPE type=0;
+          std::fill(std::begin(name),std::end(name),L'\0');
+          jedelNamed=SetupDiGetDevicePropertyW(set,&dev,&DEVPKEY_Device_BusReportedDeviceDesc,&type,
+              reinterpret_cast<PBYTE>(name),sizeof(name)-sizeof(wchar_t),nullptr,0) &&
+              type==DEVPROP_TYPE_STRING && _wcsicmp(name,L"JEDEL KL166")==0;
+        }
+      }
+    }
     ++matching;
     PHIDP_PREPARSED_DATA pp = nullptr;
     if (!HidD_GetPreparsedData(meta.v, &pp))
       continue;
     HIDP_CAPS caps{};
     const NTSTATUS status = HidP_GetCaps(pp, &caps);
-    bool input=false;
-    if(status==HIDP_STATUS_SUCCESS && caps.UsagePage==0xffff && caps.Usage==1 && caps.InputReportByteLength==32) {
-      bool report5=false;
+    bool input=false,report5=false;
+    if(status==HIDP_STATUS_SUCCESS && caps.UsagePage==0xffff && caps.Usage==1 &&
+       (caps.InputReportByteLength==32 || jedelUsb)) {
       if(caps.NumberInputValueCaps){
         std::vector<HIDP_VALUE_CAPS> values(caps.NumberInputValueCaps);USHORT count=caps.NumberInputValueCaps;
         if(HidP_GetValueCaps(HidP_Input,values.data(),&count,pp)==HIDP_STATUS_SUCCESS)
@@ -272,7 +308,30 @@ std::vector<Candidate> Enumerate(bool log, unsigned* visible = nullptr) {
     HidD_FreePreparsedData(pp);
     const bool exact = status == HIDP_STATUS_SUCCESS &&
                        (caps.UsagePage == 0xffff || caps.UsagePage == 0xff00) &&
-                       caps.Usage == 2 && caps.FeatureReportByteLength == 65;
+                       caps.Usage == 2 && caps.FeatureReportByteLength == 65 &&
+                       (!shared9016 || Shared9016Control(detail->DevicePath,caps));
+    const bool jedelTravel=jedelUsb && status==HIDP_STATUS_SUCCESS &&
+        mg::JedelTravelCollection(jedelInterface,caps.UsagePage,caps.Usage,caps.InputReportByteLength);
+    if(jedelUsb && log) {
+      char line[200]{};
+      _snprintf_s(line,_TRUNCATE,"evidence.jedel_kl166 collection interface=%u page=%04x usage=%04x input=%u feature=%u report5=%u control_match=%u travel_match=%u named=%u",
+          jedelInterface,caps.UsagePage,caps.Usage,caps.InputReportByteLength,caps.FeatureReportByteLength,
+          report5,exact,jedelTravel,jedelNamed);
+      SupportLog_Evidence(line,true);
+    }
+    if(mg::Akko5075Usb(a.VendorID,a.ProductID) && log) {
+      char line[196]{};
+      _snprintf_s(line,_TRUNCATE,"evidence.akko5075.collection page=%04x usage=%04x feature=%u input=%u control_match=%u travel_match=%u",
+          caps.UsagePage,caps.Usage,caps.FeatureReportByteLength,caps.InputReportByteLength,exact,input);
+      SupportLog_Evidence(line,true);
+    }
+    if(shared9016 && log) {
+      char line[192]{};
+      _snprintf_s(line,_TRUNCATE,"evidence.%s.collection pid=9016 page=%04x usage=%04x feature=%u input=%u control_match=%u travel_match=%u",
+          urxNamed?"urx_core75he":"rongyuan_9016",caps.UsagePage,caps.Usage,caps.FeatureReportByteLength,
+          caps.InputReportByteLength,exact,input);
+      SupportLog_Evidence(line,true);
+    }
     exactCount += exact ? 1u : 0u;
     inputCount += input ? 1u : 0u;
     if (log)
@@ -318,15 +377,33 @@ std::vector<Candidate> Enumerate(bool log, unsigned* visible = nullptr) {
       continue;
     }
     GUID container{}; DEVPROPTYPE type=0;DWORD required=0;
-    if((exact || input) && SetupDiGetDevicePropertyW(set,&dev,&DEVPKEY_Device_ContainerId,&type,reinterpret_cast<PBYTE>(&container),sizeof(container),&required,0) && type==DEVPROP_TYPE_GUID && !IsEqualGUID(container,GUID{}))
-      out.push_back({detail->DevicePath,L"",container,exact,input,a,caps});
+    if((exact || input || jedelTravel) && SetupDiGetDevicePropertyW(set,&dev,&DEVPKEY_Device_ContainerId,&type,reinterpret_cast<PBYTE>(&container),sizeof(container),&required,0) && type==DEVPROP_TYPE_GUID && !IsEqualGUID(container,GUID{}))
+      out.push_back({detail->DevicePath,L"",container,exact,input,a,caps,false,
+          jedelNamed && caps.UsagePage==0xffff,jedelTravel,false,32,urxNamed});
   }
   SetupDiDestroyDeviceInfoList(set);
   std::vector<Candidate> paired;
   for(auto c:out)if(c.control && !c.receiver) {
     unsigned matches=0;
     for(const auto& i:out)if(i.input && i.attributes.VendorID==c.attributes.VendorID && i.attributes.ProductID==c.attributes.ProductID && IsEqualGUID(i.container,c.container)) {c.inputPath=i.path;++matches;}
+    if(matches==0 && c.jedelNamed) {
+      for(const auto& i:out) {
+        if(!i.jedelTravel || i.attributes.VendorID!=c.attributes.VendorID ||
+           i.attributes.ProductID!=c.attributes.ProductID || !IsEqualGUID(i.container,c.container))continue;
+        c.inputPath=i.path;
+        c.inputBytes=i.caps.InputReportByteLength;
+        ++matches;
+      }
+      c.jedelAlternate=matches==1;
+    }
+    if(c.jedelNamed && log)
+      SupportLog_Event("jedel.pair",matches,SupportLog_Data(c.jedelAlternate?c.inputBytes:0));
     if(matches==1)paired.push_back(c);
+    else if(Shared9016Usb(c.attributes.VendorID,c.attributes.ProductID))
+      SupportLog_Event(c.urxNamed?"urx_core75he.input_pair_count":"rongyuan.9016_input_pair_count",
+                       matches,SupportLog_Data(1));
+    else if(mg::Akko5075Usb(c.attributes.VendorID,c.attributes.ProductID))
+      SupportLog_Event("akko5075.input_pair_count",matches,SupportLog_Data(1));
   }
   // Prefer USB whenever both the keyboard and its idle receiver are present.
   for(auto c:out)if(c.receiver && c.control) {
@@ -357,8 +434,9 @@ std::vector<Candidate> Enumerate(bool log, unsigned* visible = nullptr) {
 
 struct ReceiverIO {
   HANDLE& handle;
-  bool Write(halljoy::ry_receiver::Report r){return Feature(handle,true,r);}
-  bool Read(halljoy::ry_receiver::Report& r){return Feature(handle,false,r);}
+  halljoy::ry_receiver::FeatureResult lastFeature{};
+  bool Write(halljoy::ry_receiver::Report r){return Feature(handle,true,r,&lastFeature);}
+  bool Read(halljoy::ry_receiver::Report& r){return Feature(handle,false,r,&lastFeature);}
   bool cleanup=false;
   bool Check(){if(!cleanup && g_stop.load()){SetLastError(ERROR_OPERATION_ABORTED);return false;}return true;}
   std::uint64_t ClockUs(){return static_cast<std::uint64_t>(NowUs());}
@@ -377,21 +455,49 @@ struct ReceiverIO {
       for(unsigned i=0;i<values.size();++i)g_rfTrace.slots[page*32+i].Drained(values[i],now);
   }
 };
+// Only the isolated image self-test supplies a replay. Ordinary sessions use Windows HID.
+struct WiredHidReplay {
+  virtual bool Open(bool input)=0;
+  virtual bool Transfer(bool write,mg::Report& report)=0;
+};
+// Raw Input is a diagnostic reference. These observations never write analog state.
+struct WomierRelease {
+  LONGLONG upUs=0, interruptUs=0;
+  std::uint16_t hid=0;
+  unsigned atUp=0, interruptRaw=0, tableRaw=0;
+  unsigned tableNonzero=0, tableZeros=0, superseded=0;
+  bool pendingLogged=false;
+
+  void Table(unsigned raw,bool stale) noexcept {
+    tableRaw=raw;
+    if(raw)++tableNonzero;
+    else ++tableZeros;
+    if(stale)++superseded;
+  }
+};
 class Session {
 public:
   const mg::Model *model = nullptr;
   unsigned board = 0; // reported by the keyboard; an alias may use another board's profile
   unsigned units = 0;
-  explicit Session(const Candidate &c) : candidate(c),radio(radioIo,c.attributes.VendorID==0x379a,
+  explicit Session(const Candidate &c,WiredHidReplay* replay=nullptr) : candidate(c),testIo(replay),radio(radioIo,c.attributes.VendorID==0x379a,
       c.receiver && c.attributes.VendorID==0x3151 && c.attributes.ProductID==0x5038
-        ?halljoy::ry_receiver::Client<ReceiverIO>::kRemoteDispatchUs:0) {}
+        ?halljoy::ry_receiver::Client<ReceiverIO>::kRemoteDispatchUs:0,
+      c.receiver && halljoy::ry_receiver::BootstrapIdentitySync(c.attributes.VendorID,c.attributes.ProductID)) {}
   ~Session() {
     DisableStream(true);
     std::lock_guard<std::mutex> lock(g_activeLock);
     if (g_active == handle.v)
       g_active = INVALID_HANDLE_VALUE;
   }
+  DWORD wiredOpenError=ERROR_SUCCESS;
+  DWORD WiredOpenError() const {return wiredOpenError;}
   bool Open() {
+    if(testIo) {
+      if(testIo->Open(false))return true;
+      wiredOpenError=GetLastError();
+      return false;
+    }
     handle = Handle(CreateFileW(
         candidate.path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr));
@@ -413,8 +519,9 @@ public:
     if (!handle) {
       const DWORD error=GetLastError();
       SupportLog_Event("rongyuan.exclusive_open_failed",candidate.attributes.ProductID,SupportLog_Win32(error));
-      halljoy::keyboard_support::ReportCommunicationAccessFailure(
+      if(candidate.receiver)halljoy::keyboard_support::ReportCommunicationAccessFailure(
           static_cast<unsigned>(NativeAnalogProtocol::RongYuanStream),error);
+      else wiredOpenError=error;
       SetLastError(error);
       return false;
     }
@@ -435,29 +542,52 @@ public:
         SetLastError(ERROR_INVALID_DATA);
       return ok;
     }
+    const bool allowMissingMetadata=optional && (board==3719 || Jedel() || UrxCore75He() || (board && mg::Akko5075Usb(VendorId(),ProductId())));
     auto tx = request;
-    if (!Send(tx))
-      return poisoned = true, false;
+    if (!Send(tx)){
+      if(!allowMissingMetadata)poisoned=true;
+      return false;
+    }
     const auto deadline = GetTickCount64() + 100;
     do {
       // Manufacturer driver timing (commonMsg -> readMsg): 10 ms before each
       // GET_FEATURE. RY5088 firmware stalls the control pipe (USB timeout,
       // ERROR_SEM_TIMEOUT) when a reply is read while it is still building it.
-      Sleep(kExchangeGapMs);
+      if(!testIo)Sleep(kExchangeGapMs);
       reply = {};
-      if (!Feature(handle.v, false, reply))
-        return poisoned = true, false;
+      if (!(testIo ? testIo->Transfer(false,reply) : Feature(handle.v,false,reply))){
+        if(!allowMissingMetadata)poisoned=true;
+        return false;
+      }
       if (valid(reply))
         return true;
     } while (!g_stop.load() && GetTickCount64() < deadline);
+    if(mg::Akko5075Usb(VendorId(),ProductId())){
+      char line[156]{};
+      _snprintf_s(line,_TRUNCATE,"evidence.akko5075.reply_timeout request=%02x report_id=%02x reply_cmd=%02x board=%u",
+          request[1],reply[0],reply[1],board);
+      SupportLog_Evidence(line,true);
+    }
+    if(Shared9016Usb(VendorId(),ProductId())){
+      char line[160]{};
+      _snprintf_s(line,_TRUNCATE,"evidence.%s.reply_timeout request=%02x report_id=%02x reply_cmd=%02x board=%u",
+          UrxCore75He()?"urx_core75he":board==3719?"womier":"rongyuan_9016",request[1],reply[0],reply[1],board);
+      SupportLog_Evidence(line,true);
+    }
     if (!optional)
       poisoned = true;
     SetLastError(g_stop.load() ? ERROR_OPERATION_ABORTED : ERROR_INVALID_DATA);
     return false;
   }
   bool OpenInput() {
+    if(testIo) {
+      if(testIo->Open(true))return true;
+      wiredOpenError=GetLastError();
+      return false;
+    }
     input=Handle(CreateFileW(candidate.inputPath.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OVERLAPPED,nullptr));
-    return input && HidD_SetNumInputBuffers(input.v,128) && HidD_FlushQueue(input.v);
+    if(!input){wiredOpenError=GetLastError();return false;}
+    return HidD_SetNumInputBuffers(input.v,128) && HidD_FlushQueue(input.v);
   }
   bool Enable() {
     auto command=Command(0x1b,1);
@@ -470,7 +600,16 @@ public:
     radioIo.cleanup=true;radio.timeoutUs=100000;auto disable=Command(0x1b,0);
     const bool restored=candidate.receiver && final?radio.EndStream(disable):Send(disable);if(restored)enabled=false;
     radioIo.cleanup=cleanup;radio.timeoutUs=timeout;
-    if(candidate.receiver)SupportLog_Evidence(restored?"evidence.rongyuan.rf stream_cleanup sent=1":"evidence.rongyuan.rf stream_cleanup sent=0",true);
+    if(board==3719)SupportLog_Event("womier.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
+    if(mg::Akko5075Usb(VendorId(),ProductId()))
+      SupportLog_Event("akko5075.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
+    if(candidate.receiver){
+      const auto savedError=GetLastError();
+      char line[192]{};_snprintf_s(line,_TRUNCATE,
+          "evidence.rongyuan.rf stream_cleanup sent=%u fc_pending=%u fc_drained=%u stage=%u error=%lu",
+          restored?1:0,radio.terminal.fetchDrain,radio.terminal.fetchDrained,static_cast<unsigned>(radio.stage),savedError);
+      SupportLog_Evidence(line,true);SetLastError(savedError);
+    }
   }
   HANDLE Input() const {return input.v;}
   unsigned VendorId() const {return candidate.attributes.VendorID;}
@@ -481,8 +620,8 @@ public:
   }
   bool Match(const mg::Report& r) {
     const auto answered=mg::Board(r);
-    const bool match=(candidate.receiver?halljoy::ry_receiver::Model(answered,VendorId(),ProductId()):
-        mg::Find(answered,candidate.attributes.VendorID,candidate.attributes.ProductID))!=nullptr;
+    const auto* model=Model(r);
+    const bool match=model && (!candidate.jedelAlternate || mg::JedelKl166Board(answered,VendorId(),ProductId()));
     if(answered && !match) identityRejected=true;
     if(answered && !match && answered!=lastRejectedBoard){lastRejectedBoard=answered;
       SupportLog_Event("rongyuan.identity_pair_rejected",answered,SupportLog_Data((unsigned(candidate.attributes.VendorID)<<16)|candidate.attributes.ProductID));
@@ -498,19 +637,112 @@ public:
   const mg::Model* Model(const mg::Report& r) {return candidate.receiver?halljoy::ry_receiver::Model(mg::Board(r),VendorId(),ProductId()):
       mg::Find(mg::Board(r),candidate.attributes.VendorID,candidate.attributes.ProductID);}
   bool Receiver() const{return candidate.receiver;}
+  bool Jedel() const{return !Receiver() && mg::JedelKl166Board(board,VendorId(),ProductId());}
+  bool UrxCore75He() const{return !Receiver() && mg::UrxCore75HeBoard(board,VendorId(),ProductId());}
+  unsigned InputBytes() const{return candidate.inputBytes;}
+  bool JedelAlternate() const{return candidate.jedelAlternate;}
   bool He108Trial() const{return Receiver() && halljoy::ry_receiver::He108Trial(VendorId(),ProductId(),board);}
+  void ObserveTravel(unsigned slot,unsigned raw){
+    const bool down=raw!=0;
+    if(down==held[slot])return;
+    held[slot]=down;
+    const auto factory=g_slotFactory[slot];
+    const auto assigned=g_slotAssigned[slot];
+    if(down && UrxCore75He() && factory!=assigned && !urxBoundTravel[slot] && InputTrace_IsBound(factory)){
+      urxBoundTravel[slot]=true;
+      char line[128]{};
+      _snprintf_s(line,_TRUNCATE,
+          "evidence.urx_core75he.bound_position factory_hid=%02x assigned_keyboard=%u physical_seen=1",
+          unsigned(factory),assigned?1u:0u);
+      SupportLog_Evidence(line,true);
+    }
+    if(down)++heldCount;
+    else{--heldCount;++releases;}
+    if(heldCount>peakHeld || (!down && (releases & (releases-1))==0)){
+      peakHeld=std::max(peakHeld,heldCount);
+      char line[144]{};
+      _snprintf_s(line,_TRUNCATE,"evidence.%s.travel simultaneous_max=%u releases=%u",
+          board==3719?"womier":UrxCore75He()?"urx_core75he":"akko5075",peakHeld,releases);
+      SupportLog_Evidence(line,true);
+    }
+  }
+  void WomierOsEdge(const OsKey& key) {
+    if(board!=3719 || !InputTrace_IsBound(key.hid))return;
+    const auto& slots=Remapped()?g_slotAssigned:g_slotFactory;
+    for(unsigned slot=0;slot<slots.size();++slot){
+      if(slots[slot]!=key.hid)continue;
+      auto& watch=womierRelease[slot];
+      if(key.down){
+        EndWomierRelease(slot,key.us,"next_down");
+      }else if(!watch.upUs){
+        const auto milli=g_factory.PhysicalMilli(static_cast<std::uint8_t>(slot+1));
+        if(milli){
+          watch.upUs=key.us;
+          watch.hid=key.hid;
+          watch.atUp=milli;
+        }
+      }
+    }
+  }
+  void WomierInterrupt(unsigned slot,unsigned raw,LONGLONG sampleUs) {
+    womierRelease[slot].interruptRaw=raw;
+    womierRelease[slot].interruptUs=sampleUs;
+    if(!raw)EndWomierRelease(slot,sampleUs,"interrupt_zero");
+  }
+  void WomierTable(unsigned slot,unsigned raw,bool stale,LONGLONG requestedUs) {
+    auto& watch=womierRelease[slot];
+    if(watch.upUs && requestedUs>=watch.upUs)watch.Table(raw,stale);
+  }
+  void EndWomierRelease(unsigned slot,LONGLONG nowUs,const char* end) {
+    auto& watch=womierRelease[slot];
+    if(!watch.upUs)return;
+    LogWomierRelease(slot,nowUs,end);
+    const auto interruptUs=watch.interruptUs;
+    const auto interruptRaw=watch.interruptRaw;
+    watch={};
+    watch.interruptUs=interruptUs;
+    watch.interruptRaw=interruptRaw;
+  }
+  void LogWomierPending(LONGLONG nowUs) {
+    if(board!=3719)return;
+    for(unsigned slot=0;slot<womierRelease.size();++slot)
+      if(!womierRelease[slot].pendingLogged && LogWomierRelease(slot,nowUs,"pending"))
+        womierRelease[slot].pendingLogged=true;
+  }
+  const auto& WomierReleaseState(unsigned slot) const {return womierRelease[slot];}
   auto& Radio(){return radio;}
+  const auto& FeatureEvidence()const{return radioIo.lastFeature;}
 
 private:
+  bool LogWomierRelease(unsigned slot,LONGLONG nowUs,const char* state) {
+    const auto& watch=womierRelease[slot];
+    constexpr LONGLONG kReportAfterUs=120000; // Diagnostic threshold only.
+    if(!watch.upUs || nowUs-watch.upUs<kReportAfterUs)return false;
+    const auto hid=(Remapped()?g_slotAssigned:g_slotFactory)[slot];
+    if(hid!=watch.hid || !InputTrace_IsBound(hid))return false;
+    char line[288]{};
+    _snprintf_s(line,_TRUNCATE,
+        "evidence.womier.release hid=%02x slot=%u state=%s since_up_ms=%.1f at_up=%u native=%u irq_raw=%u irq_age_ms=%.1f table_raw=%u table_nonzero=%u table_zero=%u superseded=%u",
+        hid,slot,state,Ms(nowUs-watch.upUs),watch.atUp,
+        g_factory.PhysicalMilli(static_cast<std::uint8_t>(slot+1)),watch.interruptRaw,
+        watch.interruptUs?Ms(nowUs-watch.interruptUs):-1.0,
+        watch.tableRaw,watch.tableNonzero,watch.tableZeros,watch.superseded);
+    SupportLog_Evidence(line,false);
+    return true;
+  }
   // Manufacturer driver timing (commonMsg -> sendMsg): 10 ms before each SET_FEATURE.
   static constexpr DWORD kExchangeGapMs = 10;
   bool Send(mg::Report &request) {
     if(candidate.receiver)return radio.SendKeyboard(request);
-    Sleep(kExchangeGapMs);
+    if(!testIo)Sleep(kExchangeGapMs);
     lastCommand = request[1];
-    return Feature(handle.v, true, request);
+    return testIo ? testIo->Transfer(true,request) : Feature(handle.v,true,request);
   }
   Candidate candidate;
+  WiredHidReplay* testIo;
+  std::array<bool,128> held{},urxBoundTravel{};
+  std::array<WomierRelease,128> womierRelease{};
+  unsigned heldCount=0,peakHeld=0,releases=0;
   unsigned lastRejectedBoard=0;
   unsigned lastCommand=0;
   bool identityRejected=false;
@@ -520,7 +752,26 @@ private:
   bool enabled=false;
   bool poisoned = false;
 };
+void DrainOsKeys(Session* session=nullptr) {
+  unsigned tail = g_osTail.load(std::memory_order_acquire);
+  const unsigned head = g_osHead.load(std::memory_order_acquire);
+  for (; tail != head; ++tail) {
+    const OsKey key = g_osKeys[tail % g_osKeys.size()];
+    if(session)session->WomierOsEdge(key);
+    halljoy::ry_stream::PressRecord record{};
+    if(g_timing.OsKey(key.hid,key.down,key.us,key.uiMs,record))WritePress(record);
+  }
+  g_osTail.store(tail,std::memory_order_release);
+}
+void RecordWiredSample(std::uint16_t hid,unsigned milli,LONGLONG nowUs,unsigned backlog) {
+  halljoy::ry_stream::PressRecord record{};
+  if(hid && (!milli || InputTrace_IsBound(hid)) && g_timing.Sample(hid,milli,nowUs,backlog,record))
+    WritePress(record);
+}
 void Clear() {
+  g_womierWaiting.store(false);
+  g_urxWaiting.store(false);
+  g_wiredReportBytes.store(32);
   g_connected.store(false);
   g_receiver.store(false);g_rfLiveness.Reset();g_avgUs.store(0);g_maxUs.store(0);
   halljoy::native_layout::Clear(g_token.exchange(0));
@@ -535,9 +786,15 @@ bool Proof(Session &s) {
     return false;
   s.model = s.Model(r);
   s.board = mg::Board(r);
+  if(s.Receiver() && s.Radio().bootstrap.attempted){
+    const auto& bootstrap=s.Radio().bootstrap;char line[192]{};
+    _snprintf_s(line,_TRUNCATE,"evidence.rongyuan.rf bootstrap revision=1 confirmed=%u unprimed=%u fallback=%u stage=%u",
+        bootstrap.confirmed,bootstrap.unprimed,bootstrap.fallback,bootstrap.stage);
+    SupportLog_Evidence(line,true);
+  }
   if(s.Receiver() && (s.He108Trial() || rftrace::Matches(s.VendorId(),s.ProductId(),s.board))) {
     if(s.He108Trial())SupportLog_Evidence("evidence.he108.rf trial revision=2 board=3365 receiver=3151:5038 stream_first=1",true);
-    const bool synced=s.Radio().BeginResponseSync();
+    const bool synced=s.Radio().ResponseSyncActive() || s.Radio().BeginResponseSync();
     char syncLine[200]{};
     _snprintf_s(syncLine,_TRUNCATE,"evidence.rongyuan.rf sync_probe revision=7 confirmed=%u stage=%u receiver_version=%08x stream_attempt_allowed=1",
         synced?1:0,static_cast<unsigned>(s.Radio().stage),s.Radio().sync.version);
@@ -563,11 +820,13 @@ bool Proof(Session &s) {
       "evidence.rongyuan identity revision=4 board=%u vid=%04x pid=%04x firmware=%04x usb=%04x rf=%04x feature_cmd=%02x marker=%02x precision=%u units_per_mm=%u range_um=%u",
       s.board,s.VendorId(),s.ProductId(),version,usbVersion,radioVersion,features[1],features[2],features[3],s.units,s.model->rangeUm);
   SupportLog_Evidence(evidence,true);
-  if (!s.units) {SetLastError(ERROR_INVALID_DATA);return false;}
+  if (!s.units) {SupportLog_Event("rongyuan.unsupported_scale",s.board,SupportLog_Data(features[3]));SetLastError(ERROR_INVALID_DATA);return false;}
   return true;
 }
 bool Map(Session &s) {
   mg::Matrix assigned{};
+  const bool akko5075=mg::Akko5075Usb(s.VendorId(),s.ProductId());
+  const bool urx=s.UrxCore75He();
   if(s.He108Trial()){
     assigned=s.model->matrix;
     s.Radio().StreamOnlyForPendingMetadata();
@@ -581,45 +840,85 @@ bool Map(Session &s) {
     const bool keydous=s.Receiver() && rftrace::Matches(s.VendorId(),s.ProductId(),s.board);
     const auto readAssignments=[&]{
       mg::Report r{};
-      if(!s.Query(s.Command(0x84,255),r,[](const auto& x){return x[1]==0x84 && x[2]<8;}))return false;
+      const bool optional=(s.board==3719 || akko5075 || s.Jedel() || urx) && !s.Receiver();
+      if(!s.Query(s.Command(0x84,255),r,[](const auto& x){return x[1]==0x84 && x[2]<8;},optional))return false;
       const auto profile=r[2];
       for(unsigned page=0;page<8;++page){
-        if(!s.Query(s.Command(0x8a,profile,255,static_cast<std::uint8_t>(page)),r,mg::ValidAssignments))return false;
+        if(!s.Query(s.Command(0x8a,profile,255,static_cast<std::uint8_t>(page)),r,mg::ValidAssignments,optional))return false;
         std::copy(r.begin()+1,r.end(),assigned.begin()+64*page);
       }
       return true;
     };
     if((keydous && !s.Radio().ResponseSyncActive()) || !readAssignments()){
-      if(!keydous)return false;
-      assigned=s.model->matrix;
-      s.Radio().StreamOnlyForPendingMetadata();
-      SupportLog_Evidence("evidence.rongyuan.rf map_unavailable action=continue factory_channels=1 live_remaps=0",true);
+      if(s.board==3719 && !s.Receiver()){
+        // Physical positions survive a missing profile or a malformed assignment page.
+        assigned=s.model->matrix;
+        SupportLog_Evidence("evidence.womier mapping=factory reason=assignment_metadata_unavailable",true);
+      }else if(s.Jedel()) {
+        assigned=s.model->matrix;
+        SupportLog_Evidence("evidence.jedel_kl166 mapping=factory reason=assignment_metadata_unavailable",true);
+      }else if(akko5075) {
+        assigned=s.model->matrix;
+        SupportLog_Evidence("evidence.akko5075 mapping=factory reason=assignment_metadata_unavailable",true);
+      }else if(urx){
+        assigned=s.model->matrix;
+        SupportLog_Evidence("evidence.urx_core75he mapping=factory reason=assignment_metadata_unavailable",true);
+      }else if(keydous){
+        assigned=s.model->matrix;
+        s.Radio().StreamOnlyForPendingMetadata();
+        SupportLog_Evidence("evidence.rongyuan.rf map_unavailable action=continue factory_channels=1 live_remaps=0",true);
+      }else return false;
     }
   }
   std::array<halljoy::native_layout::Key, 128> keys{};
   unsigned count = 0;
+  unsigned urxRemapped=0,urxUnassigned=0,urxSpecial=0;
   g_slotFactory = {};
   g_slotAssigned = {};
   for (unsigned slot = 0; slot < 128; ++slot) {
     const auto factory = mg::Decode(s.model->matrix.data() + slot * 4);
     if (!factory)
       continue;
-    const auto action = mg::Decode(assigned.data() + slot * 4);
+    const auto* assignment = assigned.data() + slot * 4;
+    const auto action = mg::Decode(assignment);
     const auto id = static_cast<std::uint8_t>(slot + 1);
     if (!g_factory.Bind(id, factory) ||
         (action && !g_assigned.Bind(id, action)))
       return false;
     g_slotFactory[slot] = factory;
     g_slotAssigned[slot] = action;
-    keys[count++] = {factory, action};
+    auto& key=keys[count++];
+    key={factory,action};
+    if(urx){
+      if(action){
+        urxRemapped+=factory!=action;
+      }else if(std::any_of(assignment,assignment+4,[](std::uint8_t byte){return byte!=0;})){
+        // The vendor uses an all-zero entry for a disabled key. Other
+        // actions without a single keyboard HID still have an assignment.
+        wcscpy_s(key.label.data(),key.label.size(),L"Special action");
+        ++urxSpecial;
+      }else{
+        ++urxUnassigned;
+      }
+    }
+  }
+  if(urx){
+    char line[160]{};
+    _snprintf_s(line,_TRUNCATE,
+        "evidence.urx_core75he.assignment_counts keyboard_remaps=%u unassigned=%u special_actions=%u",
+        urxRemapped,urxUnassigned,urxSpecial);
+    SupportLog_Evidence(line,true);
   }
   const auto token =
       halljoy::layout_identity::Token("rongyuan-stream", s.model->product);
   const bool layoutPublished=token && halljoy::native_layout::Publish(token,keys.data(),count);
   if(token && !layoutPublished){
-    if((s.VendorId()!=0x379a || !mg::HatorUltima(s.board)) &&
+    if(!s.Jedel() && !akko5075 && !urx && s.board!=3719 && (s.VendorId()!=0x379a || !mg::HatorUltima(s.board)) &&
        !s.He108Trial() && !rftrace::Matches(s.VendorId(),s.ProductId(),s.board))return false;
-    SupportLog_Evidence(s.VendorId()==0x379a?"evidence.hator layout publish_failed=1 analog_continues=1":
+    SupportLog_Evidence(s.Jedel()?"evidence.jedel_kl166 layout_cache=unavailable analog_continues=1":
+        akko5075?"evidence.akko5075 layout_cache=unavailable analog_continues=1":
+        urx?"evidence.urx_core75he layout_cache=unavailable analog_continues=1":
+        s.board==3719?"evidence.womier layout_cache=unavailable analog_continues=1":s.VendorId()==0x379a?"evidence.hator layout publish_failed=1 analog_continues=1":
         "evidence.rongyuan.rf layout publish_failed=1 analog_continues=1",true);
   }
   g_token.store(layoutPublished?token:0);
@@ -646,7 +945,115 @@ bool Publish(const mg::Sample& sample, const mg::Model& model, std::uint64_t now
   milli=std::min<unsigned>(value,1000);
   g_last.store(now);++g_ok;return true;
 }
-struct ReconcilerContext { Session* session; unsigned units; unsigned board; HANDLE stop; };
+// The 3719 producer reads E5 FE as four LE16 pages. Deltas stay on the HID
+// reader; this mailbox bounds queued snapshots even if the reader falls behind.
+struct WomierPage {
+  bool ready=false;
+  LONGLONG requestedUs=0;
+  halljoy::ry_stream::Reconcile::Seqs before{};
+  halljoy::rongyuan::Values depth{};
+};
+struct ReconcilerContext {
+  Session* session;
+  unsigned units,board;
+  HANDLE stop;
+  std::mutex pagesLock;
+  std::array<WomierPage,4> pages{};
+  unsigned appliedPages=0, recoveredPresses=0, recoveredReleases=0;
+};
+
+bool ReadWomierPage(ReconcilerContext& ctx,unsigned page) {
+  WomierPage result{};
+  result.requestedUs=NowUs();
+  result.before=g_reconcile.Before(page);
+  const auto request=ctx.session->Command(0xe5,0xfe,1,static_cast<std::uint8_t>(page));
+  mg::Report reply{};
+  if(!ctx.session->Query(request,reply,[&](const auto& data) {
+      return !std::equal(request.begin()+1,request.begin()+9,data.begin()+1) &&
+             halljoy::rongyuan::ParseTravel(data,ctx.units,result.depth);
+    },true))return false;
+  result.ready=true;
+  std::lock_guard<std::mutex> lock(ctx.pagesLock);
+  ctx.pages[page]=result;
+  return true;
+}
+
+unsigned __stdcall WomierTableReader(void* arg) {
+  auto& ctx=*static_cast<ReconcilerContext*>(arg);
+  unsigned failures=0,totalFailures=0;
+  bool tableAnswered=false;
+  for(unsigned page=0;!g_stop.load() && WaitForSingleObject(ctx.stop,0)!=WAIT_OBJECT_0;page=(page+1)%4) {
+    // Encoder and padding positions have no independently mapped depth.
+    const auto first=g_slotFactory.begin()+32*page;
+    if(std::none_of(first,first+32,[](auto hid){return hid!=0;}))continue;
+    if(ReadWomierPage(ctx,page)){
+      tableAnswered=true;
+      failures=0;
+      SetEvent(CorrectionEvent());
+    }else{
+      const DWORD error=GetLastError();
+      ++totalFailures;
+      if(!g_stop.load() && (totalFailures & (totalFailures-1))==0)SupportLog_Event("womier.depth_read_failed",page,SupportLog_Win32(error));
+      if(++failures>=3){
+        if(!tableAnswered)break;
+        // A known-working table may be briefly busy. Keep the delta reader running.
+        if(WaitForSingleObject(ctx.stop,1000)!=WAIT_TIMEOUT)break;
+      }
+    }
+  }
+  return 0;
+}
+
+void ApplyWomierPages(ReconcilerContext& ctx,bool& awaitingTravel) {
+  std::array<WomierPage,4> pages{};
+  {
+    std::lock_guard<std::mutex> lock(ctx.pagesLock);
+    pages.swap(ctx.pages);
+  }
+  auto& session=*ctx.session;
+  DrainOsKeys(&session);
+  const auto sampleUs=NowUs();
+  for(unsigned page=0;page<pages.size();++page){
+    const auto& frame=pages[page];
+    if(!frame.ready)continue;
+    const auto current=g_reconcile.Before(page);
+    const auto now=GetTickCount64();
+    for(unsigned i=0;i<32;++i){
+      const unsigned slot=page*32+i;
+      if(!g_slotFactory[slot])continue;
+      const unsigned raw=frame.depth[i];
+      const bool superseded=current[i]!=frame.before[i];
+      session.WomierTable(slot,raw,superseded,frame.requestedUs);
+      if(superseded)continue;
+      const auto previous=g_factory.PhysicalMilli(static_cast<std::uint8_t>(slot+1));
+      if(previous!=mg::Normalize(raw,ctx.units,session.model->rangeUm) || awaitingTravel){
+        std::uint16_t hid=0;
+        unsigned milli=0;
+        if(!Publish({slot,raw},*session.model,now,hid,milli,false))continue;
+        g_reconcile.Stream(slot,static_cast<std::uint16_t>(raw));
+        session.ObserveTravel(slot,raw);
+        RecordWiredSample(hid,milli,sampleUs,0);
+        if(!milli)session.EndWomierRelease(slot,sampleUs,"table_zero");
+        if(!previous && milli)++ctx.recoveredPresses;
+        if(previous && !milli)++ctx.recoveredReleases;
+        if(awaitingTravel){
+          awaitingTravel=false;
+          g_connected.store(true);
+          g_womierWaiting.store(false);
+          SupportLog_Event("womier.depth_ready",session.board,SupportLog_Data(page));
+        }
+      }
+    }
+    ++ctx.appliedPages;
+    if((ctx.appliedPages & (ctx.appliedPages-1))==0){
+      char line[160]{};
+      _snprintf_s(line,_TRUNCATE,"evidence.womier.depth pages=%u presses_from_table=%u releases_from_table=%u",
+                  ctx.appliedPages,ctx.recoveredPresses,ctx.recoveredReleases);
+      SupportLog_Evidence(line,true);
+    }
+  }
+  session.LogWomierPending(sampleUs);
+}
 // Reads the table pages that hold a non-zero, unconfirmed key (E5 FE, one page = 32 slots),
 // paced only by the vendor's command exchange; sleeps while every key is idle or confirmed.
 // A board that does not answer E5 FE keeps the plain stream for the rest of the session.
@@ -744,6 +1151,12 @@ void ReceiverEvidence(Session& s,unsigned phase,DWORD error) {
       s.Radio().exchanges,s.Radio().statusReads,s.Radio().page,s.Radio().snapshotProblem,
       s.Radio().lastStatus.devices,s.Radio().lastStatus.keyboardState);
   SupportLog_Evidence(line,true);
+  const auto& io=s.FeatureEvidence();const auto& bootstrap=s.Radio().bootstrap;
+  char transport[384]{};_snprintf_s(transport,_TRUNCATE,
+      "evidence.rongyuan.rf control revision=1 operation=%s completed=%u bytes=%u report_id=%u transport_error=%u shape_error=%u bootstrap_attempted=%u bootstrap_confirmed=%u bootstrap_fallback=%u bootstrap_stage=%u bootstrap_unprimed=%u",
+      io.write?"set":"get",io.completed?1u:0u,io.bytes,io.reportId,io.transportError,io.shape,
+      bootstrap.attempted,bootstrap.confirmed,bootstrap.fallback,bootstrap.stage,bootstrap.unprimed);
+  SupportLog_Evidence(transport,true);
 }
 
 // Runs on the support writer, independent of control and interrupt I/O.
@@ -1186,10 +1599,7 @@ bool RunReceiver(const Candidate& c,bool& identityRejected) {
   Clear();return false;
 }
 
-bool Run(const Candidate &c, bool &identityRejected) {
-  if(c.receiver)return RunReceiver(c,identityRejected);
-  Clear();
-  Session s(c);
+bool BeginWired(Session& s,const Candidate& c,bool& identityRejected,bool& awaitingTravel) {
   const char *phase = "open";
   unsigned phaseCode=1;
   SetLastError(ERROR_SUCCESS);
@@ -1197,8 +1607,15 @@ bool Run(const Candidate &c, bool &identityRejected) {
                      (phase = "assignments", phaseCode=3, Map(s)) &&
                      (phase = "input open", phaseCode=4, s.OpenInput());
   if (!ready) {
-    const DWORD error=GetLastError();
+    const DWORD openError=s.WiredOpenError();
+    const DWORD error=openError?openError:GetLastError();
     ++g_bad;
+    if(NativeAnalog_IsAccessBusyError(openError) && !g_stop.load()) {
+      g_vid.store(c.attributes.VendorID);
+      g_pid.store(c.attributes.ProductID);
+      g_accessBusy.store(true);
+      SupportLog_Event("rongyuan.wired_interface_busy",phaseCode,SupportLog_Win32(openError));
+    }
     SupportLog_Event("rongyuan.admission_failed",phaseCode,SupportLog_Win32(error));
     if (phaseCode >= 2) SupportLog_Event("rongyuan.admission_command",s.LastCommand(),SupportLog_Win32(error));
     identityRejected = s.IdentityRejected();
@@ -1207,26 +1624,66 @@ bool Run(const Candidate &c, bool &identityRejected) {
     Clear();
     return false;
   }
+  g_accessBusy.store(false);
   if (!NativeAnalogRouting_Claim(c.attributes.VendorID, c.attributes.ProductID, c.path.c_str(),
                                  NativeAnalogProtocol::RongYuanStream) &&
       !NativeAnalogRouting_IsClaimedBy(
           c.path.c_str(), NativeAnalogProtocol::RongYuanStream)) {
-    Clear();
+    SupportLog_Event("rongyuan.control_claim_failed",s.board,SupportLog_Data(s.ProductId()));Clear();
     return false;
   }
   if(!NativeAnalogRouting_Claim(c.attributes.VendorID,c.attributes.ProductID,c.inputPath.c_str(),NativeAnalogProtocol::RongYuanStream) &&
-     !NativeAnalogRouting_IsClaimedBy(c.inputPath.c_str(),NativeAnalogProtocol::RongYuanStream)) {Clear();return false;}
+     !NativeAnalogRouting_IsClaimedBy(c.inputPath.c_str(),NativeAnalogProtocol::RongYuanStream)) {SupportLog_Event("rongyuan.input_claim_failed",s.board,SupportLog_Data(s.ProductId()));Clear();return false;}
+  if(g_stop.load()){SupportLog_Event("rongyuan.subscribe_cancelled",s.board,SupportLog_Data(s.ProductId()));Clear();return false;}
   if(!s.Enable()) {++g_bad;SupportLog_Event("rongyuan.start_failed",s.board,SupportLog_Win32(GetLastError()));DebugLog_Write(L"[rongyuan.stream] start command failed error=%lu",GetLastError());Clear();return false;}
   g_present.store(true);
-  // This legacy F68 revision is identified, but its live stream still needs hardware proof.
-  bool awaitingTravel=s.board==2634 && s.ProductId()==0x5029;
-  bool logFirstInput=awaitingTravel;
+  // Wait for a physical slot, including a valid zero-depth report.
+  g_wiredReportBytes.store(s.InputBytes());
+  awaitingTravel=s.Jedel() || s.board==3719 || (s.board==2634 && s.ProductId()==0x5029) ||
+      mg::Akko5075Usb(s.VendorId(),s.ProductId()) || s.UrxCore75He();
+  if(s.Jedel())SupportLog_Event("jedel.stream_started",s.InputBytes(),SupportLog_Data(s.JedelAlternate()));
   if(awaitingTravel) {
+    g_womierWaiting.store(s.board==3719);
+    g_urxWaiting.store(s.UrxCore75He());
     SupportLog_Event("rongyuan.stream_enabled",s.board,SupportLog_Data(s.ProductId()));
   } else {
     g_connected.store(true);
     SupportLog_Event("rongyuan.connected",s.board,SupportLog_Data(s.units));
   }
+  return true;
+}
+bool ConsumeWired(Session& s,const unsigned char* report,unsigned done,bool& awaitingTravel,
+                 std::uint16_t& hid,unsigned& milli,LONGLONG sampleUs) {
+  mg::Sample sample{};
+  const bool published=done<=s.InputBytes() && mg::Parse(report,done,sample,s.JedelAlternate()) &&
+      Publish(sample,*s.model,GetTickCount64(),hid,milli);
+  if(s.board==3719 && published && mg::Decode(s.model->matrix.data()+4*sample.slot)){
+    s.ObserveTravel(sample.slot,sample.raw);
+    s.WomierInterrupt(sample.slot,sample.raw,sampleUs);
+  }
+  if(published && (mg::Akko5075Usb(s.VendorId(),s.ProductId()) || s.UrxCore75He()) &&
+      mg::Decode(s.model->matrix.data()+4*sample.slot))
+    s.ObserveTravel(sample.slot,sample.raw);
+  if(awaitingTravel && published && g_last.load()){
+    awaitingTravel=false;
+    g_womierWaiting.store(false);
+    g_urxWaiting.store(false);
+    g_connected.store(true);
+    SupportLog_Event("rongyuan.connected",s.board,SupportLog_Data(s.units));
+  }
+  return published;
+}
+bool Run(const Candidate &c, bool &identityRejected, bool &accessBusy) {
+  if(c.receiver)return RunReceiver(c,identityRejected);
+  Clear();
+  Session s(c);
+  bool awaitingTravel=false;
+  if(!BeginWired(s,c,identityRejected,awaitingTravel)){
+    accessBusy|=NativeAnalog_IsAccessBusyError(s.WiredOpenError());
+    return false;
+  }
+  bool logFirstInput=awaitingTravel;
+  const auto inputBytes=s.InputBytes();
   DebugLog_Write(L"[rongyuan.stream] %ls board=%u keys=%u "
                  L"units_per_mm=%u experimental=1",
                  awaitingTravel ? L"awaiting travel" : L"connected",
@@ -1247,15 +1704,20 @@ bool Run(const Candidate &c, bool &identityRejected) {
   {std::lock_guard<std::mutex> lock(g_correctionLock);g_corrections.clear();}
   ReconcilerContext reconcilerContext{&s,s.units,s.board,CreateEventW(nullptr,TRUE,FALSE,nullptr)};
   HANDLE reconciler=reconcilerContext.stop && ReconcileEvent() && CorrectionEvent()
-      ? reinterpret_cast<HANDLE>(_beginthreadex(nullptr,0,Reconciler,&reconcilerContext,0,nullptr)) : nullptr;
-  std::array<unsigned char,32> report{};
+      ? reinterpret_cast<HANDLE>(_beginthreadex(nullptr,0,s.board==3719?WomierTableReader:Reconciler,&reconcilerContext,0,nullptr)) : nullptr;
+  const auto applyPending=[&]{
+    if(s.board==3719)ApplyWomierPages(reconcilerContext,awaitingTravel);
+    else ApplyCorrections(*s.model);
+  };
+  if(s.board==3719 && !reconciler)SupportLog_Event("womier.depth_worker_unavailable",s.board);
+  std::array<unsigned char,mg::MaxWiredReportBytes> report{};
   HidIoOperation read(s.Input());
   DWORD endError=ERROR_SUCCESS;
   unsigned endReason=0; // 0 stop, 1 read start, 2 wait, 3 read finish, 4 invalid packet
   unsigned backlog=0;   // reports in a row that were already queued when the read started
   while (!g_stop.load()) {
     DWORD error=0,done=0;
-    const auto start=read.StartRead(report.data(),static_cast<DWORD>(report.size()),&error);
+    const auto start=read.StartRead(report.data(),inputBytes,&error);
     if(start==HidIoOperation::StartResult::Failed) {endReason=1;endError=error;++g_bad;break;}
     bool failed=false;
     if(start==HidIoOperation::StartResult::Pending) {
@@ -1267,9 +1729,10 @@ bool Run(const Candidate &c, bool &identityRejected) {
       while(!g_stop.load()) {
         const auto wait=WaitForMultipleObjects(count,events,FALSE,1000);
         if(wait==WAIT_OBJECT_0)break;
-        if(wait==WAIT_OBJECT_0+osAt) {DrainOsKeys();continue;}
-        if(wait==WAIT_OBJECT_0+correctionAt) {ApplyCorrections(*s.model);continue;}
+        if(osAt!=MAXDWORD && wait==WAIT_OBJECT_0+osAt) {DrainOsKeys(&s);continue;}
+        if(correctionAt!=MAXDWORD && wait==WAIT_OBJECT_0+correctionAt) {applyPending();continue;}
         if(wait==WAIT_FAILED) {endReason=2;endError=GetLastError();failed=true;break;}
+        if(wait==WAIT_TIMEOUT && s.board==3719)s.LogWomierPending(NowUs());
       }
     } else ++backlog;
     if(g_stop.load() || failed) {read.CancelAndDrain(&done,&error);break;}
@@ -1280,22 +1743,19 @@ bool Run(const Candidate &c, bool &identityRejected) {
       SupportLog_Event("rongyuan.first_input",done,SupportLog_Data(report[0]==5));
     }
     // RID5 also carries vendor notifications unrelated to key travel.
-    if(done==32 && report[0]==5 && report[1]!=0x1b)continue;
-    mg::Sample sample{};
+    if(s.JedelAlternate() && done>=5 && done<=inputBytes && report[0]!=5)continue;
+    if((done==32 || (s.JedelAlternate() && done>=5 && done<=inputBytes)) &&
+       report[0]==5 && report[1]!=0x1b)continue;
     std::uint16_t hid=0;unsigned milli=0;
-    const bool published=mg::Parse(report.data(),done,sample) && Publish(sample,*s.model,GetTickCount64(),hid,milli);
-    if(awaitingTravel && published && g_last.load()) {
-      awaitingTravel=false;
-      g_connected.store(true);
-      SupportLog_Event("rongyuan.connected",s.board,SupportLog_Data(s.units));
-    }
-    if(published && hid) {
-      DrainOsKeys(); // Windows events up to now first, so their order against this sample holds.
-      halljoy::ry_stream::PressRecord record{};
-      if((!milli || InputTrace_IsBound(hid)) && g_timing.Sample(hid,milli,sampleUs,backlog,record))WritePress(record);
-    }
+    // Observe queued Windows edges before changing the physical depth.
+    DrainOsKeys(&s);
+    const bool published=ConsumeWired(s,report.data(),done,awaitingTravel,hid,milli,sampleUs);
+    if(published)RecordWiredSample(hid,milli,sampleUs,backlog);
+    if(s.board==3719 && reconciler && backlog && backlog%16==0 &&
+       WaitForSingleObject(CorrectionEvent(),0)==WAIT_OBJECT_0)applyPending();
     if(!published) {
       endReason=4;endError=ERROR_INVALID_DATA;
+      if(s.Jedel())SupportLog_Event("jedel.invalid_input",done,SupportLog_Data(report[0]==5));
       ++g_bad;DebugLog_Write(L"[rongyuan.stream] invalid input bytes=%lu; session stopped",done);break;
     }
   }
@@ -1332,24 +1792,30 @@ unsigned __stdcall Worker(void *) {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
   try {
     while (!g_stop.load()) {
-      if (g_topology.load() != topology) {topology = g_topology.load(); rejected.Reset();}
+      if (g_topology.load() != topology) {
+        topology = g_topology.load();
+        rejected.Reset();
+        g_accessBusy.store(false);
+      }
       unsigned visible = 0;
       const auto candidates = Enumerate(false, &visible);
       g_present.store(!candidates.empty());
-      bool retry = false;
+      bool retry = false, accessBusy = false;
       for (const auto &c : candidates) {
         if (g_stop.load())
           break;
         if (NativeAnalogRouting_IsClaimed(c.path.c_str()) &&
             !NativeAnalogRouting_IsClaimedBy(
                 c.path.c_str(), NativeAnalogProtocol::RongYuanStream)) {
+          if(Shared9016Usb(c.attributes.VendorID,c.attributes.ProductID))
+            SupportLog_Event("rongyuan.9016_control_owned",0,SupportLog_Data(c.attributes.ProductID));
           retry = true; // owned by another protocol now; routing can change later
           continue;
         }
         if (rejected.Exhausted(c.path))
           continue;
         bool identityRejected = false;
-        Run(c, identityRejected);
+        Run(c, identityRejected, accessBusy);
         const unsigned attempts = rejected.Failed(c.path, identityRejected);
         if (!attempts) {retry = true; continue;}
         if (attempts < halljoy::ry_stream::IdentityBudget::kAttempts) retry = true;
@@ -1357,6 +1823,7 @@ unsigned __stdcall Worker(void *) {
         if (g_stop.load())
           break;
       }
+      g_accessBusy.store(accessBusy);
       if (g_wake && !g_stop.load())
         // Nothing usable: sleep until a device change. A visible keyboard whose
         // control/input pair is not usable yet (held by another program, still
@@ -1368,6 +1835,7 @@ unsigned __stdcall Worker(void *) {
     DebugLog_Write(L"[rongyuan.stream] worker exception; input cleared");
   }
   Clear();
+  g_accessBusy.store(false);
   if (mmcss)
     AvRevertMmThreadCharacteristics(mmcss);
   g_running.store(false);
@@ -1477,6 +1945,7 @@ void Telemetry(NativeAnalogBackendTelemetry *out) {
   *out = {};
   out->present = Present();
   out->connected = Connected();
+  out->accessBusy = out->present && !out->connected && g_accessBusy.load();
   out->verifiedLayoutToken = Connected() ? g_token.load() : 0;
   out->vendorId = static_cast<std::uint16_t>(g_vid.load());
   out->productId = static_cast<std::uint16_t>(g_pid.load());
@@ -1484,12 +1953,15 @@ void Telemetry(NativeAnalogBackendTelemetry *out) {
   out->usage = 2;
   out->mappedKeys = Connected() ? g_mapped.load() : 0;
   if(out->connected)for(unsigned hid=1;hid<halljoy::physical_analog::kHidCount;++hid)if(ReadPublished(g_factory,static_cast<std::uint16_t>(hid),GetTickCount64()).milli)++out->activeKeys;
-  const auto *model = g_receiver.load()?halljoy::ry_receiver::Model(g_board.load(),g_vid.load(),g_pid.load()):mg::Find(g_board.load(),g_vid.load(),g_pid.load());
+  const auto board=g_board.load();
+  const auto *model = g_receiver.load()?halljoy::ry_receiver::Model(board,out->vendorId,out->productId):
+      mg::Find(board,out->vendorId,out->productId);
+  if(out->connected && model)out->verifiedBoardId=board;
   if(g_receiver.load() && model && halljoy::ry_receiver::He108Trial(g_vid.load(),g_pid.load(),model->board))
     wcsncpy_s(out->deviceName,L"EPOMAKER HE108",_TRUNCATE);
   out->nominalRawLevels =
       model ? model->rangeUm * g_units.load() / 1000 + 1 : 0;
-  out->inputReportBytes = g_receiver.load() && !g_rfLiveness.Streaming()?65:32;
+  out->inputReportBytes = g_receiver.load()?(g_rfLiveness.Streaming()?32:65):g_wiredReportBytes.load();
   out->outputReportBytes = 0;
   out->successfulUpdates = g_ok.load();
   out->failedUpdates = g_bad.load();
@@ -1502,13 +1974,18 @@ void Telemetry(NativeAnalogBackendTelemetry *out) {
       last && now >= last ? static_cast<std::uint32_t>(std::min<std::uint64_t>(
                                 0xffffffffull, now - last))
                           : 0;
+  const auto protocol=static_cast<unsigned>(NativeAnalogProtocol::RongYuanStream);
+  const auto notices=halljoy::keyboard_support::NativeNotice(protocol,out->verifiedLayoutToken,true,out->productId) &
+      halljoy::keyboard_support::NativeBoardNoticeMask(protocol,out->vendorId,out->productId,out->verifiedBoardId);
   _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
                g_receiver.load()?(g_rfLiveness.Streaming()?L"%s: experimental 2.4 GHz analog stream":L"%s: experimental 2.4 GHz analog snapshots"):
-               model && halljoy::keyboard_support::NativeNotice(static_cast<unsigned>(NativeAnalogProtocol::RongYuanStream),g_token.load(),true,g_pid.load())==0
+               model && notices==0
                  ? L"%s: USB analog stream" : L"%s: USB analog stream; hardware/range validation pending",
                model ? model->name : L"RongYuan");
 }
 } // namespace
+bool RongYuanStream_WomierWaitingForDepth() noexcept {return g_womierWaiting.load();}
+bool RongYuanStream_UrxWaitingForDepth() noexcept {return g_urxWaiting.load();}
 // Windows key events of the connected keyboard (UI thread, WM_INPUT) for the press timing.
 // Key-downs only of keys bound to the gamepad; key-ups always, so an open press can end.
 void RongYuanStream_ObserveRawKey(void *device, std::uint16_t hid, bool down) noexcept {
@@ -1564,3 +2041,8 @@ RongYuanStream_GetNativeBackendDescriptor() {
       &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_assigned : g_factory).Observations(sink); }};
   return d;
 }
+
+#include "womier_m68_wired_self_test.h"
+#include "akko_5075_v5_self_test.h"
+#include "urx_core75he_self_test.h"
+#include "jedel_kl166_self_test.h"

@@ -398,6 +398,7 @@
     <ClInclude Include="sayo_layout_state.h" />
     <ClInclude Include="sparkplayjoy_layout.h" />
     <ClInclude Include="backend_curve.h" />
+    <ClInclude Include="button_threshold.h" />
     <ClInclude Include="bindings.h" />
     <ClInclude Include="binding_actions.h" />
     <ClInclude Include="curve_clipboard.h" />
@@ -695,10 +696,12 @@
     <ClCompile Include="mchose_jet75_backend.cpp" />
     <ClInclude Include="mchose_jet75_backend.h" />
     <ClInclude Include="mchose_jet75_protocol.h" />
+    <ClInclude Include="madlions_nano68_protocol.h" />
     <ClInclude Include="mchose_ace60_protocol.h" />
     <ClCompile Include="steelseries_apex_backend.cpp" />
     <ClInclude Include="steelseries_apex_backend.h" />
     <ClInclude Include="steelseries_apex_protocol.h" />
+    <ClInclude Include="steelseries_apex_mini_protocol.h" />
     <ClInclude Include="rongyuan_stream_backend.h" />
     <ClInclude Include="alumix104_backend.h" />
     <ClInclude Include="alumix104_protocol.h" />

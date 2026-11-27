@@ -65,3 +65,69 @@ message describes a purchase decision and a desired test, with no hardware
 result. Vendor packages and hashes remain under
 `.local/research/rampage-zenith-20261105/`. The installers and extracted code
 were inspected as data.
+
+## Tester confirmation — 2026-11-23
+
+Owner reports that the tester says everything works perfectly. Reviewed HallJoy.log
+from the Downloads folder: 342,339 bytes, SHA256
+f9fec2570c31e5b403d9f20989a041d11872deba89525e5a763f75a052bd7cb0.
+Report version 1.6.16.0, header UTC 2026-11-23T18:11:26Z; captured uptime span 380.438s.
+This is a hardware report about ZENITH PRO board 2310, USB 3151:502D, firmware/USB 0307,
+not the later local graph/profile build. The USB string is generic Gaming Keyboard;
+identity comes from the explicit board response and existing exact profile.
+
+All 13 complete retained snapshots show the RongYuan stream connected, 82 mapped
+keys, failures=0 and UI communication warning=0. Updates rise from 75,281 to 197,517
+between retained snapshots. The log includes 862 gamepad traces and a final neutral
+report. 149 retained completed bound-key presses all have analog evidence; none
+is Windows-only. Digital events are timing references, not analog sources.
+
+Important qualification: three retained presses have late zero-depth timing
+(43.3,73.6,41.9ms after the digital release). Each coincides with stream/table
+reconciliation to zero. 42 reconciliation records are present. These indicate
+that the stream alone sometimes retained a small positive depth and the existing
+analog E5 table corrected it; no digital-zero workaround is inferred. A digital
+release is not a physical full-travel release, especially with rapid trigger.
+The log does not prove end-to-end latency, exact mechanical range or exhaustive
+multikey behavior. max_gap_ms includes unchanged holds and must not be presented
+as polling latency. No stuck final output or reconnect is recorded.
+
+Startup has two Win32 sharing errors 32 from candidate opens; the active backend
+then connects successfully and has no recorded read failures. A conflicting
+process identity cannot be inferred. Absent backend lifecycle errors are not
+failures of this connected keyboard. Truncated initial bounded history is not
+an absent-input conclusion.
+
+Decision: Supported for the implemented wired board 2310 path with built-in
+Rampage ZENITH PRO ANSI (82 keys), corroborated by live depth/gamepad evidence
+and positive tester feedback. Board 2466 and other revisions are not newly admitted
+or hardware-confirmed; 4mm normalization remains provisional. Local source removes
+the hardware-testing warning only for the exact 2310/502D layout token+PID. No
+protocol, sensor normalization or analog calculation change is made.
+
+Synchronization: README, hardware catalog, supported_layouts and runtime notices
+updated. Live Main row 643 was re-found by brand+model, not assumed from the old
+row 638 report. Intended transition: Implemented; awaiting hardware testing ->
+Supported. Strict ONE_OF_LIST validation explicitly permits Supported. Only C643
+value and B643:C643 base status colors are changed; no notes, row moves or sizing.
+Sheet readback: Main!A642:C644 confirms only ZENITH PRO changed; KAISEL and the
+blank neighbor remain unchanged. C643 retains strict ONE_OF_LIST/showCustomUi.
+Both B643:C643 base and effective backgrounds are green
+(0.65882355,0.8666667,0.70980394); text colors match the existing Supported rule.
+All 673 populated model/status pairs were compared: exactly one status change.
+Fresh whole-table checks: SUPPORTED_LAYOUTS PASS 96; yellow notices PASS 283.
+No row insertion or structural modification, no notes and no manual visual run.
+
+The changed notice JSON is a pinned reference: the initial native gate correctly
+rejected its stale hash. Full private research --record replay passed all original
+source audits before updating the reference manifest. No hash bypass.
+Ordinary cached native suite PASS. Standard release wrapper PASS: 15 exact-image
+tester families, embedded notices/resources, production profiles/layouts,
+96 Supported-layout entries and 18 startup-recovery scenarios plus repeat.
+The freshly built layout catalog also passes against the fresh full Sheet read.
+EXE 1.6.19.0: build/bin/Release/x64/HallJoy.exe, 12,095,488 bytes, SHA256
+b5c6a0620afd47b4f0b00c38c845965acd60ac4c64d5d2a5825938497240fb0d.
+Publisher installed the verified candidate and restored the prior running window.
+Profile evidence: HJProfileTest-a65367b9fb6f4189a4551f7db12d5246 under Windows Temp.
+No GitHub publication.
+Evidence/verified rollback: .local/research/rampage-log-20261123/.

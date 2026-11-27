@@ -119,3 +119,8 @@ the tester's model) the model is Supported.
   card), Resume retries the same steps, and no support log is auto-saved because
   the search never ran. Not linked to this keyboard. Owner: no tester build, but
   fix the potential causes: done in STARTUP_PAUSE_FIX_2026-10-05.md.
+
+## Ace 68 III tester report (2026-11-24)
+
+The tester report shows verified mode enable and zero accepted analog samples.
+[Report and scope](ACE68III_KL166_TESTER_LOGS_2026-11-24.md).

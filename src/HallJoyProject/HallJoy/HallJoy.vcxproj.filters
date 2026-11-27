@@ -399,6 +399,9 @@
     <ClInclude Include="keychron_onboard_backend.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="button_threshold.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="backend_curve.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -791,6 +794,7 @@
     <ClCompile Include="mchose_jet75_backend.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClInclude Include="mchose_jet75_backend.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="mchose_jet75_protocol.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="madlions_nano68_protocol.h"><Filter>Header Files</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="corsair_vanguard_backend.cpp"><Filter>Source Files</Filter></ClCompile>

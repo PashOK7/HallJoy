@@ -6,6 +6,7 @@
 
 #include "analog_key_codes.h"
 #include "bindings.h"
+#include "button_threshold.h"
 #include "virtual_controller_frame.h"
 
 namespace halljoy::configured_xusb
@@ -19,7 +20,7 @@ constexpr std::size_t kButtonCount = 15u;
 struct PadConfiguration final
 {
     std::array<AxisBinding, kAxisCount> axes{};
-    std::array<std::uint16_t, kTriggerCount> triggers{};
+    std::array<AxisKeys, kTriggerCount> triggers{};
     std::array<std::array<std::uint64_t, keycode::kMaskChunkCount>,
         kButtonCount> buttonMasks{};
     bool snappyJoystick = false;
@@ -32,6 +33,8 @@ struct PadConfiguration final
 struct InputValues final
 {
     std::array<float, keycode::kCount> filtered{};
+    std::array<const float*,25> actionFiltered{}; // optional prefiltered rows, indexed by BindAction
+    std::array<float, keycode::kCount> buttonThresholds=[]{std::array<float,keycode::kCount> v{};v.fill(buttons::kDefaultThreshold);return v;}();
     bool mouseEnabled = false;
     std::uint8_t mouseTarget = 0; // 0 = left stick, 1 = right stick
     float mouseX = 0.0f;

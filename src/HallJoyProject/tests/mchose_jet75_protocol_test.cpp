@@ -23,10 +23,15 @@ int main(){
     assert(count==79 && allowed[0x29] && allowed[0xe5] && !allowed[0x48] && !allowed[0xe7]);
     {   // Model table: exact VID:PID per reviewed image, no duplicates.
         assert(FindModel(0x41e4,0x211a)==&Models[0] && FindModel(0x41e4,0x2116)==&Models[1]);
-        assert(std::size(Models)==13);
+        assert(std::size(Models)==15);
+        const auto* nano=FindModel(0x373b,0x106d);
+        assert(nano && nano->Nano68Pro() && nano->HasFn() && nano->keyCount==67);
+        assert(!FindModel(0x373b,0x106b) && !FindModel(0x373b,0x202e));
         assert(FindModel(0x41e4,0x2101)->Ace60() && !FindModel(0x41e4,0x2103)->Ace60());
+        assert(FindModel(0x19f5,0xfb28)->FuryCubeM30() && !FindModel(0x19f5,0xff8b));
         for(std::size_t i=0;i<std::size(Models);++i){
-            assert(FindModel(Models[i].vid,Models[i].pid)==&Models[i] && Models[i].keyCount>=60);
+            assert(FindModel(Models[i].vid,Models[i].pid)==&Models[i]);
+            assert(Models[i].FuryCubeM30()?Models[i].keyCount==28:Models[i].keyCount>=60);
             const auto m=Allowed(Models[i]);unsigned c=0;for(bool k:m)c+=k;assert(c==Models[i].keyCount);
             for(std::size_t j=0;j<i;++j)assert(Models[i].vid!=Models[j].vid || Models[i].pid!=Models[j].pid);
         }

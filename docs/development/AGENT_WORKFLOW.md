@@ -15,6 +15,7 @@ inspect only the session cwd. See [official Codex documentation](https://learn.c
 ```powershell
 python tools/project_context.py --check
 python tools/project_context.py --topic layouts
+python tools/project_context.py --topic support
 python tools/project_context.py --search "K552"
 python tools/project_context.py --hash-exe --json
 ```
@@ -61,6 +62,9 @@ metadata and Main!A1:C5 values/formats/validation were read successfully. No cel
 were changed to test the connection; successful reading does not prove write access.
 Do not put tokens or account secrets into the repository.
 
+For an existing keyboard ready for Supported, start with the
+[promotion guide](SUPPORT_PROMOTION_TOOL.md). It has the log inspection,
+local plan, targeted preflight and live Sheet readback commands.
 Before support edits, follow [SUPPORT_STATUS_SYNC](SUPPORT_STATUS_SYNC.md) and
 [KEYBOARD_SHEET_RULES](KEYBOARD_SHEET_RULES.md), inspect current tool schemas,
 read live bounds and locate brand + model. Do not hardcode remembered rows.

@@ -39,7 +39,47 @@ all IPI models, or the older BY Flash75/Thunder V2 (372E:10F8/10F9). The Gemini 
 Seven-Star naming is the model supplied by the owner, consistent with the earlier
 research; it is not a firmware identity or a measured switch-travel value.
 
-## Support and layout decision
+## Exact ANSI preset (2026-11-24)
+
+The official IPI configurator reads the geometry from the device with
+\`03 05 row\`. Two official XS125 firmware files for vendor product C026P016,
+board \`001A0010\`, contain identical six-by-21 geometry and factory maps.
+The packed geometry is decoded using the configurator's own row/column and
+width encoding. All 82 occupied cells match across both images. The Windows
+factory map is used for physical positions. The alternate factory map swaps
+the two left Win and Alt positions. Automatic uses the assignments actually
+read from the keyboard, including remaps. The [normalized source](../research/ipi-flash75-pro-source.json)
+records the exact URLs, SHA-256 digests and offsets of both images and the
+official configurator bundle digests.
+
+The configurator reads the board number as big-endian bytes 4–7 of the
+device-info reply and uses it, with VID and PID, to query the manufacturer's
+catalog. The returned firmware records for this tuple give the same board
+number as both firmware headers.
+
+The exact USB identity \`1CA6:1A10\` and device-info board \`001A0010\` select
+\`IPI Flash 75 PRO ANSI\` after a valid live travel response. USB discovery and
+travel proof use the existing SparkLink path. Other board IDs keep generic
+admission, with a generic notice and no exact preset. Hardware confirmation
+comes from the earlier tester report. Both firmware files were read offline.
+
+### Build and Sheet verification
+
+The installed ordinary HallJoy 1.6.19.0 image has SHA-256
+\`f5824d84f35b049975f52ed5b8b707b27c5acdeda1fa688384fc52c1666cabb2\`. The production SparkLink test passed 30 positive and six
+negative scenarios, including IPI's 82-channel map, remaps, missing-row
+fallback, unknown board, simultaneous values, release and cleanup. The
+profile test passed automatic selection, reconnect and Manual restore.
+The production-compiled catalog contains all 82 entries of
+\`IPI Flash 75 PRO ANSI\`.
+
+Main!C388 is now Supported. The prospective state passed the compiled-layout
+gate before the write. Fresh full readback passed the Supported, yellow and
+red catalog checks (97, 283 and 13 rows). Neighboring cells, borders, notes
+and strict validation matched the pre-write read. The exact EXE was verified
+by automated tests. The original tester report supplies the physical evidence.
+
+## Original support and layout decision (2026-11-03)
 
 Hardware-confirmed operation through the existing generic SparkLink route.
 The exact built-in Flash 75 PRO geometry is not present: layout_pipeline.py
@@ -54,7 +94,7 @@ the compiled-catalog plus fresh Sheet checks pass (owner's no-Supported-without-
 layout rule). README names the model; the hardware record and next notes retain
 the hardware confirmation and this specific remaining condition.
 
-## Sheet, checks and delivery
+## Original Sheet, checks and delivery (2026-11-03)
 
 Google Drive was initially unavailable during feedback recording. The owner then
 connected it; on 2026-11-03 native Sheets metadata, reads and writes were verified.

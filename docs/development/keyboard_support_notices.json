@@ -384,13 +384,66 @@
           "model": "5087 V3 HE",
           "status": "Implemented; awaiting hardware testing"
         }
+      ],
+      "confirmed_devices": [
+        {
+          "token": "DF4A12B312935A57",
+          "pid": 20489,
+          "board": 1674,
+          "brand": "MonsGeek",
+          "model": "MG75S HE"
+        },
+        {
+          "token": "58D32FE0DD99F70E",
+          "pid": 20521,
+          "board": 3091,
+          "brand": "MonsGeek",
+          "model": "FUN68 HE"
+        }
       ]
     },
     {
       "id": "RongYuanStream",
       "flag": 65536,
       "protocol": 22,
+      "retained_trial_devices": [
+        {
+          "token": "58D32FE0DD99F70E",
+          "pid": 20528,
+          "board": 2811,
+          "brand": "MonsGeek",
+          "model": "FUN68 HE"
+        },
+        {
+          "token": "0000000000000000",
+          "pid": 20525,
+          "brand": "Akko",
+          "model": "TAC75 HE",
+          "board": 2782
+        }
+      ],
+      "additional_routes": [
+        {
+          "protocol": 3,
+          "tokens": [
+            "ACC04304236981F1"
+          ],
+          "confirmed_devices": [
+            {
+              "token": "ACC04304236981F1",
+              "pid": 22,
+              "brand": "Akko",
+              "model": "TAC75 HE"
+            }
+          ]
+        }
+      ],
       "models": [
+        {
+          "brand": "Akko",
+          "model": "5075 V5 HE",
+          "status": "Implemented; awaiting hardware testing"
+        },
         {
           "brand": "Akko",
           "model": "MOD 007 V5 HE",
@@ -399,11 +452,6 @@
         {
           "brand": "Akko",
           "model": "Ray68 HE",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "Akko",
-          "model": "TAC75 HE",
           "status": "Implemented; awaiting hardware testing"
         },
         {
@@ -439,11 +487,6 @@
         {
           "brand": "Keydous",
           "model": "NJ98-CP V4S TMR",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "MonsGeek",
-          "model": "FUN68 HE",
           "status": "Implemented; awaiting hardware testing"
         },
         {
@@ -789,11 +832,6 @@
         {
           "brand": "Rampage",
           "model": "KAISEL",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "Rampage",
-          "model": "ZENITH PRO",
           "status": "Implemented; awaiting hardware testing"
         },
         {
@@ -1348,6 +1386,20 @@
           "brand": "MonsGeek",
           "model": "FUN60 Pro",
           "board": 2785
+        },
+        {
+          "token": "0x1c286e819b3e04c8",
+          "pid": 20525,
+          "brand": "Rampage",
+          "model": "ZENITH PRO",
+          "board": 2310
+        },
+        {
+          "token": "56DAC21B6B54F0C5",
+          "pid": 36886,
+          "brand": "URX",
+          "model": "Core 75HE",
+          "board": 4325
         }
       ]
     },
@@ -1551,6 +1603,11 @@
         {
           "brand": "SteelSeries",
           "model": "Apex Pro Gen 3",
+          "status": "Implemented; awaiting hardware testing"
+        },
+        {
+          "brand": "SteelSeries",
+          "model": "Apex Pro Mini Wireless",
           "status": "Implemented; awaiting hardware testing"
         },
         {
@@ -1812,17 +1869,12 @@
       "flag": 536870912,
       "protocol": 3,
       "runtime": "generic-telemetry",
-      "note": "Flag comes from backend telemetry genericProtocol (family match, no catalog token); no NativeNotice condition is generated. docs/current/GENERIC_PROTOCOL_SUPPORT_2026-10-07.md IPI Flash 75 PRO / Gemini Seven-Star is hardware-confirmed on generic SparkLink protocol 4, but its exact built-in layout is pending (2026-11-03).",
+      "note": "Flag comes from backend telemetry genericProtocol (family match, no catalog token); no NativeNotice condition is generated. See docs/current/GENERIC_PROTOCOL_SUPPORT_2026-10-07.md. Exact IPI Flash 75 PRO board 001A0010 clears the generic notice after live travel proof.",
       "models": [
         {
           "brand": "FuryCube",
           "model": "M35HE",
           "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "IPI / QBZ",
-          "model": "Flash 75 PRO / Gemini Seven-Star",
-          "status": "Implemented; layout pending"
         },
         {
           "brand": "ARDOR GAMING",
@@ -1844,6 +1896,36 @@
         {
           "brand": "Corsair",
           "model": "VANGUARD PRO 96",
+          "status": "Implemented; awaiting hardware testing"
+        }
+      ]
+    },
+    {
+      "id": "FuryCubeM30",
+      "flag": 137438953472,
+      "protocol": 29,
+      "tokens": [
+        "4753F0DAF07C430B"
+      ],
+      "models": [
+        {
+          "brand": "FuryCube",
+          "model": "M30HE",
+          "status": "Implemented; awaiting hardware testing"
+        }
+      ]
+    },
+    {
+      "id": "MadlionsNano68Pro",
+      "flag": 274877906944,
+      "protocol": 29,
+      "tokens": [
+        "70E2D18C65DFBD64"
+      ],
+      "models": [
+        {
+          "brand": "MADLIONS",
+          "model": "NANO68 Pro",
           "status": "Implemented; awaiting hardware testing"
         }
       ]

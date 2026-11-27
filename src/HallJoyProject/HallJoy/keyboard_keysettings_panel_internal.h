@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <cstdint>
+#include <vector>
 
 #include <objidl.h>
 #include <gdiplus.h>
@@ -66,7 +67,11 @@ extern KspCurveMorphState g_kspMorph;
 
 // Triggers morph animation from current visual state to 'newKs'.
 // If 'animate' is false, snaps immediately.
-void Ksp_StartCurveMorph(const KeyDeadzone& newKs, bool animate = true);
+void Ksp_StartCurveMorph(const KeyDeadzone& newKs, bool animate = true, bool keepSelectionFade = false);
+// Transient retained-graph crossfade, using the existing graph animation timer.
+bool Ksp_GraphBeginSelectionFade();
+bool Ksp_GraphSelectionFadeRunning();
+void Ksp_GraphCancelSelectionFade();
 
 // Returns currently interpolated curve for drawing.
 // If not animating, returns target (active) settings.
@@ -85,6 +90,8 @@ KspCurvePreset Ksp_GetSelectedPreset();
 void           Ksp_SetSelectedPreset(KspCurvePreset p);
 void           Ksp_ApplyPresetToActive(KspCurvePreset p);
 
+// Retained-only background curves for other currently bound gamepad actions.
+void Ksp_CollectBackgroundCurves(std::vector<KeyDeadzone>& out);
 KeyDeadzone Ksp_GetActiveSettings();
 void        Ksp_SaveActiveSettings(const KeyDeadzone& ks);
 void        Ksp_SyncUI();

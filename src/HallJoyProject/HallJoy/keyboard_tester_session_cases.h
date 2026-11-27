@@ -8,6 +8,10 @@
 #include <cstring>
 #include "mchose_ace68gt_protocol.h"
 #include "mchose_ace60_protocol.h"
+#include "furycube_m30_protocol.h"
+#include "madlions_nano68_protocol.h"
+#include "mchose_jet75_backend.h"
+#include "keyboard_layout.h"
 #include "physical_analog_state.h"
 #include "generated/layout_pipeline/identities.h"
 #include <cwchar>
@@ -41,6 +45,7 @@ struct HatorRadio {
     bool Read(rongyuan::Report& report) {
         ++now;
         report={};
+        if(!command[1] || command[1]==0xf6){report=cached;return true;}
         if(command[1]==0x1b){report=cached;return true;} // Fire-and-forget does not replace the USB reply.
         if(command[1]==0xf0){report[1]=0xf0;report[2]=1;report[3]=8;report[8]=markerEcho?command[8]:0;cached=report;return true;}
         if(command[1]==0xf7){
@@ -256,6 +261,7 @@ inline int KeydousRf() {
 }
 
 inline bool He108RfCase(unsigned scenario) {
+    if(scenario>=11)return receiver_sync_cases::He108Restart(scenario-11);
     constexpr unsigned vid=0x3151,pid=0x5038,board=3365;
     HatorRadio io;
     io.hator=false;
@@ -263,7 +269,7 @@ inline bool He108RfCase(unsigned scenario) {
     io.markerEcho=scenario!=1;
     io.offline=scenario==4;
     io.badDepth=scenario==2;
-    ry_receiver::Client radio(io,false,ry_receiver::Client<HatorRadio>::kRemoteDispatchUs);
+    ry_receiver::Client radio(io,false,ry_receiver::Client<HatorRadio>::kRemoteDispatchUs,ry_receiver::BootstrapIdentitySync(vid,pid));
     const bool eligible=ry_receiver::Identity(vid,pid,0xffff,2,65,scenario==5?1:2);
     if(scenario==5)return !eligible && io.now==0;
     if(!eligible)return false;
@@ -281,7 +287,7 @@ inline bool He108RfCase(unsigned scenario) {
     const auto* preset=layout_identity::Match(token);
     if(!proof || !preset || std::wcscmp(preset,L"EPOMAKER HE108 ANSI") ||
        model->rangeUm!=3300)return false;
-    const bool sync=radio.BeginResponseSync();
+    const bool sync=radio.ResponseSyncActive() || radio.BeginResponseSync();
     if(sync!=io.markerEcho)return false;
     if(scenario==8){
         io.readNever=true;radio.timeoutUs=9000;rongyuan::Report optional{};
@@ -364,11 +370,11 @@ inline bool He108RfCase(unsigned scenario) {
 
 inline int He108Rf() {
     unsigned positives=0,negatives=0;
-    for(unsigned scenario=0;scenario<11;++scenario)if(He108RfCase(scenario)){
-        if(scenario<3 || (scenario>=6 && scenario<=9))++positives;else ++negatives;
+    for(unsigned scenario=0;scenario<18;++scenario)if(He108RfCase(scenario)){
+        if(scenario<3 || (scenario>=6 && scenario<=9) || (scenario>=11 && scenario<=13) || scenario==16 || scenario==17)++positives;else ++negatives;
     }
-    const bool ok=positives==7 && negatives==4;
-    wprintf(L"HE108_RF_SELF_TEST=%ls scenarios=%u negatives=%u proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout=1 hardware_opened=0 stream_before_table=1 pending_cleanup=1 supported_no_notice=1 physical_channels=104\n",
+    const bool ok=positives==12 && negatives==6;
+    wprintf(L"HE108_RF_SELF_TEST=%ls scenarios=%u negatives=%u proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout=1 hardware_opened=0 stream_before_table=1 pending_cleanup=1 supported_no_notice=1 physical_channels=104 bootstrap_sync=1 restart_without_reset=1 pending_fc_cleanup=1 feature_report_widths=1 unprimed_get_recovery=1\n",
         ok?L"PASS":L"FAIL",positives,negatives);
     return ok?0:99;
 }
@@ -547,4 +553,285 @@ inline int Ace60() {
         ok?L"PASS":L"FAIL",passed,negatives);
     return ok?0:96;
 }
+
+struct M30Fixture {
+    furycube_m30::Base base{0,4,0xaa,0xbb};
+    jet75::Settings settings{};
+    unsigned baseReads=0,writes=0;
+    bool unavailable=false,race=false,stopped=false,ignoreWrite=false,unexpectedCommand=false;
+    bool ReadBase(furycube_m30::Base& value) {
+        value=base;
+        if(++baseReads==2 && race)value[0]=1;
+        return !unavailable;
+    }
+    bool ReadSettings(jet75::Settings& value) {value=settings;return !unavailable;}
+    bool Cancelled()const{return stopped;}
+    void Write(const jet75::Report& request) {
+        ++writes;
+        if(request!=jet75::FlagWrite(0,settings[7],!(settings[7]&8))){unexpectedCommand=true;return;}
+        if(!ignoreWrite)settings[7]=request[8];
+    }
+};
+
+inline bool M30Preset() {
+    using namespace furycube_m30;
+    const auto* model=jet75::FindModel(Vid,Pid);
+    if(!model || !model->FuryCubeM30() || model->keyCount+1!=std::size(Slots))return false;
+    const auto token=layout_identity::Token(model->layoutProtocol,model->layoutProduct);
+    const auto* name=layout_identity::Match(token);
+    if(!token || !name || std::wstring_view(name)!=L"FuryCube M30HE Keypad")return false;
+    if(layout_identity::Token(model->layoutProtocol,"M30HE-19F5-FF8B"))return false;
+    for(int i=0;i<KeyboardLayout_GetPresetCount();++i){
+        if(std::wstring_view(KeyboardLayout_GetPresetName(i))!=name)continue;
+        std::vector<KeyDef> keys;
+        std::vector<std::wstring> labels;
+        if(!KeyboardLayout_GetPresetSnapshot(i,keys,labels,nullptr,nullptr) || keys.size()!=std::size(Slots))return false;
+        for(const auto hid:Slots)
+            if(std::count_if(keys.begin(),keys.end(),[hid](const KeyDef& key){return key.hid==hid;})!=1)return false;
+        return true;
+    }
+    return false;
+}
+
+inline bool M30Scenario(unsigned n) {
+    using namespace furycube_m30;
+    if(!IsControl(Vid,Pid,1,1,0,65,65))return false;
+    if(n==4)return !IsControl(Vid,0xff8b,1,1,0,65,65) && !IsControl(0x0c45,0x652f,1,1,0,65,65);
+    if(n==5)return !IsControl(Vid,Pid,2,1,0,65,65) && !IsControl(Vid,Pid,1,1,0,64,65);
+    M30Fixture io;
+    for(unsigned i=0;i<io.settings.size();++i)io.settings[i]=static_cast<std::uint8_t>(i*17+2);
+    io.settings[2]=0xaa;io.settings[3]=0xbb;io.settings[7]=n==2?12:4;
+    if(n==3)io.base={0,0,0,0}; // The separate settings record still has its stock marker.
+    if(n==8)io.base[0]=1;
+    if(n==9)io.settings[3]=0;
+    if(n==10)io.settings[0]|=1;
+    io.race=n==11;io.unavailable=n==12;io.stopped=n==13;io.ignoreWrite=n==15;
+    bool attempted=n==14;
+    auto expectedSettings=io.settings;
+    Report info{0xaa,3,0,0,22,0,0,0,0x11,0x01};
+    constexpr char stamp[]="Nov 24 2025,11:42:21";
+    std::copy_n(stamp,sizeof(stamp)-1,info.begin()+10);
+    if(n==6)info[10]='X';
+    info[3]=jet75::Checksum(info);
+    if(n==7)++info[3];
+    Lease lease;
+    const auto mode=lease.Activate(io,info,attempted);
+    constexpr Result expected[]{Result::Verified,Result::Verified,Result::AlreadyEnabled,Result::Verified,
+        Result::UnknownBuild,Result::UnknownBuild,Result::UnknownBuild,Result::UnknownBuild,Result::OtherProfile,
+        Result::InvalidSettings,Result::ResetArmed,Result::ProfileChanged,Result::Unreadable,Result::Cancelled,
+        Result::AttemptSpent,Result::WriteUnverified};
+    if(mode!=expected[n] || io.unexpectedCommand)return false;
+    if(n>=6){
+        if(n==15)return io.writes==1 && lease.owned && lease.Restore(io)==Result::AlreadyRestored;
+        return !io.writes && !lease.owned && io.settings==expectedSettings;
+    }
+
+    Travel travel;
+    if(n==1){travel.limits[9]=static_cast<std::uint16_t>(Limit(1));travel.limits[14]=static_cast<std::uint16_t>(Limit(2));}
+    Report packet{0xa0,0x10,0,26};
+    // These bytes are measurement/descriptor metadata, including zero or unknown values.
+    packet[14]=n==1?0xff:0;packet[15]=0;
+    jet75::Sample sample{};
+    if(!travel.Consume(packet,sample) || sample.hid!=26 || sample.milli)return false;
+    packet[7]=127;
+    if(!travel.Consume(packet,sample) || sample.milli!=(n==1?372:339))return false;
+    packet[3]=4;packet[7]=210;
+    if(!travel.Consume(packet,sample) || sample.hid!=4 || travel.peak!=2)return false;
+    packet[3]=26;packet[7]=0;
+    if(!travel.Consume(packet,sample) || travel.active!=1 || travel.releases!=1)return false;
+    packet[3]=4;
+    if(!travel.Consume(packet,sample) || travel.active || travel.releases!=2)return false;
+    packet[1]=0xf0;packet[2]=0xff;packet[3]=1;packet[6]=1;packet[7]=119;
+    if(!travel.Consume(packet,sample) || sample.hid!=Fn || sample.milli!=1000)return false;
+    packet[6]=2;
+    if(travel.Consume(packet,sample) || travel.rejected!=1)return false;
+    if(n==3){io.base[0]=2;io.settings[71]=0x32;expectedSettings[71]=0x32;}
+    const auto restored=lease.Restore(io);
+    return io.settings==expectedSettings && !io.unexpectedCommand &&
+        (n==2 ? !io.writes && restored==Result::NoOwnedWrite : io.writes==2 && restored==Result::Verified);
+}
+
+inline int FuryCubeM30() {
+    unsigned scenarios=0,negatives=0;
+    for(unsigned n=0;n<16;++n){
+        if(M30Scenario(n)){if(n<4)++scenarios;else ++negatives;}
+        else wprintf(L"M30 HE scenario %u failed\n",n);
+    }
+    const bool layout=M30Preset();
+    const bool ok=scenarios==4 && negatives==12 && layout;
+    wprintf(L"FURYCUBE_M30HE_SELF_TEST=%ls scenarios=%u negatives=%u physical_channels=29 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout=%u hardware_opened=0\n",
+        ok?L"PASS":L"FAIL",scenarios,negatives,layout?1u:0u);
+    return ok?0:97;
+}
+
+struct Nano68Fixture {
+    jet75::Settings settings{};
+    unsigned writes=0;
+    bool unreadable=false, cancelled=false, unverified=false, wrongWrite=false;
+
+    bool ReadSettings(jet75::Settings& result, bool) {
+        result=settings;
+        return !unreadable;
+    }
+    bool Cancelled() const { return cancelled; }
+    void Write(const jet75::Report& request) {
+        ++writes;
+        wrongWrite |= request!=jet75::FlagWrite(0,settings[7],!(settings[7]&8));
+        if(!unverified)settings[7]=request[8];
+    }
+};
+
+inline bool Nano68Layout() {
+    using namespace madlions_nano68;
+    const auto* model=jet75::FindModel(Vid,Pid);
+    if(!model || !model->Nano68Pro() || model->keyCount+1!=Channels)return false;
+    const auto token=layout_identity::Token(model->layoutProtocol,model->layoutProduct);
+    const auto* name=layout_identity::Match(token);
+    if(!token || !name || std::wstring_view(name)!=L"MADLIONS NANO68 Pro ANSI" ||
+       layout_identity::Token(model->layoutProtocol,"NANO68PRO-373B-106B"))return false;
+    for(int i=0;i<KeyboardLayout_GetPresetCount();++i){
+        if(std::wstring_view(KeyboardLayout_GetPresetName(i))!=name)continue;
+        std::vector<KeyDef> keys;
+        std::vector<std::wstring> labels;
+        if(!KeyboardLayout_GetPresetSnapshot(i,keys,labels,nullptr,nullptr) || keys.size()!=Channels)return false;
+        for(const auto& key:keys){
+            if(key.hid!=Fn && !std::binary_search(std::begin(Keys),std::end(Keys),key.hid))return false;
+        }
+        return std::count_if(keys.begin(),keys.end(),[](const auto& key){return key.hid==Fn;})==1;
+    }
+    return false;
+}
+
+inline bool Nano68Scenario(unsigned n, bool firmware110 = false) {
+    using namespace madlions_nano68;
+    if(!IsControl(Vid,Pid,1,0,65,65,0))return false;
+    if(n==3)return !IsControl(Vid,0x106b,1,0,65,65,0) && !IsControl(Vid,0x202e,1,0,65,65,0);
+    if(n==4)return !IsControl(Vid,Pid,1,6,65,65,0) && !IsControl(Vid,Pid,1,0,64,65,0) &&
+        !IsControl(Vid,Pid,1,0,65,65,65);
+    Nano68Fixture io;
+    for(unsigned i=0;i<io.settings.size();++i)io.settings[i]=static_cast<std::uint8_t>(2+i*17);
+    io.settings[2]=0xaa;
+    io.settings[3]=n==7?0:0xbb;
+    io.settings[7]=n==1?0x8b:0x83;
+    if(n==8)io.settings[0]|=1;
+    io.unreadable=n==9;
+    io.cancelled=n==10;
+    io.unverified=n==12;
+    auto original=io.settings;
+    bool attempted=n==11;
+    auto info=Report{0xaa,3,0,0,22,0,0,0,0x08,0x01};
+    if(firmware110){
+        // Reply fields from the official 1.10 firmware replay.
+        info[8]=0x10;
+        std::memcpy(info.data()+10,"Apr  8 2025,15:17:01",20);
+    }else{
+        std::copy(std::begin(BuildStamp),std::end(BuildStamp),info.begin()+10);
+    }
+    if(n==5)++info[10];
+    info[3]=jet75::Checksum(info);
+    if(n==6)++info[3];
+    Lease lease;
+    const auto result=lease.Activate(io,info,attempted);
+    constexpr Result expected[]{Result::Verified,Result::AlreadyEnabled,Result::Verified,
+        Result::Unreviewed,Result::Unreviewed,Result::Unreviewed,Result::Unreviewed,
+        Result::InvalidSettings,Result::ResetArmed,Result::Unreadable,Result::Cancelled,
+        Result::AttemptSpent,Result::UnverifiedWrite};
+    if(result!=expected[n] || io.wrongWrite)return false;
+    if(n>=5){
+        if(n==12)return lease.owned && io.writes==1 && lease.Restore(io)==Result::AlreadyRestored;
+        return !lease.owned && !io.writes && io.settings==original;
+    }
+
+    Travel travel;
+    // Reconstructed from the firmware replay. W and A have distinct physical IDs.
+    jet75::Sample sample{};
+    Report packet{0xa0,0x10,0,26,0,0,0,0};
+    packet[14]=1;
+    packet[15]=94;
+    if(!travel.Consume(packet,sample) || sample.hid!=26 || sample.milli)return false;
+    packet[7]=105;
+    if(!travel.Consume(packet,sample) || sample.milli!=300)return false;
+    packet[3]=4;packet[7]=201;
+    if(!travel.Consume(packet,sample) || sample.hid!=4 || travel.peak!=2)return false;
+    packet[3]=26;packet[7]=0;
+    if(!travel.Consume(packet,sample) || travel.held!=1 || travel.releases!=1)return false;
+    packet[3]=4;
+    if(!travel.Consume(packet,sample) || travel.held || travel.releases!=2)return false;
+    packet[2]=4;packet[3]=0;packet[7]=172;
+    if(!travel.Consume(packet,sample) || sample.hid!=226)return false;
+    packet[2]=3;
+    if(travel.Consume(packet,sample) || travel.rejected!=1)return false;
+    packet[1]=0xf0;packet[2]=0xff;packet[3]=1;
+    packet[6]=1;packet[7]=94;
+    if(!travel.Consume(packet,sample) || sample.hid!=Fn || sample.milli!=1000)return false;
+    packet[7]=95;
+    if(travel.Consume(packet,sample) || travel.rejected!=2)return false;
+    if(n==2){
+        // Internal lighting changes made after the initial write must survive cleanup.
+        io.settings[9]=original[9]=73;
+    }
+    const auto restored=lease.Restore(io);
+    return io.settings==original && !io.wrongWrite &&
+        (n==1 ? !io.writes && restored==Result::NoOwnedWrite : io.writes==2 && restored==Result::Verified);
+}
+
+inline bool Nano68SharedQuery(unsigned n, bool firmware110) {
+    using namespace madlions_nano68;
+    // This transport deliberately offers no settings-write operation.
+    struct Queries {
+        Report info{};
+        jet75::Settings settings{};
+        bool infoOk=true,settingsOk=true;
+        unsigned reads=0;
+        bool ReadInfo(Report& out){out=info;return infoOk;}
+        bool ReadSettingsHeader(jet75::Settings& out){++reads;out=settings;return settingsOk;}
+    } io;
+    io.info={0xaa,3,0,0,22,0,0,0,0x08,0x01};
+    if(firmware110){
+        io.info[8]=0x10;
+        std::memcpy(io.info.data()+10,"Apr  8 2025,15:17:01",20);
+    }else{
+        std::copy(std::begin(BuildStamp),std::end(BuildStamp),io.info.begin()+10);
+    }
+    if(n==4)++io.info[10];
+    io.info[3]=jet75::Checksum(io.info);
+    if(n==5)++io.info[3];
+    io.infoOk=n!=3;
+    io.settingsOk=n!=2;
+    io.settings[2]=0xaa;
+    io.settings[3]=n==6?0:0xbb;
+    io.settings[FlagOffset]=n==0?DebugBit:0;
+    constexpr SharedState expected[]{SharedState::StreamOn,SharedState::StreamOff,
+        SharedState::SettingsUnavailable,SharedState::InfoUnavailable,SharedState::Unreviewed,
+        SharedState::InfoUnavailable,SharedState::InvalidSettings};
+    const auto inspected=InspectShared(io);
+    return inspected.state==expected[n] && io.reads==(n<3 || n==6?1u:0u) &&
+        inspected.version==(n==3 || n==5?0u:firmware110?Version110:Version);
+}
+
+inline int MadlionsNano68() {
+    unsigned scenarios=0,negatives=0;
+    for(unsigned n=0;n<13;++n){
+        if(Nano68Scenario(n)){if(n<3)++scenarios;else ++negatives;}
+        else wprintf(L"Nano 68 Pro scenario %u failed\n",n);
+    }
+    for(const unsigned n:{0u,1u,5u}){
+        if(Nano68Scenario(n,true)){if(n<3)++scenarios;else ++negatives;}
+        else wprintf(L"Nano 68 Pro 1.10 scenario %u failed\n",n);
+    }
+    const bool layout=Nano68Layout();
+    unsigned sharedQueries=0;
+    for(const bool firmware110:{false,true}){
+        for(unsigned n=0;n<7;++n){
+            if(Nano68SharedQuery(n,firmware110))++sharedQueries;
+            else wprintf(L"Nano 68 Pro shared query version 1.%02u case %u failed\n",firmware110?10u:8u,n);
+        }
+    }
+    const bool sharedReader=MchoseJet75_TestNanoSharedRead();
+    const bool ok=scenarios==5 && negatives==11 && sharedQueries==14 && sharedReader && layout;
+    wprintf(L"MADLIONS_NANO68_SELF_TEST=%ls scenarios=%u negatives=%u physical_channels=68 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout=%u shared_queries=%u shared_reader=%u hardware_opened=0\n",
+        ok?L"PASS":L"FAIL",scenarios,negatives,layout?1u:0u,sharedQueries,sharedReader?1u:0u);
+    return ok?0:98;
+}
+
 }

@@ -34,13 +34,20 @@ inline std::atomic<int>& K4FirmwareMultiKey() noexcept {
     static std::atomic<int> state{-1};
     return state;
 }
+inline std::atomic<int>& K4FirmwareButtonThresholds() noexcept {
+    static std::atomic<int> state{-1};
+    return state;
+}
+inline std::atomic<int>& K4FirmwareBindingCurves() noexcept {
+    static std::atomic<int> state{-1};return state;
+}
 class Client {
     Channel& channel_;
     CommittedProfile own_;
     CommittedProfile* committed_;
     std::uint32_t token_=0, sequence_=0, crc_=0;
     std::uint64_t heartbeatAt_=0;
-    bool active_=false, burst_=false, sparse_=false, keepAltTab_=false, delta_=false, park_=false, multiKey_=false;
+    bool active_=false, burst_=false, sparse_=false, keepAltTab_=false, delta_=false, park_=false, multiKey_=false, buttonThresholds_=false, bindingCurves_=false;
     std::uint8_t lastStatus_=0xff; // status byte of the last reply, 0xff when none arrived
     Packet lastReply_{};
     std::uint32_t strayReports_=0;
@@ -115,6 +122,8 @@ public:
     bool SupportsKeepAltTab() const noexcept { return keepAltTab_; }
     bool SupportsPark() const noexcept { return park_; }
     bool SupportsMultiKey() const noexcept { return multiKey_; }
+    bool SupportsButtonThresholds() const noexcept { return buttonThresholds_; }
+    bool SupportsBindingCurves() const noexcept { return bindingCurves_; }
     // Status byte of the last firmware reply (0xff: no reply). Diagnostics only.
     std::uint8_t LastStatus() const noexcept { return lastStatus_; }
     // Commit rejection with status 8: the non-physical key slot and its kind
@@ -125,12 +134,16 @@ public:
     std::uint32_t StrayReports() const noexcept { return strayReports_; }
     std::uint32_t Token() const noexcept { return token_; }
     bool Status(Packet& reply) {
-        Packet request{}; request[1]=0x70;
+        Packet request{}; request[1]=0x70;request[8]=4;
         if(!Query(request,reply,false)) return false;
         // The announced profile size is the capability: r9 reports the HJP2 size.
         const auto announced=hjk4_u16(reply.data()+18);
-        if (announced!=HJO_PROFILE_BYTES && announced!=HJO_PROFILE_BYTES_V2) return false;
-        multiKey_=announced==HJO_PROFILE_BYTES_V2;
+        if (announced!=HJO_PROFILE_BYTES && announced!=HJO_PROFILE_BYTES_V2 && announced!=HJO_PROFILE_BYTES_V3 && announced!=HJO_PROFILE_BYTES_V4) return false;
+        multiKey_=announced>=HJO_PROFILE_BYTES_V2;
+        buttonThresholds_=announced>=HJO_PROFILE_BYTES_V3;
+        bindingCurves_=announced>=HJO_PROFILE_BYTES_V4;
+        K4FirmwareBindingCurves().store(bindingCurves_?1:0);
+        K4FirmwareButtonThresholds().store(buttonThresholds_ ? 1 : 0);
         K4FirmwareMultiKey().store(multiKey_ ? 1 : 0);
         burst_=(reply[17]&4)!=0;sparse_=(reply[17]&16)!=0;
         keepAltTab_=(reply[17]&HJO_CAP_KEEP_ALT_TAB)!=0;
@@ -142,7 +155,9 @@ public:
         const unsigned size=hjo_profile_encode(wire.data(),wire.size(),&profile);
         if (!size) return false;
         Packet request{},reply{};
-        if (!Status(reply) || (size==HJO_PROFILE_BYTES_V2 && !multiKey_)) return false;
+        if (!Status(reply) || (size>=HJO_PROFILE_BYTES_V2 && !multiKey_) ||
+            (size>=HJO_PROFILE_BYTES_V3 && !buttonThresholds_) ||
+            (size==HJO_PROFILE_BYTES_V4 && !bindingCurves_)) return false;
         // A parked keyboard already exposes the native interface: reopening it
         // needs no USB re-enumeration.
         const bool parked=reply[3]==HJO_PARKED && reply[16];
@@ -172,7 +187,9 @@ public:
         if (!active_) return false;
         std::array<std::uint8_t,HJO_PROFILE_BYTES_MAX> wire{};
         const unsigned size=hjo_profile_encode(wire.data(),wire.size(),&profile);
-        if (!size || (size==HJO_PROFILE_BYTES_V2 && !multiKey_)) return false;
+        if (!size || (size>=HJO_PROFILE_BYTES_V2 && !multiKey_) ||
+            (size>=HJO_PROFILE_BYTES_V3 && !buttonThresholds_) ||
+            (size==HJO_PROFILE_BYTES_V4 && !bindingCurves_)) return false;
         return hjk4_u32(wire.data()+size-4)==crc_ ? KeepAlive() : Upload(wire.data(),size);
     }
     bool Depth(std::array<std::uint16_t,HJO_SLOTS>& values) {

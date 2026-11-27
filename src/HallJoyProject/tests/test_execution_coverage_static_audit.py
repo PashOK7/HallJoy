@@ -8,6 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 TESTS = ROOT / "src/HallJoyProject/tests"
 PORTABLE_RUNNER = (ROOT / "tools/run_native_backend_checks.py").read_text(encoding="utf-8-sig")
+SUPPORT_RUNNER = (ROOT / "tools/check_support_diagnostics.py").read_text(encoding="utf-8-sig")
 PROFILE_RUNNER = (ROOT / "tools/run_profile_transaction_tests.ps1").read_text(encoding="utf-8-sig")
 SANITIZER_RUNNERS = "\n".join(
     (ROOT / runner).read_text(encoding="utf-8-sig")
@@ -25,6 +26,8 @@ def route_for(test: Path) -> str | None:
         return "portable-protocol-convention"
     if test.name in PORTABLE_RUNNER:
         return "portable-explicit"
+    if "fixed_tests.extend(support_tests(hall, tests))" in PORTABLE_RUNNER and test.name in SUPPORT_RUNNER:
+        return "portable-support-diagnostics"
     return None
 
 

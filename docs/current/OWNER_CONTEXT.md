@@ -1,6 +1,6 @@
 # HallJoy — действующий контекст владельца
 
-Актуализировано 2026-10-31 по запросу адаптировать рабочий контур для Codex.
+[Аудит сохранности исправлений](LOST_FIXES_AUDIT_2026-11-17.md), 2026-11-17.
 Это короткий вход. Все прежние записи сохранены в
 [полной истории решений](../archive/OWNER_CONTEXT_BEFORE_CODEX_2026-10-31.md).
 История читается по модели/функции; поздние решения владельца важнее ранних аудитов.
@@ -99,8 +99,8 @@
   если он работал. Не создавать папки выдачи ради занятого EXE. При зависании
   допустимо завершить проверенный процесс и детей; elevated access denied —
   taskkill через UAC без /F, как в AGENTS.md. Не восстанавливать интерактивный UI Hidden.
-- Обычное изменение: один native suite с кешем и одна release build. Не включать
-  `HALLJOY_NO_TEST_CACHE=1` и не повторять PASS без относящегося изменения.
+- Обычное изменение: `build_release.ps1 -RunNativeChecks`. Кеш включён.
+  Не повторять PASS без относящегося изменения.
   `research_reference_checks.py --record` только при изменении pinned source.
   Не запускать беспричинные длительные soak; проверки короткие и по гипотезе.
 - Pause освобождает клавиатуру/providers, без скрытого удержания аналога ради Resume.
@@ -168,25 +168,20 @@ Detailed revision2 admission, lifecycle and exact-image checks in linked report.
 
 2026-11-16 [NJ98 RF rev8](KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md): late pages applied; vendor10ms command handoff restored. RF retest pending; USB confirmed.
 
-2026-11-03 [IPI Flash 75 PRO / Gemini Seven-Star](IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md):
-owner confirms it works; log28 wired1CA6:1A10 SparkLink,353121 updates/0 failures.
-Exact preset missing: no Supported until geometry/catalog/Sheet gates.
-Main!A386:C386 IPI/QBZ alias, yellow Implemented; layout pending. Drive/Sheets
-read/write and structure verified; details in SHEETS_RECONNECT_2026-11-03.md.
+2026-11-24 [IPI Flash 75 PRO / Gemini Seven-Star](IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md):
+Supported on wired 1CA6:1A10, board 001A0010. Official 82-key ANSI preset with
+live SparkLink autoselection. Earlier physical log28 showed 353121 updates and
+0 failures. Main!C388 green and compiled catalog verified. Ordinary EXE
+f5824d84 installed after production replay and profile tests.
 
 2026-11-13 [ARDOR Viper](ARDOR_VIPER_2026-11-13.md): raw82-channel0x23
 trial replaces lossy events. Tester confirmed operation 11-15. ANSI auto-layout
 and no manual calibration. Depth scale remains provisional; Main!C61 yellow.
 
-2026-11-13 [Akko 5087 V3 HE](AKKO_5087_V3_HE_2026-11-13.md): точный3131 /3151:5029,
-read-only E5/FE full matrix87 + встроенная ANSI/автовыбор; калькулятор display-only.
-Официальный драйвер называет3131 V3 HE; старое имя community не основание отказа.
-Без ручной калибровки/событий/записи настроек. Соседние прошивки replay PASS;
-точный3131 бинарник не получен, физические range/releases pending. Experimental.
-EXE9d55f0fd,25 image-сценариев и полные build/profile/recovery gates PASS.
-Sheet C35 yellow;284 notices/91 Supported-layouts live PASS.
+[Akko 5087 V3 HE](AKKO_5087_V3_HE_2026-11-13.md): Experimental, exact 3131/3151:5029, read-only E5/FE, ANSI auto. Image replay PASS, hardware pending. C35 yellow.
+[Akko 5075 V5 HE](AKKO_5075_V5_HE_2026-11-24.md): USB HE-B board 3951 Supported. Boards 3779, 3964 and 4060 Experimental.
 2026-11-16 [F75 HE](AULA_F75_HE_2026-11-13.md): red; stock trials off, research retained; Sheet C134 verified.
-[Akko MOD007 V5 HE](AKKO_MOD007_V5_HE_2026-11-16.md): log58=3113/5029; read-only matrix +80-key ANSI; physical test pending.
+[Akko MOD007 V5 HE](AKKO_MOD007_V5_HE_2026-11-16.md): log63 analog confirmed; E5 fix/retest pending; C38 yellow.
 2026-11-14 [BOOM68-USB](BOOM68_USB_2026-11-14.md): Supported USB stock1.10 ANSI.
 Tester confirmed. Log shows67 channels,9 exercised/9 released,3 simultaneous.
 Sheet Main!C482 green. Trial notice retained for the alternate status getter.
@@ -195,7 +190,16 @@ V108 firmware acquired/replayed; E0 absent, separate04/05/06 protocol36.
 81 magnetic A0 channels includingFn +83-control ANSI auto-layout. Guarded debug
 bit persists in flash; restore owned bit on exit, preserve pre-enabled. Source
 cutoff<=9/bottomsnap5, physical typing/loss/range pending; LIMITED_ONLY review.
-EXE605d4556:27 GT75 session cases +3 isolated Win32 I/O cases;8-family/full
-catalog/profile/recovery PASS. Main!C548 yellow. Tester confirmed operation 11-14,
-log pending.
-2026-11-16 [1.6.16](RELEASE_1.6.16_PUBLICATION_2026-11-16.md): published; EXE a81447d7; CPU90%.
+GT75 session/I/O/build checks PASS; C548 yellow. Tester confirmed11-14; log pending.
+[UI](GAMEPAD_BINDING_CURVES_2026-11-16.md):HJP4 flashed.
+[HE108](HE108_RESTART_LOG62_2026-11-17.md):19 PASS; C264 green11-17.
+
+[MG75S HE](MONSGEEK_MG75S_HE_2026-11-17.md): log30: 1674/5009 RF2.00 Supported; 4035 Experimental.
+
+[M68 HE Pro](WOMIER_M68_HE_PRO_2026-11-17.md): 3719/9016: idle depth confirmed, sticking reported.
+
+[ROG Falcata](ROG_FALCATA_M703_2026-11-24.md): stock M703 8.00.24 closed. Wired 0B05:1C2F named red notice. Main!C66 No usable analog found (verified).
+
+[Ace 68 III and KL166](ACE68III_KL166_TESTER_LOGS_2026-11-24.md): Experimental, EXE 094891bd verified. Physical retest pending.
+
+[FUN68 / AK980](FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md): 3091 Supported; 2811 yellow; 8043 incomplete.

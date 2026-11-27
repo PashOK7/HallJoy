@@ -5,15 +5,16 @@
 #include <cstring>
 namespace halljoy::apex {
 constexpr std::uint16_t kVid=0x1038,kPid=0x1610;
-inline bool SupportedIdentity(unsigned vid,unsigned pid){return vid==kVid && (pid==kPid || pid==0x1614 || pid==0x1640 || pid==0x1642);}
+inline bool SupportedIdentity(unsigned vid,unsigned pid){return vid==kVid && (pid==kPid || pid==0x1614 || pid==0x1640 || pid==0x1642 || pid==0x1626);}
 inline const wchar_t* ModelName(unsigned pid){
- return pid==0x1642?L"SteelSeries Apex Pro TKL Gen 3":pid==0x1614?L"SteelSeries Apex Pro TKL":pid==0x1640?L"SteelSeries Apex Pro Gen 3":L"SteelSeries Apex Pro";
+ return pid==0x1626?L"SteelSeries Apex Pro Mini Wireless":pid==0x1642?L"SteelSeries Apex Pro TKL Gen 3":pid==0x1614?L"SteelSeries Apex Pro TKL":pid==0x1640?L"SteelSeries Apex Pro Gen 3":L"SteelSeries Apex Pro";
 }
 inline bool SupportedCollection(unsigned page,unsigned usage,unsigned in,unsigned out,unsigned feature){
  return page==0xffc0 && usage==1 && in==65 && out==65 && feature==643;
 }
 
 using Report=std::array<unsigned char,65>;
+enum class ExchangeResult { Received, ReadTimeout, InvalidReply, Failed };
 using Matrix=std::array<std::uint16_t,70>;
 // Official keyboard-app 4.16.8, inverse ROM map at 0x08023dd4.
 inline constexpr Matrix kMap={53,30,31,32,33,34,35,36,37,38,39,45,46,137,43,20,26,8,21,23,28,24,12,18,19,47,48,49,57,4,22,7,9,10,11,13,14,15,51,52,50,40,225,100,29,27,6,25,5,17,16,54,55,56,135,229,224,227,226,139,44,138,136,230,231,240,228,42,0,0};

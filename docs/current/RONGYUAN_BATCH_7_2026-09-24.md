@@ -135,3 +135,8 @@ Validation:
 Independent readback: all228 yellow rows match runtime notices; structure PASS146 blocks, zero issues. All1206 prior rows were compared: unchanged values outside authorized name/status edits, validation, non-border formatting, heights, unaffected effective colors, column widths and notes. Conditional rules preserve semantics with Google's expected coordinate shifts. Existing outlines changed only as required by inserted rows. No comments/notes added. This was native/API structural verification, not an owner visual acceptance claim.
 
 Snapshots/plan/evidence: `.local/rongyuan-batch7-sheet-before.packed.json`, `rongyuan-batch7-sheet-plan.json`, `rongyuan-batch7-sheet-after.packed.json`, `rongyuan-batch7-sheet-yellow.json`, `rongyuan-batch7-sheet-verification.json`.
+
+## JEDEL KL166 tester report (2026-11-24)
+
+The tester report shows a control match and zero eligible travel collections.
+[Report and scope](ACE68III_KL166_TESTER_LOGS_2026-11-24.md).

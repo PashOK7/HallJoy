@@ -871,6 +871,19 @@
           "url": ""
         },
         {
+          "id": "madlions_nano68_pro_ansi",
+          "model": "NANO68 Pro",
+          "brand": "MADLIONS",
+          "variant": "ANSI",
+          "count": 68,
+          "source": "docs/research/madlions-layout-reports/madlions_nano68_pro_ansi.json",
+          "sha256": "672ea2f0432a23916c49bf00a24e4cdc6690985a2d45b6cfc014d6c689b524ae",
+          "products": [
+            "NANO68PRO-373B-106D"
+          ],
+          "url": "https://hub.fgg.com.cn/"
+        },
+        {
           "id": "madlions_mad_68_pro_r_ansi",
           "model": "MAD 68 Pro R",
           "brand": "MADLIONS",
@@ -1060,6 +1073,19 @@
           "sha256": "c34e6e7087be78aa77b6e6ea5fb991e3555e04bacc0a5abeeed8e29ebd1a67b1",
           "products": [
             "110000000040"
+          ],
+          "url": ""
+        },
+        {
+          "id": "ipi_flash75_pro_ansi",
+          "model": "Flash 75 PRO / Gemini Seven-Star",
+          "brand": "IPI",
+          "variant": "ANSI",
+          "count": 82,
+          "source": "docs/research/ipi-flash75-pro-ansi.json",
+          "sha256": "9c3753f8047d754be3693c86eea5acb7673294191920f3575cd36196cd5aed56",
+          "products": [
+            "FLASH75PRO-1A10-001A0010-ANSI"
           ],
           "url": ""
         },
@@ -1652,6 +1678,19 @@
             "RY1B-2785"
           ],
           "url": ""
+        },
+        {
+          "id": "monsgeek_mg75s_he_ansi",
+          "model": "MG75S HE",
+          "brand": "MonsGeek",
+          "variant": "ANSI",
+          "count": 83,
+          "source": "docs/research/monsgeek-mg75s-he-ansi.json",
+          "sha256": "025357c20dae6649c1f9f46e4e979c1e0bb3234b4099daefd15508d78ff4624a",
+          "products": [
+            "MG75SHE-1674"
+          ],
+          "url": ""
         }
       ]
     },
@@ -1789,6 +1828,19 @@
           "sha256": "bbc231bf7cbc535319a9b04322d5ef8be8044da470762f137ab2aa6d1fdaa4b3",
           "products": [
             "SG8994HERGB"
+          ],
+          "url": ""
+        },
+        {
+          "id": "ajazz_ak980_max_he_ansi",
+          "brand": "AJAZZ",
+          "model": "AK980 MAX HE",
+          "variant": "ANSI",
+          "count": 101,
+          "source": "docs/research/ajazz-ak980-max-he-ansi.json",
+          "sha256": "847ac34603ecfca08532365f73cfee5631b2ae56f29bf38f03f5af226600c430",
+          "products": [
+            "AK980MAX-0C45-8043"
           ],
           "url": ""
         }
@@ -1930,6 +1982,49 @@
           "sha256": "c79d8f3a677123b273bef3458de308f6f3e7fd05b352bbc830697aea3262aca9",
           "products": [
             "AKKOMOD007V5HE-3113"
+          ],
+          "adapter": "reviewed-report"
+        },
+        {
+          "id": "akko_tac75_he_by_ansi",
+          "brand": "Akko",
+          "model": "TAC75 HE",
+          "variant": "ANSI",
+          "count": 83,
+          "source": "docs/research/akko-tac75-he-by-ansi.json",
+          "sha256": "560efd9f52158cdb6d7814dfec76cfd3438a4f10bae229dfd2d7ae9d79893e12",
+          "products": [
+            "11000000004D",
+            "11000000004E",
+            "110000000059"
+          ],
+          "adapter": "reviewed-report"
+        },
+        {
+          "id": "akko_5075_v5_he_ansi",
+          "brand": "Akko",
+          "model": "5075 V5 HE",
+          "variant": "ANSI",
+          "count": 83,
+          "source": "docs/research/rongyuan-stream/akko_5075_v5_he_ansi.json",
+          "sha256": "d3bedcd0984b601d8cbaa7a22a56d1ffb499b7564268408e0bb853855ea135fe",
+          "products": [
+            "RY1B-3779",
+            "RY1B-3951"
+          ],
+          "adapter": "reviewed-report"
+        },
+        {
+          "id": "akko_5075_v5_he_iso",
+          "brand": "Akko",
+          "model": "5075 V5 HE",
+          "variant": "ISO",
+          "count": 84,
+          "source": "docs/research/rongyuan-stream/akko_5075_v5_he_iso.json",
+          "sha256": "e6d73b5243c0d4cb019405a0cc0323fe4f1b7e208b0008400e381f1c9ac09fbb",
+          "products": [
+            "RY1B-3964",
+            "RY1B-4060"
           ],
           "adapter": "reviewed-report"
         }
@@ -2436,6 +2531,19 @@
             "RY1B-2518"
           ],
           "url": ""
+        },
+        {
+          "id": "ry_layout_3719",
+          "brand": "Womier",
+          "model": "M68 HE Pro",
+          "variant": "ANSI",
+          "count": 68,
+          "source": "docs/research/rongyuan-layouts/ry_layout_3719.json",
+          "sha256": "7e1be965383891ca57b2898c30ca396b90fc467438eda5a6d6375b2d8591101b",
+          "products": [
+            "RY1B-3719"
+          ],
+          "url": "https://gearhub.top/v4/js/ecd6705b.js"
         }
       ]
     },
@@ -2591,6 +2699,26 @@
         }
       ]
     },
+    "JEDEL": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/ACE68III_KL166_TESTER_LOGS_2026-11-24.md",
+      "models": [
+        {
+          "id": "jedel_kl166_ansi",
+          "brand": "JEDEL",
+          "model": "KL166",
+          "variant": "ANSI",
+          "count": 68,
+          "source": "docs/research/jedel-kl166-ansi.json",
+          "sha256": "82f64b57815f7a9c2935c5691c760f4fdc504aa9a53d9ebb412181ab2e2a49d0",
+          "products": [
+            "RY1B-2729"
+          ],
+          "url": ""
+        }
+      ]
+    },
     "HATOR": {
       "adapter": "reviewed-report",
       "runtime": true,
@@ -2685,6 +2813,20 @@
           "sha256": "fa3fdc166067809004ec8a343ea9f5d9e3d398fe0828b968ff4449b6dc25cfa3",
           "products": [
             "APEXPROTKLGEN3-1038-1642-JIS"
+          ],
+          "url": ""
+        },
+        {
+          "id": "steelseries_apex_pro_mini_wireless_ansi",
+          "brand": "SteelSeries",
+          "model": "Apex Pro Mini Wireless",
+          "variant": "ANSI",
+          "adapter": "reviewed-report",
+          "count": 61,
+          "source": "docs/research/steelseries-apex-mini-wireless-layout-reports/steelseries_apex_pro_mini_wireless_ansi.json",
+          "sha256": "f3544bfaae9c6f99373659d72b97943ed6c9bd359765e82ae33547703cb8b2a2",
+          "products": [
+            "APEXPROMINIWIRELESS-1038-1626-ANSI"
           ],
           "url": ""
         }
@@ -2911,6 +3053,48 @@
           "url": "https://langtu.driveall.cn/"
         }
       ]
-    }
+    },
+    "FuryCube": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/FURYCUBE_M30HE_LOG_2026-11-25.md",
+      "models": [
+        {
+          "id": "furycube_m30he_keypad",
+          "brand": "FuryCube",
+          "model": "M30HE",
+          "variant": "Keypad",
+          "count": 29,
+          "source": "docs/research/furycube-m30he-keypad.json",
+          "sha256": "4ddf3ce7152a6886a9d138a1b7b159294b9405144ba714eea54b8b0eeb8b58a1",
+          "products": [
+            "M30HE-19F5-FB28"
+          ],
+          "url": "https://www.furycube.com/pages/m30"
+        }
+      ]
+    },
+      "URX": {
+        "adapter": "reviewed-report",
+        "runtime": true,
+        "guide": "docs/current/URX_CORE_75HE_2026-11-26.md",
+        "models": [
+          {
+            "id": "urx_core75he_ansi",
+            "brand": "URX",
+            "model": "Core 75HE",
+            "variant": "ANSI",
+            "count": 81,
+            "source": "docs/research/rongyuan-stream/urx_core75he_ansi.json",
+            "sha256": "effa70fe93d98a267ac00f34668b3ebb8ccbc2926b71ed5a00362c1a0cfd3862",
+            "products": [
+              "RY1B-4175",
+              "RY1B-4248",
+              "RY1B-4325"
+            ],
+            "url": "https://hub.urx.co.in/"
+          }
+        ]
+      }
   }
 }

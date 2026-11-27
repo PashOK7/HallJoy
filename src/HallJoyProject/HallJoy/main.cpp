@@ -6,6 +6,7 @@
 #include <shellapi.h>
 #include "perf_trace.h"
 #include "keyboard_canvas.h"
+#include "keyboard_ui.h"
 #include "support_log.h"
 #include "irok_na87_diagnostic.h"
 #include "aula_mini60_diagnostic.h"
@@ -15,9 +16,13 @@
 #include "attackshark_pro_diagnostic.h"
 #include "irok_na87_backend.h"
 #include "rongyuan_snapshot_backend.h"
+#include "rongyuan_stream_backend.h"
+#include "mchose_mix87_backend.h"
 #include "aula_f75_backend.h"
 #include "mchose_gt75_backend.h"
 #include "native_analog_backend_registry.h"
+#include "addressed_analog_backend.h"
+#include "steelseries_apex_backend.h"
 #include "backend.h"
 #include "keyboard_tester_session_cases.h"
 #include <objidl.h>
@@ -219,20 +224,44 @@ int WINAPI wWinMain(
         wcscmp(supportArgv[1],L"--halljoy-hator-ultima-self-test")==0;
     const bool gtTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-ace68gt-self-test")==0;
+    const bool ace68IIItest=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-ace68iii-self-test")==0;
     const bool ace60Test=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-ace60-self-test")==0;
+    const bool nano68Test=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-madlions-nano68-self-test")==0;
+    const bool m30Test=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-furycube-m30he-self-test")==0;
     const bool su75Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-spark-su75-self-test")==0;
     const bool keydousRfTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-keydous-rf-trace-self-test")==0;
     const bool he108RfTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-he108-rf-self-test")==0;
+    const bool jedelTest=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-jedel-kl166-self-test")==0;
+    const bool womierTest=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-womier-m68-self-test")==0;
+    const bool akko5075Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-akko-5075-v5-self-test")==0;
+    const bool urxCore75Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-urx-core75he-self-test")==0;
+    const bool tac75Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-akko-tac75-self-test")==0;
+    const bool apexMiniTest=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-apex-mini-usb-self-test")==0;
+    const bool apexGen3Test=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-apex-gen3-usb-self-test")==0;
     if(supportArgv)LocalFree(supportArgv);
+    if(apexGen3Test)return SteelSeriesApex_TestGen3();
+    if(apexMiniTest)return SteelSeriesApex_TestMini();
+    if(tac75Test)return AddressedAnalog_TestTac75();
+    if(akko5075Test)return RongYuanStream_TestAkko5075();
+    if(urxCore75Test)return RongYuanStream_TestUrxCore75He();
+    if(jedelTest)return RongYuanStream_TestJedelKl166();
+    if(womierTest)return RongYuanStream_TestWomier();
     if(he108RfTest)return halljoy::tester_cases::He108Rf();
     if(su75Test)return Backend_TestSparkSu75()?0:10;
     if(keydousRfTest)return halljoy::tester_cases::KeydousRf();
     if(hatorTest)return halljoy::tester_cases::Hator();
     if(gtTest)return halljoy::tester_cases::Ace68Gt();
+    if(ace68IIItest)return MchoseMix87_TestAce68III();
     if(ace60Test)return halljoy::tester_cases::Ace60();
+    if(m30Test)return halljoy::tester_cases::FuryCubeM30();
+    if(nano68Test)return halljoy::tester_cases::MadlionsNano68();
     if(fullCatalogTest) {
         if(!NativeAnalogBackends_CatalogIsValid())return 92;
         // Independent release expectation, not generated from the compiled catalog.
@@ -274,6 +303,7 @@ int WINAPI wWinMain(
         return 91;
     }
     if(supportTest) {
+        if (!KeyboardUI_TestNativeSupportNotices()) return 203;
         int line=0; return AulaHero84He_TestPublication(&line) ? 0 : (line % 200 + 1);
     }
     int na87Exit = 0;

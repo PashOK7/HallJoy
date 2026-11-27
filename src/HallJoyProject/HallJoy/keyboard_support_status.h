@@ -7,7 +7,7 @@
 namespace halljoy::keyboard_support
 {
 using NoticeMask = std::uint64_t;
-enum FrozenModel : NoticeMask { NA87 = 1, NA87Pro = 2, ND75 = 4, Hero84 = 8, Azoth96 = 16, X68 = 32, FamilyCandidate = 64, Mg75Pro = 128, AttackShark = 256, GravaStar = 512, Ipi = 1024, Redragon = 2048, NuPhy = 4096, AulaRm = 8192, Slice75 = 16384, RongYuan = 32768, RongYuanStream = 65536, TartarusPro = 131072, Neo65 = 262144, SparkLinkV2 = 524288, SteelSeriesApex = 1048576, Mad68DualLimited = 2097152, Mix87Limited = 4194304, Alumix104Research = 8388608, AtkHex80Family = 16777216, MchoseFamily = 33554432, RoyalKludgeHe = 67108864, LogitechRapid = 134217728, RedSquareAlumix68 = 268435456, GenericProtocol = 536870912, MelGeekMade68Air = 1073741824, KeyboardBusy = 2147483648u, CorsairVanguard = 1ull << 32, CorsairVanguardPending = 1ull << 33, CorsairK70TklPending = 1ull << 35 };
+enum FrozenModel : NoticeMask { NA87 = 1, NA87Pro = 2, ND75 = 4, Hero84 = 8, Azoth96 = 16, X68 = 32, FamilyCandidate = 64, Mg75Pro = 128, AttackShark = 256, GravaStar = 512, Ipi = 1024, Redragon = 2048, NuPhy = 4096, AulaRm = 8192, Slice75 = 16384, RongYuan = 32768, RongYuanStream = 65536, TartarusPro = 131072, Neo65 = 262144, SparkLinkV2 = 524288, SteelSeriesApex = 1048576, Mad68DualLimited = 2097152, Mix87Limited = 4194304, Alumix104Research = 8388608, AtkHex80Family = 16777216, MchoseFamily = 33554432, RoyalKludgeHe = 67108864, LogitechRapid = 134217728, RedSquareAlumix68 = 268435456, GenericProtocol = 536870912, MelGeekMade68Air = 1073741824, KeyboardBusy = 2147483648u, CorsairVanguard = 1ull << 32, CorsairVanguardPending = 1ull << 33, CorsairK70TklPending = 1ull << 35, WomierDepthPending = 1ull << 36, FuryCubeM30 = 1ull << 37, MadlionsNano68Pro = 1ull << 38, MchoseDepthPending = 1ull << 39, UrxDepthPending = 1ull << 40 };
 inline constexpr NoticeMask LimitedModels = Mad68DualLimited | Mix87Limited | CorsairVanguard;
 // Protocol 28 is the exact 0C45:80AC research backend. Present means the
 // physical device was found; connected would falsely imply usable analog.
@@ -26,7 +26,13 @@ inline NoticeMask ResearchNotice(unsigned protocol, unsigned vid, unsigned pid,
         return static_cast<unsigned>(RedSquareAlumix68);
     return 0u;
 }
-inline constexpr NoticeMask ImplementedModels = NA87 | Hero84 | Mg75Pro | AttackShark | GravaStar | Ipi | Redragon | AulaRm | Slice75 | RongYuan | RongYuanStream | TartarusPro | Neo65 | SparkLinkV2 | SteelSeriesApex | AtkHex80Family | MchoseFamily | RoyalKludgeHe | LogitechRapid | RedSquareAlumix68 | GenericProtocol | MelGeekMade68Air | CorsairVanguard;
+inline constexpr NoticeMask ImplementedModels = NA87 | Hero84 | Mg75Pro | AttackShark | GravaStar | Ipi | Redragon | AulaRm | Slice75 | RongYuan | RongYuanStream | TartarusPro | Neo65 | SparkLinkV2 | SteelSeriesApex | AtkHex80Family | MchoseFamily | RoyalKludgeHe | LogitechRapid | RedSquareAlumix68 | GenericProtocol | MelGeekMade68Air | CorsairVanguard | WomierDepthPending | FuryCubeM30 | MadlionsNano68Pro | MchoseDepthPending | UrxDepthPending;
+// Akko boards 3779 and 3951 share the USB ID and ANSI preset token.
+inline constexpr NoticeMask NativeBoardNoticeMask(unsigned protocol,unsigned vid,unsigned pid,unsigned board) noexcept {
+    return protocol==22 && vid==0x38ee && pid==1 && board==3951
+        ? ~NoticeMask{RongYuanStream} : ~NoticeMask{0};
+}
+
 // A native backend found its keyboard but could not open the interface it needs
 // because another program holds it (Win32 sharing/lock violation), e.g. a
 // vendor web driver tab. Not "no supported keyboard": its own notice.
@@ -77,7 +83,7 @@ struct StatusSnapshot final
 inline bool ShouldAutoSaveSupportLog(const StatusSnapshot& s) noexcept {
     if (!s.searchCompleted || s.communicationWarning) return false;
     // A busy keyboard is fixed by closing the other program; not a log incident.
-    const auto advisoryOnly = LimitedModels | Alumix104Research | KeyboardBusy;
+    const auto advisoryOnly = LimitedModels | Alumix104Research | KeyboardBusy | WomierDepthPending | MchoseDepthPending | UrxDepthPending;
     const auto other = s.frozenModels & ~advisoryOnly;
     if ((s.frozenModels & advisoryOnly) && !other) return false;
     // A keyboard HallJoy will not support is a known answer, not a log incident.

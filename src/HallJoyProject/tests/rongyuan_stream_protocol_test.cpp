@@ -132,7 +132,13 @@ int main() {
   publication.Clear();assert(!publication.Read(4,60103,~std::uint64_t{0}).fresh);
   ++revisions;
  }
- assert(revisions==260);
+ assert(revisions==267);
+ assert(Candidate(0x38ee,1));
+ for(unsigned board:{3779u,3951u,3964u,4060u}) {
+  assert(Find(board,0x38ee,1) && !Find(board,0x38ee,0x40));
+ }
+ for(unsigned foreign:{3785u,3800u,3853u,4134u})
+  assert(!Find(foreign,0x38ee,1));
  physical_analog::Publication aliases;assert(aliases.Bind(1,26)&&aliases.Bind(2,26));
  aliases.Publish(1,500,100);aliases.Publish(2,700,101);aliases.Publish(2,0,102);
  assert(aliases.Read(26,60000,~std::uint64_t{0}).milli==500);

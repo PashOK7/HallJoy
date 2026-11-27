@@ -20,6 +20,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from check_support_diagnostics import support_audits, support_tests
+
 
 def run(command: list[str], cwd: Path | None = None) -> None:
     print("+", " ".join(command), flush=True)
@@ -247,10 +249,15 @@ def main() -> int:
     parser.add_argument("--static-only", action="store_true", help="skip portable C++ compilation")
     parser.add_argument("--require-compiler", action="store_true", help="fail when g++/clang++ is unavailable")
     args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    # The independent-tree probe must run BEFORE this process owns the compiler
+    # slot. Running it as a child of that owner would wait on its own ancestor.
+    if os.name == "nt" and not os.environ.get("HALLJOY_BUILD_CPU_JOB"):
+        run([sys.executable, "-m", "unittest",
+             "tools.tests.test_build_cpu_budget.BuildCpuBudgetTests.test_independent_compiler_trees_wait_for_one_budget"], cwd=root)
     from build_cpu_budget import apply_current
     apply_current()
 
-    root = Path(__file__).resolve().parents[1]
     project_root = root / "src" / "HallJoyProject"
     hall = project_root / "HallJoy"
     tests = project_root / "tests"
@@ -269,7 +276,7 @@ def main() -> int:
     run([sys.executable, str(project_root / "tools" / "validate_addressed_protocol_backend.py")])
     run([sys.executable, str(root / "tools" / "build_sparklink_official_identities.py"), "--check"])
 
-    for script in sorted(tests.glob("*audit.py")):
+    for script in sorted(set(tests.glob("*audit.py")) | set(support_audits(root))):
         run([sys.executable, str(script)])
 
     if args.static_only:
@@ -489,9 +496,10 @@ def main() -> int:
             fixed_tests.append(("corsair_vanguard_session", [tests / "corsair_vanguard_session_test.cpp"]))
             from prepare_attackshark_discovery_test import prepare
             fixed_tests.append(("attackshark_discovery_windows", [prepare(out, hall, tests / "attackshark_discovery_windows_test.cpp")]))
-            fixed_tests.append(("native_analog_telemetry_collect", [tests / "native_analog_telemetry_collect_test.cpp"]))
             fixed_tests.append(("pause_hotkeys_windows", [tests / "pause_hotkeys_windows_test.cpp"]))
             fixed_tests.append(("hid_io_control", [tests / "hid_io_control_test.cpp"]))
+            fixed_tests.append(("binding_curves", [tests / "binding_curves_test.cpp", hall / "configured_xusb_builder.cpp", hall / "keychron_onboard_host_profile.cpp", hall / "bindings.cpp", hall / "key_settings.cpp", hall / "backend_curve.cpp", hall / "settings.cpp", hall / "curve_math.cpp"]))
+            fixed_tests.append(("button_threshold", [tests / "button_threshold_test.cpp", hall / "configured_xusb_builder.cpp", hall / "bindings.cpp", hall / "key_settings.cpp", hall / "backend_curve.cpp", hall / "settings.cpp", hall / "curve_math.cpp"]))
             fixed_tests.append(("keychron_onboard_host_profile", [tests / "keychron_onboard_host_profile_test.cpp", hall / "keychron_onboard_host_profile.cpp", hall / "bindings.cpp", hall / "key_settings.cpp", hall / "backend_curve.cpp", hall / "settings.cpp", hall / "curve_math.cpp"]))
             fixed_tests.append(("keychron_onboard_curve", [tests / "keychron_onboard_curve_test.cpp", hall / "key_settings.cpp", hall / "backend_curve.cpp", hall / "settings.cpp", hall / "curve_math.cpp"]))
             fixed_tests.append(("aula_mini60_log_windows", [
@@ -518,20 +526,7 @@ def main() -> int:
                 hall / "vigem_child_transport.cpp",
             ]))
             fixed_tests.append(("block_keys_hotkey_windows", [tests / "block_keys_hotkey_windows_test.cpp"]))
-            fixed_tests.append(("input_path_log_windows", [
-                tests / "support_log_windows_test.cpp", hall / "support_log.cpp"
-            ]))
-            fixed_tests.append(("mchose_mix87_session", [tests / "mchose_mix87_session_test.cpp"]))
-            fixed_tests.append(("mchose_jet75_session", [tests / "mchose_jet75_session_test.cpp"]))
-            fixed_tests.append(("mad68_dual_trial_session", [
-                tests / "mad68_dual_trial_session_test.cpp"
-            ]))
-            fixed_tests.append(("alumix104_session", [
-                tests / "alumix104_session_test.cpp", hall / "addressed_poll_scheduler.cpp"
-            ]))
-            fixed_tests.append(("support_log_windows", [
-                tests / "support_log_windows_test.cpp", hall / "support_log.cpp"
-            ]))
+            fixed_tests.extend(support_tests(hall, tests))
             # The bridge implementation includes <windows.h>: not portable.
             fixed_tests.append(("engine_runtime_ui_bridge", [tests / "engine_runtime_ui_bridge_test.cpp"]))
             fixed_tests.append(("engine_runtime_notification_windows", [
@@ -567,6 +562,8 @@ def main() -> int:
             all_tests.append((test.stem, [test, protocol_source]))
         compile_and_run_many(cxx, out, all_tests, hall)
 
+    if os.name == "nt":
+        print("SUPPORT_DIAGNOSTICS_RELEASE_GATE=PASS source=native")
     print("native backend checks: all static and portable C++ tests passed")
     return 0
 

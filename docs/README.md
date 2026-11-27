@@ -14,6 +14,7 @@ for current records and preserved decisions. No application/device is started.
 | --- | --- | --- |
 | Workspace / Codex | [Agent workflow](development/AGENT_WORKFLOW.md), [project layout](current/PROJECT_LAYOUT.md) | `tools/project_context.py` |
 | Build / tests | [Build](development/BUILD_README.txt), [testing](development/TESTING.md) | `build_release.ps1`, `run_native_backend_checks.py` |
+| Promote to Supported | [Agent commands and examples](development/SUPPORT_PROMOTION_TOOL.md) | [support_promotion.py](../tools/support_promotion.py), [read_support_sheet.js](../tools/read_support_sheet.js) |
 | Support / Sheet | [Support sync](development/SUPPORT_STATUS_SYNC.md), [Sheet rules](development/KEYBOARD_SHEET_RULES.md) | `supported_layouts.json`, `support_notice_catalog.py` |
 | Layout | [Pipeline](current/LAYOUT_PIPELINE.md), [catalog](KEYBOARD_LAYOUTS.md) | `layout_pipeline.py summary <Brand>` |
 | Protocol / firmware | [Behavior review](development/FIRMWARE_BEHAVIOR_REVIEW.md), [foundation](current/FIRMWARE_FOUNDATION.md), [corpus](current/FIRMWARE_CORPUS.md) | `native_analog_backends.def`, `firmware_inspect.py` |

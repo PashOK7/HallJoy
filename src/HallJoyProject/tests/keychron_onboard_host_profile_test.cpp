@@ -14,7 +14,7 @@ int main() {
     BindingsSnapshot b{};
     b.axes[0][0]=AxisBinding::Single(0x04,0x07);
     b.axes[0][1]=AxisBinding::Single(0x16,0x1a);
-    b.triggers[0]={0x409,0x404};
+    b.triggers[0]={AxisKeys{0x409},AxisKeys{0x404}};
     b.buttons[0][0][0x2c/64] |= uint64_t{1}<<(0x2c%64);
     b.buttons[0][1][0x2c/64] |= uint64_t{1}<<(0x2c%64);
     Bindings_Apply(b);
@@ -60,6 +60,8 @@ int main() {
     Settings_SetVirtualGamepadCount(1);
     Settings_SetMouseToStickEnabled(true); rejects(ProfileResult::Mouse);
     Settings_SetMouseToStickEnabled(false);
+    b.triggers[0][0][1]=4; Bindings_Apply(b); rejects(ProfileResult::MultipleTriggerKeys);
+    b.triggers[0][0][1]=0;
     b.axes[0][0].minusHids[0]=0x68; Bindings_Apply(b); rejects(ProfileResult::UnknownKey);
     b.axes[0][0].minusHids[0]=4; b.buttons[0][2][0x68/64]|=uint64_t{1}<<(0x68%64);
     Bindings_Apply(b); rejects(ProfileResult::UnknownKey);

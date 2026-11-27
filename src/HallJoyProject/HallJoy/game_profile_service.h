@@ -175,14 +175,16 @@ inline void Applied(Reason reason) {
     Changed(true);
 }
 
+inline Focus CurrentFocus();
 inline bool Switch(const std::wstring& name, Reason reason) {
     if (name.empty()) return false;
     const bool byUser = reason != Reason::Automatic;
     if (Same(name, GlobalProfiles_GetActiveName())) {
-        if (byUser && !session.manual) { session.manual = true; Changed(false); }
+        if (byUser) { session.manual=true;policy.ManualSelection(CurrentFocus());Changed(false); }
         return true;
     }
     if (!session.Activate(name, byUser)) { Changed(false); return false; }
+    if(byUser)policy.ManualSelection(CurrentFocus());
     Applied(reason);
     return true;
 }
@@ -224,15 +226,21 @@ inline void LearnIconPath(const Focus& f) {
     if (session.Store(std::move(next))) Changed(false);
 }
 
+// Shared event policy entry: also used by the isolated production UI test.
+inline std::wstring TargetForFocus(const Focus& focus) {
+    if(session.manual && policy.ResumeAfterManual(session.catalog,focus))session.manual=false;
+    return policy.OnFocus(session.catalog,focus,session.manual);
+}
 inline void EvaluateFocus() {
     const Focus f = CurrentFocus();
     LearnIconPath(f);
     const bool recentChanged = Remember(f);
-    const auto target = policy.OnFocus(session.catalog, f, session.manual);
+    const bool heldBefore=session.manual;
+    const auto target = TargetForFocus(f);
     TrackGame();
     if (!target.empty()) Switch(target, Reason::Automatic);
     // The Profiles tab suggests recently focused programs: show new ones.
-    if (recentChanged) Changed(false);
+    if (recentChanged || heldBefore!=session.manual) Changed(false);
 }
 
 inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -265,8 +273,6 @@ inline std::wstring OnboardNotice(const std::wstring& name) {
         GetPrivateProfileIntW(L"Main", L"MouseToStickEnabled", 0, path.c_str()) == 0;
     BindingsSnapshot bindings;
     if (!Profile_PrepareIni(GlobalProfiles_GetBindingsPath(name).c_str(), bindings)) return {};
-    // The K4 onboard mapping holds one key per axis direction: several keys on
-    // one direction cannot be represented, so the controller stays off.
     // Several keys on one stick direction need K4 firmware r9 (HJP2).
     bool multiKey = false;
     for (const auto& axis : bindings.axes[0]) {
@@ -275,7 +281,12 @@ inline std::wstring OnboardNotice(const std::wstring& name) {
             multiKey |= k > 0 && (axis.minusHids[k] != 0 || axis.plusHids[k] != 0);
         }
     }
-    for (auto hid : bindings.triggers[0]) supported &= k4_onboard::SlotForHid(hid) >= 0;
+    for (const auto& keys : bindings.triggers[0]) {
+        if (keys[1])
+            return L"Profile activated. K4 HE onboard mode needs one key per trigger; "
+                   L"remove the additional trigger bindings to turn on the controller.";
+        supported &= k4_onboard::SlotForHid(keys[0]) >= 0;
+    }
     for (const auto& button : bindings.buttons[0])
         for (unsigned hid = 1; hid < keycode::kCount; ++hid)
             if (button[hid / 64] & (uint64_t{ 1 } << (hid % 64))) supported &= k4_onboard::SlotForHid(static_cast<uint16_t>(hid)) >= 0;
@@ -318,7 +329,7 @@ inline void Stop() {
 inline bool Automatic() { return session.catalog.automatic; }
 inline bool Manual() { return session.manual; }
 
-// The user picked a profile in the window: manual until "Return to automatic".
+// Keep the chosen profile for editing; Auto resumes when an assigned game gains focus.
 inline bool UserActivate(const std::wstring& name) { return Switch(name, Reason::User); }
 
 inline void ReturnToAutomatic(Reason reason = Reason::User) {

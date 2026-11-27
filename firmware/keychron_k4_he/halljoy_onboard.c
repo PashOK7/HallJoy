@@ -34,7 +34,7 @@ static bool response_pending;
 static volatile bool native_descriptor;
 static bool reconnect_pending;
 static uint32_t reconnect_at;
-static float values[HJO_SLOTS];
+static float values[HJO_SLOTS],raw_values[HJO_SLOTS];
 static uint8_t telemetry[HJK4_FRAME_BYTES];
 static uint8_t compact[HJK4_COMPACT_BYTES], burst_next_page;
 static uint16_t sparse_depth[HJO_SLOTS];
@@ -235,6 +235,8 @@ bool halljoy_onboard_rx(uint8_t *data, uint8_t length) {
         }
     }
     memset(response, 0, sizeof(response));
+    if(!status && command>=0x72 && command<=0x74)
+        hjo_prepare_progress(&session,hjk4_u32(data+4),timer_read32());
     response[0]=0xA9; response[1]=command; response[2]=status; response[3]=(uint8_t)session.phase;
     hjk4_put32(response+4,session.generation);
     if (command==0x78 && !status) {
@@ -247,7 +249,8 @@ bool halljoy_onboard_rx(uint8_t *data, uint8_t length) {
         response[17]=(profile_ready ? 1u : 0u) | 2u | 4u | 8u | 16u | HJO_CAP_KEEP_ALT_TAB |
                      HJO_CAP_DELTA_UPLOAD | HJO_CAP_PARK;
         // r9 announces the HJP2 size: the host sends several keys per direction only then.
-        hjk4_put16(response+18,HJO_PROFILE_BYTES_V2);
+        // Older HallJoy hosts keep their known HJP3 maximum. New hosts request4.
+        hjk4_put16(response+18,(command==0x70 && data[8]>=4)?HJO_PROFILE_BYTES_MAX:HJO_PROFILE_BYTES_V3);
         hjk4_put32(response+20,scan_sequence); hjk4_put32(response+24,last_scan_us);
         hjk4_put32(response+28,maximum_scan_us);
         if (command==0x74 && status==8) { response[12]=commit_bad_slot; response[13]=commit_bad_kind; }
@@ -315,12 +318,17 @@ void halljoy_onboard_task(uint32_t scan_us) {
     }
     if (session.phase==HJO_ACTIVE && profile_ready && !reconnect_pending) {
         for (unsigned i=0;i<HJO_SLOTS;++i) {
-            values[i]=0;
-            if (hjo_bound(&profile.mapping,i))
-                values[i]=hjo_curve_apply(&profile.curves[i],halljoy_analog_precise(i/MATRIX_COLS,i%MATRIX_COLS));
+            values[i]=0;raw_values[i]=0;
+            if (hjo_bound(&profile.mapping,i)) {
+                raw_values[i]=halljoy_analog_precise(i/MATRIX_COLS,i%MATRIX_COLS);
+                values[i]=hjo_curve_apply(&profile.curves[i],raw_values[i]);
+            }
         }
         hjo_pad pad;
-        hjo_map(&profile.mapping,values,&mapper,&pad);
+        if(hjo_profile_has_binding_curves(&profile)) {
+            const hjo_profile_action_input input={&profile,raw_values,values};
+            hjo_map_actions(&profile.mapping,values,&mapper,&pad,hjo_profile_read_action,&input);
+        } else hjo_map(&profile.mapping,values,&mapper,&pad);
         report_xinput_t report={0};
         report.report_type=0; report.len=0x14;
         report.buttons=hjo_xinput_buttons(pad.buttons);

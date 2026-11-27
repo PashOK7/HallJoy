@@ -242,15 +242,18 @@ void PremiumComboInternal::EndInlineEdit(State* st, bool commit)
             text.clear();
     }
 
-    // Destroy host (destroys edit as child)
+    // Detach before destruction: DestroyWindow can synchronously send
+    // WM_KILLFOCUS. That callback must not commit the same edit again (or
+    // turn an Escape cancellation into a commit).
+    st->hwndEdit = nullptr;
+    st->editIndex = -1;
+    st->editRect = RECT{};
+
+    // Destroy host (destroys edit as child).
     if (host && IsWindow(host))
         DestroyWindow(host);
     else if (hEdit && IsWindow(hEdit))
         DestroyWindow(hEdit);
-
-    st->hwndEdit = nullptr;
-    st->editIndex = -1;
-    st->editRect = RECT{};
 
     if (commit)
         StoreCommittedText(st, idx, PremiumCombo::ItemButtonKind::Rename, text);

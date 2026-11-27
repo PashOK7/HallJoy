@@ -6,6 +6,10 @@ This is an internal completion requirement, not a user support-report guide.
 Owner instruction, 2026-09-21: do not forget to update the keyboard spreadsheet
 when a support decision changes. Authorization covers corresponding status edits.
 
+Use [Supported promotion tool](SUPPORT_PROMOTION_TOOL.md) for an existing Sheet
+row. It prepares exact local edits and a narrow Sheet update and detects stale
+inputs before the full suite or a live write.
+
 ## Destinations
 
 - **Before any Supported status:** a built-in layout and an entry in
@@ -14,7 +18,7 @@ when a support decision changes. Authorization covers corresponding status edits
   owner rule from 2026-10-01; see KEYBOARD_SHEET_RULES.md.
 
 - Runtime admission, relevant feature flags and testing notices.
-- README.md and docs/SUPPORTED_HARDWARE.md.
+- README.md has two brand-grouped lists of model names, Supported and Experimental. Use revision names to distinguish variants. Keep individual firmware, USB, tester and compatibility notes in docs/SUPPORTED_HARDWARE.md or its linked model reports.
 - Current implementation/research document and OWNER_CONTEXT.md where decisions change.
 - Google Sheet: https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit
   Spreadsheet ID: 1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c.

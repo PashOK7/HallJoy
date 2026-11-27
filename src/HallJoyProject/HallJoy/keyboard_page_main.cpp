@@ -100,6 +100,8 @@ static const wchar_t* UnsupportedTitle() {
 static constexpr wchar_t kUnsupportedBody[] = L"HallJoy has checked this keyboard: its firmware does not provide analog key travel that HallJoy can use, so this keyboard will not be supported. It keeps working as a normal keyboard.";
 static const wchar_t* UnsupportedBody() {
     const auto* name=halljoy::keyboard_support::UnsupportedName(halljoy::keyboard_support::GetStatusSnapshot().unsupportedModel);
+    if(name && wcscmp(name,L"ASUS ROG Falcata")==0)
+        return L"HallJoy does not support analog input on the reviewed stock firmware (8.00.24). The keyboard still works for normal typing.";
     if(name && wcscmp(name,L"AULA F75 HE")==0)
         return L"No usable analog input was found on the reviewed stock firmware. HallJoy support is unavailable; the keyboard keeps working normally. Research is preserved.";
     return kUnsupportedBody;
@@ -108,10 +110,13 @@ static int SupportBannerHeight() { return FrozenSupportVisible() || UnsupportedV
 static const wchar_t* FrozenSupportTitle() {
     if(Mix87LimitedVisible()) return L"MCHOSE Mix87 III: limited analog";
     if(Mad68LimitedVisible()) return L"MAD 68 V2 Dual: low-quality firmware analog";
-    if(KeyboardBusyVisible())return L"Keyboard found, but another app is using it";
+    if(KeyboardBusyVisible())return L"Keyboard HID interface is busy";
     if(CommunicationWarningVisible())return L"Keyboard communication is unstable";
     if(Alumix68Unverified()) return L"Red Square Alumix 68: unrecognized firmware";
     using namespace halljoy::keyboard_support;
+    if(GetStatusSnapshot().frozenModels & WomierDepthPending) return L"Womier M68 HE Pro: waiting for key travel";
+    if(GetStatusSnapshot().frozenModels & MchoseDepthPending) return L"MCHOSE: waiting for key travel";
+    if(GetStatusSnapshot().frozenModels & UrxDepthPending) return L"URX Core 75HE: waiting for key travel";
     switch(GetStatusSnapshot().frozenModels) {
     case RedSquareAlumix68: return L"Red Square Alumix 68: hardware testing incomplete";
     case Alumix104Research: return L"Alumix 104 Yotei: исследование аналога";
@@ -130,6 +135,8 @@ static const wchar_t* FrozenSupportTitle() {
     case SteelSeriesApex: return L"SteelSeries Apex Pro: hardware testing incomplete";
     case AtkHex80Family: return L"ATK: hardware testing incomplete";
     case MchoseFamily: return L"MCHOSE: hardware testing incomplete";
+    case MadlionsNano68Pro: return L"MADLIONS Nano 68 Pro: experimental analog";
+    case FuryCubeM30: return L"FuryCube M30 HE: experimental analog";
     case RoyalKludgeHe: return L"Royal Kludge RK68 HE: hardware testing incomplete";
     case LogitechRapid: return L"Logitech G RAPID: hardware testing incomplete";
     case MelGeekMade68Air: return L"MelGeek MADE68 Air: hardware testing incomplete";
@@ -152,9 +159,11 @@ static const wchar_t* FrozenSupportBody() {
     if(CorsairLimitedVisible()) return L"Stock firmware 2.8.171; 0.1 mm depth steps. Close CORSAIR WEB HUB and other keyboard apps. Do not recalibrate or change switches/settings while HallJoy is active; pause and resume afterwards. Typing latency and USB behavior still need hardware testing.";
     if(Mix87LimitedVisible()) return L"Very shallow presses are not reported by this firmware. Analog mode is saved in the keyboard and stays enabled after closing HallJoy.";
     if(Mad68LimitedVisible()) return L"This firmware has no suitable analog protocol. This is the best available method: shallow input is lost, small changes are delayed, and normal typing is blocked. Exit HallJoy to restore typing.";
-    if(KeyboardBusyVisible())return L"HallJoy found a supported keyboard but cannot open it while another program holds it, such as the keyboard's web driver in a browser tab or a configuration app. Close that tab or app; HallJoy connects automatically.";
+    if(KeyboardBusyVisible())return L"Windows reported a sharing or lock violation on a keyboard HID interface. HallJoy will retry automatically. The log records where access failed.";
     if(CommunicationWarningVisible())return L"Another app may be interfering. Close keyboard configuration apps and browser configurator tabs, then try again. Keep software required for analog input running. If this continues, check the USB connection.";
     const auto models=halljoy::keyboard_support::GetStatusSnapshot().frozenModels;
+    if(models & (halljoy::keyboard_support::WomierDepthPending | halljoy::keyboard_support::MchoseDepthPending | halljoy::keyboard_support::UrxDepthPending))
+        return L"HallJoy identified your keyboard. Press a key to check analog input. If this message stays on screen, click Open log.";
     if(models & halljoy::keyboard_support::CorsairK70TklPending)
         return L"HallJoy found the keyboard. The analog check requires stock firmware 1.12.54 and ANSI, ISO or JIS. Open log and send HallJoy.log if it fails to connect.";
     if(models & halljoy::keyboard_support::CorsairVanguardPending)
@@ -163,6 +172,10 @@ static const wchar_t* FrozenSupportBody() {
         return L"Red Square Alumix 68 is connected, but this firmware version is not recognized. Analog input is not enabled to avoid reading the wrong data. Report the HallJoy.log on Discord so this version can be added.";
     if(models==halljoy::keyboard_support::Alumix104Research)
         return L"Клавиатура обнаружена. Аналоговый ввод пока не подтверждён. Нажимайте тестовые буквы; когда заголовок окна попросит лог, закройте HallJoy и отправьте HallJoy.log.";
+    if(models & halljoy::keyboard_support::MadlionsNano68Pro)
+        return L"Tested firmware image: stock v1.08. Close FGG HUB before using HallJoy. Pause HallJoy before changing keyboard settings.";
+    if(models & halljoy::keyboard_support::FuryCubeM30)
+        return L"Requires the first keyboard profile and reviewed firmware 1.11. Pause HallJoy before changing keyboard settings.";
     if(models==halljoy::keyboard_support::TartarusPro)
         return L"Support is enabled; hardware testing is incomplete. Keep Razer Synapse running. HallJoy uses factory key positions; Synapse remaps are not imported.";
     if(models==halljoy::keyboard_support::GenericProtocol)
@@ -1114,6 +1127,25 @@ static void InvalidateKeyByHid(uint16_t hid)
     if (!halljoy::keycode::IsSupported(hid)) return;
     if (HWND b = g_btnByHid[hid])
         InvalidateRect(b, nullptr, FALSE);
+}
+
+// The canvas is mouse-transparent but ChildWindowFromPointEx still returns
+// its HWND. Recognise empty canvas space while respecting shaped key windows
+// and foreground controls.
+static bool IsKeyboardBackgroundClick(HWND page,POINT point) {
+    const HWND child=ChildWindowFromPointEx(page,point,CWP_SKIPINVISIBLE);
+    if(!child || child==page)return true;
+    if(child!=g_keyboardCanvas)return false;
+    auto hitsInput=[&](HWND input) {
+        if(!IsWindow(input) || !(GetWindowLongPtrW(input,GWL_STYLE)&WS_VISIBLE))return false;
+        RECT bounds{};GetWindowRect(input,&bounds);MapWindowPoints(nullptr,page,reinterpret_cast<POINT*>(&bounds),2);
+        if(!PtInRect(&bounds,point))return false;
+        const auto notch=KeyShape_Get(input);
+        return !notch.x || point.x-bounds.left>=notch.x || point.y-bounds.top<notch.y;
+    };
+    for(const auto key:g_keyButtons)if(hitsInput(key))return false;
+    for(const auto key:g_mouseButtons)if(hitsInput(key))return false;
+    return true;
 }
 
 static void SetSelectedHid(uint16_t hid)
@@ -3033,7 +3065,7 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         halljoy::perf::Mark("ui.page.canvas.begin");
         // Perf A/B only: --halljoy-perf-no-canvas keeps the owner-draw path.
         const bool perfNoCanvas = halljoy::perf::Enabled() && wcsstr(GetCommandLineW(), L"--halljoy-perf-no-canvas");
-        g_keyboardCanvas = perfNoCanvas ? nullptr : halljoy::keyboard_canvas::Create(hWnd, PaintKeyboardCanvas, nullptr);
+        g_keyboardCanvas = perfNoCanvas ? nullptr : halljoy::keyboard_canvas::Create(hWnd, PaintKeyboardCanvas, nullptr, KeyboardUI_OnGamepadTesterFrame);
         halljoy::perf::Mark("ui.page.keys.begin");
         g_canvasOrderDirty = true;
         DebugLog_Write(L"[ui.keyboard] canvas=%ls", g_keyboardCanvas ? L"direct2d" : L"owner-draw fallback");
@@ -3436,6 +3468,16 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
                         KeyboardUI_SaveBindingsAfterUserChange(hWnd);
                     }
                 }
+                else if (srcAct == BindAction::Trigger_LT || srcAct == BindAction::Trigger_RT)
+                {
+                    if (!copy)
+                    {
+                        BindingActions_RemoveFromPad(srcPadIndex, srcAct, src);
+                        Bindings_ClearHidForPad(srcPadIndex, dst);
+                    }
+                    BindingActions_AppendForPad(srcPadIndex, srcAct, dst);
+                    KeyboardUI_SaveBindingsAfterUserChange(hWnd);
+                }
                 else
                 {
                     if (!copy)
@@ -3476,12 +3518,10 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_LBUTTONDOWN:
     {
         // Selection clear works only in Configuration tab
-        if (g_activeSubTab == 1 && !g_kdrag.dragging && !g_kdrag.shrinking)
+        if (g_activeSubTab == 1 && g_selectedHid && !g_kdrag.dragging && !g_kdrag.shrinking)
         {
             POINT pt{ (short)LOWORD(lParam), (short)HIWORD(lParam) };
-            HWND child = ChildWindowFromPointEx(hWnd, pt, CWP_SKIPINVISIBLE);
-            if (!child || child == hWnd)
-                SetSelectedHid(0);
+            if (IsKeyboardBackgroundClick(hWnd,pt)) SetSelectedHid(0);
         }
         return 0;
     }
@@ -3647,3 +3687,39 @@ extern "C" HWND KeyboardPageMain_CreatePage(HWND hParent, HINSTANCE hInst)
 }
 
 
+
+#if defined(HALLJOY_ANALOG_SIMULATOR)
+bool KeyboardUI_TestPreviewDeselection() {
+    const auto selected=g_selectedHid;extern uint16_t g_kspSelectedHid;
+    const auto panelSelected=g_kspSelectedHid;const int tab=g_activeSubTab;
+    const auto canvas=g_keyboardCanvas;const auto keys=g_keyButtons,mouse=g_mouseButtons;
+    const auto button=g_btnByHid[4];const bool dragging=g_kdrag.dragging,shrinking=g_kdrag.shrinking;
+    const auto instance=GetModuleHandleW(nullptr);
+    HWND host=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,500,300,nullptr,nullptr,instance,nullptr);
+    HWND key=CreateWindowW(L"BUTTON",L"A",WS_CHILD|WS_VISIBLE,20,20,66,86,host,nullptr,instance,nullptr);
+    HWND foreground=CreateWindowW(L"STATIC",L"Other control",WS_CHILD|WS_VISIBLE,0,190,150,30,host,nullptr,instance,nullptr);
+    HWND surface=CreateWindowW(L"STATIC",L"Preview",WS_CHILD|WS_VISIBLE,0,0,400,180,host,nullptr,instance,nullptr);
+    if(!host || !key || !foreground || !surface){if(host)DestroyWindow(host);return false;}
+    KeyDef shape{};shape.w=66;shape.h=86;shape.notchW=12;shape.notchY=40;KeyShape_Set(key,shape,66,86);
+    SetWindowLongPtrW(key,GWLP_USERDATA,4);
+    const auto original=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(host,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(PageMainProc)));
+    g_keyboardCanvas=surface;g_keyButtons={key};g_mouseButtons.clear();g_btnByHid[4]=key;
+    g_activeSubTab=1;g_kdrag.dragging=g_kdrag.shrinking=false;
+    bool ok=true;
+    auto click=[&](int x,int y){SendMessageW(host,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));};
+    SetSelectedHid(4);click(5,5);ok &= g_selectedHid==0 && g_kspSelectedHid==0;
+    SendMessageW(host,WM_COMMAND,MAKEWPARAM(0,BN_CLICKED),reinterpret_cast<LPARAM>(key));
+    ok &= g_selectedHid==4 && g_kspSelectedHid==4;
+    click(50,40);ok &= g_selectedHid==4; // Canvas overlays a real key.
+    click(25,90);ok &= g_selectedHid==0; // Empty ISO-style notch.
+    SetSelectedHid(4);click(10,200);ok &= g_selectedHid==4;
+    g_activeSubTab=0;click(5,5);ok &= g_selectedHid==4;g_activeSubTab=1;
+    g_kdrag.dragging=true;click(5,5);ok &= g_selectedHid==4;g_kdrag.dragging=false;
+    ShowWindow(surface,SW_HIDE);g_keyboardCanvas=nullptr;click(5,5);ok &= g_selectedHid==0;
+    g_keyboardCanvas=canvas;g_keyButtons=keys;g_mouseButtons=mouse;g_btnByHid[4]=button;
+    g_activeSubTab=tab;g_kdrag.dragging=dragging;g_kdrag.shrinking=shrinking;
+    SetSelectedHid(selected);KeySettingsPanel_SetSelectedHid(panelSelected);
+    SetWindowLongPtrW(host,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(original));DestroyWindow(host);
+    return ok;
+}
+#endif

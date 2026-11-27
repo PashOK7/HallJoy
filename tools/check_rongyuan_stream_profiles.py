@@ -68,12 +68,16 @@ def check_client_evidence(m, key):
         raw = source.read_bytes()
         assert hashlib.sha256(raw).hexdigest() == entry['model_source']['sha256'] and model.encode() in raw, key
     assert header_row(m, m['matrix']) in header, key
+from akko_5075_v5_profiles import checked_akko5075_profiles
+profiles.extend(checked_akko5075_profiles())
+from urx_core75he_profiles import checked_urx_core75he
+profiles.extend(checked_urx_core75he())
 seen = set()
 for m in profiles:
     key = (m['board'], m['vid'], m['pid'])
     assert key not in seen
     seen.add(key)
-    if m.get('evidence') == 'keydous-nj98v4s.json':
+    if m.get('evidence') in ('keydous-nj98v4s.json', 'akko-5075-v5-he.json', 'urx-core75he.json'):
         assert header_row(m, m['matrix']) in header, key
         continue
     if m.get('evidence') == 'rongyuan-client-models.json':
@@ -122,11 +126,12 @@ for m in profiles:
 catalog = json.loads((ROOT/'docs/development/keyboard_support_notices.json').read_bytes())
 group = next(g for g in catalog['groups'] if g['id']=='RongYuanStream')
 confirmed=group.get('confirmed_devices',[])
+retained_trials=group.get('retained_trial_devices',[])
 # A confirmed device may name an approved alias tuple: the yellow notice compares the
 # USB PID the keyboard actually reports, which is the alias PID for such a revision.
 aliases={(a['board'],a['vid'],a['pid']):(a.get('canonical_board',a['board']),a['canonical_pid'])
          for a in json.loads((ROOT/'docs/research/usb-identity-audit/approved-aliases.json').read_bytes())['aliases']}
-for device in confirmed:
+for device in confirmed + retained_trials:
     board,pid=aliases.get((device['board'],12625,device['pid']),(device['board'],device['pid']))
     if device.get('transport')=='receiver':
         # Receiver5038 is shared: this exception follows exact remote3365 proof,
@@ -139,8 +144,25 @@ for device in confirmed:
     matches=[m for m in profiles if m['board']==board and m['pid']==pid]
     assert len(matches)==1 and (matches[0]['brand'],matches[0]['model'])==(device['brand'],device['model'])
     spec=json.loads((ROOT/'tools/layout_catalog.json').read_bytes())['brands'][device['brand']]
-    layout=next(m for m in spec['models'] if matches[0]['product'] in m['products'])
-    assert int(device['token'],16)==int(hashlib.sha256(layout['id'].encode()).hexdigest()[:16],16)
-assert {(m['brand'].lower(),m['model'].lower()) for m in profiles} == {(m['brand'].lower(),m['model'].lower()) for m in group['models']+confirmed}
+    layout=next((m for m in spec['models'] if matches[0]['product'] in m['products']),None)
+    if layout is None:
+        assert device in retained_trials and int(device['token'],16)==0, device
+    else:
+        assert int(device['token'],16)==int(hashlib.sha256(layout['id'].encode()).hexdigest()[:16],16)
+# A retail row can be Supported on another route while a different board
+# retains the stream testing notice. Require both exact device entries.
+for trial in retained_trials:
+    assert not any((trial['token'],trial['pid'])==(m['token'],m['pid']) for m in confirmed)
+    assert any(
+        (trial['brand'],trial['model'])==(m.get('brand'),m.get('model'))
+        and (trial['board'],trial['pid'])!=(m.get('board'),m['pid'])
+        for owner in catalog['groups']
+        for other in (owner, *owner.get('additional_routes', [])) if other is not group
+        for m in other.get('confirmed_devices',[])
+    ), trial
+profile_names={(m['brand'].lower(),m['model'].lower()) for m in profiles}
+catalog_names={(m['brand'].lower(),m['model'].lower())
+               for m in group['models']+confirmed+retained_trials}
+assert profile_names==catalog_names
 assert group['protocol']==22 and group['flag']==65536
 print(f'RONGYUAN_STREAM_PROFILES=PASS revisions={len(seen)} models={len(group["models"])}')

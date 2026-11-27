@@ -9,6 +9,7 @@ inline constexpr UnsupportedKeyboard kUnsupportedKeyboards[] = {
     {0x0C45, 0x80C1, L"AJAZZ AK680 V2", L"AJAZZ AK680 V2"},
     {0x0C45, 0x80C2, L"AJAZZ AK680 V2", L"AJAZZ AK680 V2"},
     {0x0C45, 0x80B1, L"AK820MAX", L"AJAZZ AK820 MAX HE (Sonix 0C45:80B1)"},
+    {0x0B05, 0x1C2F, nullptr, L"ASUS ROG Falcata"},
     {0x38A6, 0x2729, L"AULA F75 HE", L"AULA F75 HE"},
     {0x38A6, 0x2742, L"AULA F75 HE", L"AULA F75 HE"},
     {0x0C45, 0xFEFE, L"AULA F75 HE DONGLE", L"AULA F75 HE"},

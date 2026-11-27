@@ -86,5 +86,26 @@ int main()
     assert(Bindings_GetAxis(Axis::LY).minusHid() == 22);
     Bindings_SetAxisMinus(Axis::LY, 0);
     assert(Bindings_GetAxis(Axis::LY).minusHid() == 0);
+    // Triggers use the same compact lists and retain every key across pad removal.
+    Bindings_SetTriggerForPad(2, Trigger::LT, 4);
+    assert(Bindings_AddTriggerForPad(2, Trigger::LT, 7));
+    assert(Bindings_AddTriggerForPad(2, Trigger::LT, 7));
+    assert(!Bindings_AddTriggerForPad(2, Trigger::LT, 0));
+    ExpectSide(Bindings_GetTriggerKeysForPad(2, Trigger::LT), 4, 7);
+    Bindings_SetTriggerForPad(2, Trigger::RT, 7);
+    assert(Bindings_AddTriggerForPad(2, Trigger::RT, kFn));
+    Bindings_RemoveTriggerKeyForPad(2, Trigger::LT, 7);
+    ExpectSide(Bindings_GetTriggerKeysForPad(2, Trigger::LT), 4);
+    ExpectSide(Bindings_GetTriggerKeysForPad(2, Trigger::RT), 7, kFn);
+    Bindings_RemovePadAndCompact(1, 3);
+    ExpectSide(Bindings_GetTriggerKeysForPad(1, Trigger::RT), 7, kFn);
+    assert(!Bindings_TriggerHasHidForPad(2, Trigger::RT, kFn));
+    Bindings_Capture(snapshot);
+    Bindings_SetTriggerForPad(1, Trigger::RT, 4);
+    ExpectSide(Bindings_GetTriggerKeysForPad(1, Trigger::RT), 4);
+    Bindings_Apply(snapshot);
+    ExpectSide(Bindings_GetTriggerKeysForPad(1, Trigger::RT), 7, kFn);
+    Bindings_ClearHidForPad(1, 7);
+    ExpectSide(Bindings_GetTriggerKeysForPad(1, Trigger::RT), kFn);
     return 0;
 }

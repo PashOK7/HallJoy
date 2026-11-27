@@ -510,3 +510,19 @@ cached per-field samples are explicitly non-transactional. No manual calibration
 is required. The log cannot establish absolute travel accuracy or rule out a
 different saved calibration from these aggregates alone. Tester behavior and
 physical observations remain required. Continuous logging stays optional.
+
+## Womier M68 HE Pro release comparison — 2026-11-24
+
+For USB board 3719, the native reader correlates the keyboard's Windows
+up event with the latest interrupt sample, accepted feature-table values
+and the published physical depth for gamepad-bound keys. It saves
+`evidence.womier.release` through the existing bounded evidence store.
+A pending row at 120 ms of observed disagreement and its terminal row
+include HID and physical slot, native permille, interrupt raw depth and
+age, counts of post-edge table zero/nonzero replies and the superseded
+count. An interrupt age of -1 denotes no interrupt for that slot. A
+table age is not inferred from the timestamp of the log row. The
+existing `trace.pad` carries the downstream mapped report. A Windows up
+event alone never changes the analog or gamepad output. Unbound keys, raw
+packets, text, device paths and serials are excluded. Logging remains
+opt-in with the usual Open log workflow.

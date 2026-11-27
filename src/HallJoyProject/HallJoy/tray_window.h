@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_language.h"
 #include <windows.h>
 #include <shellapi.h>
 #include "main_keyboard_input.h"
@@ -60,15 +61,15 @@ struct MenuState {
 inline HMENU CreateMenu(const MenuState& state) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return nullptr;
-    AppendMenuW(menu, MF_STRING, static_cast<UINT>(Action::Open), L"Open HallJoy");
+    AppendMenuW(menu, MF_STRING, static_cast<UINT>(Action::Open), UiText(L"Open HallJoy"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (state.engineEnabled ? MF_ENABLED : MF_GRAYED),
         static_cast<UINT>(state.paused ? Action::Resume : Action::Pause), state.engineText);
     AppendMenuW(menu, MF_STRING,
         static_cast<UINT>(state.overlayRunning ? Action::StopOverlay : Action::StartOverlay),
-        state.overlayRunning ? L"Stop Input Overlay" : L"Start Input Overlay");
+        state.overlayRunning ? UiText(L"Stop Input Overlay") : UiText(L"Start Input Overlay"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, static_cast<UINT>(Action::Exit), L"Exit");
+    AppendMenuW(menu, MF_STRING, static_cast<UINT>(Action::Exit), UiText(L"Exit"));
     SetMenuDefaultItem(menu, static_cast<UINT>(Action::Open), FALSE);
     return menu;
 }

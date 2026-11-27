@@ -1,6 +1,8 @@
 #pragma once
 #include <atomic>
 #include <cstddef>
+#include <initializer_list>
+#include <string>
 #include <string_view>
 
 // Presentation only. Never translate persistence keys, device identities,
@@ -46,4 +48,22 @@ inline const wchar_t* Text(const wchar_t* english) noexcept {
 
 inline const wchar_t* UiText(const wchar_t* english) noexcept {
     return halljoy::ui_language::Text(english);
+}
+
+inline std::wstring UiCompose(const wchar_t* english, std::initializer_list<std::wstring_view> values) {
+    const std::wstring_view pattern = UiText(english);
+    std::wstring result;
+    for (std::size_t pos = 0; pos < pattern.size(); ++pos) {
+        if (pattern[pos] == L'{' && pos + 2 < pattern.size() && pattern[pos + 2] == L'}' &&
+            pattern[pos + 1] >= L'0' && pattern[pos + 1] <= L'9') {
+            const auto index = static_cast<std::size_t>(pattern[pos + 1] - L'0');
+            if (index < values.size()) {
+                result.append(values.begin()[index]);
+                pos += 2;
+                continue;
+            }
+        }
+        result.push_back(pattern[pos]);
+    }
+    return result;
 }

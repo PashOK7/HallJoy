@@ -137,3 +137,33 @@ contracts. The production-linked private-desktop picker test also exercises
 selection, saved preferences, old/unknown values, profile isolation, failed-write
 rollback and native tooltip visibility. Run the repository's normal native suite
 and release build; see the [validation record](../validation/INTERFACE_LANGUAGES_2026-11-15.md).
+
+## Localization coverage and merge readiness
+
+The normal native suite runs the inventory audit. To run it and the stricter
+merge-readiness check separately:
+
+    python src/HallJoyProject/tests/ui_localization_coverage_static_audit.py
+    python src/HallJoyProject/tests/ui_localization_coverage_static_audit.py --require-complete
+
+The audit checks nine non-empty cells per catalog row, unique message keys and
+matching interpolation fields. It scans explicit localization calls, recognized
+native rendering and window-control arguments, selected composed profile text,
+Windows resource captions and the browser overlay's static HTML copy. The
+first command rejects new gaps and stale entries in ui_localization_pending.json.
+The second fails while any inventoried item remains. A passing incremental
+audit is evidence of coverage within these paths. Complete translation also
+requires tracing dynamic producers such as generated profile errors, Keyboard
+Layout Editor state, OS-owned controls and browser JavaScript text.
+
+Keep system-created profile identifiers (including Default), user-entered
+profile names, app names, executable paths, URLs, physical key legends and
+device model identifiers verbatim. Translate application-authored text around
+those values. Use a complete localized message with placeholders for dynamic
+prose so each language can arrange the values naturally. Preserve placeholder
+counts and test substitution. Never route arbitrary profile names through
+the translation table.
+
+Owner and native-language review still cover readability, terminology and
+visual presentation. Automated geometry checks exercise all nine languages
+at multiple window widths.

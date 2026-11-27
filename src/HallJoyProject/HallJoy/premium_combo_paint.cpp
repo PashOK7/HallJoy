@@ -776,7 +776,7 @@ static void PaintPopup_Impl(HWND hwndPopup, State* st, HDC hdc)
                 RoundRect(hdc, button.left, button.top, button.right, button.bottom, S(hwndPopup, 6), S(hwndPopup, 6));
                 SelectObject(hdc, oldPen); SelectObject(hdc, oldBrush); DeleteObject(brush);
                 SetTextColor(hdc, UiTheme::Color_Text());
-                DrawTextW(hdc, destructive ? L"Delete" : L"Cancel", -1, &button, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                DrawTextW(hdc, UiText(destructive ? L"Delete" : L"Cancel"), -1, &button, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
         }
         else if (mask != BTN_NONE)

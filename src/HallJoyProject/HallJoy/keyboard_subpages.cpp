@@ -4365,7 +4365,7 @@ static void Layout_SetUnsaved(LayoutPageState* st, bool on)
     if (st->btnSave)
     {
         const HWND host = GetParent(GetParent(st->btnSave));
-        std::wstring title = L"HallJoy - Layout Editor - ";
+        std::wstring title = std::wstring(UiText(L"HallJoy - Layout Editor")) + L" - ";
         title += KeyboardLayout_GetPresetDisplayName(st->editingPresetIdx);
         if (on) title += L" - Unsaved changes";
         Layout_SetWindowTextIfChanged(host, title.c_str());
@@ -4395,8 +4395,8 @@ static void Layout_UpdateMetaControls(LayoutPageState* st)
         st->shapeControlsVisible = shaped;
         Layout_Arrange(GetParent(st->cmbPreset), st);
     }
-    Layout_SetWindowTextIfChanged(st->lblWidth, shaped ? L"Width" : L"Width (px)");
-    Layout_SetWindowTextIfChanged(st->lblHeight, shaped ? L"Height" : L"Height (px)");
+    Layout_SetWindowTextIfChanged(st->lblWidth, UiText(shaped ? L"Width" : L"Width (px)"));
+    Layout_SetWindowTextIfChanged(st->lblHeight, UiText(shaped ? L"Height" : L"Height (px)"));
     Layout_SetWindowTextIfChanged(st->btnPrecision, st->preciseY ? L"Vertical: exact pixels" : L"Vertical: keyboard rows");
     Layout_SetWindowTextIfChanged(st->btnSnap, st->snap ? L"Snap to 8 px: On" : L"Snap to 8 px: Off");
     Layout_SetWindowTextIfChanged(st->lblY, st->preciseY ? L"Y (px)" : L"Row");
@@ -4520,7 +4520,7 @@ static void Layout_StopBindCapture(HWND hWnd, LayoutPageState* st, const wchar_t
     st->bindArmed = false;
     BackendUI_SetBindCapture(false);
     if (st->btnBindKey && IsWindow(st->btnBindKey))
-        Layout_SetWindowTextIfChanged(st->btnBindKey, L"Bind Physical Key");
+        Layout_SetWindowTextIfChanged(st->btnBindKey, UiText(L"Bind Physical Key"));
     if (st->lblBindState && statusText)
         Layout_SetWindowTextIfChanged(st->lblBindState, statusText);
 }
@@ -4533,7 +4533,7 @@ static void Layout_StartBindCapture(HWND hWnd, LayoutPageState* st)
     if (st->btnBindKey && IsWindow(st->btnBindKey))
         Layout_SetWindowTextIfChanged(st->btnBindKey, L"Press Physical Key...");
     if (st->lblBindState)
-        Layout_SetWindowTextIfChanged(st->lblBindState, L"Waiting for key press...");
+        Layout_SetWindowTextIfChanged(st->lblBindState, UiText(L"Waiting for key press..."));
 }
 
 static void Layout_ApplyLabelFromEdit(HWND hWnd, LayoutPageState* st)
@@ -4664,7 +4664,7 @@ static INT_PTR CALLBACK Layout_SaveDialogProc(HWND dialog, UINT msg, WPARAM wPar
     switch (msg) {
     case WM_INITDIALOG: {
         UiTheme::ApplyToTopLevelWindow(dialog);
-        SetWindowTextW(dialog, L"HallJoy - Layout Editor");
+        SetWindowTextW(dialog, UiText(L"HallJoy - Layout Editor"));
         const int width = S(dialog, 520), height = S(dialog, 202);
         RECT frame{0, 0, width, height};
         AdjustWindowRectEx(&frame, (DWORD)GetWindowLongPtrW(dialog, GWL_STYLE), FALSE,
@@ -5553,19 +5553,19 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
         SendMessageW(st->lblModel, WM_SETFONT, (WPARAM)hFont, FALSE);
         PremiumCombo::SetDropMaxVisible(st->cmbPreset, 8);
 
-        st->btnReset = CreateWindowW(L"BUTTON", L"Reload saved", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        st->btnReset = UiCreateWindow(L"BUTTON", L"Reload saved", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_RESET, hInst, nullptr);
         SendMessageW(st->btnReset, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->btnAdd = CreateWindowW(L"BUTTON", L"Add Key", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        st->btnAdd = UiCreateWindow(L"BUTTON", L"Add Key", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_ADD, hInst, nullptr);
         SendMessageW(st->btnAdd, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->btnDelete = CreateWindowW(L"BUTTON", L"Delete Selected", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        st->btnDelete = UiCreateWindow(L"BUTTON", L"Delete Selected", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_DELETE, hInst, nullptr);
         SendMessageW(st->btnDelete, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->btnSave = CreateWindowW(L"BUTTON", L"Save Changes", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        st->btnSave = UiCreateWindow(L"BUTTON", L"Save Changes", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_SAVE, hInst, nullptr);
         SendMessageW(st->btnSave, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -5575,7 +5575,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
         SendMessageW(st->btnUniformSpacing, WM_SETFONT, (WPARAM)hFont, TRUE);
         Layout_UpdateUniformSpacingButton(st);
 
-        st->lblUniformGap = CreateWindowW(L"STATIC", L"Uniform gap",
+        st->lblUniformGap = UiCreateWindow(L"STATIC", L"Uniform gap",
             WS_CHILD | WS_VISIBLE,
             0, 0, 10, 10, hWnd, nullptr, hInst, nullptr);
         SendMessageW(st->lblUniformGap, WM_SETFONT, (WPARAM)hFont, TRUE);
@@ -5585,7 +5585,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_UNIFORM_GAP_EDIT, hInst, nullptr);
         SendMessageW(st->edtUniformGap, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->lblLabel = CreateWindowW(L"STATIC", L"Label", WS_CHILD | WS_VISIBLE,
+        st->lblLabel = UiCreateWindow(L"STATIC", L"Label", WS_CHILD | WS_VISIBLE,
             0, 0, 10, 10, hWnd, nullptr, hInst, nullptr);
         SendMessageW(st->lblLabel, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -5596,7 +5596,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
         SendMessageW(st->edtLabel, EM_SETLIMITTEXT, 63, 0);
 
-        st->btnBindKey = CreateWindowW(L"BUTTON", L"Bind Physical Key", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        st->btnBindKey = UiCreateWindow(L"BUTTON", L"Bind Physical Key", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_BIND_KEY, hInst, nullptr);
         SendMessageW(st->btnBindKey, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -5609,7 +5609,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_POS_EDIT, hInst, nullptr);
         SendMessageW(st->edtPos, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->lblWidth = CreateWindowW(L"STATIC", L"Width (px)", WS_CHILD | WS_VISIBLE,
+        st->lblWidth = UiCreateWindow(L"STATIC", L"Width (px)", WS_CHILD | WS_VISIBLE,
             0, 0, 10, 10, hWnd, nullptr, hInst, nullptr);
         SendMessageW(st->lblWidth, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -5618,7 +5618,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_WIDTH_EDIT, hInst, nullptr);
         SendMessageW(st->edtWidth, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->lblHeight = CreateWindowW(L"STATIC", L"Height (px)", WS_CHILD | WS_VISIBLE,
+        st->lblHeight = UiCreateWindow(L"STATIC", L"Height (px)", WS_CHILD | WS_VISIBLE,
             0, 0, 10, 10, hWnd, nullptr, hInst, nullptr);
         SendMessageW(st->lblHeight, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -5626,8 +5626,8 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_NUMBER,
             0, 0, 10, 10, hWnd, (HMENU)(INT_PTR)ID_LAYOUT_HEIGHT_EDIT, hInst, nullptr);
         SendMessageW(st->edtHeight, WM_SETFONT, (WPARAM)hFont, TRUE);
-        st->lblNotchW = CreateWindowW(L"STATIC", L"Inset", WS_CHILD, 0,0,10,10,hWnd,nullptr,hInst,nullptr);
-        st->lblNotchY = CreateWindowW(L"STATIC", L"Top arm", WS_CHILD, 0,0,10,10,hWnd,nullptr,hInst,nullptr);
+        st->lblNotchW = UiCreateWindow(L"STATIC", L"Inset", WS_CHILD, 0,0,10,10,hWnd,nullptr,hInst,nullptr);
+        st->lblNotchY = UiCreateWindow(L"STATIC", L"Top arm", WS_CHILD, 0,0,10,10,hWnd,nullptr,hInst,nullptr);
         st->edtNotchW = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
             0,0,10,10,hWnd,(HMENU)(INT_PTR)ID_LAYOUT_NOTCH_W,hInst,nullptr);
         st->edtNotchY = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
@@ -5639,7 +5639,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
             0, 0, 10, 10, hWnd, nullptr, hInst, nullptr);
         SendMessageW(st->lblBindState, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->lblKeys = CreateWindowW(L"STATIC", L"Key properties", WS_CHILD | WS_VISIBLE,
+        st->lblKeys = UiCreateWindow(L"STATIC", L"Key properties", WS_CHILD | WS_VISIBLE,
             0, 0, 10, 10, hWnd, nullptr, hInst, nullptr);
         SendMessageW(st->lblKeys, WM_SETFONT, (WPARAM)hFont, TRUE);
 
@@ -6450,7 +6450,7 @@ static void LayoutEditor_OpenWindow(HWND hOwnerPage, int presetIdx)
     g_hLayoutEditorWindow = CreateWindowExW(
         WS_EX_APPWINDOW,
         L"KeyboardLayoutEditorHost",
-        L"HallJoy - Layout Editor",
+        UiText(L"HallJoy - Layout Editor"),
         WS_OVERLAPPEDWINDOW | WS_VISIBLE,
         x, y, w, h,
         hOwnerTop, nullptr, hInst, &presetIdx);
@@ -8419,7 +8419,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             std::wstring newName = GlobalProfiles_SanitizeName(nameBuf);
             if (newName.empty() || GlobalProfiles_IsDefault(newName))
             {
-                MessageBoxW(hWnd, L"Profile name cannot be empty.", L"Profiles", MB_ICONWARNING);
+                MessageBoxW(hWnd, L"Profile name cannot be empty.", UiText(L"Profiles"), MB_ICONWARNING);
                 return 0;
             }
 
@@ -8429,7 +8429,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             {
                 if (FileNamePolicy_Equivalent(n, newName))
                 {
-                    MessageBoxW(hWnd, L"Profile with this name already exists.", L"Profiles", MB_ICONWARNING);
+                    MessageBoxW(hWnd, L"Profile with this name already exists.", UiText(L"Profiles"), MB_ICONWARNING);
                     return 0;
                 }
             }

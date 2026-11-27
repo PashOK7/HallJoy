@@ -1,0 +1,135 @@
+{
+  "app.cpp": [
+    "Raw UI text: Error",
+    "Raw UI text: Failed to create main UI page.",
+    "Raw UI text: HallJoy - Input path diagnostic (automatic logging)",
+    "Raw UI text: HallJoy could not prepare its writable data folder or safely migrate existing settings.\n\nNo legacy files were deleted. Check folder permissions and try again.",
+    "Raw UI text: HallJoy could not safely reset its settings. No partial reset was accepted.\n\nYour original files were restored. Check folder permissions and try again.",
+    "Raw UI text: HallJoy factory reset",
+    "Raw UI text: HallJoy factory reset recovery required",
+    "Raw UI text: HallJoy settings recovery",
+    "Raw UI text: HallJoy storage error",
+    "Raw UI text: The system tray is unavailable. HallJoy will stay open."
+  ],
+  "app_deps.cpp": [
+    "Raw UI text: HallJoy ViGEmBus installation",
+    "Raw UI text: HallJoy dependency required",
+    "Raw UI text: HallJoy private analog runtime",
+    "Raw UI text: ViGEmBus installation completed and Windows requires a restart.\n\nRestart Windows, then launch HallJoy again.",
+    "Raw UI text: ViGEmBus is required for the virtual Xbox controller.\n\nYes: install the verified copy embedded in HallJoy.\nNo: open the official ViGEmBus 1.22.0 page.\nCancel: continue without virtual gamepad output."
+  ],
+  "gamepad_latency.cpp": [
+    "Raw UI text: Could not save the timing file.",
+    "Raw UI text: Could not start the camera latency tester.",
+    "Raw UI text: HallJoy - Camera latency test",
+    "Raw UI text: The camera latency tester could not run. Normal gamepad output is unchanged."
+  ],
+  "HallJoy.rc": [
+    "Resource UI text: &About ...",
+    "Resource UI text: &File",
+    "Resource UI text: &Help",
+    "Resource UI text: About HallJoy",
+    "Resource UI text: Close",
+    "Resource UI text: Copyright (c) 2026",
+    "Resource UI text: E&xit",
+    "Resource UI text: HallJoy licenses",
+    "Resource UI text: OK"
+  ],
+  "ini_util.cpp": [
+    "Raw UI text: HallJoy - save failed"
+  ],
+  "irok_na87_backend.cpp": [
+    "Raw UI text: HallJoy - AJAZZ diagnostic: disconnected; data saved",
+    "Raw UI text: HallJoy - AJAZZ diagnostic: searching; automatic logging enabled",
+    "Raw UI text: HallJoy - AJAZZ sensor diagnostic: depth events received; waiting for raw sensor coverage",
+    "Raw UI text: HallJoy - AJAZZ: dynamic key limits (preliminary); logging enabled",
+    "Raw UI text: HallJoy - NA87: analog connected",
+    "Raw UI text: HallJoy - NA87: analog connected; diagnostic data collected",
+    "Raw UI text: HallJoy - NA87: analog connected; limited diagnostic coverage",
+    "Raw UI text: HallJoy - NA87: reconnecting"
+  ],
+  "keyboard_bind_panel.cpp": [
+    "Raw UI text: Bind",
+    "Raw UI text: Clear HID",
+    "Raw UI text: Selected HID: (none)"
+  ],
+  "keyboard_keysettings_panel.cpp": [
+    "Raw UI text: Reset 10%",
+    "Raw UI text: Update K4 firmware to use distinct action curves."
+  ],
+  "keyboard_page_main.cpp": [
+    "Raw UI text: Mouse Bindings"
+  ],
+  "keyboard_subpages.cpp": [
+    "Raw UI text: A bindings file with this profile name already exists. Choose another name.",
+    "Raw UI text: ASI bridge: Connected",
+    "Raw UI text: ASI bridge: Not detected",
+    "Raw UI text: Add the URL to OBS as a Browser Source. The page renders the current HallJoy keyboard layout and HE analog depth.",
+    "Raw UI text: All changes saved",
+    "Raw UI text: Auto spacing: Off",
+    "Raw UI text: Auto spacing: On",
+    "Raw UI text: Automatic spacing exceeds the editable range.\nReduce spacing before dragging keys.",
+    "Raw UI text: Camera latency test",
+    "Raw UI text: Could not create layout. Use a unique name\nand check that the layouts folder is writable.",
+    "Raw UI text: Could not save window behavior. The previous setting is unchanged.",
+    "Raw UI text: Could not save. Your changes are safe.\nCheck folder access and try again.",
+    "Raw UI text: Could not switch profile. Check that its settings and bindings are complete and readable, and that your profiles can be saved.",
+    "Raw UI text: Drag rulers: guides  |  Alt: no snapping\nWheel: zoom  |  Right-drag: pan",
+    "Raw UI text: HEX",
+    "Raw UI text: HallJoy factory reset",
+    "Raw UI text: Press Physical Key...",
+    "Raw UI text: Profile name cannot be empty.",
+    "Raw UI text: Profile with this name already exists.",
+    "Raw UI text: Profiles",
+    "Raw UI text: Row",
+    "Raw UI text: Run Analog Self-Test",
+    "Raw UI text: Self-test checks SDK, plugin, and analog stream health.",
+    "Raw UI text: Snap to 8 px: Off",
+    "Raw UI text: Snap to 8 px: On",
+    "Raw UI text: Stop Self-Test",
+    "Raw UI text: Unsaved changes",
+    "Raw UI text: Vertical: exact pixels",
+    "Raw UI text: Vertical: keyboard rows",
+    "Raw UI text: Wheel: zoom  |  Right-drag: pan\nExact values use layout pixels.",
+    "Raw UI text: X (px)",
+    "Raw UI text: Y (px)"
+  ],
+  "legal_notices.h": [
+    "Raw UI text: Could not open license information."
+  ],
+  "main.cpp": [
+    "Raw UI text: Failed to prepare the private crash-isolated Universal Analog Plugin.",
+    "Raw UI text: HallJoy closed safely, but Windows could not restart it automatically.\n\nStart HallJoy again to finish the factory reset.",
+    "Raw UI text: HallJoy factory reset"
+  ],
+  "midi_settings_page.cpp": [
+    "Raw UI text: Advanced settings...",
+    "Raw UI text: Depth expression (aftertouch)",
+    "Raw UI text: End",
+    "Raw UI text: Hide advanced settings",
+    "Raw UI text: Reset curve",
+    "Raw UI text: Show full curve",
+    "Raw UI text: Start"
+  ],
+  "overlay_server.cpp": [
+    "Browser UI text: HallJoy Input Overlay"
+  ],
+  "pause_hotkey_ui.h": [
+    "Raw UI text: Could not save shortcuts. The previous settings are unchanged."
+  ],
+  "remap_panel.cpp": [
+    "Raw UI text: Add MIDI Device",
+    "Raw UI text: Drag notes onto keyboard keys. Open Touch settings for the live response graph.",
+    "Raw UI text: MIDI Device (1/1)",
+    "Raw UI text: MIDI device",
+    "Raw UI text: Notes",
+    "Raw UI text: Output",
+    "Raw UI text: Panic",
+    "Raw UI text: Piano preset",
+    "Raw UI text: Piano preset...",
+    "Raw UI text: Range",
+    "Raw UI text: Refresh ports",
+    "Raw UI text: Replace this MIDI device's note bindings with the QWERTY piano preset?\nThe selected channel and range will be used. Gamepad bindings are kept.",
+    "Raw UI text: Touch settings..."
+  ]
+}

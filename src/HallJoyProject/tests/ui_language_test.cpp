@@ -31,6 +31,14 @@ int main() {
         assert(UiText(identity) == identity); // Unknown text is preserved verbatim.
         assert(std::wstring(UiText(nullptr)).empty());
     }
+    const wchar_t* fallback = L"When no game is in focus";
+    for (unsigned n = 1; n < count; ++n) {
+        Set(static_cast<Language>(n));
+        assert(std::wstring_view(UiText(fallback)) != fallback);
+        auto formatted = UiCompose(L"Window title contains “{0}”", {L"User title {1}"});
+        assert(formatted.find(L"User title {1}") != std::wstring::npos);
+        assert(formatted.find(L"{0}") == std::wstring::npos);
+    }
     Set(Language::Russian);
     assert(std::wstring(UiText(L"Language")) == L"Язык");
     assert(std::wstring(UiText(L"Global settings")) == L"Общие настройки");

@@ -1,0 +1,220 @@
+
+from __future__ import annotations
+
+import argparse
+import ast
+from collections import Counter
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[3]
+HALL = ROOT / "src/HallJoyProject/HallJoy"
+PENDING = ROOT / "docs/development/ui_localization_pending.json"
+WIDE = r'L"((?:\\.|[^"\\])*)"'
+TOKEN = re.compile(
+    r'//[^\n]*|/\*.*?\*/|(?:u8|u|U|L)?R"(?P<tag>[^\s()\\]{0,16})\(.*?\)(?P=tag)"|'
+    r'(?:u8|u|U|L)?"(?:\\.|[^"\\])*"|(?:u8|u|U|L)?\'(?:\\.|[^\'\\])*\'|'
+    r'[A-Za-z_]\w*|[^\s]', re.S,
+)
+TRANSLATED = {"UiText": (0,), "UiCompose": (0,), "UiLabel": (1,),
+              "UiCreateWindow": (1,), "UiCreateWindowEx": (2,), "AddUiString": (1,)}
+SINKS = {
+    "CreateWindowW": (1,), "CreateWindowExW": (2,), "SetWindowTextW": (1,),
+    "SetDlgItemTextW": (2,), "MessageBoxW": (1, 2), "DrawTextW": (1,), "DrawTextExW": (1,),
+    "CustomPage_DrawText": (1,), "CustomPage_DrawButton": (3,), "CustomPage_DrawCheckbox": (4,),
+    "OverlayCustom_DrawText": (1,), "CustomPage_DrawChip": (3,), "ShowError": (1,),
+    "AppendMenuW": (3,), "InsertMenuW": (4,), "TextOutW": (3,),
+    "Layout_SetWindowTextIfChanged": (1,),
+}
+# Product identity is an application name, not prose. Symbols such as X never match
+# the prose filter below. User values flowing as variables are deliberately retained.
+PRODUCT_NAMES = {"HallJoy", "ViGEmBus", "Discord", "OBS"}
+PLACEHOLDERS = re.compile(r"\{[0-9]\}|%(?:[-+#0 ]|\d|\.)*(?:hh|ll|[hlzjtL])?[diuoxXfFeEgGaAcspn]")
+
+
+def string_value(token):
+    if not re.fullmatch(WIDE, token):
+        return None
+    return ast.literal_eval(token[1:])
+
+
+def tokens(source):
+    return [m.group() for m in TOKEN.finditer(source)
+            if not m.group().startswith(("//", "/*"))]
+
+
+def arguments(code, begin):
+    """Split a call at its top-level commas, ignoring nested calls and lists."""
+    levels = []
+    first = begin + 1
+    for pos in range(first, len(code)):
+        token = code[pos]
+        if token == ")" and not levels:
+            yield code[first:pos]
+            return
+        if token in ("(", "[", "{"):
+            levels.append(token)
+        elif token in (")", "]", "}") and levels:
+            levels.pop()
+        elif token == "," and not levels:
+            yield code[first:pos]
+            first = pos + 1
+        elif token == ";" and not levels:
+            return
+
+
+def literals(code, *, skip_translated):
+    pos = 0
+    while pos < len(code):
+        if skip_translated and code[pos] in TRANSLATED and code[pos + 1:pos + 2] == ["("]:
+            depth = 1
+            pos += 2
+            while pos < len(code) and depth:
+                depth += (code[pos] == "(") - (code[pos] == ")")
+                pos += 1
+            continue
+        value = string_value(code[pos])
+        if value is None:
+            pos += 1
+            continue
+        pos += 1
+        while pos < len(code) and (following := string_value(code[pos])) is not None:
+            value += following
+            pos += 1
+        if value:
+            yield value
+
+
+def looks_like_text(value):
+    return value.strip(" -") not in PRODUCT_NAMES and len(re.findall(r"[A-Za-z]", value)) >= 2
+
+
+class BrowserCopy(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.skip = 0
+        self.copy = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.skip += 1
+        self.copy.update(v for k, v in attrs if k in ("aria-label", "title", "placeholder", "alt")
+                         and v and looks_like_text(v))
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self.skip -= 1
+
+    def handle_data(self, text):
+        if not self.skip and looks_like_text(text.strip()):
+            self.copy.add(text.strip())
+
+
+def production_source(source):
+    """Ignore blocks built only into the Analog Simulator test executable."""
+    include = True
+    stack = []
+    result = []
+    for line in source.splitlines(keepends=True):
+        directive = re.match(r"\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b(.*)", line)
+        if directive:
+            command, condition = directive[1], directive[2].strip()
+            if command in ("if", "ifdef", "ifndef"):
+                simulator_only = (
+                    command == "ifdef" and condition == "HALLJOY_ANALOG_SIMULATOR"
+                    or command == "if" and condition == "defined(HALLJOY_ANALOG_SIMULATOR)"
+                )
+                stack.append((include, simulator_only))
+                include = include and not simulator_only
+            elif command in ("else", "elif") and stack:
+                include = stack[-1][0]
+            elif command == "endif" and stack:
+                include = stack.pop()[0]
+        if include:
+            result.append(line)
+    return "".join(result)
+
+
+def scan():
+    keys = {}
+    for line in (HALL / "ui_translations.inc").read_text(encoding="utf-8-sig").splitlines():
+        row = [ast.literal_eval('"' + s + '"') for s in re.findall(WIDE, line)]
+        if not row:
+            continue
+        if len(row) != 9 or not all(s.strip() for s in row) or row[0] in keys:
+            raise ValueError(f"Missing locale or duplicate key: {row[0]!r}")
+        expected = Counter(PLACEHOLDERS.findall(row[0]))
+        if any(Counter(PLACEHOLDERS.findall(s)) != expected for s in row[1:]):
+            raise ValueError(f"Placeholder mismatch: {row[0]!r}")
+        keys[row[0]] = row
+    unresolved = {}
+    for file in sorted(HALL.glob("*")):
+        if file.suffix not in (".cpp", ".h", ".rc"):
+            continue
+        data = file.read_bytes()
+        encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        src = data.decode(encoding)
+        gaps = set()
+        # Explicit message calls and recognizable direct UI output arguments.
+        if file.suffix != ".rc":
+            src = production_source(src)
+            code = tokens(src)
+            for i, token in enumerate(code[:-1]):
+                if code[i + 1] != "(" or token not in TRANSLATED | SINKS:
+                    continue
+                for index, arg in enumerate(arguments(code, i + 1)):
+                    if index in TRANSLATED.get(token, ()):
+                        for value in literals(arg, skip_translated=False):
+                            if value not in keys:
+                                gaps.add(f"Missing catalog entry: {value}")
+                    elif index in SINKS.get(token, ()):
+                        gaps.update(f"Raw UI text: {v}" for v in literals(arg, skip_translated=True)
+                                    if looks_like_text(v))
+            if file.name == "profiles_page.cpp":
+                # Strings built into the card or popup menu via a local variable.
+                for value in re.findall(r'(?:\bdetail\b|\.text|\.lpstrTitle)\s*=\s*' + WIDE, src):
+                    value = ast.literal_eval('"' + value + '"')
+                    if looks_like_text(value):
+                        gaps.add(f"Raw UI text: {value}")
+            if file.name == "overlay_server.cpp":
+                html = re.search(r"<html\b.*?</html>", src, re.S | re.I)
+                if html:
+                    copy = BrowserCopy()
+                    copy.feed(html[0])
+                    gaps.update(f"Browser UI text: {text}" for text in copy.copy)
+        else:
+            for line in src.splitlines():
+                if re.search(r"\b(CAPTION|POPUP|MENUITEM|LTEXT|CTEXT|RTEXT|DEFPUSHBUTTON|PUSHBUTTON)\b", line):
+                    if match := re.search(r'"([^"]+)"', line):
+                        gaps.add(f"Resource UI text: {match[1]}")
+        if gaps:
+            unresolved[file.name] = sorted(gaps)
+    return keys, unresolved
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Check catalog coverage and review outstanding UI text.")
+    parser.add_argument("--inventory", action="store_true", help="print the current inventory for review")
+    parser.add_argument("--require-complete", action="store_true", help="fail if inventoried text remains")
+    args = parser.parse_args()
+    keys, current = scan()
+    if args.inventory:
+        print(json.dumps(current, indent=2, ensure_ascii=False))
+        return 0
+    pending = json.loads(PENDING.read_text(encoding="utf-8"))
+    for file in sorted(current.keys() | pending.keys()):
+        before, now = set(pending.get(file, [])), set(current.get(file, []))
+        for added in sorted(now - before):
+            print(f"{file}: new localization gap: {added}")
+        for resolved in sorted(before - now):
+            print(f"{file}: remove resolved item from inventory: {resolved}")
+    total = sum(map(len, current.values()))
+    ok = current == pending and (not args.require_complete or not total)
+    print(f"UI_LOCALIZATION_INVENTORY={'PASS' if ok else 'FAIL'} catalog={len(keys)} pending={total} files={len(current)}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

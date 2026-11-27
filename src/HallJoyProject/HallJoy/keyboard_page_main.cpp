@@ -426,7 +426,7 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
             GetSystemDirectoryW(system, _countof(system));
             const auto editor = std::wstring(system) + L"\\notepad.exe";
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(hWnd, L"open", editor.c_str(), argument.c_str(), nullptr, SW_SHOWNORMAL)) > 32) return 0;
-            MessageBoxW(hWnd, L"Could not open the log in Notepad. Use Open HallJoy folder in Global settings.", L"HallJoy", MB_ICONWARNING);
+            MessageBoxW(hWnd, UiText(L"Could not open the log in Notepad. Use Open HallJoy folder in Global settings."), L"HallJoy", MB_ICONWARNING);
         } else {
             wchar_t error[256]{};
             const DWORD errorCode = SupportLog_LastError();
@@ -594,17 +594,17 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
                 g_supportLogRequest = SupportLog_RequestSnapshot();
                 g_supportLogDeadline = GetTickCount64() + 12000;
                 if (!SetTimer(hWnd, kSupportLogTimer, 100, nullptr))
-                    MessageBoxW(hWnd, L"Could not open the log. Please try again.", L"HallJoy", MB_ICONWARNING);
+                    MessageBoxW(hWnd, UiText(L"Could not open the log. Please try again."), L"HallJoy", MB_ICONWARNING);
             }
             else if (hit == SupportBannerAction::Copy)
             {
                 if (!SupportBanner_CopyInvite(hWnd))
-                    MessageBoxW(hWnd, L"Could not copy the Discord invite. Please try again.", L"HallJoy", MB_ICONWARNING);
+                    MessageBoxW(hWnd, UiText(L"Could not copy the Discord invite. Please try again."), L"HallJoy", MB_ICONWARNING);
             }
             else if (reinterpret_cast<INT_PTR>(ShellExecuteW(hWnd, L"open", kDiscordInviteUrl,
                 nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
             {
-                MessageBoxW(hWnd, L"Could not open the Discord invite. Please copy the link instead.", L"HallJoy", MB_ICONWARNING);
+                MessageBoxW(hWnd, UiText(L"Could not open the Discord invite. Please copy the link instead."), L"HallJoy", MB_ICONWARNING);
             }
         }
         return 0;
@@ -985,13 +985,13 @@ static LRESULT CALLBACK PausePreviewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
             // A failed start is not a pause the user asked for: say so.
             const int startFailure = fault ? 0 : App_EngineStartFailure();
             CustomPage_DrawText(dc, fault ? UiText(L"Restart required") : !PausePreview_CanResume(*state) ? UiText(L"Resuming…") :
-                startFailure ? L"Input could not start" : L"HallJoy is paused",
+                startFailure ? UiText(L"Input could not start") : UiText(L"HallJoy is paused"),
                 title, RGB(250, 219, 166), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             RECT detail{ title.left, title.bottom, title.right, rc.bottom - S(hwnd, 14) };
             SelectObject(dc, state->body ? state->body : GetStockObject(SYSTEM_FONT));
             CustomPage_DrawText(dc, fault ? UiText(L"Devices could not be restored") :
-                startFailure == 1 ? L"Retrying automatically" : startFailure == 2 ? L"Click Resume to try again" :
-                L"Input processing is stopped", detail,
+                startFailure == 1 ? UiText(L"Retrying automatically") : startFailure == 2 ? UiText(L"Click Resume to try again") :
+                UiText(L"Input processing is stopped"), detail,
                 UiTheme::Color_TextMuted(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             CustomPage_DrawButton(g, dc, button, UiText(L"Resume"), state->hot, state->pressed, PausePreview_CanResume(*state));
         }

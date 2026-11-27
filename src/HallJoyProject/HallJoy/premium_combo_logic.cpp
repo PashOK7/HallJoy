@@ -9,6 +9,7 @@
 #include <string>
 
 #include "premium_combo_internal.h"
+#include "ui_language.h"
 #include "ui_theme.h" // dark style for inline editor
 
 using namespace PremiumComboInternal;
@@ -766,18 +767,13 @@ void PremiumComboInternal::ResetTypeSearch(State* st)
     st->lastTypeTick = 0;
 }
 
-static bool StartsWithI(const std::wstring& s, const std::wstring& prefix)
+static bool StartsWithI(std::wstring_view s, const std::wstring& prefix)
 {
     if (prefix.empty()) return true;
     if (s.size() < prefix.size()) return false;
 
-    for (size_t i = 0; i < prefix.size(); ++i)
-    {
-        wchar_t a = towlower(s[i]);
-        wchar_t b = towlower(prefix[i]);
-        if (a != b) return false;
-    }
-    return true;
+    const int length = static_cast<int>(prefix.size());
+    return CompareStringOrdinal(s.data(), length, prefix.data(), length, TRUE) == CSTR_EQUAL;
 }
 
 static int FindByPrefix(State* st, const std::wstring& prefix, int startIdx)
@@ -794,12 +790,31 @@ static int FindByPrefix(State* st, const std::wstring& prefix, int startIdx)
         int i0 = (pass == 0) ? startIdx : 0;
         int i1 = (pass == 0) ? n : startIdx;
 
-        for (int i = i0; i < i1; ++i)
-            if (StartsWithI(st->items[i], prefix))
+        for (int i = i0; i < i1; ++i) {
+            const auto& item = st->items[i];
+            if (StartsWithI(st->uiItems[i] ? UiText(item.c_str()) : item.c_str(), prefix))
                 return i;
+        }
     }
     return -1;
 }
+
+#if defined(HALLJOY_ANALOG_SIMULATOR)
+bool PremiumCombo_TestLocalizedSearch()
+{
+    using namespace halljoy::ui_language;
+    const auto previous = Get();
+    Set(Language::Russian);
+    State st{};
+    st.items = {L"Default", L"Manage profiles...", L"Manage profiles..."};
+    st.uiItems = {false, true, false};
+    const bool matches = FindByPrefix(&st, L"у", 0) == 1 &&
+                         FindByPrefix(&st, L"manage", 0) == 2 &&
+                         FindByPrefix(&st, L"default", 0) == 0;
+    Set(previous);
+    return matches;
+}
+#endif
 
 void PremiumComboInternal::TypeSearchApply(State* st, wchar_t ch, bool droppedMode)
 {
@@ -819,8 +834,8 @@ void PremiumComboInternal::TypeSearchApply(State* st, wchar_t ch, bool droppedMo
         return;
     }
 
-    if (!iswprint((wint_t)ch)) return;
-    if (ch < 32) return;
+    WORD kind{};
+    if (ch < 32 || !GetStringTypeW(CT_CTYPE1, &ch, 1, &kind) || (kind & C1_CNTRL)) return;
 
     st->typeBuf.push_back(ch);
 

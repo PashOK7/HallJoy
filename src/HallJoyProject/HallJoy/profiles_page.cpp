@@ -125,7 +125,7 @@ void AddHit(Page* st, int id, const RECT& rc, bool enabled = true) { st->hits.pu
 
 SIZE TextSize(HWND h, const std::wstring& text) {
     HDC dc = GetDC(h);
-    HGDIOBJ old = SelectObject(dc, UiCjkFont(static_cast<HFONT>(GetStockObject(SYSTEM_FONT)), WinUtil_GetDpiForWindowCompat(h)));
+    HGDIOBJ old = SelectObject(dc, UiLocaleFont(static_cast<HFONT>(GetStockObject(SYSTEM_FONT)), WinUtil_GetDpiForWindowCompat(h)));
     RECT r{ 0, 0, 0, 0 };
     DrawTextW(dc, text.c_str(), -1, &r, DT_CALCRECT | DT_SINGLELINE);
     SelectObject(dc, old);
@@ -304,7 +304,7 @@ std::wstring CaptureText(Page* st, Capture which, unsigned shortcut) {
 
 void Render(HWND h, HDC hdc, const RECT&, void* user) {
     auto* st = static_cast<Page*>(user);
-    HGDIOBJ oldFont = SelectObject(hdc, UiCjkFont(static_cast<HFONT>(GetStockObject(SYSTEM_FONT)), WinUtil_GetDpiForWindowCompat(h)));
+    HGDIOBJ oldFont = SelectObject(hdc, UiLocaleFont(static_cast<HFONT>(GetStockObject(SYSTEM_FONT)), WinUtil_GetDpiForWindowCompat(h)));
     Graphics g(hdc);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(PixelOffsetModeHighQuality);

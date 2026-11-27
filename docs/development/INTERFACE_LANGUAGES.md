@@ -49,6 +49,11 @@ native-language coverage of every diagnostic or specialist editor.
 
 ## System fonts and readability
 
+Russian uses Windows Segoe UI at a DPI-scaled size across tabs, retained
+controls and localized native labels. Input Overlay resolves the copy
+confirmation, clipboard errors, field validation and editing menu in the
+current language. The URL itself is displayed verbatim.
+
 For Korean, Japanese and Simplified Chinese, the UI requests **Malgun Gothic**,
 **Yu Gothic UI** and **Microsoft YaHei UI**, respectively, from the fonts already
 installed in Windows. If the requested family is unavailable, it requests Segoe
@@ -65,7 +70,7 @@ Do not copy font files from Windows or another application into HallJoy.
 
 The GDI UI font cache retains explicit heading sizes and provides CJK body text
 with a minimum 13-pixel character height at 96 DPI, scaled for the target window.
-It preserves the existing fonts in the other six languages. CJK UI text drawn
+It preserves the existing fonts in the other five languages. CJK UI text drawn
 with GDI+ requests the same installed family. Key legends and model identities
 are not translated. Native font tests exercise 96/144/192 DPI, cache reuse,
 family selection, line metrics and sample glyph coverage when the family exists.

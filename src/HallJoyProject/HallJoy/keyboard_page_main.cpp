@@ -3096,8 +3096,12 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     }
 
     if (msg == UiLanguageChangedMessage()) {
-        const wchar_t* captions[] = {L"Remap", L"Configuration", L"Gamepad Tester", L"Global settings", L"Input Overlay", L"Profiles"};
-        for (int i = 0; g_hSubTab && i < TabCtrl_GetItemCount(g_hSubTab) && i < 6; ++i) {
+        const wchar_t* captions[] = {L"Remap", L"Configuration", L"Gamepad Tester", L"Global settings",
+            L"Input Overlay", kProfilesPageEnabled ? L"Profiles" : L"Mouse settings", L"Mouse settings"};
+        if (g_hSubTab)
+            SendMessageW(g_hSubTab, WM_SETFONT, reinterpret_cast<WPARAM>(
+                UiLocaleFont(nullptr, WinUtil_GetDpiForWindowCompat(g_hSubTab))), FALSE);
+        for (int i = 0; g_hSubTab && i < TabCtrl_GetItemCount(g_hSubTab) && i < _countof(captions); ++i) {
             TCITEMW item{}; item.mask = TCIF_TEXT;
             item.pszText = const_cast<wchar_t*>(UiText(captions[i]));
             TabCtrl_SetItem(g_hSubTab, i, &item);
@@ -3181,6 +3185,9 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 
         UiTheme::ApplyToControl(g_hSubTab);
         TabDark::Apply(g_hSubTab);
+        if (g_hSubTab)
+            SendMessageW(g_hSubTab, WM_SETFONT, reinterpret_cast<WPARAM>(
+                UiLocaleFont(nullptr, WinUtil_GetDpiForWindowCompat(g_hSubTab))), FALSE);
 
         TCITEMW tie{};
         tie.mask = TCIF_TEXT;

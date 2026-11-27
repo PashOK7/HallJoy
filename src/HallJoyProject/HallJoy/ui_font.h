@@ -15,12 +15,15 @@
 
 // Only request system-installed fonts by name. Never embed, copy or download
 // Windows font files. See docs/development/INTERFACE_LANGUAGES.md.
-inline bool UiUsesCjkFont() {
+inline bool UiUsesLocaleFont() {
     using namespace halljoy::ui_language;
-    return Get() == Language::Korean || Get() == Language::Japanese || Get() == Language::Chinese;
+    const auto language = Get();
+    return language == Language::Russian || language == Language::Korean ||
+        language == Language::Japanese || language == Language::Chinese;
 }
 inline const wchar_t* UiFontFamily() {
     using namespace halljoy::ui_language;
+    if (Get() == Language::Russian) return L"Segoe UI";
     static const wchar_t* names[] = {L"Malgun Gothic", L"Yu Gothic UI", L"Microsoft YaHei UI"};
     static const auto installed = [] {
         std::array<bool, 3> found{};
@@ -41,9 +44,9 @@ inline const wchar_t* UiFontFamily() {
     const int i = Get() == Language::Korean ? 0 : Get() == Language::Japanese ? 1 : Get() == Language::Chinese ? 2 : -1;
     return i >= 0 && installed[i] ? names[i] : L"Segoe UI";
 }
-inline HFONT UiCjkFont(HFONT original, unsigned dpi = 96) {
+inline HFONT UiLocaleFont(HFONT original, unsigned dpi = 96) {
     if (!original) original = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
-    if (!UiUsesCjkFont()) return original;
+    if (!UiUsesLocaleFont()) return original;
     LOGFONTW font{};
     if (!GetObjectW(original, sizeof(font), &font)) return original;
     // Positive stock-font heights include internal leading; use a readable

@@ -1323,7 +1323,7 @@ static void OverlayPage_Update(InputOverlayPageState* st)
         SetWindowTextW(st->lblUrl, url.c_str());
     if (st->lblStatus)
     {
-        std::wstring status = running ? L"Running" : L"Stopped";
+        std::wstring status = UiText(running ? L"Server running" : L"Server stopped");
         if (!err.empty())
             status += L" (" + err + L")";
         SetWindowTextW(st->lblStatus, status.c_str());
@@ -1747,6 +1747,17 @@ struct OverlayColorUiState
     bool initialized = false;
 };
 
+enum class OverlayCopyState { Ready, Copied, Failed };
+
+static const wchar_t* OverlayCopyCaption(OverlayCopyState state)
+{
+    switch (state) {
+    case OverlayCopyState::Copied: return UiText(L"Copied");
+    case OverlayCopyState::Failed: return UiText(L"Copy failed");
+    default: return UiText(L"Click to copy");
+    }
+}
+
 struct OverlayCustomState
 {
     std::vector<OverlayCustomItem> items;
@@ -1760,7 +1771,7 @@ struct OverlayCustomState
     int dragId = 0;
     int colorDragMode = 0; // 1 = saturation/value square, 2 = hue strip
     std::wstring portText;
-    std::wstring copyFeedback;
+    OverlayCopyState copyFeedback = OverlayCopyState::Ready;
     std::wstring hexText;
     std::wstring labelHexText;
     halljoy::overlay_edit::Editor editor;
@@ -2429,11 +2440,18 @@ static void OverlayCustom_DrawItem(HWND hWnd, HDC hdc, Graphics& g, OverlayCusto
         RECT url = rc;
         InflateRect(&url, -S(hWnd, 12), 0);
         RECT action = url;
-        action.left = (std::max)(url.left, url.right - S(hWnd, 118));
-        url.right = action.left - S(hWnd, 10);
-        OverlayCustom_DrawText(hdc, UiText(it.text.c_str()), url, text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        OverlayCustom_DrawText(hdc, st->copyFeedback.empty() ? UiText(L"Click to copy") : UiText(st->copyFeedback.c_str()),
-            action, UiTheme::Color_Accent(), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        const auto* caption = OverlayCopyCaption(st->copyFeedback);
+        const auto originalFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+        SelectObject(hdc, UiLocaleFont(originalFont, WinUtil_GetDpiForWindowCompat(hWnd)));
+        SIZE captionSize{};
+        GetTextExtentPoint32W(hdc, caption, static_cast<int>(wcslen(caption)), &captionSize);
+        SelectObject(hdc, originalFont);
+        const int actionWidth = std::min<int>((url.right - url.left) / 2, captionSize.cx + S(hWnd, 8));
+        action.left = url.right - actionWidth;
+        url.right = std::max<LONG>(url.left, action.left - S(hWnd, 10));
+        OverlayCustom_DrawText(hdc, it.text, url, text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        OverlayCustom_DrawText(hdc, caption, action, UiTheme::Color_Accent(),
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         break;
     }
     case OverlayCustomKind::Status:
@@ -2802,7 +2820,7 @@ static void OverlayCustom_Activate(HWND hWnd, OverlayCustomState* st, int id)
     case OVERLAY_ID_COPY:
     case 10: // Address field uses exactly the same copy operation as Copy URL.
         st->copyFeedback = OverlayPage_SetClipboardText(hWnd, OverlayCustom_BuildUrl(st))
-            ? L"Copied!" : L"Copy failed";
+            ? OverlayCopyState::Copied : OverlayCopyState::Failed;
         SetTimer(hWnd, OVERLAY_ID_COPY, 2000, nullptr);
         OverlayCustom_MarkCacheDirty(hWnd, st);
         return; // Copying does not change settings or trigger an autosave.
@@ -2940,7 +2958,7 @@ static void OverlayCustom_DrawEditFeedback(HWND hWnd, HDC dc, OverlayCustomState
         OverlayCustom_DrawRoundRect(graphics, tip, RGB(55, 29, 34), RGB(190, 86, 99), (float)S(hWnd, 4), 255);
         InflateRect(&tip, -S(hWnd, 8), 0);
         HGDIOBJ font = SelectObject(dc, GetStockObject(SYSTEM_FONT));
-        OverlayCustom_DrawText(dc, message, tip, RGB(245, 192, 198), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        OverlayCustom_DrawText(dc, UiText(message.c_str()), tip, RGB(245, 192, 198), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(dc, font);
         break;
     }
@@ -3089,7 +3107,7 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         if (st && wParam == OVERLAY_ID_COPY)
         {
             KillTimer(hWnd, OVERLAY_ID_COPY);
-            st->copyFeedback.clear();
+            st->copyFeedback = OverlayCopyState::Ready;
             OverlayCustom_MarkCacheDirty(hWnd, st);
             return 0;
         }
@@ -3361,7 +3379,7 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
             }
             if (keyboard) { screen = {item->rc.left, item->rc.bottom - st->scrollY}; ClientToScreen(hWnd, &screen); }
             auto entry = [](UINT id, const wchar_t* text, const wchar_t* keys, bool enabled) {
-                halljoy::ui_menu::Item item; item.id = id; item.text = text; item.detail = keys; item.enabled = enabled; return item;
+                halljoy::ui_menu::Item item; item.id = id; item.text = UiText(text); item.detail = keys; item.enabled = enabled; return item;
             };
             const std::vector<halljoy::ui_menu::Item> items{
                 entry(OVERLAY_EDIT_UNDO, L"Undo", L"Ctrl+Z", st->editor.CanUndo()),
@@ -3407,6 +3425,15 @@ bool KeyboardSubpages_TestOverlayTextEditing()
         ShowWindow(parent, SW_SHOWNOACTIVATE);
         SetFocus(page);
         auto* st = (OverlayCustomState*)GetWindowLongPtrW(page, GWLP_USERDATA);
+        const auto previousLanguage = halljoy::ui_language::Get();
+        halljoy::ui_language::Set(halljoy::ui_language::Language::Russian);
+        ok &= std::wstring_view(OverlayCopyCaption(OverlayCopyState::Ready)) != L"Click to copy";
+        ok &= std::wstring_view(OverlayCopyCaption(OverlayCopyState::Copied)) == L"Скопировано";
+        ok &= std::wstring_view(OverlayCopyCaption(OverlayCopyState::Failed)) == L"Не удалось скопировать";
+        halljoy::ui_language::Set(halljoy::ui_language::Language::English);
+        ok &= std::wstring_view(OverlayCopyCaption(OverlayCopyState::Copied)) == L"Copied";
+        halljoy::ui_language::Set(previousLanguage);
+        if (!ok) throw std::runtime_error("overlay edit: translated copy feedback failed");
         const auto key = [&](WPARAM code, bool control = false, bool shift = false) {
             BYTE keys[256]{};
             keys[VK_CONTROL] = control ? 0x80 : 0; keys[VK_SHIFT] = shift ? 0x80 : 0;

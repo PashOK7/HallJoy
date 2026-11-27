@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "ui_popup_menu.h"
+#include "ui_font.h"
 #include "ui_theme.h"
 #include "win_util.h"
 
@@ -146,11 +147,11 @@ UINT Track(HWND owner, const std::vector<Item>& items, POINT anchor) {
     }
     State st;
     st.items = &items;
-    st.font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
     const HWND root = owner ? GetAncestor(owner, GA_ROOT) : nullptr;
     const HWND h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"HallJoyPopupMenu", L"", WS_POPUP,
         0, 0, 10, 10, root, nullptr, instance, &st);
     if (!h) return 0;
+    st.font = UiLocaleFont(nullptr, WinUtil_GetDpiForWindowCompat(h));
 
     // Measure rows (DPI of the anchor's monitor through the popup window).
     HDC dc = GetDC(h);

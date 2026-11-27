@@ -42,7 +42,7 @@ void CustomPage_DrawText(HDC hdc, const std::wstring& text, RECT rc, COLORREF co
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, color);
     const auto original = static_cast<HFONT>(GetCurrentObject(hdc,OBJ_FONT));
-    SelectObject(hdc, UiCjkFont(original, static_cast<unsigned>(GetDeviceCaps(hdc,LOGPIXELSY))));
+    SelectObject(hdc, UiLocaleFont(original, static_cast<unsigned>(GetDeviceCaps(hdc,LOGPIXELSY))));
     DrawTextW(hdc, text.c_str(), -1, &rc, fmt);
     SelectObject(hdc, original);
 }

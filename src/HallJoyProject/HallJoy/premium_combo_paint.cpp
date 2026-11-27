@@ -581,7 +581,7 @@ static void PaintCombo_Impl(HWND hwndCombo, State* st, HDC hdc, const RECT* targ
     }
 
     // ---------------- TEXT (static or animated scroll) ----------------
-    HFONT hFont = UiCjkFont(GetFont(st), WinUtil_GetDpiForWindowCompat(hwndCombo));
+    HFONT hFont = UiLocaleFont(GetFont(st), WinUtil_GetDpiForWindowCompat(hwndCombo));
 
     // Determine current displayed text (for non-animated path)
     bool curIsPlaceholder = false;
@@ -729,7 +729,7 @@ static void PaintPopup_Impl(HWND hwndPopup, State* st, HDC hdc)
 
     ClampScroll(st);
 
-    HFONT oldFont = (HFONT)SelectObject(hdc, UiCjkFont(GetFont(st), WinUtil_GetDpiForWindowCompat(hwndPopup)));
+    HFONT oldFont = (HFONT)SelectObject(hdc, UiLocaleFont(GetFont(st), WinUtil_GetDpiForWindowCompat(hwndPopup)));
     SetBkMode(hdc, TRANSPARENT);
 
     int y = 0;

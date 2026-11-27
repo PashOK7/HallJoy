@@ -24,9 +24,9 @@ inline LRESULT CALLBACK UiLabelSubclass(HWND hwnd, UINT message, WPARAM wp, LPAR
     UINT_PTR id, DWORD_PTR data) {
     auto* english = reinterpret_cast<std::wstring*>(data);
     if (message == WM_SETFONT)
-        wp = reinterpret_cast<WPARAM>(UiCjkFont(reinterpret_cast<HFONT>(wp), WinUtil_GetDpiForWindowCompat(hwnd)));
+        wp = reinterpret_cast<WPARAM>(UiLocaleFont(reinterpret_cast<HFONT>(wp), WinUtil_GetDpiForWindowCompat(hwnd)));
     if (message == UiLanguageChangedMessage()) {
-        SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(UiCjkFont(
+        SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(UiLocaleFont(
             static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)), WinUtil_GetDpiForWindowCompat(hwnd))), FALSE);
         SetWindowTextW(hwnd, UiText(english->c_str()));
     }
@@ -45,7 +45,7 @@ inline void UiLabel(HWND hwnd, const wchar_t* english) {
         auto* source = new std::wstring(english ? english : L"");
         if (!SetWindowSubclass(hwnd, UiLabelSubclass, 1, reinterpret_cast<DWORD_PTR>(source))) delete source;
     }
-    SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(UiCjkFont(
+    SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(UiLocaleFont(
         static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)), WinUtil_GetDpiForWindowCompat(hwnd))), FALSE);
     SetWindowTextW(hwnd, UiText(english));
 }
@@ -121,7 +121,7 @@ public:
             SendMessageW(tip_, TTM_SETTIPBKCOLOR, RGB(38, 38, 40), 0);
             SendMessageW(tip_, TTM_SETTIPTEXTCOLOR, RGB(235, 235, 235), 0);
         }
-        SendMessageW(tip_,WM_SETFONT,reinterpret_cast<WPARAM>(UiCjkFont(static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)),WinUtil_GetDpiForWindowCompat(page))),FALSE);
+        SendMessageW(tip_,WM_SETFONT,reinterpret_cast<WPARAM>(UiLocaleFont(static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)),WinUtil_GetDpiForWindowCompat(page))),FALSE);
         SendMessageW(tip_, TTM_SETMAXTIPWIDTH, 0, WinUtil_ScalePx(page, 380));
         text_ = UiText(key_);
         TOOLINFOW tool{}; tool.cbSize=sizeof(tool);

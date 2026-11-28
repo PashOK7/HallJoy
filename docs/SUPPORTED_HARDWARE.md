@@ -6,6 +6,10 @@
 
 > 2026-11-27 **Akko 5075 V5 HE-B — Supported** over USB 38EE:0001 for board 3951, with automatic ANSI layout. Fen4xz verified analog travel, simultaneous keys, releases and gameplay on firmware 5.01. Boards 3779 (ANSI), 3964 and 4060 (ISO) retain Experimental status. [Hardware evidence](current/AKKO_5075_V5_HE_2026-11-24.md).
 
+> 2026-11-28 **MonsGeek FUN87 HE — Supported** for board 4088 over USB 38EE:0001 with automatic 88-key ANSI layout. Stock firmware 5.03 was confirmed by the tester, including variable depth, simultaneous keys, releases and left-stick gamepad output. [Hardware evidence](current/MONSGEEK_FUN87_HE_4088_2026-11-28.md).
+
+> 2026-11-28 **MonsGeek FUN60 Max** board 2306 is Experimental over USB (3151:5030) and 2.4 GHz (receiver 3151:502B), with automatic ANSI layout. The wireless trial uses factory assignments. [Evidence and coverage](current/MONSGEEK_FUN60_MAX_2306_2026-11-28.md).
+
 > 2026-11-27 **URX Core 75HE — Supported** over USB 39AB:9016 with automatic ANSI layout for boards 4175, 4248 and 4325. Hardware confirmation covers board 4325 on firmware 5.00. The other two boards passed the production-path fixtures with their factory matrices. [Hardware evidence](current/URX_CORE_75HE_2026-11-26.md).
 
 > 2026-11-17 HE1082.4GHz restart regression: log62 opens the receiver but fails before remote identity after a prior HallJoy session. Local1.6.19 adds fresh-channel identity fencing and pending-FC shutdown cleanup; tester confirmation is pending. USB/2.4GHz Supported scope remains the owner-approved decision. [Investigation and verification](current/HE108_RESTART_LOG62_2026-11-17.md).
@@ -101,7 +105,7 @@ to synthesize analogue depth.
 | Irok | **MG75 Max**, **MG75 Pro (experimental)**, **NA87** | NA87 support added in 1.5.3, with tester feedback and logs. **NA87 Pro is a different model; exact JingTai V1 USB revisions now have local experimental support (see below).** MG75 Pro uses native SparkLink V1 travel reads with automatic layout and base-layer remaps; hardware testing is pending and an amber Discord testing notice is shown. |
 | Redragon | **K673RGB-M**, **K673WB-RGB-M** | Exact W669 profiles exist for K673RGB-M BR/UK and K673WB-RGB-M US. BR has physical evidence; UK/US have source-profile and automated evidence. Other compatible magnetic models may work but are untested. |
 | MADLIONS | **MAD 68 Pro R**, **MAD60HE**, **MAD68HE**, **MAD68R** | — |
-| MADLIONS (wired USB) | **NANO68 Pro** | Experimental on 373B:106D for stock 1.08 (Nov 8 2024) and 1.10 (Apr 8 2025). The test build selects the built-in 68-key ANSI layout after a valid A0 report. Shared access listens for an active stream. Physical confirmation remains pending. [Firmware review and tester scope](current/MADLIONS_NANO68_PRO_2026-11-25.md). |
+| MADLIONS (wired USB) | **NANO68 Pro** | Experimental on 373B:106D for stock 1.08 (Nov 8 2024) and 1.10 (Apr 8 2025). The test build selects the built-in 68-key ANSI layout after a valid A0 report. The test build can start the stream with shared readers when Windows proves sole writer access. Other shared sessions listen for an active stream. Physical confirmation remains pending. [Firmware review and tester scope](current/MADLIONS_NANO68_PRO_2026-11-25.md). |
 | ATK | **Hex80** | — |
 | ATK (experimental, wired USB) | **EDGE 60 HE**, **60 RX**, **EDGE 63 HE**, **RS63 Air**, **RS6**, **RS6 Ultra**, **RS6+**, **RS6 Ultra+**, **RS6 Cube**, **68 V3**, **68 RX**, **RS6 Air**, **EDGE 75 HE**, **RS7 V2**, **RS7 V2 Ultra**, **RS7 Air**, **RS7 Turbo**, **RS7**, **68 V2 Pro** | Same `02 96 1C` travel buffer as Hex80 (ATK hub: BITYUAN and DUCKBREAD controllers), read-only; exact PIDs from the ATK hub; matrix size from the hub device filter; automatic layouts. Yellow notice; no tester yet. 75% boards: one top-row key without a reliable identity is not mapped. Not included: 68, 68 V2 (different controller), 68 V2 S, 75, RS7 Pro. [Details](current/ATK_HEX80_FAMILY_2026-10-01.md). |
 | MCHOSE (wired USB) | **Jet 75 II** | Supported after tester confirmation (2026-10-02, "works perfectly", firmware 1.17). Exact `41E4:211A`; any firmware version whose protocol data checks pass (version is logged). Same M HUB analog report and saved analog-mode flag as Mix 87 III: enabled automatically at start/resume, disabled at pause/exit; 79 keys plus Fn, automatic ANSI layout; no testing notice. If the keyboard was just flashed or factory reset, it restarts once when the mode changes. [Details](current/MCHOSE_JET75_2026-10-02.md) |
@@ -860,12 +864,12 @@ See [current investigation](current/STEELSERIES_APEX_PRO_TKL_GEN3_REVERSE_2026-1
 
 ### Apex Pro Mini Wireless (2022)
 
-Experimental wired USB 1038:1626 with Nordic and STM firmware 3.24.1.
+Experimental USB 1038:1626 and 2.4 GHz receiver 1038:1624 on stock 3.24.1.
 The read-only STM tunnel supplies factory calibration and current ADC pages.
 B4 factory ANSI proof selects the official 61-key GG layout after a complete
-live sample. The receiver and Bluetooth transports remain under research.
-Physical USB polling, typing coexistence and travel range await first hardware
-validation. Factory physical assignments provide HallJoy channels in this trial.
+live sample. Both transports await physical validation of polling, typing
+and travel range. The trial uses factory physical assignments and requires
+exclusive access to the vendor HID collection.
 See [issue #13 research and implementation](current/STEELSERIES_APEX_PRO_MINI_WIRELESS_ISSUE13_2026-11-25.md).
 
 

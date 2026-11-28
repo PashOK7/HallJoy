@@ -422,7 +422,7 @@ namespace
     };
     static constexpr LayoutMerge g_layoutMerges[] = {
         {L"MonsGeek FUN60 Pro ANSI", L"MonsGeek FUN60 Ultra TMR ANSI",
-            L"MonsGeek FUN60 Pro + FUN60 Ultra TMR ANSI", nullptr, L"MonsGeek FUN60 Pro / FUN60 Ultra TMR ANSI"},
+            L"MonsGeek FUN60 Pro + FUN60 Ultra TMR ANSI", L"MonsGeek FUN60 Max ANSI", L"MonsGeek FUN60 Pro / Max / Ultra TMR ANSI"},
         {L"Everglide SU75 Pro ANSI",L"Everglide SU75 Pro V2 (SU75 Ultra) ANSI",
             L"Everglide SU75 Pro + SU75 Pro V2 (SU75 Ultra) ANSI",nullptr,L"Everglide SU75 Pro / SU75 Pro V2 (SU75 Ultra) ANSI"},
         {L"EPOMAKER HE60 Wired ANSI", L"EPOMAKER HE60 Wireless ANSI", L"EPOMAKER HE60 Wired + Wireless ANSI",

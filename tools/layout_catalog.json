@@ -1653,6 +1653,32 @@
           "url": ""
         },
         {
+          "id": "ry_layout_4088",
+          "brand": "MonsGeek",
+          "model": "FUN87 HE",
+          "variant": "ANSI",
+          "count": 88,
+          "source": "docs/research/rongyuan-layouts/ry_layout_4088.json",
+          "sha256": "9ada905bce8a1599d9c594a1e260b326f2efbe4932f0bbd9e9261ce12be00e24",
+          "products": [
+            "RY1B-4088"
+          ],
+          "url": "https://app.monsgeek.com/js/963ba66b.js"
+        },
+        {
+          "id": "ry_layout_2306",
+          "brand": "MonsGeek",
+          "model": "FUN60 Max",
+          "variant": "ANSI",
+          "count": 61,
+          "source": "docs/research/rongyuan-layouts/ry_layout_2306.json",
+          "sha256": "e4b77fbec25cd7f98e4181edc81f4bd694b1999198636534c260313587448b72",
+          "products": [
+            "RY1B-2306"
+          ],
+          "url": ""
+        },
+        {
           "id": "ry_layout_2352",
           "brand": "MonsGeek",
           "model": "FUN60 Ultra TMR",

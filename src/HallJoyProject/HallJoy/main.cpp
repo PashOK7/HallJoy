@@ -236,24 +236,36 @@ int WINAPI wWinMain(
         wcscmp(supportArgv[1],L"--halljoy-keydous-rf-trace-self-test")==0;
     const bool he108RfTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-he108-rf-self-test")==0;
+    const bool fun60MaxRfTest=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-fun60-max-rf-self-test")==0;
     const bool jedelTest=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-jedel-kl166-self-test")==0;
     const bool womierTest=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-womier-m68-self-test")==0;
     const bool akko5075Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-akko-5075-v5-self-test")==0;
     const bool urxCore75Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-urx-core75he-self-test")==0;
+    const bool fun60MaxTest=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-fun60-max-self-test")==0;
+    const bool fun87HeTest=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-fun87-he-self-test")==0;
     const bool tac75Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-akko-tac75-self-test")==0;
     const bool apexMiniTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-apex-mini-usb-self-test")==0;
+    const bool apexMiniRadioTest=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-apex-mini-radio-self-test")==0;
     const bool apexGen3Test=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-apex-gen3-usb-self-test")==0;
     if(supportArgv)LocalFree(supportArgv);
     if(apexGen3Test)return SteelSeriesApex_TestGen3();
     if(apexMiniTest)return SteelSeriesApex_TestMini();
+    if(apexMiniRadioTest)return SteelSeriesApex_TestMiniRadio();
     if(tac75Test)return AddressedAnalog_TestTac75();
     if(akko5075Test)return RongYuanStream_TestAkko5075();
     if(urxCore75Test)return RongYuanStream_TestUrxCore75He();
+    if(fun60MaxTest)return RongYuanStream_TestFun60Max();
+    if(fun87HeTest)return RongYuanStream_TestFun87He();
     if(jedelTest)return RongYuanStream_TestJedelKl166();
     if(womierTest)return RongYuanStream_TestWomier();
     if(he108RfTest)return halljoy::tester_cases::He108Rf();
+    if(fun60MaxRfTest)return halljoy::tester_cases::Fun60MaxRf();
     if(su75Test)return Backend_TestSparkSu75()?0:10;
     if(keydousRfTest)return halljoy::tester_cases::KeydousRf();
     if(hatorTest)return halljoy::tester_cases::Hator();

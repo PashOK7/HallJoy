@@ -116,6 +116,8 @@
     {L"MonsGeek M1 V5 TMR ANSI", g_monsgeek_m1_v5_tmr_ansi, (int)std::size(g_monsgeek_m1_v5_tmr_ansi), L"MonsGeek"},
     {L"MonsGeek M2 V5 HE ANSI", g_monsgeek_m2_v5_he_ansi, (int)std::size(g_monsgeek_m2_v5_he_ansi), L"MonsGeek"},
     {L"MonsGeek FUN68 HE ANSI", g_ry_layout_2811, (int)std::size(g_ry_layout_2811), L"MonsGeek"},
+    {L"MonsGeek FUN87 HE ANSI", g_ry_layout_4088, (int)std::size(g_ry_layout_4088), L"MonsGeek"},
+    {L"MonsGeek FUN60 Max ANSI", g_ry_layout_2306, (int)std::size(g_ry_layout_2306), L"MonsGeek"},
     {L"MonsGeek FUN60 Ultra TMR ANSI", g_ry_layout_2352, (int)std::size(g_ry_layout_2352), L"MonsGeek"},
     {L"MonsGeek FUN60 Pro ANSI", g_monsgeek_fun60_pro_ansi, (int)std::size(g_monsgeek_fun60_pro_ansi), L"MonsGeek"},
     {L"MonsGeek MG75S HE ANSI", g_monsgeek_mg75s_he_ansi, (int)std::size(g_monsgeek_mg75s_he_ansi), L"MonsGeek"},

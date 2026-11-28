@@ -56,7 +56,11 @@
 - IPI Flash 75 PRO / Gemini Seven-Star (wired USB): built-in 82-key ANSI
   layout and automatic selection after exact board identity and live travel proof.
 - SteelSeries Apex Pro Mini Wireless (2022): experimental analog input over USB
-  on stock firmware 3.24.1, with automatic 61-key ANSI layout selection.
+  and 2.4 GHz on stock firmware 3.24.1, with automatic 61-key ANSI layout selection.
   Hardware feedback is tracked in [issue #13](https://github.com/PashOK7/HallJoy/issues/13).
 - ASUS ROG Falcata shows a named unsupported notice on wired USB, scoped to
   the reviewed stock firmware 8.00.24.
+
+- MonsGeek FUN87 HE is Supported over USB (38EE:0001) for board 4088,
+  with automatic 88-key ANSI layout selection. Hardware testing on stock
+  5.03 confirmed simultaneous analog input and left-stick output.

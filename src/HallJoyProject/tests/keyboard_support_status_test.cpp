@@ -220,6 +220,9 @@ int main()
     assert(NativeNotice(22,0xAF43FE4CDBE91EBFull,true,0x5030)==0);
     assert(NativeNotice(22,0x5F95BAB8BCAB36D1ull,true,0x5029)!=0);
     assert(NativeNotice(22,0,true,0x5030)!=0);
+    assert(NativeNotice(22,0x325613F58454977Dull,true,0x0001)==0);
+    assert(NativeNotice(22,0x325613F58454977Dull,true,0x5030)==RongYuanStream);
+    assert(NativeNotice(22,0,true,0x0001)==RongYuanStream);
     assert(NativeNotice(17,0x5348583635414E53ull,true)==0);
     assert(NativeNotice(17,0x5348583638414E53ull,true)==AttackShark);
     assert(NativeNotice(17,0x683D58FC5C0C5E90ull,true,0x5029)==0);

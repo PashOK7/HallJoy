@@ -119,6 +119,8 @@ inline constexpr Entry entries[] = {
     {"rongyuan-stream", "RY1B-2949", 0xB51ADB7F896F227Full, L"MonsGeek M1 V5 TMR ANSI"},
     {"rongyuan-stream", "RY1B-2845", 0x844A661FF1F203A0ull, L"MonsGeek M2 V5 HE ANSI"},
     {"rongyuan-stream", "RY1B-2811", 0x58D32FE0DD99F70Eull, L"MonsGeek FUN68 HE ANSI"},
+    {"rongyuan-stream", "RY1B-4088", 0x325613F58454977Dull, L"MonsGeek FUN87 HE ANSI"},
+    {"rongyuan-stream", "RY1B-2306", 0xD2E3F61B07CB481Bull, L"MonsGeek FUN60 Max ANSI"},
     {"rongyuan-stream", "RY1B-2352", 0xA8F2AB22424F610Full, L"MonsGeek FUN60 Ultra TMR ANSI"},
     {"rongyuan-stream", "RY1B-2600", 0x8C54FBB83457E44Bull, L"MonsGeek FUN60 Pro ANSI"},
     {"rongyuan-stream", "RY1B-2785", 0x8C54FBB83457E44Bull, L"MonsGeek FUN60 Pro ANSI"},

@@ -260,9 +260,16 @@ inline int KeydousRf() {
     return ok?0:96;
 }
 
-inline bool He108RfCase(unsigned scenario) {
-    if(scenario>=11)return receiver_sync_cases::He108Restart(scenario-11);
-    constexpr unsigned vid=0x3151,pid=0x5038,board=3365;
+inline bool StreamFirstRfCase(unsigned scenario,bool fun60Max=false) {
+    if(scenario>=11){
+        if(!fun60Max)return receiver_sync_cases::He108Restart(scenario-11);
+        return scenario==11 && !ry_receiver::Candidate(0x3151,0x5030) &&
+            !ry_receiver::Model(2306,0x3151,0x5038) && !ry_receiver::Model(3365,0x3151,0x502b) &&
+            !ry_receiver::Model(2307,0x3151,0x502b);
+    }
+    constexpr unsigned vid=0x3151;
+    const unsigned pid=fun60Max?0x502b:0x5038,board=fun60Max?2306:3365;
+    const unsigned units=fun60Max?100:200;
     HatorRadio io;
     io.hator=false;
     io.board=scenario==3?3496:board;
@@ -277,7 +284,7 @@ inline bool He108RfCase(unsigned scenario) {
     const ry_stream::Model* model=nullptr;
     const bool proof=radio.Query(ry_stream::Request(0x8f),reply,[&](const auto& r){
         model=ry_receiver::Model(ry_stream::Board(r),vid,pid);
-        return model && ry_receiver::He108Trial(vid,pid,model->board);
+        return model && ry_receiver::StreamFirstTrial(vid,pid,model->board);
     });
     if(scenario==3 || scenario==4){
         const auto expected=scenario==3?ry_receiver::Stage::ResponseShape:ry_receiver::Stage::Offline;
@@ -285,8 +292,9 @@ inline bool He108RfCase(unsigned scenario) {
     }
     const auto token=layout_identity::Token("rongyuan-stream",model?model->product:"");
     const auto* preset=layout_identity::Match(token);
-    if(!proof || !preset || std::wcscmp(preset,L"EPOMAKER HE108 ANSI") ||
-       model->rangeUm!=3300)return false;
+    const wchar_t* name=fun60Max?L"MonsGeek FUN60 Max ANSI":L"EPOMAKER HE108 ANSI";
+    if(!proof || !preset || std::wcscmp(preset,name) ||
+       model->rangeUm!=(fun60Max?4000u:3300u))return false;
     const bool sync=radio.ResponseSyncActive() || radio.BeginResponseSync();
     if(sync!=io.markerEcho)return false;
     if(scenario==8){
@@ -311,11 +319,11 @@ inline bool He108RfCase(unsigned scenario) {
     if(!attempted || active!=eligibleInput || (eligibleInput && (!pump.reader || io.enabled!=1)))return false;
     if(scenario==6){io.readNever=true;radio.timeoutUs=9000;}
     std::array<std::uint16_t,128> depths{};
-    if(scenario<3 && (radio.Frame(200,depths)!=(scenario==0) || radio.TrialNeedsStreamFallback()!=(scenario!=0)))return false;
+    if(scenario<3 && (radio.Frame(units,depths)!=(scenario==0) || radio.TrialNeedsStreamFallback()!=(scenario!=0)))return false;
     if(scenario==1 && (!radio.ResponseSyncUnconfirmed() || io.analogReads))return false;
     if(scenario==2 && (!sync || radio.snapshotProblem!=3 || io.analogReads!=1))return false;
-    if(scenario==6 && (radio.Frame(200,depths) || radio.stage!=ry_receiver::Stage::ReadReady || !radio.HasPendingReply() || io.enabled!=1))return false;
-    if(scenario==8 && (radio.Frame(200,depths) || io.analogReads || io.enabled!=1))return false;
+    if(scenario==6 && (radio.Frame(units,depths) || radio.stage!=ry_receiver::Stage::ReadReady || !radio.HasPendingReply() || io.enabled!=1))return false;
+    if(scenario==8 && (radio.Frame(units,depths) || io.analogReads || io.enabled!=1))return false;
 
     physical_analog::Publication output;
     unsigned a=128,w=128,mapped=0;
@@ -327,17 +335,27 @@ inline bool He108RfCase(unsigned scenario) {
         if(hid==4)a=slot;
         if(hid==26)w=slot;
     }
-    if(a==128 || w==128 || mapped!=104)return false;
-    const auto notice=keyboard_support::ResearchNotice(22,vid,pid,true,false,false,L"EPOMAKER HE108");
-    if(notice || keyboard_support::ResearchNotice(22,vid,pid,true,true,false,L"EPOMAKER HE108") ||
-       keyboard_support::NativeNotice(22,layout_identity::Token("rongyuan-stream","RY1B-3365"),true,pid))return false;
+    if(a==128 || w==128 || mapped!=(fun60Max?61u:104u))return false;
+    const auto notice=keyboard_support::NativeNotice(22,token,true,pid);
+    if(fun60Max){
+        if(!(notice&65536u))return false;
+    }else if(notice || keyboard_support::ResearchNotice(22,vid,pid,true,false,false,L"EPOMAKER HE108") ||
+              keyboard_support::ResearchNotice(22,vid,pid,true,true,false,L"EPOMAKER HE108"))return false;
+    const auto raw20=model->rangeUm*units/5000;
+    const auto raw50=model->rangeUm*units/2000;
     if(scenario==7){
-        io.depth[a]=132;io.depth[w]=330;
-        if(!radio.Frame(200,depths) || io.enabled)return false;
-        for(unsigned slot=0;slot<128;++slot)output.Publish(static_cast<std::uint8_t>(slot+1),ry_stream::Normalize(depths[slot],200,3300),100);
+        io.depth[a]=static_cast<std::uint16_t>(raw20);io.depth[w]=static_cast<std::uint16_t>(raw50);
+        if(!radio.Frame(units,depths) || io.enabled)return false;
+        for(unsigned slot=0;slot<128;++slot)output.Publish(static_cast<std::uint8_t>(slot+1),ry_stream::Normalize(depths[slot],units,model->rangeUm),100);
         if(output.Read(4,100).milli!=200 || output.Read(26,100).milli!=500)return false;
-        io.depth.fill(0);if(!radio.Frame(200,depths))return false;
-        output.Clear();return !io.enabled && !io.disabled && pump.stopped;
+        io.depth[a]=0;
+        if(!radio.Frame(units,depths))return false;
+        for(unsigned slot=0;slot<128;++slot)
+            output.Publish(static_cast<std::uint8_t>(slot+1),ry_stream::Normalize(depths[slot],units,model->rangeUm),101);
+        if(output.Read(4,101).milli || output.Read(26,101).milli!=500)return false;
+        io.depth[w]=0;
+        if(!radio.Frame(units,depths) || depths[w])return false;
+        output.Clear();return !io.enabled && !io.disabled && pump.stopped && !output.Read(26,102).milli;
     }
     const auto delta=[&](unsigned slot,unsigned raw){
         const unsigned char packet[32]={5,0x1b,static_cast<unsigned char>(raw),
@@ -345,10 +363,10 @@ inline bool He108RfCase(unsigned scenario) {
         ry_stream::Sample sample{};
         if(!ry_stream::Parse(packet,sizeof packet,sample))return false;
         output.Publish(static_cast<std::uint8_t>(sample.slot+1),
-                       ry_stream::Normalize(sample.raw,200,model->rangeUm),100);
+                       ry_stream::Normalize(sample.raw,units,model->rangeUm),100);
         return true;
     };
-    if(!delta(a,0) || output.Read(4,100).milli || !delta(a,132) || !delta(w,330) ||
+    if(!delta(a,0) || output.Read(4,100).milli || !delta(a,raw20) || !delta(w,raw50) ||
        output.Read(4,100).milli!=200 || output.Read(26,100).milli!=500 ||
        !delta(w,0) || output.Read(26,100).milli || output.Read(4,100).milli!=200 ||
        !delta(a,0) || output.Read(4,100).milli)return false;
@@ -356,27 +374,38 @@ inline bool He108RfCase(unsigned scenario) {
         struct Caps{unsigned char ReportID;};Caps split[]={{5},{5},{6}};
         if(!ry_receiver::StreamCollection(0xffff,1,32,ry_receiver::DeclaresReport5(split,3)) ||
            ry_receiver::StreamCollection(0xffff,1,31,true) || ry_receiver::StreamCollection(1,6,32,true))return false;
-        for(unsigned slot=0;slot<128;++slot)if(ry_stream::Decode(model->matrix.data()+4*slot) && !delta(slot,330))return false;
+        for(unsigned slot=0;slot<128;++slot)if(ry_stream::Decode(model->matrix.data()+4*slot) && !delta(slot,raw50))return false;
         for(unsigned slot=0;slot<128;++slot)if(ry_stream::Decode(model->matrix.data()+4*slot) && output.PhysicalMilli(static_cast<std::uint8_t>(slot+1))!=500)return false;
         for(unsigned slot=0;slot<128;++slot)if(ry_stream::Decode(model->matrix.data()+4*slot) && !delta(slot,0))return false;
     }
     pump.Stop();
     if(!radio.EndStream(ry_stream::Request(0x1b,0)))return false;
     rongyuan::Values stoppedPage{};
-    if(scenario==6 && (radio.Page(1,200,stoppedPage) || radio.stage!=ry_receiver::Stage::Cancelled))return false;
+    if(scenario==6 && (radio.Page(1,units,stoppedPage) || radio.stage!=ry_receiver::Stage::Cancelled))return false;
     output.Clear();
     return io.shapeOk && io.enabled==1 && io.disabled==1 && !output.Read(26,101).milli;
 }
 
 inline int He108Rf() {
     unsigned positives=0,negatives=0;
-    for(unsigned scenario=0;scenario<18;++scenario)if(He108RfCase(scenario)){
+    for(unsigned scenario=0;scenario<18;++scenario)if(StreamFirstRfCase(scenario)){
         if(scenario<3 || (scenario>=6 && scenario<=9) || (scenario>=11 && scenario<=13) || scenario==16 || scenario==17)++positives;else ++negatives;
     }
     const bool ok=positives==12 && negatives==6;
     wprintf(L"HE108_RF_SELF_TEST=%ls scenarios=%u negatives=%u proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout=1 hardware_opened=0 stream_before_table=1 pending_cleanup=1 supported_no_notice=1 physical_channels=104 bootstrap_sync=1 restart_without_reset=1 pending_fc_cleanup=1 feature_report_widths=1 unprimed_get_recovery=1\n",
         ok?L"PASS":L"FAIL",positives,negatives);
     return ok?0:99;
+}
+
+inline int Fun60MaxRf() {
+    unsigned positives=0,negatives=0;
+    for(unsigned scenario=0;scenario<12;++scenario)if(StreamFirstRfCase(scenario,true)){
+        if(scenario<3 || (scenario>=6 && scenario<=9))++positives;else ++negatives;
+    }
+    const bool ok=positives==7 && negatives==5;
+    wprintf(L"FUN60_MAX_RF_SELF_TEST=%ls scenarios=%u negatives=%u proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout_auto=1 hardware_opened=0 physical_channels=61 stream_before_table=1\n",
+        ok?L"PASS":L"FAIL",positives,negatives);
+    return ok?0:97;
 }
 
 struct GtProfile {
@@ -828,9 +857,10 @@ inline int MadlionsNano68() {
         }
     }
     const bool sharedReader=MchoseJet75_TestNanoSharedRead();
-    const bool ok=scenarios==5 && negatives==11 && sharedQueries==14 && sharedReader && layout;
-    wprintf(L"MADLIONS_NANO68_SELF_TEST=%ls scenarios=%u negatives=%u physical_channels=68 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout=%u shared_queries=%u shared_reader=%u hardware_opened=0\n",
-        ok?L"PASS":L"FAIL",scenarios,negatives,layout?1u:0u,sharedQueries,sharedReader?1u:0u);
+    const bool writerAccess=MchoseJet75_TestNanoWriterAccess();
+    const bool ok=scenarios==5 && negatives==11 && sharedQueries==14 && sharedReader && writerAccess && layout;
+    wprintf(L"MADLIONS_NANO68_SELF_TEST=%ls scenarios=%u negatives=%u physical_channels=68 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout=%u shared_queries=%u shared_reader=%u writer_access=%u hardware_opened=0\n",
+        ok?L"PASS":L"FAIL",scenarios,negatives,layout?1u:0u,sharedQueries,sharedReader?1u:0u,writerAccess?1u:0u);
     return ok?0:98;
 }
 

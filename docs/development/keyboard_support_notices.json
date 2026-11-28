@@ -491,6 +491,11 @@
         },
         {
           "brand": "MonsGeek",
+          "model": "FUN60 Max",
+          "status": "Implemented; awaiting hardware testing"
+        },
+        {
+          "brand": "MonsGeek",
           "model": "M3 V5 HE",
           "status": "Implemented; awaiting hardware testing"
         },
@@ -1400,6 +1405,13 @@
           "brand": "URX",
           "model": "Core 75HE",
           "board": 4325
+        },
+        {
+          "token": "325613F58454977D",
+          "pid": 1,
+          "brand": "MonsGeek",
+          "model": "FUN87 HE",
+          "board": 4088
         }
       ]
     },

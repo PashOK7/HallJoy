@@ -13,9 +13,9 @@ enum class Stage : unsigned {
   ResponseRead, ResponseShape, Cancelled, MarkerWrite, MarkerRead, MarkerReply, FetchPending, SnapshotUnconfirmed
 };
 inline bool Candidate(unsigned vid,unsigned pid) noexcept {
-  return (vid==0x3151 && pid==0x5038) || (vid==0x379a && pid==0x1804);
+  return (vid==0x3151 && (pid==0x5038 || pid==0x502b)) || (vid==0x379a && pid==0x1804);
 }
-inline bool BootstrapIdentitySync(unsigned vid,unsigned pid) noexcept {return vid==0x3151 && pid==0x5038;}
+inline bool BootstrapIdentitySync(unsigned vid,unsigned pid) noexcept {return vid==0x3151 && (pid==0x5038 || pid==0x502b);}
 inline bool Identity(unsigned vid,unsigned pid,unsigned page,unsigned usage,
                      unsigned feature,unsigned interfaceNumber) noexcept {
   return Candidate(vid,pid) && page==0xffff && usage==2 &&
@@ -44,10 +44,17 @@ inline bool ParseStatus(const Report& r,Status& status) noexcept {
 inline bool He108Trial(unsigned vid,unsigned pid,unsigned board) noexcept {
   return vid==0x3151 && pid==0x5038 && board==3365;
 }
+inline bool Fun60MaxTrial(unsigned vid,unsigned pid,unsigned board) noexcept {
+  return vid==0x3151 && pid==0x502b && board==2306;
+}
+inline bool StreamFirstTrial(unsigned vid,unsigned pid,unsigned board) noexcept {
+  return He108Trial(vid,pid,board) || Fun60MaxTrial(vid,pid,board);
+}
 inline const ry_stream::Model* Model(unsigned board,unsigned vid=0x3151,unsigned pid=0x5038) noexcept {
   if(vid==0x379a && pid==0x1804 && ry_stream::HatorUltima(board))
     return ry_stream::Find(board,0x379a,0x1803);
   // The receiver PID is shared. The paired board must be proved independently.
+  if(Fun60MaxTrial(vid,pid,board))return ry_stream::Find(board,0x3151,0x5030);
   const bool keydous=vid==0x3151 && pid==0x5038 && board==3793;
   return (keydous || He108Trial(vid,pid,board)) ? ry_stream::Find(board,0x3151,0x5030) : nullptr;
 }

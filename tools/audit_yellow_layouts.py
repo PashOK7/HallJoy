@@ -21,6 +21,8 @@ def audit(catalog):
     specs=json.loads((ROOT/'tools/layout_catalog.json').read_bytes())['brands']
     tokens={p:m for spec in specs.values() for m in spec.get('models',[]) for p in m['products']}
     profiles=json.loads((ROOT/'docs/research/rongyuan-stream/profiles.json').read_bytes())
+    for additional in ('fun60-max-2306', 'fun87-he-4088'):
+        profiles.append(json.loads((ROOT/f'docs/research/rongyuan-stream/{additional}.json').read_bytes())['profile'])
     # Supplemental v4 evidence does not rewrite the frozen original client batch.
     from keydous_nj98v4s import checked_profile
     from akko_5075_v5_profiles import checked_akko5075_profiles

@@ -81,7 +81,7 @@ The lists cover analog versions of the models below. Firmware, connection and re
 **Lemokey:** P1 HE  
 **MADLIONS:** MAD 68 Pro R, MAD60HE, MAD68 HE V2 Flagship, MAD68HE, MAD68R  
 **MCHOSE:** Ace 60 Pro, Ace 68 Air II, Ace 68 Air III, Ace 68 GT, Jet 75 II, Mix 87 III  
-**MonsGeek:** FUN60 Pro, FUN60 Ultra TMR, FUN68 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
+**MonsGeek:** FUN60 Pro, FUN60 Ultra TMR, FUN68 HE, FUN87 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
 **NuPhy:** Air60 HE, Air75 HE, Field75 HE  
 **Razer:** Huntsman V2 Analog, Huntsman Mini Analog, Huntsman V3 Pro, Huntsman V3 Pro Mini, Huntsman V3 Pro Tenkeyless  
 **Rampage:** ZENITH PRO  
@@ -164,7 +164,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **MEETION:** Magic A68, Magic A75  
 **MelGeek:** MADE68 Air  
 **MICROPACK:** K-68M  
-**MonsGeek:** FUN75, M1 V5 HE, M3 V5 HE  
+**MonsGeek:** FUN60 Max, FUN75, M1 V5 HE, M3 V5 HE  
 **MSI:** STRIKE 700 HE  
 **Neo:** Neo65 Sonic HE+  
 **Ninjadog:** Varna Atlas  

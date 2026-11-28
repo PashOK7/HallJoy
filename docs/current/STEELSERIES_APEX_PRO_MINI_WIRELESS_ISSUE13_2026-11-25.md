@@ -92,6 +92,66 @@ release is published and the Mini USB check passes on its exact asset, reply
 to issue #13 with that release link and the USB test steps above. Include
 the requested note that ChatGPT wrote the reply.
 
+## Experimental 2.4 GHz receiver implementation, 2026-11-28
+
+The stock 1038:1624 receiver accepts a separate read-only route on the same
+65/65/642 collection. Its local 0x90 version report and the paired keyboard's
+Nordic 0xD0 and STM 0x45/0x90 version replies must each report 3.24.1.
+The receiver forwards the remote B4 layout query as 0xF4 and the B1
+calibration and A2 depth requests under 0x45. Its dispatcher at 0x816808
+selects the radio path before its local table, retaining the original
+command bytes. The paired keyboard's radio callback at 0x25DF4 queues its dispatcher
+at 0x22FD8, which masks the radio bit and reaches the reviewed STM handler. Factory ANSI plus
+a complete calibrated sweep selects the existing 61-key preset.
+
+The local replay at .local/research/steelseries-mini-wireless-issue13/
+replay_dongle_depth.py, SHA-256 8488b8e8497148e2c0812dac9f6e7fca8bbcddc83df5a7e128bc5060464267f8, executes the actual receiver
+dispatcher, outbound fragmentation (0x819264), inbound reassembly
+(0x8192F4) and pass-through to the host (0x816A5C). It verifies byte-exact
+delivery of the request, including the receiver's stock 35-byte fragment
+size, all three version replies, five calibration pages and three independent
+keys across depth pages. The synthetic depth sweep includes different levels
+and separate releases. It also exercises the receiver's no-peer and busy
+branches. Radio events, real pairing, SPI ready/transfer, the task queue
+and USB delivery are modeled. Windows/RF timing, sleep, typing, analog range
+and stability on physical hardware remain unmeasured.
+
+The firmware sends 40 0A (busy) and 40 0F (peer unavailable) as short status
+payloads on the same HID collection that carries echo-free ADC pages.
+A status prefix can also represent a legitimate raw ADC value. Until there is
+hardware evidence for a stronger discriminator, HallJoy discards the full
+sweep on those prefixes and clears analog output. An explicit status or a
+missing reply permits a new session after 5.5 seconds, beyond the firmware's
+5-second outstanding request timer. Firmware or envelope mismatches require
+reconnect or restart. The radio session starts with a 32 ms gap between
+sweeps and serializes all requests. It issues no calibration, profile,
+mode or pairing writes. The wired route retains its 8 ms spacing and is
+selected first when both Mini device paths are available at enumeration.
+
+For issue #13, validate USB and 2.4 GHz in separate runs with GG closed.
+For the receiver run, disconnect the keyboard cable and connect through the
+paired dongle. Confirm ANSI selection, gradual depth and independent release
+for two simultaneous keys, normal typing, and reconnect after sleep or power
+cycling the keyboard. Export HallJoy.log through Open log after each run.
+The Mini session and cleanup events carry the transport PID; radio retries
+record the status and stage. Bluetooth remains outside this trial.
+
+Live Main!C727 retains Implemented; awaiting hardware testing. Readback
+verified the exact model, dropdown and base and effective yellow fill for
+Main!B727:C727. No status change was needed.
+
+The behavior assessment is retained in receiver-assessment/assessment.json
+under the private issue #13 research folder. It records the ambiguity and
+GG ownership restriction with their evidence.
+
+The installed HallJoy 1.6.19.0 Release x64 is 12,323,840 bytes, SHA-256
+bfeae7b3ad07190b3018700ed2080230f6bd128ea52e1df641ea228bc6a236e4.
+All 30 production-image contracts and the profile, layout and recovery gates
+passed. The exact 2.4 GHz case passed four positive and eleven negative scenarios,
+with all 61 ANSI channels and zero hardware opens. The USB case retained seven
+positive and ten negative scenarios. This is the local candidate for the next
+release and the two hardware tests.
+
 ## Offline research before implementation
 
 The official 3.24.1 firmware contains a **wired experimental candidate**.

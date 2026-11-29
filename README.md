@@ -57,7 +57,7 @@ Wooting Analog SDK and Universal Analog Plugin do not need to be installed separ
 
 ## Compatible keyboards for gamepad mode
 
-The lists cover analog versions of the models below. Firmware, connection and regional requirements are in the [hardware compatibility guide](docs/SUPPORTED_HARDWARE.md). The [keyboard support spreadsheet](https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit#gid=0) also covers models under investigation.
+The lists cover analog versions of the models below. The [keyboard support spreadsheet](https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit#gid=0) also covers models under investigation.
 
 ## Supported
 

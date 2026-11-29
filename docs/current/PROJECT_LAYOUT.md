@@ -23,6 +23,9 @@ clone от очищенного remote main, сверяя `.local/release-state.
   consumed by build/package scripts and shipped with releases.
 - `BUILD.cmd`, `AGENTS.md` and dotfiles — build entry point and repository rules.
 - Optional `Start.cmd` / `Update.cmd` manage a personal `.local/portable/` copy.
+- `Maintain.cmd` and `Makefile` expose the shared Windows dependency/build/cleanup commands.
+  The [maintenance guide](../../../../04-tools/admin/project-maintenance/README.md) is canonical.
+  Cleanup preserves build/runtime, build/bin, packages, evidence, third-party inputs and replacement backups.
 - Setup packaging is an explicit `tools/build_windows_installer.ps1` action; it
   creates new packages under `build/packages/` and preserves the ordinary EXE.
 - `docs/releases/` — all versioned release notes, indexed by `README.md`.

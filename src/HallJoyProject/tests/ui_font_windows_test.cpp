@@ -1,6 +1,7 @@
 #include "ui_font.h"
 #include "ui_language_win32.h"
 #include "test_thread_desktop.h"
+#include <commctrl.h>
 #include <cassert>
 #include <cwchar>
 #include <iostream>
@@ -49,9 +50,35 @@ int main() {
         bool ok=owner && label && assigned==UiLocaleFont(original,WinUtil_GetDpiForWindowCompat(label));
         Set(Language::English); UiLanguageApply(owner);
         ok &= reinterpret_cast<HFONT>(SendMessageW(label,WM_GETFONT,0,0))==original;
+
+        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TAB_CLASSES};
+        ok &= InitCommonControlsEx(&controls) != FALSE;
+        const auto tab = CreateWindowW(WC_TABCONTROLW, L"", WS_CHILD, 0, 40, 200, 60,
+            owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+        const auto readFont = [tab] {
+            return reinterpret_cast<HFONT>(SendMessageW(tab, WM_GETFONT, 0, 0));
+        };
+        wchar_t caption[] = L"Configuration";
+        TCITEMW item{};
+        item.mask = TCIF_TEXT;
+        item.pszText = caption;
+        ok &= tab && SendMessageW(tab, TCM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item)) == 0;
+        const HFONT nativeTabFont = readFont();
+        const unsigned dpi = WinUtil_GetDpiForWindowCompat(tab);
+        RECT originalTab{}, restoredTab{};
+        ok &= TabCtrl_GetItemRect(tab, 0, &originalTab) != FALSE;
+        UiApplyTabLocaleFont(tab, nativeTabFont, dpi);
+        ok &= readFont() == nativeTabFont;
+        Set(Language::Russian);
+        UiApplyTabLocaleFont(tab, nativeTabFont, dpi);
+        ok &= readFont() == UiLocaleFont(nullptr, dpi) && readFont() != nativeTabFont;
+        Set(Language::English);
+        UiApplyTabLocaleFont(tab, nativeTabFont, dpi);
+        ok &= readFont() == nativeTabFont &&
+            TabCtrl_GetItemRect(tab, 0, &restoredTab) && EqualRect(&originalTab, &restoredTab);
         DestroyWindow(owner);
         return ok;
     });
-    if (!nativeControlOk) { std::cerr << "Localized startup font was overwritten by a stock-font assignment\n"; return 1; }
-    std::cout << "CJK and Russian system font selection, cache, DPI, metrics and installed glyph coverage passed\n";
+    if (!nativeControlOk) { std::cerr << "Native control font selection or English tab geometry was not restored\n"; return 1; }
+    std::cout << "Localized system fonts and English tab font and geometry restoration passed\n";
 }

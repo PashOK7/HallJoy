@@ -69,3 +69,11 @@ inline HFONT UiLocaleFont(HFONT original, unsigned dpi = 96) {
     cache.fonts.emplace(key, result);
     return result;
 }
+
+inline void UiApplyTabLocaleFont(HWND tab, HFONT nativeFont, unsigned dpi) {
+    if (!tab) return;
+    const HFONT font = UiUsesLocaleFont() ? UiLocaleFont(nullptr, dpi) : nativeFont;
+    const auto current = reinterpret_cast<HFONT>(SendMessageW(tab, WM_GETFONT, 0, 0));
+    if (font != current)
+        SendMessageW(tab, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+}

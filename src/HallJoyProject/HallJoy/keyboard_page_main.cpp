@@ -69,6 +69,7 @@
 static constexpr UINT WM_APP_SYNC_MOUSE_SLOTS = WM_APP + 360;
 static constexpr UINT WM_APP_ANALOG_SOURCE_STATUS_CHANGED = WM_APP + 361;
 static constexpr int kSupportBannerHeightPx = 100;
+static HFONT g_nativeSubTabFont = nullptr;
 static bool Mad68LimitedVisible() { return (halljoy::keyboard_support::GetStatusSnapshot().frozenModels & halljoy::keyboard_support::Mad68DualLimited) != 0; }
 static bool Mix87LimitedVisible() { return (halljoy::keyboard_support::GetStatusSnapshot().frozenModels & halljoy::keyboard_support::Mix87Limited) != 0; }
 static bool CorsairLimitedVisible() { return (halljoy::keyboard_support::GetStatusSnapshot().frozenModels & halljoy::keyboard_support::CorsairVanguard) != 0; }
@@ -3098,9 +3099,7 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     if (msg == UiLanguageChangedMessage()) {
         const wchar_t* captions[] = {L"Remap", L"Configuration", L"Gamepad Tester", L"Global settings",
             L"Input Overlay", kProfilesPageEnabled ? L"Profiles" : L"Mouse settings", L"Mouse settings"};
-        if (g_hSubTab)
-            SendMessageW(g_hSubTab, WM_SETFONT, reinterpret_cast<WPARAM>(
-                UiLocaleFont(nullptr, WinUtil_GetDpiForWindowCompat(g_hSubTab))), FALSE);
+        UiApplyTabLocaleFont(g_hSubTab, g_nativeSubTabFont, WinUtil_GetDpiForWindowCompat(g_hSubTab));
         for (int i = 0; g_hSubTab && i < TabCtrl_GetItemCount(g_hSubTab) && i < _countof(captions); ++i) {
             TCITEMW item{}; item.mask = TCIF_TEXT;
             item.pszText = const_cast<wchar_t*>(UiText(captions[i]));
@@ -3185,9 +3184,8 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 
         UiTheme::ApplyToControl(g_hSubTab);
         TabDark::Apply(g_hSubTab);
-        if (g_hSubTab)
-            SendMessageW(g_hSubTab, WM_SETFONT, reinterpret_cast<WPARAM>(
-                UiLocaleFont(nullptr, WinUtil_GetDpiForWindowCompat(g_hSubTab))), FALSE);
+        g_nativeSubTabFont = reinterpret_cast<HFONT>(SendMessageW(g_hSubTab, WM_GETFONT, 0, 0));
+        UiApplyTabLocaleFont(g_hSubTab, g_nativeSubTabFont, WinUtil_GetDpiForWindowCompat(g_hSubTab));
 
         TCITEMW tie{};
         tie.mask = TCIF_TEXT;
@@ -3716,6 +3714,7 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 
     case WM_DESTROY:
         TabDark::IndicatorSource = nullptr;
+        g_nativeSubTabFont = nullptr;
         halljoy::tab_transition::Shutdown();
         halljoy::profiles::service::onChanged = nullptr;
         halljoy::profiles::service::Stop();

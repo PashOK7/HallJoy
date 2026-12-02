@@ -57,6 +57,11 @@ controls and localized native labels. Input Overlay resolves the copy
 confirmation, clipboard errors, field validation and editing menu in the
 current language. The URL itself is displayed verbatim.
 
+The tab strip keeps its native Windows font at startup in English, Spanish,
+Italian, French and German. Returning from a language that uses a locale-specific
+font restores the original tab font and tab size. The native font test compares
+the English tab rectangle before and after switching to Russian and back.
+
 For Korean, Japanese and Simplified Chinese, the UI requests **Malgun Gothic**,
 **Yu Gothic UI** and **Microsoft YaHei UI**, respectively, from the fonts already
 installed in Windows. If the requested family is unavailable, it requests Segoe

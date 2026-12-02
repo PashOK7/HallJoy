@@ -2386,16 +2386,16 @@ bool KeyboardLayout_TestAutomatic()
             std::pair{"SU75ULTRA-3007-00300007-ANSI", 81u},
             std::pair{"FLASH75PRO-1A10-001A0010-ANSI", 82u}}) {
         KeyboardLayout_SetAutomatic(false);KeyboardLayout_SetPresetIndex(2);KeyboardLayout_SetAutomatic(true);
-        const auto token=halljoy::layout_identity::Token("sparklink",product);
-        BackendAnalogTelemetry t{};t.deviceCount=1;t.nativeIdentityDeviceCount=1;t.nativeProtocolCount=1;
-        auto& n=t.nativeProtocols[0];n.present=true;n.connected=true;n.verifiedLayoutToken=token;strcpy_s(n.id,"sparklink");
-        KeyboardLayout_UpdateAutomatic(true,t);
-        ok &= token && g_automaticLocked && !g_automaticPreview && g_activeKeys.size()==count &&
-            FindPresetByName(halljoy::layout_identity::Match(token))==g_currentPresetIdx;
-        n.connected=false;n.verifiedLayoutToken=0;t.deviceCount=0;
-        KeyboardLayout_UpdateAutomatic(true,t);ok &= !g_automaticLocked;
-        n.connected=true;n.verifiedLayoutToken=token;t.deviceCount=1;
-        KeyboardLayout_UpdateAutomatic(true,t);ok &= g_automaticLocked && g_activeKeys.size()==count;
+        const auto sparkToken=halljoy::layout_identity::Token("sparklink",product);
+        BackendAnalogTelemetry sparkTelemetry{};sparkTelemetry.deviceCount=1;sparkTelemetry.nativeIdentityDeviceCount=1;sparkTelemetry.nativeProtocolCount=1;
+        auto& n=sparkTelemetry.nativeProtocols[0];n.present=true;n.connected=true;n.verifiedLayoutToken=sparkToken;strcpy_s(n.id,"sparklink");
+        KeyboardLayout_UpdateAutomatic(true,sparkTelemetry);
+        ok &= sparkToken && g_automaticLocked && !g_automaticPreview && g_activeKeys.size()==count &&
+            FindPresetByName(halljoy::layout_identity::Match(sparkToken))==g_currentPresetIdx;
+        n.connected=false;n.verifiedLayoutToken=0;sparkTelemetry.deviceCount=0;
+        KeyboardLayout_UpdateAutomatic(true,sparkTelemetry);ok &= !g_automaticLocked;
+        n.connected=true;n.verifiedLayoutToken=sparkToken;sparkTelemetry.deviceCount=1;
+        KeyboardLayout_UpdateAutomatic(true,sparkTelemetry);ok &= g_automaticLocked && g_activeKeys.size()==count;
         KeyboardLayout_SetAutomatic(false);ok &= g_currentPresetIdx==2;
     }
     {
@@ -2410,10 +2410,10 @@ bool KeyboardLayout_TestAutomatic()
         native.present=true;
         native.connected=true;
         strcpy_s(native.id,"steelseries_apex");
-        const auto token=halljoy::layout_identity::Token("steelseries-apex","APEXPROMINIWIRELESS-1038-1626-ANSI");
-        native.verifiedLayoutToken=token;
+        const auto apexToken=halljoy::layout_identity::Token("steelseries-apex","APEXPROMINIWIRELESS-1038-1626-ANSI");
+        native.verifiedLayoutToken=apexToken;
         KeyboardLayout_UpdateAutomatic(true,telemetry);
-        ok &= token && g_automaticLocked && g_activeKeys.size()==61 &&
+        ok &= apexToken && g_automaticLocked && g_activeKeys.size()==61 &&
             FindPresetByName(L"SteelSeries Apex Pro Mini Wireless ANSI")==g_currentPresetIdx;
         native.verifiedLayoutToken=0;
         KeyboardLayout_UpdateAutomatic(true,telemetry);

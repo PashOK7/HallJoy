@@ -87,7 +87,9 @@ bool CheckMonsGeekWired(MonsGeekWiredCase mode,const mg::Model& model) {
   Clear();
   NativeAnalogRouting_Reset();
   Candidate c{};
-  c.attributes.VendorID=model.vid;c.attributes.ProductID=model.pid;
+  if(model.vid>0xffffu || model.pid>0xffffu)return false;
+  c.attributes.VendorID=static_cast<USHORT>(model.vid);
+  c.attributes.ProductID=static_cast<USHORT>(model.pid);
   c.path=L"monsgeek_wired_fixture&mi_02#";c.inputPath=L"monsgeek_wired_fixture&mi_01#";
   if(mode==MonsGeekWiredCase::ControlClaim || mode==MonsGeekWiredCase::InputClaim)
     if(!NativeAnalogRouting_Claim(c.attributes.VendorID,c.attributes.ProductID,
@@ -112,6 +114,8 @@ bool CheckMonsGeekWired(MonsGeekWiredCase mode,const mg::Model& model) {
       const bool fun87=mg::Fun87HeBoard(model.board,model.vid,model.pid);
       const unsigned first=fun87?9u:65u,second=fun87?95u:83u;
       const unsigned unbound=fun87?95u:77u,empty=fun87?127u:59u;
+      const auto firstPhysical=static_cast<std::uint8_t>(first+1);
+      const auto secondPhysical=static_cast<std::uint8_t>(second+1);
       const unsigned firstRaw=fun87?66u:123u,secondRaw=fun87?165u:390u;
       const unsigned firstMilli=fun87?200u:308u,secondMilli=fun87?500u:975u;
       const unsigned firstHid=fun87?4u:230u;
@@ -139,10 +143,10 @@ bool CheckMonsGeekWired(MonsGeekWiredCase mode,const mg::Model& model) {
         if(sample(128,0) || sample(first,601) || sample(first,0,4) || Connected() || !waiting)return false;
       }else{
         if(!sample(empty,0) || !waiting || !sample(first,0) || waiting || !Connected())return false;
-        if(!sample(first,firstRaw) || !sample(second,secondRaw) || g_factory.PhysicalMilli(first+1)!=firstMilli ||
-           g_factory.PhysicalMilli(second+1)!=secondMilli || g_assigned.PhysicalMilli(first+1)!=(assigned?firstMilli:0))return false;
-        if(!sample(first,0) || g_factory.PhysicalMilli(first+1) || g_factory.PhysicalMilli(second+1)!=secondMilli ||
-           !sample(second,0) || g_factory.PhysicalMilli(second+1))return false;
+        if(!sample(first,firstRaw) || !sample(second,secondRaw) || g_factory.PhysicalMilli(firstPhysical)!=firstMilli ||
+           g_factory.PhysicalMilli(secondPhysical)!=secondMilli || g_assigned.PhysicalMilli(firstPhysical)!=(assigned?firstMilli:0))return false;
+        if(!sample(first,0) || g_factory.PhysicalMilli(firstPhysical) || g_factory.PhysicalMilli(secondPhysical)!=secondMilli ||
+           !sample(second,0) || g_factory.PhysicalMilli(secondPhysical))return false;
         if(fun87 && (!sample(78,165) || g_factory.PhysicalMilli(79)!=500 ||
                      !sample(78,0) || g_factory.PhysicalMilli(79)))return false;
       }

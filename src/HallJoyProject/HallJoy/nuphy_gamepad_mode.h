@@ -7,7 +7,7 @@
 
 namespace halljoy::nuphy_gamepad {
 struct Model {
-    unsigned pid;
+    std::uint16_t pid;
     std::wstring_view hardwareId;
     std::wstring_view busName;
     bool xinput;

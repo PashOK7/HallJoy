@@ -41,6 +41,16 @@ int main(){
   for(const auto& m:ry::kModels){
     std::set<unsigned> keys;unsigned fn=0;
     for(unsigned i=0;i<128;++i){auto hid=ry::Decode(m.matrix->data()+4*i);if(hid)keys.insert(hid);if(hid==0x409)fn=i;}
+    if(m.board==3163) {
+      assert(keys.size()==68 && fn==65 && ry::PhysicalMetadata(m.board));
+      assert(ry::MatchesPid(m,0x5029) && !ry::MatchesPid(m,0x5030));
+      const auto token=halljoy::layout_identity::Token("rongyuan-snapshot",m.product);
+      const auto* name=halljoy::layout_identity::Match(token);
+      assert(name && std::wstring_view(name)==L"Akko MOD68 HE ANSI");
+      assert(halljoy::keyboard_support::NativeNotice(21,token,true,0x5029)==0);
+      assert(halljoy::keyboard_support::NativeNotice(21,token,true,0x5030)==halljoy::keyboard_support::RongYuan);
+      continue;
+    }
     if(m.board==3091) {
       assert(keys.size()==68 && fn==65);
       assert(ry::MatchesPid(m,0x5029) && !ry::MatchesPid(m,0x5030));

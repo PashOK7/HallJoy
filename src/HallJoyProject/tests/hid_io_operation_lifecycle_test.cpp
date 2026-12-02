@@ -1,4 +1,5 @@
 #include <cassert>
+#include <atomic>
 #include <cstdint>
 
 using DWORD = std::uint32_t;
@@ -17,6 +18,8 @@ struct OVERLAPPED
 constexpr BOOL TRUE = 1;
 constexpr BOOL FALSE = 0;
 constexpr DWORD ERROR_SUCCESS = 0;
+constexpr DWORD ERROR_BAD_LENGTH = 24;
+constexpr DWORD ERROR_DEVICE_NOT_CONNECTED = 1167;
 constexpr DWORD ERROR_INVALID_FUNCTION = 1;
 constexpr DWORD ERROR_INVALID_PARAMETER = 87;
 constexpr DWORD ERROR_IO_INCOMPLETE = 996;
@@ -38,6 +41,12 @@ namespace fake_winapi
     bool completed = false;
     int cancelCalls = 0;
     int blockingDrainCalls = 0;
+    int readCalls = 0;
+    int waitCalls = 0;
+    int completeAfterWaits = 0;
+    int stopAfterWaits = 0;
+    DWORD completionError = ERROR_SUCCESS;
+    std::atomic<bool>* stop = nullptr;
 
     void Reset()
     {
@@ -47,6 +56,9 @@ namespace fake_winapi
         completed = false;
         cancelCalls = 0;
         blockingDrainCalls = 0;
+        readCalls = waitCalls = completeAfterWaits = stopAfterWaits = 0;
+        completionError = ERROR_SUCCESS;
+        stop = nullptr;
     }
 }
 
@@ -54,9 +66,19 @@ DWORD GetLastError() { return fake_winapi::error; }
 HANDLE CreateEventW(void*, BOOL, BOOL, const wchar_t*) { return &fake_winapi::eventStorage; }
 BOOL CloseHandle(HANDLE) { return TRUE; }
 BOOL ResetEvent(HANDLE) { return TRUE; }
-DWORD WaitForSingleObject(HANDLE, DWORD) { return fake_winapi::pending ? WAIT_TIMEOUT : WAIT_OBJECT_0; }
+DWORD WaitForSingleObject(HANDLE, DWORD) {
+    using namespace fake_winapi;
+    ++waitCalls;
+    if (stop && waitCalls == stopAfterWaits) stop->store(true);
+    if (waitCalls == completeAfterWaits) {
+        pending = false;
+        completed = true;
+    }
+    return pending ? WAIT_TIMEOUT : WAIT_OBJECT_0;
+}
 BOOL ReadFile(HANDLE, void*, DWORD, DWORD*, OVERLAPPED*)
 {
+    ++fake_winapi::readCalls;
     fake_winapi::pending = true;
     fake_winapi::error = ERROR_IO_PENDING;
     return FALSE;
@@ -93,13 +115,14 @@ BOOL GetOverlappedResult(HANDLE, OVERLAPPED*, DWORD* bytes, BOOL wait)
     {
         fake_winapi::pending = false;
         if (bytes) *bytes = 64;
-        return TRUE;
+        fake_winapi::error = fake_winapi::completionError;
+        return fake_winapi::error == ERROR_SUCCESS;
     }
     fake_winapi::error = ERROR_IO_INCOMPLETE;
     return FALSE;
 }
 
-#include "../HallJoy/hid_io_operation.h"
+#include "../HallJoy/hid_interrupt_read.h"
 
 int main()
 {
@@ -144,6 +167,26 @@ int main()
     }
     assert(fake_winapi::cancelCalls == 1);
     assert(fake_winapi::blockingDrainCalls == 1);
+
+    std::atomic<bool> stop{false};
+    const HANDLE device = &fake_winapi::deviceStorage;
+    fake_winapi::Reset();
+    fake_winapi::completeAfterWaits = 4;
+    assert(halljoy::hid::ReadInterrupt(device, data, 64, stop, 50) == ERROR_SUCCESS);
+    assert(fake_winapi::readCalls == 1 && fake_winapi::waitCalls == 4 && !fake_winapi::cancelCalls);
+
+    fake_winapi::Reset();
+    fake_winapi::completeAfterWaits = 2;
+    fake_winapi::completionError = ERROR_DEVICE_NOT_CONNECTED;
+    assert(halljoy::hid::ReadInterrupt(device, data, 64, stop, 50) == ERROR_DEVICE_NOT_CONNECTED);
+    assert(!fake_winapi::cancelCalls);
+
+    fake_winapi::Reset();
+    fake_winapi::stop = &stop;
+    fake_winapi::stopAfterWaits = 3;
+    assert(halljoy::hid::ReadInterrupt(device, data, 64, stop, 50) == ERROR_OPERATION_ABORTED);
+    assert(fake_winapi::readCalls == 1 && fake_winapi::waitCalls == 3 &&
+        fake_winapi::cancelCalls == 1 && fake_winapi::blockingDrainCalls == 1);
 
     for (int iteration = 0; iteration < 100000; ++iteration)
     {

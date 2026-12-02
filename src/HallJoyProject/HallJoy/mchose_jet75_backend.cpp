@@ -19,6 +19,8 @@
 #include "furycube_m30_protocol.h"
 #include "madlions_nano68_protocol.h"
 #include "hid_io_operation.h"
+#include "hid_interrupt_read.h"
+#include "input_trace.h"
 #include "support_log.h"
 #include "keyboard_support_status.h"
 #include "generated/layout_pipeline/identities.h"
@@ -196,8 +198,18 @@ public:
     bool Receive(Report& report,DWORD timeout){
         std::array<std::uint8_t,65> wire{};
         if(!Io(handle.v,false,wire.data(),65,timeout))return false;
-        if(wire[0]){SetLastError(ERROR_INVALID_DATA);return false;}
-        std::copy(wire.begin()+1,wire.end(),report.begin());return true;
+        return Unpack(wire, report);
+    }
+    bool ReceiveStream(Report& report) {
+        std::array<std::uint8_t,65> wire{};
+        const DWORD error = halljoy::hid::ReadInterrupt(handle.v, wire.data(), static_cast<DWORD>(wire.size()), g_stop, 50);
+        if (error != ERROR_SUCCESS) { SetLastError(error); return false; }
+        return Unpack(wire, report);
+    }
+    static bool Unpack(const std::array<std::uint8_t,65>& wire, Report& report) {
+        if (wire[0]) { SetLastError(ERROR_INVALID_DATA); return false; }
+        std::copy(wire.begin()+1, wire.end(), report.begin());
+        return true;
     }
     bool Exchange(const Report& request,Report& reply,bool gtInfo=false,bool (*accept)(const Report&)=nullptr){
         std::array<std::uint8_t,65> wire{};std::copy(request.begin(),request.end(),wire.begin()+1);
@@ -654,16 +666,16 @@ struct NanoControl : NanoQueries {
 };
 
 struct NanoStream {
-    enum class Mode { Exclusive, SharedRead, SharedUnreviewed };
+    enum class Mode { Exclusive, SharedReaders, SharedRead, SharedUnreviewed };
     Mode mode;
     nano::Travel travel{};
     unsigned otherReports=0;
 
-    bool Shared() const noexcept { return mode!=Mode::Exclusive; }
+    bool Passive() const noexcept { return mode==Mode::SharedRead || mode==Mode::SharedUnreviewed; }
     bool CanPublish() const noexcept { return mode!=Mode::SharedUnreviewed; }
 
     void Evidence(const char* stage,DWORD error=0) const {
-        const char* access=Shared()?"shared_ro":"exclusive";
+        const char* access=Passive()?"shared_ro":mode==Mode::SharedReaders?"shared_readers":"exclusive";
         char line[256]{};
         _snprintf_s(line,_TRUNCATE,
             "evidence.nano68 %s access=%s samples=%u rejected=%u other_reports=%u channels=%u simultaneous=%u releases=%u io_error=%lu",
@@ -705,7 +717,7 @@ void ReadNano(Reader& session,NanoStream& stream,const std::array<Report,nano::C
     while(!g_stop.load()){
         Report packet{};
         if(session.Receive(packet,50)){
-            if(stream.Shared() && packet[0]==0xaa && packet[1]==tp::WriteSettingsOp){
+            if(stream.Passive() && packet[0]==0xaa && packet[1]==tp::WriteSettingsOp){
                 outcome="external_settings_reply";
                 break;
             }
@@ -717,7 +729,7 @@ void ReadNano(Reader& session,NanoStream& stream,const std::array<Report,nano::C
             break;
         }
         const auto now=GetTickCount64();
-        if(stream.Shared() && !g_connected.load() && now>=retryAt){
+        if(stream.Passive() && !g_connected.load() && now>=retryAt){
             outcome=stream.travel.samples?"unreviewed_stream":stream.travel.rejected?"no_valid_a0":"no_a0_observed";
             break;
         }
@@ -765,8 +777,28 @@ void RunNanoShared(const Candidate& candidate,DWORD exclusiveError) {
     ReadNano(reader,stream);
 }
 
-void RunNano(const Candidate& candidate,Session& session) {
-    if(g_stop.load())return;
+template<class ControlSession, class Device, class RunWriter>
+bool TryNanoWriterWithSharedReaders(const Device& candidate,DWORD exclusiveError,RunWriter run) {
+    ControlSession writer(candidate,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ);
+    const bool opened=writer.Valid();
+    const DWORD openError=opened?ERROR_SUCCESS:GetLastError();
+    DWORD secondWriterError=ERROR_SUCCESS;
+    if(opened){
+        // Verify the HID collection enforces the sharing rule before sending a report.
+        const ControlSession secondWriter(candidate,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE);
+        secondWriterError=secondWriter.Valid()?ERROR_SUCCESS:GetLastError();
+    }
+    const bool ownsWrite=opened && secondWriterError==ERROR_SHARING_VIOLATION;
+    char line[200]{};
+    _snprintf_s(line,_TRUNCATE,
+        "evidence.nano68 writer_access exclusive_error=%lu share_read_error=%lu second_writer_probed=%u second_writer_error=%lu write_owner=%u",
+        exclusiveError,openError,opened?1u:0u,secondWriterError,ownsWrite?1u:0u);
+    SupportLog_Evidence(line,true);
+    return ownsWrite && run(writer);
+}
+
+bool RunNano(const Candidate& candidate,Session& session,NanoStream::Mode access) {
+    if(g_stop.load())return true;
     Report info{};
     NanoQueries query{session};
     const bool infoOk=query.ReadInfo(info);
@@ -775,18 +807,18 @@ void RunNano(const Candidate& candidate,Session& session) {
     _snprintf_s(log,_TRUNCATE,"evidence.nano68 firmware info_ok=%u seen=%04x reviewed=%u required=0108_or_0110_with_reviewed_build_stamp",
         infoOk?1u:0u,infoOk?unsigned(tp::Version(info)):0u,reviewed?1u:0u);
     SupportLog_Evidence(log,true);
-    if(!reviewed)return;
+    if(!reviewed)return false;
 
     NanoControl io{{session}};
     nano::Lease lease;
     if(g_nanoPendingRestore==candidate.path){
-        if(g_nanoRecoveryAttempted)return;
+        if(g_nanoRecoveryAttempted)return true;
         g_nanoRecoveryAttempted=true;
         lease.owned=true;
         const auto recovered=lease.Restore(io);
         _snprintf_s(log,_TRUNCATE,"evidence.nano68 reconnect_cleanup result=%s",nano::Name(recovered));
         SupportLog_Evidence(log,true);
-        if(recovered!=nano::Result::Verified && recovered!=nano::Result::AlreadyRestored)return;
+        if(recovered!=nano::Result::Verified && recovered!=nano::Result::AlreadyRestored)return true;
         g_nanoPendingRestore.clear();
         lease.owned=false;
     }
@@ -804,7 +836,7 @@ void RunNano(const Candidate& candidate,Session& session) {
     if(lease.owned)g_nanoPendingRestore=candidate.path;
     _snprintf_s(log,_TRUNCATE,"evidence.nano68 subscribe result=%s reader=A0 wrote=%u",nano::Name(mode),lease.owned?1u:0u);
     SupportLog_Evidence(log,true);
-    NanoStream stream{NanoStream::Mode::Exclusive};
+    NanoStream stream{access};
     if(mode==nano::Result::Verified || mode==nano::Result::AlreadyEnabled)
         ReadNano(session,stream,&pending);
     else stream.Evidence("session_end");
@@ -813,6 +845,7 @@ void RunNano(const Candidate& candidate,Session& session) {
         g_nanoPendingRestore.clear();
     _snprintf_s(log,_TRUNCATE,"evidence.nano68 cleanup result=%s",nano::Name(restored));
     SupportLog_Evidence(log,true);
+    return true;
 }
 
 bool PrepareReviewedRouting(){
@@ -849,6 +882,11 @@ void Run(const Candidate& c){
         const auto error=GetLastError();
         if(model.Nano68Pro())SupportLog_Event("nano68.exclusive_open_failed",model.pid,SupportLog_Win32(error));
         if(model.Nano68Pro() && (NativeAnalog_IsAccessBusyError(error) || error==ERROR_ACCESS_DENIED)){
+            if(g_stop.load())return;
+            if(TryNanoWriterWithSharedReaders<Session>(c,error,[&](Session& writer){
+                g_reviewedAccessBusy.store(false);
+                return RunNano(c,writer,NanoStream::Mode::SharedReaders);
+            }))return;
             g_reviewedAccessBusy.store(NativeAnalog_IsAccessBusyError(error));
             ++g_bad;
             if(!g_stop.load())RunNanoShared(c,error);
@@ -886,7 +924,7 @@ void Run(const Candidate& c){
     if(model.Ace60()){RunAce60(c,session);return;}
     if(model.Ace68Gt()){RunGt(c,session);return;}
     if(model.FuryCubeM30()){RunM30(c,session);return;}
-    if(model.Nano68Pro()){RunNano(c,session);return;}
+    if(model.Nano68Pro()){RunNano(c,session,NanoStream::Mode::Exclusive);return;}
     if(!Verify(session,model)){SupportLog_Event("jet75.admission_failed",1);return;}
     if(!NativeAnalogRouting_Claim(model.vid,model.pid,c.path.c_str(),NativeAnalogProtocol::MchoseJet75) &&
        !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::MchoseJet75)){
@@ -922,10 +960,12 @@ void Run(const Candidate& c){
     // this keyboard fails the next read (stream_failed) instead.
     while(!g_stop.load()){
         Report report{};
-        if(!session.Receive(report,50)){
-            if(GetLastError()==WAIT_TIMEOUT)continue; // idle is valid, never expire held keys
-            Failure("jet75.stream_failed",SupportLog_Win32(GetLastError()));return;
+        if (!session.ReceiveStream(report)) {
+            const DWORD error = GetLastError();
+            if (!g_stop.load()) Failure("jet75.stream_failed", SupportLog_Win32(error));
+            return;
         }
+        if (g_stop.load()) return;
         if(report[0]==0xa1 || report[0]==0xa2 || report[0]==0xa3 || report[0]==0xaa || report[0]==0xab){
             // A profile switch (A1) or configurator activity can stop debug
             // output without a USB disconnect. Neutralize and require a new
@@ -935,6 +975,10 @@ void Run(const Candidate& c){
         tp::Sample sample{};
         if(tp::Decode(report,allowed,sample)){
             g_observation.Store(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.milli);
+            if (model.vid == 0x41e4 && model.pid == 0x2116) {
+                const unsigned depth = (report[6] << 8) | report[7];
+                InputTrace_Source("ace68ii", 0, 0, depth, sample.milli, static_cast<std::uint16_t>(sample.hid));
+            }
             g_last.store(GetTickCount64());++g_good;
             if(!g_connected.exchange(true))SupportLog_Event("jet75.first_sample",1);
         }else if(report[0]==0xa0 && report[1]==0x10){
@@ -1010,6 +1054,27 @@ void Telemetry(NativeAnalogBackendTelemetry* out){
         out->present?UiText(L"checking firmware / preparing analog; see log if this persists"):UiText(L"not connected"));
 }
 }
+bool MchoseJet75_TestNanoWriterAccess() {
+    struct Replay {
+        DWORD openError;
+        Replay(const std::array<DWORD,2>& errors,DWORD access,DWORD sharing)
+            :openError(access==(GENERIC_READ|GENERIC_WRITE) && sharing==FILE_SHARE_READ?errors[0]:
+                access==GENERIC_WRITE && sharing==(FILE_SHARE_READ|FILE_SHARE_WRITE)?errors[1]:ERROR_INVALID_PARAMETER) {
+            SetLastError(openError);
+        }
+        bool Valid() const {return openError==ERROR_SUCCESS;}
+    };
+
+    unsigned calls=0;
+    const auto subscribe=[&](const Replay& writer){++calls;return writer.Valid();};
+    using Opens=std::array<DWORD,2>;
+    return TryNanoWriterWithSharedReaders<Replay>(Opens{0,ERROR_SHARING_VIOLATION},ERROR_SHARING_VIOLATION,subscribe) &&
+        !TryNanoWriterWithSharedReaders<Replay>(Opens{ERROR_SHARING_VIOLATION,0},ERROR_SHARING_VIOLATION,subscribe) &&
+        !TryNanoWriterWithSharedReaders<Replay>(Opens{0,0},ERROR_SHARING_VIOLATION,subscribe) &&
+        !TryNanoWriterWithSharedReaders<Replay>(Opens{0,ERROR_ACCESS_DENIED},ERROR_SHARING_VIOLATION,subscribe) &&
+        calls==1;
+}
+
 bool MchoseJet75_TestNanoSharedRead() {
     struct Replay {
         NanoStream::Mode mode;

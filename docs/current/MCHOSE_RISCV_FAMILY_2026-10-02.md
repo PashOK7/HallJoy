@@ -124,3 +124,32 @@ Other RISC-V models keep their notices. Distinct Air2/3837:300A is unchanged;
 this screenshot does not mention it. Existing source cutoff/snap and persistent
 mode-flag lifecycle are retained. See
 [1.6.16 preparation](RELEASE_1.6.16_PREPARATION_2026-11-16.md).
+
+## Ace 68 M HUB coexistence report — 2026-11-28
+
+A Discord tester describes an original Ace 68 Esports. Key movement, game
+profiles, per-key overrides and macros work in games with M HUB closed.
+While M HUB is active, a configuration action such as changing the keyboard
+profile can stop analog input until HallJoy is restarted. The screenshot
+has no fresh HallJoy.log, USB identity, firmware version or tested image
+hash. Earlier Ace 68 II and III reports belong to different sessions.
+The retail name alone does not resolve Ace 68 I (41E4:2114) versus II
+(41E4:2116). Experimental status is retained.
+
+The generic Jet75 backend exits and clears live input when it receives a
+configuration marker such as A1. Its worker retries admission after five
+seconds when candidates are present. The worker can attach to an enabled
+profile, but if the active profile's A0 flag is off, the existing activation
+guard can block another write until the HallJoy backend is restarted.
+That guard avoids repeated persistent profile writes. The generic control
+collection uses shared read/write access. It can still fail to reopen
+if another handle denies compatible sharing. The screenshot cannot establish which branch
+occurred. The A0 stream is change-driven, so idle time is not a reliable
+failure signal.
+
+For the next reproduction, export HallJoy.log immediately after changing
+the profile in M HUB and observing input loss, before restarting or
+pausing HallJoy. Compare jet75.configuration_changed, jet75.profile,
+jet75.auto_enable_retry_blocked and jet75.open_failed, including native
+errors, against the exact USB identity. Pause/resume after closing M HUB
+restarts the backend and resets its activation guard.

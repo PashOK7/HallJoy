@@ -78,3 +78,7 @@ is separate; no wizard visual automation is required for normal packaging.
 Contribution adapted from PR#11 (`d9911`, head2bc4e5a). Source/runtime changes,
 mandatory installer BUILD behavior, duplicate EXE publisher and unused alternate
 branding assets are outside this adaptation. See the [current integration report](../current/PR11_OPTIONAL_INSTALLER_2026-11-15.md).
+
+Uninstall also removes the optional Windows sign-in registration if its command
+points to the installed HallJoy.exe. A registration for another portable or
+installed copy is preserved. Setup creates no startup entry.

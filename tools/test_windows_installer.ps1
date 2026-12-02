@@ -19,6 +19,7 @@ New-Item -ItemType Directory -Path $sandbox -Force | Out-Null
 $exe = Join-Path $sandbox 'HallJoy-test-setup.exe'
 $installed = Join-Path $sandbox 'Install'
 $registry = 'HKCU:\Software\HallJoyInstallerTests\' + $id
+$startupRegistry = 'HKCU:\Software\HallJoyInstallerTests\Startup-' + $id
 $checks = New-Object System.Collections.Generic.List[string]
 function Assert([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw "FAILED: $Message" }
@@ -78,7 +79,11 @@ try { Assert ((Run-Setup $installed) -eq 3) 'Locked executable blocks replacemen
 Assert ((Hash "$installed\HallJoy.exe") -eq $expected['HallJoy.exe']) 'Rejected replacement leaves the EXE intact'
 Assert ((Run-Setup $installed) -eq 0) 'Reinstallation succeeds'
 Assert ((Hash "$installed\settings.ini") -eq $settingsHash -and (Hash "$installed\GlobalProfiles\keep.ini") -eq $profileHash) 'Reinstallation preserves user files'
+New-Item -Path $startupRegistry -Force | Out-Null
+$registeredStartup = '"' + $installed + '\HallJoy.exe" --windows-startup'
+Set-ItemProperty -LiteralPath $startupRegistry -Name HallJoy -Value $registeredStartup
 Uninstall
+Assert (-not (Get-ItemProperty -LiteralPath $startupRegistry).PSObject.Properties['HallJoy']) 'Uninstall removes startup for the installed EXE'
 foreach ($name in $names) { Assert (-not (Test-Path -LiteralPath (Join-Path $installed $name))) ("Removed owned file: $name") }
 Assert (-not (Test-Path -LiteralPath $registry)) 'Uninstall removes test registration'
 Assert (-not (Test-Path -LiteralPath (Join-Path $sandbox 'Start Menu/HallJoy'))) 'Uninstall removes test menu shortcuts'
@@ -94,7 +99,11 @@ Assert ((Run-Setup $installed) -eq 0) 'Fresh installation with desktop component
 $desktop = $shell.CreateShortcut($desktopShortcut)
 Assert ($desktop.TargetPath -eq "$installed\HallJoy.exe") 'Optional desktop shortcut targets HallJoy'
 Assert ($desktop.IconLocation.StartsWith("$installed\HallJoy.ico", [StringComparison]::OrdinalIgnoreCase)) 'Desktop shortcut uses the HallJoy icon'
+$portableStartup = '"' + $foreign + '\HallJoy.exe" --windows-startup'
+Set-ItemProperty -LiteralPath $startupRegistry -Name HallJoy -Value $portableStartup
 Uninstall
+Assert ((Get-ItemProperty -LiteralPath $startupRegistry -Name HallJoy).HallJoy -eq $portableStartup) 'Uninstall preserves startup for a portable copy'
+Remove-Item -LiteralPath $startupRegistry
 Assert (-not (Test-Path -LiteralPath $desktopShortcut)) 'Uninstall removes its own desktop shortcut'
 Assert (-not (Test-Path -LiteralPath $installed)) 'An installation without user files is removed completely'
 @{ checks = @($checks.ToArray()); applicationLaunched = $false; driverInstallerLaunched = $false } |

@@ -2,6 +2,388 @@
   "schema": 1,
   "cases": [
     {
+      "id": "aula-win68-standard-c365",
+      "model": "AULA WIN 68 HE Standard USB ANSI",
+      "argument": "--halljoy-aula-win68-self-test",
+      "marker": "AULA_WIN68_SELF_TEST",
+      "positive_cases": [
+        "si2828_with_unavailable_assignments",
+        "si2828kz_with_unavailable_assignments",
+        "exact_descriptor_with_no_firmware_product_reply"
+      ],
+      "negative_cases": [
+        "wrong_collection",
+        "shared_pid_with_foreign_product_and_no_map",
+        "hid_open_denied",
+        "unusable_travel_range",
+        "identity_changed",
+        "cancelled_subscription",
+        "subscription_write_failed",
+        "routing_collision"
+      ],
+      "hard_refusals": [
+        {"condition": "wrong_collection", "basis": "The W669 transport requires the FF1B:0091 collection with full input and output reports."},
+        {"condition": "shared_pid_with_foreign_product_and_no_map", "basis": "The shared USB ID never substitutes for the WIN68 identity. Other boards still follow the existing W669 mapping requirements."},
+        {"condition": "hid_open_denied", "basis": "A denied HID open prevents sending or receiving W669 commands on that handle."},
+        {"condition": "unusable_travel_range", "basis": "Live travel requires a valid device range to normalize values without fabricating an axis position."},
+        {"condition": "identity_changed", "basis": "The worker reopens the path and must establish the same identity before enabling the live stream."},
+        {"condition": "cancelled_subscription", "basis": "Shutdown or an in-progress pause must prevent a new subscription."},
+        {"condition": "subscription_write_failed", "basis": "A failed enable write cannot establish an active analogue source."},
+        {"condition": "routing_collision", "basis": "Two HallJoy backends must not claim and concurrently control the same HID path."}
+      ],
+      "metadata_only": ["assignment_table", "assignment_count", "remaps_and_disabled_assignments", "poll_rate_response"],
+      "required_receipt": {
+        "scenarios": 3,
+        "negatives": 8,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "physical_channels": 68
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/aula_w669_backend.cpp",
+        "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp"
+      ]
+    },
+    {
+      "id": "fun60-max-2306-rf",
+      "model": "MonsGeek FUN60 Max 2.4 GHz ANSI",
+      "argument": "--halljoy-fun60-max-rf-self-test",
+      "marker": "FUN60_MAX_RF_SELF_TEST",
+      "positive_cases": [
+        "confirmed_stream_and_table",
+        "missing_marker_stream",
+        "malformed_table_stream",
+        "late_table_stream",
+        "table_without_interrupt",
+        "optional_metadata_failed_stream",
+        "all_physical_channels"
+      ],
+      "negative_cases": [
+        "foreign_remote_board",
+        "receiver_offline",
+        "wrong_hid_collection",
+        "cancelled_enable",
+        "wrong_receiver_or_board_pair"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_remote_board",
+          "basis": "The shared 502B receiver may be paired with other boards. Only an exact remote 2306 answer admits the FUN60 Max route."
+        },
+        {
+          "condition": "receiver_offline",
+          "basis": "An offline receiver has no live keyboard to query and cannot publish cached depths."
+        },
+        {
+          "condition": "wrong_hid_collection",
+          "basis": "RongYuan receiver control requires MI_02 FFFF:0002 and the 65-byte request/reply feature report."
+        },
+        {
+          "condition": "cancelled_enable",
+          "basis": "A stop during an enable attempt must leave the stream flag off and publish no stale travel."
+        },
+        {
+          "condition": "wrong_receiver_or_board_pair",
+          "basis": "Neither shared receiver PID alone nor a known board paired through a different receiver establishes this route."
+        }
+      ],
+      "metadata_only": [
+        "assignment_metadata",
+        "layout_cache",
+        "feature_response_marker_with_valid_stream"
+      ],
+      "required_receipt": {
+        "scenarios": 7,
+        "negatives": 5,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "physical_channels": 61,
+        "stream_before_table": 1
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/rongyuan_receiver_client.h",
+        "src/HallJoyProject/HallJoy/rongyuan_receiver_start.h",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+      ]
+    },
+    {
+      "id": "hator65-1809",
+      "model": "HATOR Skyfall 65 MAG Ultima 8K Wireless USB",
+      "argument": "--halljoy-hator65-wired-self-test",
+      "marker": "HATOR65_WIRED_SELF_TEST",
+      "positive_cases": [
+        "ansi_2876",
+        "ansi_2919",
+        "iso_2920",
+        "missing_profile"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "wrong_collection",
+        "wrong_board",
+        "input_open",
+        "invalid_travel"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "The verified stock images advertise 379A:1809 for wired mode."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "SyncHUB identifies MI_02 FFFF:0002 with a 65-byte Feature report."
+        },
+        {
+          "condition": "wrong_board",
+          "basis": "Only boards 2876, 2919 and 2920 have reviewed firmware and physical maps for this USB identity."
+        },
+        {
+          "condition": "input_open",
+          "basis": "The matched report collection must be readable before the stream flag changes."
+        },
+        {
+          "condition": "invalid_travel",
+          "basis": "Incomplete reports and out-of-range slots cannot publish analog input."
+        }
+      ],
+      "metadata_only": [
+        "profile_assignments",
+        "layout_cache",
+        "radio_firmware_version"
+      ],
+      "required_receipt": {
+        "scenarios": 4,
+        "negatives": 5,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/hator65_wired_self_test.h",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h"
+      ]
+    },
+    {
+      "id": "fun87-he-4088",
+      "model": "MonsGeek FUN87 HE USB ANSI",
+      "argument": "--halljoy-fun87-he-self-test",
+      "marker": "FUN87_HE_SELF_TEST",
+      "positive_cases": [
+        "factory",
+        "version_scale",
+        "missing_profile",
+        "partial_map",
+        "duplicates",
+        "unbound",
+        "remaps"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "wrong_collection",
+        "wrong_board",
+        "bad_identity",
+        "bad_scale",
+        "control_open",
+        "input_open",
+        "control_claim",
+        "input_claim",
+        "enable_failed",
+        "cancel",
+        "invalid_travel"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "The board 4088 exact USB pair is 38EE:0001."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "The interrupt consumer requires a report containing a position and depth and the reviewed 32-byte envelope."
+        },
+        {
+          "condition": "wrong_board",
+          "basis": "Other boards on the same USB pair need their own reviewed physical matrix before a stream request."
+        },
+        {
+          "condition": "bad_identity",
+          "basis": "A valid 8F response is required before attempting any stream command."
+        },
+        {
+          "condition": "bad_scale",
+          "basis": "An unrecognized explicit E6 precision cannot be used to normalize physical depth."
+        },
+        {
+          "condition": "control_open",
+          "basis": "The HID control handle must be available before identity proof."
+        },
+        {
+          "condition": "input_open",
+          "basis": "The HID input collection must be readable before attempting to turn the stream on."
+        },
+        {
+          "condition": "control_claim",
+          "basis": "Control writes must have single ownership on the exact control collection."
+        },
+        {
+          "condition": "input_claim",
+          "basis": "The interrupt reader must own its collection before stream activation."
+        },
+        {
+          "condition": "enable_failed",
+          "basis": "A failed start may have reached the keyboard, so the session attempts to restore the stream flag on exit."
+        },
+        {
+          "condition": "cancel",
+          "basis": "The worker must still be active before subscribing to the HID stream."
+        },
+        {
+          "condition": "invalid_travel",
+          "basis": "Length, slot and range bounds are needed to reject malformed input without publishing key data."
+        }
+      ],
+      "metadata_only": [
+        "profile_assignments",
+        "layout_cache",
+        "duplicates",
+        "unbound_positions",
+        "remaps"
+      ],
+      "required_receipt": {
+        "scenarios": 7,
+        "negatives": 12,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/fun60_max_self_test.h",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h"
+      ]
+    },
+    {
+      "id": "fun60-max-2306",
+      "model": "MonsGeek FUN60 Max USB ANSI",
+      "argument": "--halljoy-fun60-max-self-test",
+      "marker": "FUN60_MAX_SELF_TEST",
+      "positive_cases": [
+        "factory",
+        "version_scale",
+        "missing_profile",
+        "partial_map",
+        "duplicates",
+        "unbound",
+        "remaps"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "wrong_collection",
+        "wrong_board",
+        "bad_identity",
+        "bad_scale",
+        "control_open",
+        "input_open",
+        "control_claim",
+        "input_claim",
+        "enable_failed",
+        "cancel",
+        "invalid_travel"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "The board 2306 exact USB pair is 3151:5030. The log provides no paired-board proof over receiver 502B."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "The interrupt consumer requires a report containing a position and depth and the reviewed 32-byte envelope."
+        },
+        {
+          "condition": "wrong_board",
+          "basis": "Other boards on the same USB pair need their own reviewed physical matrix before a stream request."
+        },
+        {
+          "condition": "bad_identity",
+          "basis": "A valid 8F response is required before attempting any stream command."
+        },
+        {
+          "condition": "bad_scale",
+          "basis": "An unrecognized explicit E6 precision cannot be used to normalize physical depth."
+        },
+        {
+          "condition": "control_open",
+          "basis": "The HID control handle must be available before identity proof."
+        },
+        {
+          "condition": "input_open",
+          "basis": "The HID input collection must be readable before attempting to turn the stream on."
+        },
+        {
+          "condition": "control_claim",
+          "basis": "Control writes must have single ownership on the exact control collection."
+        },
+        {
+          "condition": "input_claim",
+          "basis": "The interrupt reader must own its collection before stream activation."
+        },
+        {
+          "condition": "enable_failed",
+          "basis": "A failed start may have reached the keyboard, so the session attempts to restore the stream flag on exit."
+        },
+        {
+          "condition": "cancel",
+          "basis": "The worker must still be active before subscribing to the HID stream."
+        },
+        {
+          "condition": "invalid_travel",
+          "basis": "Length, slot and range bounds are needed to reject malformed input without publishing key data."
+        }
+      ],
+      "metadata_only": [
+        "profile_assignments",
+        "layout_cache",
+        "duplicates",
+        "unbound_positions",
+        "remaps"
+      ],
+      "required_receipt": {
+        "scenarios": 7,
+        "negatives": 12,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/fun60_max_self_test.h",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h"
+      ]
+    },
+    {
       "id": "urx-core75he",
       "model": "URX Core 75HE USB ANSI",
       "argument": "--halljoy-urx-core75he-self-test",
@@ -139,7 +521,7 @@
       "hard_refusals": [
         {
           "condition": "wrong_identity",
-          "basis": "Dongle 1624, bootloader 1627 and non-SteelSeries vendors have distinct command routing."
+          "basis": "Bootloader 1627 and non-SteelSeries vendors have distinct command routing."
         },
         {
           "condition": "wrong_collection",
@@ -190,6 +572,99 @@
         "negatives": 10,
         "physical_channels": 61,
         "layout_fallback": 1,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/steelseries_apex_backend.cpp",
+        "src/HallJoyProject/HallJoy/steelseries_apex_mini_protocol.h",
+        "src/HallJoyProject/HallJoy/keyboard_layout.cpp"
+      ]
+    },
+    {
+      "id": "apex-mini-radio",
+      "model": "SteelSeries Apex Pro Mini Wireless 2.4 GHz",
+      "argument": "--halljoy-apex-mini-radio-self-test",
+      "marker": "APEX_MINI_RADIO_SELF_TEST",
+      "positive_cases": [
+        "official_ansi",
+        "different_keycap_region",
+        "unknown_factory_layout",
+        "partial_calibration"
+      ],
+      "negative_cases": [
+        "foreign_identity",
+        "wrong_collection",
+        "wrong_receiver_firmware",
+        "wrong_keyboard_nordic_firmware",
+        "wrong_keyboard_stm_firmware",
+        "receiver_offline",
+        "receiver_busy_live",
+        "layout_timeout",
+        "calibration_reply_mismatch",
+        "no_usable_calibration",
+        "invalid_depth_reply"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_identity",
+          "basis": "Only the exact SteelSeries 1038:1624 normal receiver is the target. Never send receiver traffic to bootloaders."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "The exact FFC0:0001 interrupt collection must carry the reviewed 65/65/642 descriptor shape."
+        },
+        {
+          "condition": "wrong_receiver_firmware",
+          "basis": "Receiver 3.24.1 establishes the reviewed remote dispatch and receiver status format before any forwarded request."
+        },
+        {
+          "condition": "wrong_keyboard_nordic_firmware",
+          "basis": "The paired keyboard Nordic version must match the reviewed radio-to-STM dispatcher."
+        },
+        {
+          "condition": "wrong_keyboard_stm_firmware",
+          "basis": "The paired keyboard STM version must match the reviewed calibration and ADC reply formats."
+        },
+        {
+          "condition": "receiver_offline",
+          "basis": "A 40 0F receiver status proves there is no usable remote response to this request."
+        },
+        {
+          "condition": "receiver_busy_live",
+          "basis": "A 40 0A receiver status can resemble a 12-bit ADC word after HID padding. Discard that entire sweep."
+        },
+        {
+          "condition": "layout_timeout",
+          "basis": "A radio timeout may leave a remote request pending. Reopen after the receiver timeout instead of sending another request in that session."
+        },
+        {
+          "condition": "calibration_reply_mismatch",
+          "basis": "The B1 command, count and page offset identify the outstanding calibration request."
+        },
+        {
+          "condition": "no_usable_calibration",
+          "basis": "With no usable calibrated channel the complete read cannot be normalized into analog input."
+        },
+        {
+          "condition": "invalid_depth_reply",
+          "basis": "Malformed sensor frames cannot drive input. Without a valid calibration pair on any channel the depth cannot be normalized."
+        }
+      ],
+      "metadata_only": [
+        "keycap_region",
+        "unknown_factory_layout",
+        "partial_calibration"
+      ],
+      "required_receipt": {
+        "scenarios": 4,
+        "negatives": 11,
+        "physical_channels": 61,
+        "layout_auto": 1,
         "proof_to_subscribe": 1,
         "first_sample": 1,
         "multikey": 1,
@@ -1896,6 +2371,140 @@
       ]
     },
     {
+      "id": "akko-mod68-3163",
+      "model": "Akko MOD68 HE USB ANSI (3163)",
+      "argument": "--halljoy-akko3163-self-test",
+      "marker": "AKKO3163_SELF_TEST",
+      "positive_cases": [
+        "tester_akko3163_factory",
+        "all_aliases",
+        "all_unbound",
+        "single_bound",
+        "unknown_actions",
+        "physical_remap",
+        "nonphysical_poison",
+        "malformed_assignment",
+        "missing_profile",
+        "legacy_no_feature",
+        "precision_1000",
+        "layout_cache_full",
+        "incomplete_assignments",
+        "new_firmware_version",
+        "late_live_completion",
+        "empty_page_echo",
+        "stale_then_recovered"
+      ],
+      "negative_cases": [
+        "foreign_board",
+        "foreign_pid",
+        "wrong_collection",
+        "transport_open_failure",
+        "unsupported_units",
+        "invalid_depth",
+        "echo_only_depth",
+        "short_feature",
+        "inconsistent_board",
+        "ownership_collision",
+        "cancelled",
+        "live_corrupt_depth",
+        "cancel_pending_echo"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_board",
+          "basis": "Only exact manufacturer board 3163 / USB3151:5029 is added here; unknown boards must not inherit its physical map."
+        },
+        {
+          "condition": "foreign_pid",
+          "basis": "The official board 3163 tuple is3151:5029; conflicting PIDs require their own reviewed implementation."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "Only the vendor feature collection with usage2 and65-byte feature framing carries the reviewed requests."
+        },
+        {
+          "condition": "transport_open_failure",
+          "basis": "Without an opened handle no reviewed feature transaction can be performed."
+        },
+        {
+          "condition": "unsupported_units",
+          "basis": "An explicit E6 precision code outside the documented enum has no established conversion."
+        },
+        {
+          "condition": "invalid_depth",
+          "basis": "Out-of-scale data at a physical sensor is not an established calibrated depth sample."
+        },
+        {
+          "condition": "echo_only_depth",
+          "basis": "An unprocessed shared request buffer is not a live depth reply."
+        },
+        {
+          "condition": "short_feature",
+          "basis": "An incomplete feature transfer cannot establish a complete page or correct framing."
+        },
+        {
+          "condition": "inconsistent_board",
+          "basis": "Changing identity within one exclusive session does not establish the intended target."
+        },
+        {
+          "condition": "ownership_collision",
+          "basis": "A target already claimed by another protocol cannot be driven concurrently."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "Stop must prevent any further device request and clear input."
+        },
+        {
+          "condition": "live_corrupt_depth",
+          "basis": "A non-echo out-of-scale physical depth remains invalid after successful subscription."
+        },
+        {
+          "condition": "cancel_pending_echo",
+          "basis": "A never-ready live request must remain cancellable without another SET or stale output."
+        }
+      ],
+      "metadata_only": [
+        "firmware_version",
+        "assignments",
+        "assignment_count",
+        "duplicate_assignments",
+        "all_unbound",
+        "unknown_assignment_actions",
+        "nonphysical_slots",
+        "partial_assignment_transaction",
+        "layout_cache",
+        "optional_legacy_features"
+      ],
+      "required_receipt": {
+        "scenarios": 17,
+        "negatives": 13,
+        "physical_channels": 68,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "metadata_optional": 1,
+        "read_only": 1,
+        "echo_completion": 1,
+        "late_page": 1,
+        "stale_recovery": 1,
+        "pending_cancel": 1,
+        "header_echo": 1,
+        "layout_autoselect": 1
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/rongyuan_snapshot_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_snapshot_protocol.h",
+        "src/HallJoyProject/HallJoy/rongyuan_snapshot_evidence.h",
+        "src/HallJoyProject/HallJoy/rongyuan_snapshot_self_test.h",
+        "docs/research/akko-mod68-he-ansi.json",
+        "src/HallJoyProject/HallJoy/support_log.cpp",
+        "src/HallJoyProject/tests/support_log_windows_test.cpp"
+      ]
+    },
+    {
       "id": "monsgeek-mg75s",
       "model": "MonsGeek MG75S HE (board1674, RFv2.00)",
       "argument": "--halljoy-mg75s-self-test",
@@ -2566,6 +3175,7 @@
         "layout": 1,
         "shared_queries": 14,
         "shared_reader": 1,
+        "writer_access": 1,
         "hardware_opened": 0
       },
       "files": [

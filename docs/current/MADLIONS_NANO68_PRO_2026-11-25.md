@@ -413,3 +413,147 @@ outcomes and verified current settings, multikey travel, independent
 release, cleanup and the layout token. Profile, layout and startup
 recovery checks passed. The new binary's result on the tester's
 physical device is pending.
+
+## Fourth hardware report, 2026-11-27
+
+The report at 19:43:35Z is saved locally as nano68pro-tester-20261127-194335Z.log.
+Size 216139 bytes, SHA-256 70a38d55394dc11e6a495211f499dd2019d5f67d60c2fad2a43edcef27edace4.
+This build reached the saved settings query that the previous test skipped.
+All 27 attempts returned exclusive_error=32, shared_rw_error=0,
+shared_ro_error=0, settings=debug_flag_clear and firmware=0110. The
+first sharing violation preceded the UAP child start by 31 ms. None of
+the 26 completed shared read windows received A0 or another report.
+The last window was still listening at export. There were no enable,
+write acknowledgements or restore events. The final snapshot recorded
+present=1, connected=0, mapped_keys=0, updates=0 and access_busy=1.
+The report confirms the firmware identity and the inactive stream with
+the saved analog flag clear. The conflicting handle's owner is unknown.
+
+A candidate next access mode on the exact vendor collection is
+GENERIC_READ | GENERIC_WRITE with FILE_SHARE_READ alone. Win32 checks
+the sharing modes against both existing and new handles. On a local
+temporary file, either an existing reader or an existing writer
+reproduced the report's three open outcomes. The additional mode opened
+with the existing reader and failed with error 32 with the writer.
+Holding the additional mode allowed a second reader and denied a new
+writer. This proves the distinction for the file fixture. The Nano68
+HID behavior remains unmeasured. Compare the additional mode on this
+device before relaxing any firmware-write boundary.
+[Microsoft CreateFileW sharing rules](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew).
+
+## Shared-reader activation tester, 2026-11-27
+
+The previous tester allowed shared reads from a stream that was already
+running. The physical report found the v1.10 flag clear, so this build
+tries to activate the stream without requiring a fully exclusive handle.
+
+After a sharing, lock or access denial, HallJoy retries the same exact
+vendor collection with GENERIC_READ | GENERIC_WRITE and FILE_SHARE_READ.
+It immediately probes a second handle for GENERIC_WRITE. Only a sharing
+violation from that second open establishes the required write boundary.
+Both opens occur before any firmware report. The first handle remains open
+through the existing firmware proof, settings read, flag change, A0 stream
+and owned cleanup. The existing attempt limits and reconnect cleanup apply.
+Other readers may remain connected.
+
+An unconfirmed writer boundary falls through to the existing passive
+reader. An unreviewed firmware reply can also fall back to diagnostic
+reading. The previous mode with FILE_SHARE_WRITE still allows information
+and settings queries only. Firmware write commands stay on the verified
+writer path. The logger records writer_access with share_read_error,
+second_writer_probed, second_writer_error and write_owner. A working
+stream uses access=shared_readers and records first_sample and cleanup.
+
+The native production worker fixture exercised 1.08 and 1.10 with both
+fully exclusive and shared-reader activation. It also covered a refused
+share-read open, an unexpectedly open second writer and access denied
+without a sharing proof. The native suite and the ordinary 1.6.19.0
+x64 build passed. All 26 exact-image tester cases passed, including
+Nano68 writer_access=1. The profile, layout and startup recovery gates
+also passed. Physical HID access in the new mode awaits the tester's log.
+
+Ordinary tester image: build/bin/Release/x64/HallJoy.exe, 12289024 bytes,
+SHA-256 cef13497e0c3badbcba55cac28a4b49deb57e74cc7c873aef3eea966a39b2858. Previous source and rollback
+manifest are in before-shared-readers-20261127.zip in local research.
+
+
+## Fifth hardware report, 2026-11-27
+
+The shared-reader activation build produced the report at 20:52:34Z.
+The original is archived locally as nano68pro-tester-20261127-205234Z.log.
+Size 119011 bytes, SHA-256 caea80bd98e1804c1429d3bc9a026bc47ad66d1c87372bf24be359c4f074d4bf.
+
+All 11 attempts on the admitted 373B:106D collection (0001:0000, 65/65)
+returned exclusive_error=32 and share_read_error=32. The second-writer
+probe was never reached because the first share-read open failed.
+Shared read/write inspection and shared read-only listening both opened
+on all 11 attempts. The device reported firmware 1.10 with its saved
+analog debug flag clear. Ten completed listening windows saw zero
+reports, including zero rejected packets and zero other reports.
+The last window was still listening at export. No activation or restore
+write ran. The final native snapshot was present with connected=0,
+mapped_keys=0, updates=0 and access_busy=1.
+
+The preflight sharing violation occurred 15 ms before the UAP child
+started. This rules out that child as the cause of the initial denial.
+The open matrix is consistent with an existing write-capable open,
+but it does not identify its owner or rule out a HID-stack sharing
+constraint. No new firmware or support-status conclusion follows.
+Resolving the sharing conflict on this tester's machine remains the
+next discriminator before another transport change.
+
+## Intermittent reboot follow-up, reviewed 2026-11-28
+
+In the Discord screenshots, the same tester reports analog working after
+one Windows reboot and failing again after the next. The working screenshot
+shows a connected source with analog updates. The failed screenshot shows the
+HID busy banner. The Process Monitor screenshot filters by HallJoy.exe,
+CreateFile and SHARING VIOLATION. This view excludes other outcomes and
+does not show successful opens by other processes. HallJoy's busy flag can
+represent Win32 32 or 33, while the fifth hardware report specifically
+recorded 32. The current screenshots do not identify the failure code,
+owner or activation access mode for these runs.
+
+No newly downloaded report was uniquely associated with either screenshot.
+The banner's stock v1.08 wording is a fixed UI string and cannot establish
+the connected firmware version. Request ordinary Open log exports while the
+failure is present and, separately, while it works. Collect the failed report
+before unplugging or restarting. Compare firmware build, writer open result,
+activation mode and first accepted A0. The intermittent result remains
+Experimental.
+
+## Paired hardware reports, reviewed 2026-11-29
+
+Both HallJoy 1.6.19.0 logs are archived under the model's local research
+directory. They identify the same 373B:106D vendor collection (0001:0000,
+65/65/0). Both latest snapshots contain all 30 providers and the HID
+candidate identity/interface sets are identical.
+
+- Working run, 2026-11-28T20:54:04Z, 101018 bytes, SHA-256
+  d4cc519cf2853da328e8e256b97c63075fa2cbff3147a98ff03e15b308b8508f.
+  The access preflight passed. The worker verified stock 1.10 (0110),
+  received a settings write acknowledgement, verified activation, and
+  accepted A0 with access=exclusive. The snapshot showed 68 mapped keys,
+  626 updates and zero failures. The retained aggregate showed ten
+  exercised channels, three held together and at least 28 releases.
+  The pad trace varied in both left-stick axes and the right trigger,
+  then returned to neutral. The report ends during the live session.
+- Failed run, 2026-11-28T20:58:15Z, 47601 bytes, SHA-256
+  17cce022c6b1a31ef31410710803b022e01b431f471d463841f0f2056fd45559.
+  The access preflight returned Win32 32 at uptime 44546, 32 ms
+  before uap.child_started. The worker's exclusive and share-read
+  writer opens each returned 32. Shared read/write inspection and
+  read-only listening succeeded. The same firmware 1.10 reported a clear
+  saved debug flag. The listener received zero packets. No settings
+  write or analog publication was attempted.
+
+This is the first hardware confirmation of usable analog with 1.10.
+The failed boot reproduces a sharing conflict before firmware activation.
+The tester's startup ordering observation is consistent with another
+handle taking up compatible write access before HallJoy, or with an
+equivalent stack-level access conflict. The local reports identify
+neither a process nor its intent. To identify the holder, inspect
+successful opens on the exact vendor collection as well as HallJoy's
+failed open, with Process Monitor collection started during boot if
+necessary. Experimental status remains appropriate while the access
+conflict is unresolved.

@@ -10,4 +10,7 @@ bool RongYuanStream_UrxWaitingForDepth() noexcept;
 int RongYuanStream_TestWomier();
 int RongYuanStream_TestAkko5075();
 int RongYuanStream_TestUrxCore75He();
+int RongYuanStream_TestFun60Max();
+int RongYuanStream_TestFun87He();
+int RongYuanStream_TestHator65Wired();
 int RongYuanStream_TestJedelKl166();

@@ -21,6 +21,8 @@ def audit(catalog):
     specs=json.loads((ROOT/'tools/layout_catalog.json').read_bytes())['brands']
     tokens={p:m for spec in specs.values() for m in spec.get('models',[]) for p in m['products']}
     profiles=json.loads((ROOT/'docs/research/rongyuan-stream/profiles.json').read_bytes())
+    for additional in ('fun60-max-2306', 'fun87-he-4088'):
+        profiles.append(json.loads((ROOT/f'docs/research/rongyuan-stream/{additional}.json').read_bytes())['profile'])
     # Supplemental v4 evidence does not rewrite the frozen original client batch.
     from keydous_nj98v4s import checked_profile
     from akko_5075_v5_profiles import checked_akko5075_profiles
@@ -30,6 +32,7 @@ def audit(catalog):
     profiles.extend(checked_urx_core75he())
     held={r['product']:r['reason'] for r in json.loads((ROOT/'docs/research/rongyuan-layouts/inventory.json').read_bytes())['held']}
     aliases={('ATTACK SHARK','X65'):'ATTACK SHARK X65 Pro HE ANSI',
+             ('AULA','WIN 68 HE'):'Aula WIN 68 HE Standard ANSI',
              ('AULA','WIN 68 HE MAX'):'Aula WIN 68 HE PRO / MAX ANSI',
              # One Sheet row, three official firmware products (iLLumiPC names).
              ('Redragon','K686 HE'):('Redragon K686BG-RGB-M ANSI','Redragon K686BG-RGB-M ISO','Redragon K686RGB-M ISO'),

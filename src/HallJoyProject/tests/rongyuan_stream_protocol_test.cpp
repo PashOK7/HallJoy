@@ -132,7 +132,14 @@ int main() {
   publication.Clear();assert(!publication.Read(4,60103,~std::uint64_t{0}).fresh);
   ++revisions;
  }
- assert(revisions==267);
+ assert(revisions==269);
+ const auto* fun87=Find(4088,0x38ee,1);
+ assert(fun87 && !Find(4088,0x3151,0x5030));
+ assert(ModelKey(*fun87,fun87->matrix.data()+78*4)==halljoy::keycode::kOem1);
+ const auto* fun60Max=Find(2306,0x3151,0x5030);
+ assert(fun60Max && fun60Max!=Find(2307,0x3151,0x5030));
+ assert(!Find(2306,0x3151,0x5029) && !Find(2306,0x3151,0x502b));
+ assert(Decode(fun60Max->matrix.data()+65*4)==230 && Decode(fun60Max->matrix.data()+83*4)==228);
  assert(Candidate(0x38ee,1));
  for(unsigned board:{3779u,3951u,3964u,4060u}) {
   assert(Find(board,0x38ee,1) && !Find(board,0x38ee,0x40));

@@ -197,3 +197,158 @@ supported"; "works the moment it is plugged in" is only guaranteed for a v2 boar
 Hub pages and both keyboard apps (vendor code, local only):
 `.local/research/everglide-ae68max-20261027/` (`hub.html`, `assets/`, `keyboard/`, `keyboardv3/`,
 preload manifests).
+
+## 2026-11-29 physical USB report
+
+HallJoy 1.6.16.0 report from 2026-11-28 16:31:59 UTC, 180218 bytes,
+SHA-256 `fee6f5e7ec7507ddf4ad1df11e67b4a949df71b08fe68afa3d13d9e73cbb8f11`.
+The reported AE68 Max identifies over USB as `Su68 Ultra` with VID:PID
+`1CA6:3003`, board `00300003`, APP bytes `02000000` and PCB bytes
+`01000000`. The vendor collection is `FFB0:0001`, with 65-byte input and
+output reports. This resolves the October v2/v3 uncertainty for the logged unit.
+
+The existing generic SparkLink v2 backend connected and polled travel across six
+rows. The final snapshot showed 504083 successful row updates and zero failures,
+with a generic-protocol notice and layout token 0. All captured bindings were
+empty and the gamepad trace was neutral. Successful polling establishes the
+transport. Press/release behavior, travel range and simultaneous gamepad output
+still need a bound-key test. The Everglide layout catalog contains only the two
+SU75 presets. An exact 68-key ANSI preset and automatic selection for this board
+remain to be implemented and verified before a named Supported status.
+### Follow-up on Fn layers and the Resume shortcut
+
+The November 29 tester reports difficulty returning to the base layer after
+using a custom Fn-layer key, and a separate Resume shortcut failure when the
+HallJoy window is focused. The screenshot shows assigned gamepad controls
+and the generic-protocol notice. The downloaded November 28 report predates
+these symptoms and contains neither a Pause/Resume cycle nor the later
+gamepad bindings.
+
+HallJoy's generic SparkLink v2 session requests device information, base
+keymap rows and travel. It issues no profile, keymap or layer changes. The
+custom layer action and return behavior need a comparison with HallJoy fully
+closed to determine whether the interaction depends on HallJoy.
+
+Pause releases the analog readers. The global keyboard hook remains active
+and passes digital presses to the unified shortcut handler before the
+foreground exception for Block Bound Keys. The current code review found
+no deliberate focus condition for Resume. Capture the exact Resume shortcut
+and an ordinary HallJoy.log after testing it with HallJoy focused and
+unfocused once Pause has completed. The current evidence does not establish
+whether the press reaches Windows, whether HallJoy matches it, or whether
+Resume starts and then fails.
+
+#### Pause code audit
+
+The relevant hook, shortcut engine and window-message filter are identical
+in the published 1.6.16 source and the current checkout. Pause disables
+the gameplay admission gate, which makes Backend_NotifyKeyboardEvent return
+early. The hook nevertheless continues immediately to shortcuts::Digital.
+The main-window keyboard filter passes the private WM_APP Resume message.
+The normal Resume button and an admitted Resume shortcut then enter the
+same RequestEngineResume function.
+
+One sequence drops Resume: press the separate Resume key while Pause is
+still stopping providers or releasing leases. ShortcutApplicable rejects
+it, and input_shortcuts.h marks the digital key down without queueing the
+command. Holding it through the transition does not retry because only a
+fresh down triggers matching. A fully released and repressed key can then
+fire if the digital HID and modifiers match.
+
+The focus-dependent gate found is explicit shortcut capture. While capture
+is active, a press goes to capture first and the window cancels capture
+when HallJoy loses focus. That can explain a focused/unfocused difference
+only if capture was active. The tester's focus-dependent failure after
+completed Pause remains unconfirmed. No runtime behavior was changed.
+
+#### Follow-up report from the old 1.6.16.0 executable
+
+The 2026-11-29 09:40:10 UTC report is 609804 bytes, SHA-256
+`255059244ce46d3a4b4b54028b03dcff00a202ad10e17f98e324cadb94d44880`.
+The same `1CA6:3003` / `00300003` device completed 161992 error-free
+SparkLink travel-row updates before Pause. It reconnected under a new
+provider generation and reported 11647 more error-free updates.
+The bound-key trace has variable depth and full-range LX and LY, including
+neutral controller reports. The sampled triggers remain zero. The tester
+reports ordinary use worked with mouse controls.
+
+Pause took 281 ms to complete. The log shows a fully paused snapshot,
+then an accepted Resume 30531 ms after entering Paused. Resume reached
+Active 203 ms later without an engine error. This report records engine
+transitions and sampled controller state. It does not identify the
+Windows foreground window, a missed key press, or whether the successful
+Resume came from a shortcut or a mouse click. The separate Resume
+cleanup fix in the newer 1.6.19.0 test EXE postdates this capture. A
+new focused/unfocused comparison after a completed Pause remains open.
+
+The replacement report at 09:44:26 UTC is 638912 bytes, SHA-256
+`74dd653f10f3aaf9bf53e3078a861c30fdf927009a8e877030db3fdc63b2fec0`.
+It identifies the same 1.6.16.0 session and includes two additional complete
+Pause/Resume cycles. The new paused intervals are 172453 ms and 21907 ms,
+and accepted Resume reaches Active in 235 ms and 187 ms, respectively.
+All engine transitions have error 0. SparkLink connects again and the final
+snapshot records 18230 successful row updates with zero failures in
+generation 4. The extra history still has no shortcut or focus attribution,
+so it confirms engine recovery but cannot test the newer shortcut fix.
+
+#### Retest on 1.6.19.0
+
+The 09:49:52 UTC report is 176418 bytes, SHA-256
+`b4901a09d0ab23805c9d98e4a868bd9e8fdb201329680bde9506102ff778a6a6`.
+The tester reports that the foreground Resume symptom persists. The three
+recorded fully paused intervals were 29437 ms, 25360 ms and 4437 ms. Each
+accepted Resume reached Active without errors in 235 ms, 250 ms and 235 ms.
+SparkLink reconnected each time. The report contains neither the rejected
+keystrokes nor the origin of the accepted Resume. The tested build addresses
+only Resume pressed before Pause cleanup completes.
+
+The next ordinary test build adds bounded Resume evidence to Open log.
+The focused and unfocused attempts can now be distinguished for the
+configured key, and the successful request is attributed to its source.
+
+The ordinary 1.6.19.0 build with this evidence passed the Windows shortcut
+classification tests and the full build, exact-image, profile and recovery
+checks. Installed SHA-256 `1bd10f60e07ebd8e30cff4678a66860e20e97d4350b116a272007fbe6893d51e`. Repeat Resume with the same
+binding after Pause completes, first with the HallJoy window focused and
+then with another window focused. Use Open log after the attempts.
+
+#### Expanded Resume evidence
+
+The ordinary 1.6.19.0 EXE with `resume_probe=2` keeps the behavior of the
+previous Resume fix and compares the configured key across the low-level
+hook, Windows Raw Input, and the window queue before its keyboard filter.
+It also distinguishes modifier mismatch, digital or analog hold, capture,
+and a command reaching the engine. Foreground Raw Input during Pause calls
+DefWindowProc for Windows cleanup.
+[Windows WM_INPUT contract](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-input)
+
+Run one focused and one unfocused attempt using the existing Resume
+binding after reaching Paused. If neither works, repeat with an ordinary
+key without modifiers before collecting one report through Open log.
+The Windows shortcut tests and all ordinary build gates passed. Installed
+EXE SHA-256 `6346bac0fdea2ff243827947c08e0df5ed9020696c7641473a5f1918ef8aa18b`. The new observation paths await the tester's log.
+
+#### Focused Resume failure located in the Windows input path
+
+Prasad's 12:57:00 UTC report contains 133,675 bytes, SHA-256
+`91e8cf6e11ff984fa0920f875fac85d2f2778d0d929276f0547265fdc8dd8ca2`.
+The main Resume key went down 906 ms after Paused and came back up 156 ms
+later. Both foreground Raw Input and the main message queue received both
+edges. The low-level hook recorded neither activity nor a configured-key
+edge during this Pause cycle. The Resume button then submitted a request
+and the engine reached Active in 250 ms. The report establishes the missing
+hook delivery but does not establish why Windows omitted that callback.
+
+While fully paused, the ordinary main window now handles a fresh down edge
+for the configured Resume shortcut when the hook has not consumed the
+message. It uses the queue's modifier state and respects shortcut capture.
+The shared toggle keeps its analog press latch so one held key cannot
+immediately pause again. The ordinary engine path handles the request
+and logs `engine.resume_request value=6`. Other windows still rely on the
+global shortcut hook. The report contains no unfocused attempt.
+
+The Windows shortcut tests and all delivery gates passed on the installed
+1.6.19.0 EXE, SHA-256 `02f2b94e76fa5eee3077be03c80946aa90a6dd36e28dab4cce884297022b812b`.
+The Viper fixture failed during the parallel gate and passed when the complete
+tester gate ran sequentially on that same EXE. The focused Resume path awaits
+the next hardware test.

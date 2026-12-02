@@ -15,8 +15,7 @@ global packages merely to match an old guide.
 Read-only entry: python tools/project_context.py --check
 
 Ordinary source change - each once, with the test cache enabled:
-  python tools/run_native_backend_checks.py --require-compiler
-  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_release.ps1
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_release.ps1 -RunNativeChecks
 Never HALLJOY_NO_TEST_CACHE=1; do not repeat PASS without a relevant change.
 research_reference_checks.py --record only follows a changed pinned source.
 

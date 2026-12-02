@@ -317,7 +317,7 @@ bool DecodeDeviceInfo(const std::uint8_t* r, std::size_t bytes,
 bool DecodeTravelInfo(const std::uint8_t* r, std::size_t bytes, TravelInfo* out) noexcept
 {
     if (!out || !IsResponse(r, bytes, kAnalogCommand) || r[6] != 0x04 ||
-        r[5] < 6 || r[7] == 0 || r[10] == 0)
+        r[5] < 6)
         return false;
     TravelInfo info{};
     info.maximum = static_cast<std::uint16_t>(r[7] | (std::uint16_t(r[10]) << 8));

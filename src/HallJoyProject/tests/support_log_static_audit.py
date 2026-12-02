@@ -9,7 +9,9 @@ assert 'g_diagnosticLogging{ false }' in settings
 policy = (root / 'keyboard_support_status.h').read_text(encoding='utf-8-sig')
 assert 'halljoy::keyboard_support::ShouldAutoSaveSupportLog(s)' in log
 assert 'if (!s.searchCompleted || s.communicationWarning) return false;' in policy
-assert 'const auto advisoryOnly = LimitedModels | Alumix104Research | KeyboardBusy | WomierDepthPending | MchoseDepthPending | UrxDepthPending;' in policy
+advisory = policy.split("const auto advisoryOnly =", 1)[1].split(";", 1)[0]
+assert all(notice in advisory for notice in ("LimitedModels", "Alumix104Research", "KeyboardBusy",
+    "WomierDepthPending", "MchoseDepthPending", "UrxDepthPending", "NuPhyVirtualGamepad"))
 assert 'if ((s.frozenModels & advisoryOnly) && !other) return false;' in policy
 assert 'return !s.analogSourceConnected || s.frozenModels != 0;' in policy
 assert 'TryAcquireSRWLockExclusive' in log and 'kQueueLines = 512' in log

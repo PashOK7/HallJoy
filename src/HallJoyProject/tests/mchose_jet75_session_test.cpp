@@ -17,21 +17,29 @@ static bool pending=false,rebooting=false;static unsigned writes=0,stream=0,scen
 static bool queuedM30=false;
 static DWORD openError=ERROR_SUCCESS,sharedRwError=ERROR_SUCCESS,sharedRoError=ERROR_SUCCESS;
 static unsigned exclusiveOpens=0,sharedRwOpens=0,sharedRoOpens=0;
-static DWORD openedAccess=0;
+static DWORD shareReadError=ERROR_SUCCESS,secondWriterError=ERROR_SHARING_VIOLATION;
+static unsigned shareReadOpens=0,secondWriterProbes=0;
+static DWORD openedAccess=0,openedShare=0;
 static unsigned controlRequests=0,anomalies=0;
-static char nanoAccessEvidence[240]{};
+static char nanoAccessEvidence[240]{},nanoWriterEvidence[240]{};
 static bool nanoFirmware110=false;
 void StreamStep(unsigned char*);void StopTest();
 static HANDLE FakeCreate(LPCWSTR,DWORD access,DWORD share,LPSECURITY_ATTRIBUTES,DWORD,DWORD,HANDLE){
     if(access){
-        openedAccess=access;
         DWORD error=ERROR_SUCCESS;
         if(!share){
             ++exclusiveOpens;
             error=openError;
+        }else if(share==FILE_SHARE_READ){
+            assert(access==(GENERIC_READ|GENERIC_WRITE));
+            ++shareReadOpens;
+            error=shareReadError;
         }else{
             assert(share==(FILE_SHARE_READ|FILE_SHARE_WRITE));
-            if(access==GENERIC_READ){
+            if(access==GENERIC_WRITE){
+                ++secondWriterProbes;
+                error=secondWriterError;
+            }else if(access==GENERIC_READ){
                 ++sharedRoOpens;
                 error=sharedRoError;
             }else{
@@ -44,6 +52,8 @@ static HANDLE FakeCreate(LPCWSTR,DWORD access,DWORD share,LPSECURITY_ATTRIBUTES,
             SetLastError(error);
             return INVALID_HANDLE_VALUE;
         }
+        openedAccess=access;
+        openedShare=share;
     }
     return CreateEventW(nullptr,TRUE,FALSE,nullptr);
 }
@@ -51,7 +61,7 @@ static BOOL FakeWrite(HANDLE,LPCVOID buf,DWORD n,LPDWORD,LPOVERLAPPED o){
     ++controlRequests;
     assert(n==65);const auto* p=static_cast<const unsigned char*>(buf);assert(p[0]==0);
     std::memcpy(req.data(),p+1,64);o->InternalHigh=n;pending=true;
-    if(scenario>=24 && openError){
+    if(scenario>=24 && openedShare==(FILE_SHARE_READ|FILE_SHARE_WRITE)){
         assert(openedAccess==(GENERIC_READ|GENERIC_WRITE));
         assert(req[1]==3 || (req[1]==5 && req[4]==8 && req[5]==0));
     }
@@ -114,8 +124,13 @@ static BOOL FakeRead(HANDLE,LPVOID buf,DWORD n,LPDWORD,LPOVERLAPPED o){
 void StreamStep(unsigned char* p){
     ++stream;
     if(scenario>=24){
-        if(openError)assert(openedAccess==GENERIC_READ && g_nanoSharedListening.load() && !writes);
-        if(scenario==28){assert(!Connected());StopTest();return;}
+        const bool passive=openedAccess==GENERIC_READ;
+        if(passive)assert(g_nanoSharedListening.load() && !writes);
+        if(scenario==31){
+            assert(openedShare==FILE_SHARE_READ && openedAccess==(GENERIC_READ|GENERIC_WRITE) &&
+                writes==1 && (settings[7]&8) && !g_nanoSharedListening.load());
+        }
+        if(scenario==28 || scenario>=32){assert(!Connected());StopTest();return;}
         p[0]=0xa0;p[1]=16;p[3]=26;p[14]=1;p[15]=94;
         if(stream==1){assert(!Connected());return;}
         if(scenario==29){assert(!Connected() && Get(26)==0);StopTest();return;}
@@ -128,7 +143,7 @@ void StreamStep(unsigned char* p){
         Telemetry(&t);
         assert(t.connected && !t.accessBusy && t.productId==0x106d && t.mappedKeys==68 && !t.activeKeys);
         assert(t.verifiedLayoutToken==halljoy::layout_identity::Token("madlions-nano68","NANO68PRO-373B-106D"));
-        if(openError){p[0]=0xaa;p[1]=6;return;}
+        if(passive){p[0]=0xaa;p[1]=6;return;}
         p[0]=0;StopTest();return;
     }
     if(scenario>=20){
@@ -189,10 +204,13 @@ void StreamStep(unsigned char* p){
     if(stream==3){assert(Get(26)==0);StopTest();}
 }
 void StopTest(){g_stop.store(true);}
+void InputTrace_Source(const char*,unsigned,unsigned,unsigned,unsigned,std::uint16_t) noexcept{}
 void SupportLog_Event(const char*,std::uint64_t,SupportLogDetail) noexcept{}
 void SupportLog_Evidence(const char* line,bool) noexcept{
     if(std::strstr(line,"evidence.nano68 access_probe "))
         std::snprintf(nanoAccessEvidence,sizeof(nanoAccessEvidence),"%s",line);
+    if(std::strstr(line,"evidence.nano68 writer_access "))
+        std::snprintf(nanoWriterEvidence,sizeof(nanoWriterEvidence),"%s",line);
 }
 namespace halljoy::keyboard_support {void ReportCommunicationAnomaly(unsigned) noexcept{++anomalies;}}
 bool NativeAnalogRouting_Claim(std::uint16_t,std::uint16_t,const wchar_t*,NativeAnalogProtocol){return true;}
@@ -324,12 +342,14 @@ int main(){
     }
     for(const bool firmware110:{false,true}){
         nanoFirmware110=firmware110;
-        for(scenario=24;scenario<=30;++scenario){
+        for(scenario=24;scenario<=33;++scenario){
             Reset();g_stop.store(false);g_present.store(true);
             g_nanoAttempted=false;g_nanoRecoveryAttempted=false;g_nanoPendingRestore.clear();
-            controlRequests=anomalies=exclusiveOpens=sharedRwOpens=sharedRoOpens=0;
-            nanoAccessEvidence[0]=0;
+            controlRequests=anomalies=exclusiveOpens=sharedRwOpens=sharedRoOpens=shareReadOpens=secondWriterProbes=0;
+            nanoAccessEvidence[0]=nanoWriterEvidence[0]=0;
             openError=scenario==24?ERROR_SUCCESS:scenario==30?ERROR_ACCESS_DENIED:ERROR_SHARING_VIOLATION;
+            shareReadError=scenario>=31?ERROR_SUCCESS:openError;
+            secondWriterError=scenario==32?ERROR_SUCCESS:scenario==33?ERROR_ACCESS_DENIED:ERROR_SHARING_VIOLATION;
             sharedRwError=(scenario==25 || scenario==27 || scenario==30)?openError:ERROR_SUCCESS;
             sharedRoError=(scenario==25 || scenario==30)?openError:ERROR_SUCCESS;
             settings[7]=scenario==26?8:0;
@@ -339,15 +359,20 @@ int main(){
             NativeAnalogBackendTelemetry t{};Telemetry(&t);
             assert(t.present && !t.connected && t.productId==0x106d && settings==initial);
             assert(!t.activeKeys && Get(26)==0 && !g_nanoSharedListening.load() && !anomalies);
-            assert(exclusiveOpens==1 && sharedRwOpens==(scenario==24?0u:1u) &&
+            const bool canActivate=scenario==24 || scenario==31;
+            assert(exclusiveOpens==1 && sharedRwOpens==(canActivate?0u:1u) &&
                 sharedRoOpens==sharedRwOpens);
-            if(scenario==24){
-                assert(writes==2 && stream==6 && !t.accessBusy);
+            assert(shareReadOpens==(scenario==24?0u:1u) && secondWriterProbes==(scenario>=31?1u:0u));
+            if(scenario==31)assert(std::strstr(nanoWriterEvidence,"second_writer_error=32 write_owner=1"));
+            if(scenario==32)assert(std::strstr(nanoWriterEvidence,"second_writer_error=0 write_owner=0"));
+            if(scenario==33)assert(std::strstr(nanoWriterEvidence,"second_writer_error=5 write_owner=0"));
+            if(canActivate){
+                assert(writes==2 && stream==6 && !t.accessBusy && g_nanoPendingRestore.empty());
             }else{
                 assert(!writes && t.accessBusy==(scenario!=30));
-                const unsigned expectedRequests=scenario==26 || scenario==28?2:scenario==29?1:0;
+                const unsigned expectedRequests=scenario==26 || scenario==28 || scenario>=32?2:scenario==29?1:0;
                 assert(controlRequests==expectedRequests);
-                const char* expected=scenario==26?"settings=debug_flag_set":scenario==28?"settings=debug_flag_clear":
+                const char* expected=scenario==26?"settings=debug_flag_set":(scenario==28 || scenario>=32)?"settings=debug_flag_clear":
                     scenario==29?"settings=unreviewed_firmware":"settings=query_unavailable";
                 assert(std::strstr(nanoAccessEvidence,expected));
                 if(scenario==26 || scenario==28 || scenario==29)
@@ -364,7 +389,7 @@ int main(){
     }
     openError=sharedRwError=sharedRoError=ERROR_SUCCESS;
     g_present.store(false);
-    puts("Nano68 Pro session PASS: 1.08 and 1.10 exclusive cleanup, shared access modes, stored flag on and off, unreviewed firmware, independent true travel and neutral output, no shared settings writes");
+    puts("Nano68 Pro session PASS: 1.08 and 1.10 activation and cleanup with exclusive or shared-reader access, competing-writer refusal, passive access, stored flag on and off, unreviewed firmware, independent true travel and neutral output, no shared settings writes");
     puts("M30 HE production session PASS: interleaved travel, switch scaling, simultaneous keys, independent releases, exact preset token, firmware and profile refusal, cleanup and reconnect recovery, busy open and automatic retry");
     puts("Jet75 lifecycle PASS: auto-enable, pre-enabled no redundant enable, normal/early stop cleanup, ambiguous enable cleanup, protocol not answered, newer firmware admitted, foreign layout not written, stream rejection, stop during write, disconnect, profile switch, reboot-on-write reconnect, no flash retry loop, Ace68-II model, older writer without reboot, Ace 60 Pro firmware base rule, unresolvable base not written, unknown key ignored");
 }

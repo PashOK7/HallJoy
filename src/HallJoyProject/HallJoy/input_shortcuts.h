@@ -53,6 +53,11 @@ constexpr int ProfileSlotIndex(Action a) noexcept {
 }
 using Bindings = std::array<unsigned, kActionCount>; // index = Action - 1
 
+// Result metadata for the configured Resume key. The logger never receives the key.
+enum class ResumeKeyObservation : unsigned {
+    None, Capture, AlreadyPressed, Unmatched, Matched, WrongModifiers, NotApplicable, AnalogHeld
+};
+
 class Engine {
 public:
     // Digital key event from the low-level hook. Returns true when this
@@ -96,6 +101,16 @@ public:
         else if (was && !Pressed(hid)) OnRelease(hid);
     }
 
+    // The focused queue can see an edge that the hook missed. Keep the
+    // analog tail of that key from firing the shared toggle after Resume.
+    template <class IsHeld, class IsBound>
+    bool LatchFocusedResume(unsigned binding, unsigned hid, IsHeld&& isHeld, IsBound&& isBound) noexcept {
+        if (capturing_ || !binding || !Valid(binding) || Key(binding) != hid ||
+            !ModifiersMatch(Mods(binding), hid, isHeld, isBound)) return false;
+        latched_[hid] = 1;
+        return true;
+    }
+
     // Keys already down when the hook starts were delivered to Windows.
     void SeedDigital(unsigned hid) noexcept {
         if (!InRange(hid)) return;
@@ -129,6 +144,18 @@ public:
 
     bool Pressed(unsigned hid) const noexcept { return InRange(hid) && (digital_[hid] || analog_[hid]); }
 
+    template <class IsBound>
+    ResumeKeyObservation InspectResumeKey(unsigned binding, bool applicable, IsBound&& isBound) const noexcept {
+        const unsigned hid = Key(binding);
+        if (!Valid(binding)) return ResumeKeyObservation::None;
+        if (capturing_) return ResumeKeyObservation::Capture;
+        if (digital_[hid]) return ResumeKeyObservation::AlreadyPressed;
+        if (analog_[hid]) return ResumeKeyObservation::AnalogHeld;
+        if (!ModifiersMatch(Mods(binding), hid, isBound)) return ResumeKeyObservation::WrongModifiers;
+        if (!applicable) return ResumeKeyObservation::NotApplicable;
+        return ResumeKeyObservation::Unmatched;
+    }
+
     // Keys whose analog depth must be sampled for the current bindings.
     template <class Visit>
     void ForEachAnalogKey(const Bindings& bindings, Visit&& visit) const noexcept {
@@ -152,9 +179,14 @@ private:
 
     template <class IsBound>
     bool ModifiersMatch(unsigned required, unsigned mainHid, IsBound& isBound) const noexcept {
+        return ModifiersMatch(required, mainHid, [this](unsigned hid) { return Pressed(hid); }, isBound);
+    }
+
+    template <class IsHeld, class IsBound>
+    static bool ModifiersMatch(unsigned required, unsigned mainHid, IsHeld&& isHeld, IsBound& isBound) noexcept {
         unsigned held = 0;
         for (unsigned hid = 224; hid <= 231; ++hid) {
-            if (hid == mainHid || !Pressed(hid)) continue;
+            if (hid == mainHid || !isHeld(hid)) continue;
             const unsigned bit = ModifierBit(hid);
             if (required & bit) { held |= bit; continue; }
             // A gamepad-bound modifier (for example Shift used as sprint) is a

@@ -207,9 +207,11 @@ inline constexpr Model kModels[] = {
     {2959, "G84HE-2959", L"EPOMAKER G84 HE", 3500, &kMatrix2959},
     {3091, "FUN68HE-3091", L"MonsGeek FUN68 HE", 4000, &kMatrix3091, 0x5029},
     {3113, "AKKOMOD007V5HE-3113", L"Akko MOD007 V5 HE", 4000, &kMatrix3113, 0x5029},
+    // The Akko driver gives 3163 the same physical assignments as board 3091.
+    {3163, "AKKOMOD68HE-3163", L"Akko MOD68 HE", 4000, &kMatrix3091, 0x5029},
     {3131, "AKKO5087V3HE-3131", L"Akko 5087 V3 HE", 3500, &kMatrix3131, 0x5029}};
 // These exact reviewed boards retain physical sensors through assignment variations.
-inline bool PhysicalMetadata(unsigned board) noexcept {return board==3131 || board==3113 || board==3091 || board==1674;}
+inline bool PhysicalMetadata(unsigned board) noexcept {return board==3131 || board==3113 || board==3091 || board==3163 || board==1674;}
 inline bool Cache1674(unsigned board) noexcept {return board==1674;}
 inline bool MatchesPid(const Model& m,unsigned pid) noexcept {
   return m.pid==pid || (Cache1674(m.board) && pid==0x5009);

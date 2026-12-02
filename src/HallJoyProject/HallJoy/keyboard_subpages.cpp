@@ -67,6 +67,7 @@
 #include "gamepad_latency.h"
 #include "ui_theme.h"
 #include "settings.h"
+#include "windows_startup.h"
 #include "realtime_loop.h"
 #include "engine_runtime_owner.h"
 #include "win_util.h"
@@ -7466,7 +7467,8 @@ struct GlobalSettingsPageState
     RECT rcLayoutEditor{};
     RECT rcEngineRuntime{};
     RECT rcDiagnosticLogging{}, rcHallJoyFolder{}, rcLicenses{}, rcLoggingError{};
-    RECT rcMinimizeToTray{}, rcCloseToTray{};
+    RECT rcMinimizeToTray{}, rcStartWithWindows{}, rcCloseToTray{};
+    bool startsWithWindows = false;
     RECT rcPauseSeparate{}, rcPauseKeys[3]{}, rcPauseClear[3]{};
     int pauseCaptureSlot=-1;
     RECT rcCommunity{}, rcDiscord{};
@@ -7498,10 +7500,11 @@ static constexpr int GLOB_ID_PAUSE_SEPARATE=7620, GLOB_ID_PAUSE_KEY=7621, GLOB_I
 static constexpr int GLOB_ID_DIAGNOSTIC_LOGGING = 7612;
 static constexpr int GLOB_ID_HALLJOY_FOLDER = 7613;
 static constexpr int GLOB_ID_LICENSES = 7617;
-static constexpr int GLOB_ID_LANGUAGE = 7618;
+static constexpr int GLOB_ID_LANGUAGE = 7619;
 static constexpr int GLOB_ID_DISCORD = 7614;
 static constexpr int GLOB_ID_MINIMIZE_TRAY = 7615;
 static constexpr int GLOB_ID_CLOSE_TRAY = 7616;
+static constexpr int GLOB_ID_START_WITH_WINDOWS = 7618;
 static constexpr int GLOB_ID_FACTORY_RESET = 7607;
 
 static const wchar_t* Global_EngineRuntimeButtonText(halljoy::runtime_command::State state)
@@ -8036,6 +8039,8 @@ static void Global_Layout(HWND hWnd, GlobalSettingsPageState* st)
     y+=S(hWnd,8);
     st->rcMinimizeToTray = RECT{ x, y, st->rcGlobalProfile.right, y + S(hWnd, 28) };
     y += S(hWnd, 34);
+    st->rcStartWithWindows = RECT{ x, y, st->rcGlobalProfile.right, y + S(hWnd, 28) };
+    y += S(hWnd, 34);
     st->rcCloseToTray = RECT{ x, y, st->rcGlobalProfile.right, y + S(hWnd, 28) };
     y += S(hWnd, 34);
     st->rcDiagnosticLogging = RECT{ x, y, x + S(hWnd, 280), y + S(hWnd, 28) };
@@ -8209,6 +8214,8 @@ static void Global_RenderContent(HWND hWnd, HDC hdc, const RECT&, void* user)
     }
     CustomPage_DrawCheckbox(g, hdc, hWnd, st->rcMinimizeToTray, UiText(L"Minimize button: hide to system tray"),
         Settings_GetMinimizeToTray(), true);
+    CustomPage_DrawCheckbox(g, hdc, hWnd, st->rcStartWithWindows, UiText(L"Start with Windows"),
+        st->startsWithWindows, true);
     CustomPage_DrawCheckbox(g, hdc, hWnd, st->rcCloseToTray, UiText(L"Close button: hide to system tray"),
         Settings_GetCloseToTray(), true);
 
@@ -8301,6 +8308,7 @@ static int Global_HitTest(GlobalSettingsPageState* st, POINT clientPoint)
         { GLOB_ID_PAUSE_KEY,&st->rcPauseKeys[0] }, { GLOB_ID_PAUSE_KEY+1,&st->rcPauseKeys[1] }, { GLOB_ID_PAUSE_KEY+2,&st->rcPauseKeys[2] },
         { GLOB_ID_PAUSE_CLEAR,&st->rcPauseClear[0] }, { GLOB_ID_PAUSE_CLEAR+1,&st->rcPauseClear[1] }, { GLOB_ID_PAUSE_CLEAR+2,&st->rcPauseClear[2] },
         { GLOB_ID_MINIMIZE_TRAY, &st->rcMinimizeToTray },
+        { GLOB_ID_START_WITH_WINDOWS, &st->rcStartWithWindows },
         { GLOB_ID_CLOSE_TRAY, &st->rcCloseToTray },
         { GLOB_ID_DIAGNOSTIC_LOGGING, &st->rcDiagnosticLogging },
         { GLOB_ID_HALLJOY_FOLDER, &st->rcHallJoyFolder },
@@ -8617,6 +8625,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
         HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 
         st = new GlobalSettingsPageState();
+        st->startsWithWindows = halljoy::windows_startup::Registered(HKEY_CURRENT_USER, halljoy::windows_startup::CurrentCommand());
         SetWindowLongPtrW(hWnd, GWLP_USERDATA, (LONG_PTR)st);
 
         st->cmbLanguage = PremiumCombo::Create(hWnd, hInst, 0, 0, 10, 10,
@@ -8818,6 +8827,10 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
         break;
 
     case WM_SHOWWINDOW:
+        if (st && wParam) {
+            st->startsWithWindows = halljoy::windows_startup::Registered(HKEY_CURRENT_USER, halljoy::windows_startup::CurrentCommand());
+            CustomPageSurface_MarkDirty(hWnd, &st->surface);
+        }
         Global_UpdatePulse(hWnd, st);
         if (!wParam && st)
         {
@@ -8953,6 +8966,21 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             GlobalProfiles_SetDirty(true);
             Global_RequestSave(hWnd);
             CustomPageSurface_MarkDirty(hWnd,&st->surface);
+            return 0;
+        }
+        if (LOWORD(wParam) == GLOB_ID_START_WITH_WINDOWS && HIWORD(wParam) == BN_CLICKED)
+        {
+            using namespace halljoy::windows_startup;
+            const auto command = CurrentCommand();
+            const bool enabled = Registered(HKEY_CURRENT_USER, command);
+            const LSTATUS status = Set(HKEY_CURRENT_USER, command, !enabled);
+            st->startsWithWindows = Registered(HKEY_CURRENT_USER, command);
+            CustomPageSurface_MarkDirty(hWnd, &st->surface);
+            if (status != ERROR_SUCCESS) {
+                const auto message = UiCompose(L"Could not change Windows startup (error {0}).",
+                    {std::to_wstring(status)});
+                MessageBoxW(hWnd, message.c_str(), L"HallJoy", MB_OK | MB_ICONWARNING);
+            }
             return 0;
         }
         if ((LOWORD(wParam) == GLOB_ID_MINIMIZE_TRAY || LOWORD(wParam) == GLOB_ID_CLOSE_TRAY) && HIWORD(wParam) == BN_CLICKED)
@@ -9110,6 +9138,11 @@ bool KeyboardSubpages_TestLayoutPicker()
         ok &= st->rcLanguage.bottom < st->rcFactoryReset.top && !IsWindowVisible(st->cmbLanguage);
         const RECT languageView = CustomPageSurface_ContentToClient(&st->surface, st->rcLanguage);
         ok &= Global_HitTest(st, POINT{languageView.left+2, languageView.top+2}) == GLOB_ID_LANGUAGE;
+        const RECT startupView = CustomPageSurface_ContentToClient(&st->surface, st->rcStartWithWindows);
+        ok &= !IsRectEmpty(&startupView) && st->rcStartWithWindows.top >= st->rcMinimizeToTray.bottom &&
+            st->rcStartWithWindows.bottom <= st->rcCloseToTray.top &&
+            Global_HitTest(st, POINT{startupView.left+2, startupView.top+2}) == GLOB_ID_START_WITH_WINDOWS &&
+            GLOB_ID_LANGUAGE != GLOB_ID_START_WITH_WINDOWS;
         const auto settingsPath = AppPaths_SettingsIni();
         const std::wstring profilePath = settingsPath + L".language-profile-test.ini";
         for (unsigned i=0; i<count; ++i) {

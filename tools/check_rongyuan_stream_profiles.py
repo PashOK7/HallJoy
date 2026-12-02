@@ -8,6 +8,9 @@ DATA = ROOT / 'docs/research/rongyuan-stream'
 for filename, digest in json.loads((DATA/'source-lock.json').read_bytes()).items():
     assert hashlib.sha256((DATA/filename).read_bytes()).hexdigest()==digest, filename
 profiles = json.loads((DATA / 'profiles.json').read_bytes())
+profiles.append(json.loads((DATA / 'fun60-max-2306.json').read_bytes())['profile'])
+fun87 = json.loads((DATA / 'fun87-he-4088.json').read_bytes())
+profiles.append(fun87['profile'])
 from keydous_nj98v4s import checked_profile
 profiles.append(checked_profile())
 records = json.loads((DATA / 'admission_sources.json').read_bytes())['records']
@@ -79,6 +82,28 @@ for m in profiles:
     seen.add(key)
     if m.get('evidence') in ('keydous-nj98v4s.json', 'akko-5075-v5-he.json', 'urx-core75he.json'):
         assert header_row(m, m['matrix']) in header, key
+        continue
+    if m.get('evidence') == 'fun87-he-4088.json':
+        assert key == (4088, 0x38ee, 1) and len(m['matrix']) == 512
+        assert hashlib.sha256(bytes(m['matrix'])).hexdigest() == fun87['matrix_sha256']
+        assert m['matrix'][78 * 4:79 * 4] == [3, 0, 146, 1]
+        for path, expected in fun87['local_source_sha256'].items():
+            asset = ROOT / path
+            if asset.is_file():
+                assert hashlib.sha256(asset.read_bytes()).hexdigest() == expected, path
+        assert (ROOT / fun87['review']).is_file() and header_row(m, m['matrix']) in header, key
+        continue
+    if m.get('evidence') == 'fun60-max-2306.json':
+        evidence = json.loads((DATA / m['evidence']).read_bytes())
+        assert key == tuple(evidence[field] for field in ('board', 'vid', 'pid')) == (2306, 0x3151, 0x5030)
+        matrix = m['matrix']
+        assert len(matrix) == 512 and hashlib.sha256(bytes(matrix)).hexdigest() == evidence['matrix_sha256']
+        for field in ('driver', 'firmware'):
+            asset = ROOT / evidence[field]
+            if asset.is_file():
+                assert hashlib.sha256(asset.read_bytes()).hexdigest() == evidence[field + '_sha256']
+        assert (ROOT / evidence['review']).is_file()
+        assert header_row(m, matrix) in header, key
         continue
     if m.get('evidence') == 'rongyuan-client-models.json':
         check_client_evidence(m, key)

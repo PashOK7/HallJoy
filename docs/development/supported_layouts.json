@@ -27,6 +27,13 @@
   },
   {
    "brand": "Akko",
+   "model": "MOD68 HE",
+   "presets": [
+    "Akko MOD68 HE ANSI"
+   ]
+  },
+  {
+   "brand": "Akko",
    "model": "TAC75 HE",
    "presets": [
     "Akko TAC75 HE ANSI"
@@ -108,13 +115,6 @@
    "model": "WIN 60 HE MAX",
    "presets": [
     "Aula WIN 60 HE MAX ANSI"
-   ]
-  },
-  {
-   "brand": "AULA",
-   "model": "WIN 68 HE",
-   "presets": [
-    "Aula WIN 68 HE Standard ANSI"
    ]
   },
   {
@@ -505,13 +505,21 @@
    "model": "FUN60 Ultra TMR",
    "presets": [
     "MonsGeek FUN60 Ultra TMR ANSI"
-   ]
+   ],
+   "shownAs": "Ultra TMR"
   },
   {
    "brand": "MonsGeek",
    "model": "FUN68 HE",
    "presets": [
     "MonsGeek FUN68 HE ANSI"
+   ]
+  },
+  {
+   "brand": "MonsGeek",
+   "model": "FUN87 HE",
+   "presets": [
+    "MonsGeek FUN87 HE ANSI"
    ]
   },
   {

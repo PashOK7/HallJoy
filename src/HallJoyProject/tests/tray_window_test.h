@@ -41,9 +41,15 @@ inline bool Run() {
         if (window) {
             Window tray(Notify); tray.Attach(window, LoadIconW(nullptr, IDI_APPLICATION));
             SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&tray));
-            failAdd = false; adds = deletes = 0;
+            failAdd = true;
+            ok = check(!tray.Hide(true) && !tray.Hidden() && !IsWindowVisible(window), __LINE__);
+            failAdd = false;
+            ok &= check(tray.Hide(true) && tray.Hidden() && tray.RestoreMaximized() && !IsWindowVisible(window), __LINE__);
+            tray.Restore();
+            ok &= check(IsWindowVisible(window) && IsZoomed(window), __LINE__);
+            adds = deletes = 0;
             ShowWindow(window, SW_SHOWNORMAL);
-            ok = check(tray.Hide() && tray.Hidden() && !IsWindowVisible(window) && adds == 1, __LINE__);
+            ok &= check(tray.Hide() && tray.Hidden() && !IsWindowVisible(window) && adds == 1, __LINE__);
             ok &= check(tray.Hide() && adds == 1, __LINE__); // Idempotent close while already hidden.
             tray.ShellRestarted();
             ok &= check(tray.Hidden() && !IsWindowVisible(window) && adds == 2, __LINE__);

@@ -1,12 +1,12 @@
 #pragma once
 #include "rongyuan_receiver_client.h"
 namespace halljoy::ry_receiver {
-// HE108's interrupt source must not depend on an optional E5 response. The
+// The interrupt source can work without a synchronized E5 response. The
 // pump starts its reader before sending1B; failed/ambiguous enable is cleaned up.
 template<class Pump,class Cleanup>
 bool StartBeforeTable(unsigned vid,unsigned pid,unsigned board,bool eligible,
                       bool& attempted,bool& active,Pump& pump,Cleanup cleanup){
-    if(!He108Trial(vid,pid,board) || attempted)return false;
+    if(!StreamFirstTrial(vid,pid,board) || attempted)return false;
     attempted=true;active=eligible && pump.Start();
     if(!active){pump.Stop();cleanup();}
     return true;

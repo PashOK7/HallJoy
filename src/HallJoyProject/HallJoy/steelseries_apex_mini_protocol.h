@@ -5,6 +5,10 @@
 
 namespace halljoy::apex::mini {
 constexpr unsigned kPid = 0x1626;
+constexpr unsigned kReceiverPid = 0x1624;
+// The stock receiver retains a pending request for 5 seconds.
+constexpr unsigned kReceiverRecoveryMs = 5500;
+enum class Transport { Usb, Radio };
 constexpr unsigned kFeatureBytes = 642;
 constexpr unsigned kSlots = 68;
 constexpr unsigned kAdcMax = 4095;
@@ -23,28 +27,34 @@ inline constexpr std::array<std::uint16_t, kSlots> kAnsiMap = {
 };
 
 inline Report NordicVersionRequest() { Report p{}; p[1] = 0xd0; return p; }
-inline Report StmVersionRequest() { Report p{}; p[1] = 5; p[2] = 0x90; return p; }
-inline Report LayoutRequest() { Report p{}; p[1] = 0xb4; return p; }
+inline Report ReceiverVersionRequest() { Report p{}; p[1] = 0x90; return p; }
+inline unsigned char KeyboardCommand(unsigned char command, Transport transport) {
+    return transport == Transport::Radio ? static_cast<unsigned char>(command | 0x40) : command;
+}
+inline Report StmVersionRequest(Transport transport = Transport::Usb) { Report p{}; p[1] = KeyboardCommand(5, transport); p[2] = 0x90; return p; }
+inline Report LayoutRequest(Transport transport = Transport::Usb) { Report p{}; p[1] = KeyboardCommand(0xb4, transport); return p; }
 inline bool IsLateLayoutReply(const Report& reply) { return reply[1] != 0xb1; }
-inline Report StmPage(unsigned command, unsigned offset, unsigned count) {
+inline Report StmPage(unsigned command, unsigned offset, unsigned count, Transport transport = Transport::Usb) {
     Report p{};
-    p[1] = 5;
+    p[1] = KeyboardCommand(5, transport);
     p[2] = static_cast<unsigned char>(command);
     p[3] = static_cast<unsigned char>(count);
     p[4] = static_cast<unsigned char>(offset);
     return p;
 }
 
-inline bool ReadOnlyRequest(const Report& p) {
-    if (p == NordicVersionRequest() || p == StmVersionRequest() || p == LayoutRequest()) return true;
-    if (p[1] != 5 || (p[2] != 0xb1 && p[2] != 0xa2)) return false;
+inline bool ReadOnlyRequest(const Report& p, Transport transport = Transport::Usb) {
+    if (transport == Transport::Radio && p == ReceiverVersionRequest()) return true;
+    if (p == NordicVersionRequest() || p == StmVersionRequest(transport) || p == LayoutRequest(transport))
+        return true;
+    if (p[1] != KeyboardCommand(5, transport) || (p[2] != 0xb1 && p[2] != 0xa2)) return false;
     const unsigned count = p[3], offset = p[4];
     return count && count <= (p[2] == 0xb1 ? 15u : 32u) && offset < kSlots &&
-           count <= kSlots - offset && p == StmPage(p[2], offset, count);
+           count <= kSlots - offset && p == StmPage(p[2], offset, count, transport);
 }
 
-enum class Stage { NordicVersion, StmVersion, Layout, Calibration, FirstFrame, Live };
-enum class Error { None, Transport, Firmware, CalibrationEnvelope, NoCalibration, SensorEnvelope };
+enum class Stage { NordicVersion, StmVersion, Layout, Calibration, FirstFrame, Live, ReceiverVersion };
+enum class Error { None, Transport, Firmware, CalibrationEnvelope, NoCalibration, SensorEnvelope, ReceiverStatus, Timeout };
 struct Outcome {
     Stage stage;
     Error error = Error::None;
@@ -55,17 +65,30 @@ struct Outcome {
 
 class Session {
 public:
+    explicit Session(Transport transport = Transport::Usb) : transport_(transport) {}
+
     template<class Exchange>
     Outcome Start(Exchange&& exchange) {
         Report reply{};
-        if (exchange(NordicVersionRequest(), reply) != ExchangeResult::Received)
-            return {Stage::NordicVersion, Error::Transport};
-        if (!Version(reply)) return {Stage::NordicVersion, Error::Firmware};
-        if (exchange(StmVersionRequest(), reply) != ExchangeResult::Received)
-            return {Stage::StmVersion, Error::Transport};
-        if (!Version(reply)) return {Stage::StmVersion, Error::Firmware};
-        const auto layout = exchange(LayoutRequest(), reply);
-        if (layout == ExchangeResult::Failed) return {Stage::Layout, Error::Transport};
+        const auto verify = [&](const Report& request, Stage stage) -> Outcome {
+            const auto received = CheckReply(exchange(request, reply), reply, stage);
+            if (!received) return received;
+            return {stage, Version(reply) ? Error::None : Error::Firmware};
+        };
+        if (transport_ == Transport::Radio) {
+            const auto receiver = verify(ReceiverVersionRequest(), Stage::ReceiverVersion);
+            if (!receiver) return receiver;
+        }
+        const auto nordic = verify(NordicVersionRequest(), Stage::NordicVersion);
+        if (!nordic) return nordic;
+        const auto stm = verify(StmVersionRequest(transport_), Stage::StmVersion);
+        if (!stm) return stm;
+        const auto layout = exchange(LayoutRequest(transport_), reply);
+        const auto layoutResult = CheckReply(layout, reply, Stage::Layout);
+        // A radio timeout may leave a remote request queued in the receiver.
+        // Reopen later instead of issuing another command into that session.
+        if (layout == ExchangeResult::Failed || (transport_ == Transport::Radio && !layoutResult))
+            return layoutResult;
         // Unknown B4 metadata only removes uncertain physical positions. After
         // a timeout, require a synchronized B1 reply before any echo-free A2.
         ansi_ = layout == ExchangeResult::Received &&
@@ -74,8 +97,9 @@ public:
         for (unsigned offset = 0; offset < kSlots; offset += 15) {
             const unsigned count = std::min(15u, kSlots - offset);
             const bool layoutMayBePending = offset == 0 && layout == ExchangeResult::ReadTimeout;
-            if (exchange(StmPage(0xb1, offset, count), reply, layoutMayBePending) != ExchangeResult::Received)
-                return {Stage::Calibration, Error::Transport, offset};
+            const auto received = exchange(StmPage(0xb1, offset, count, transport_), reply, layoutMayBePending);
+            const auto checked = CheckReply(received, reply, Stage::Calibration, offset);
+            if (!checked) return checked;
             const unsigned mismatch = (reply[0] != 0 ? 1u : 0u) |
                                       (reply[1] != 0xb1 ? 2u : 0u) |
                                       (reply[2] != count ? 4u : 0u) |
@@ -105,8 +129,9 @@ public:
         Report reply{};
         for (unsigned offset = 0; offset < kSlots; offset += 32) {
             const unsigned count = std::min(32u, kSlots - offset);
-            if (exchange(StmPage(0xa2, offset, count), reply) != ExchangeResult::Received)
-                return {stage, Error::Transport, offset};
+            const auto received = exchange(StmPage(0xa2, offset, count, transport_), reply);
+            const auto checked = CheckReply(received, reply, stage, offset);
+            if (!checked) return checked;
             if (reply[0]) return {stage, Error::SensorEnvelope, offset, 1};
             for (unsigned i = 0; i < count; ++i) {
                 const unsigned raw = Le16(reply.data() + 1 + 2 * i);
@@ -143,6 +168,19 @@ public:
     unsigned Mapped() const { return mapped_; }
 
 private:
+    Outcome CheckReply(ExchangeResult received, const Report& reply, Stage stage, unsigned page = 0) const {
+        if (received != ExchangeResult::Received) {
+            const bool radioTimeout = transport_ == Transport::Radio && received == ExchangeResult::ReadTimeout;
+            return {stage, radioTimeout ? Error::Timeout : Error::Transport, page};
+        }
+        // The receiver also sends two-byte statuses in this report envelope.
+        // HID padding is unspecified. An ambiguous ADC prefix is discarded.
+        if (transport_ == Transport::Radio && !reply[0] && reply[1] == 0x40 &&
+            (reply[2] == 0x0a || reply[2] == 0x0f))
+            return {stage, Error::ReceiverStatus, page, reply[2]};
+        return {stage};
+    }
+
     static bool Version(const Report& reply) {
         return reply[0] == 0 && std::memcmp(reply.data() + 1, "3.24.1", 7) == 0;
     }
@@ -156,6 +194,7 @@ private:
         }
     }
 
+    const Transport transport_;
     bool ansi_ = false;
     unsigned mapped_ = 0;
     Ranges ranges_{};

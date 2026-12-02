@@ -1,4 +1,5 @@
 #include "keyboard_support_status.h"
+#include "nuphy_gamepad_mode.h"
 #include "akko_tac75_notice_check.h"
 #include "generated/layout_pipeline/identities.h"
 #include "support_notice_catalog.h"
@@ -11,6 +12,31 @@
 int main()
 {
     using namespace halljoy::keyboard_support;
+    using namespace halljoy::nuphy_gamepad;
+    static_assert(Index(0x19f5,0x6113)==0 && Index(0x19f5,0x6135)==1);
+    static_assert(Index(0x19f5,0xfe71)==2 && Index(0x19f5,0x6139)==3);
+    static_assert(Index(0x19f5,0x6112)==Models.size() && Index(0x045e,0x028e)==Models.size());
+    assert(Models[0].busName==L"NUPHY HALO65 HE" && Models[0].busName!=L"NUPHY HALO65 HE PRO");
+    assert(GamepadInterface(Models[0],L"VID_19F5&PID_6113&REV_0119&MI_00"));
+    assert(!GamepadInterface(Models[0],L"VID_19F5&PID_6113&MI_02"));
+    assert(!GamepadInterface(Models[0],L"VID_19F5&PID_6113&MI_000"));
+    assert(!GamepadInterface(Models[0],L"VID_045E&PID_028E&MI_00"));
+    assert(HidUsage(L"HID_DEVICE_UP:0001_U:0005"));
+    assert(!HidUsage(L"HID_DEVICE_UP:0001_U:0004"));
+    assert(XinputCompatibleId(Models[3],L"USB\\CLASS_FF&SUBCLASS_5D&PROT_01"));
+    assert(!XinputCompatibleId(Models[3],L"USB\\CLASS_FF&SUBCLASS_5D&PROT_02"));
+    assert(!XinputCompatibleId(Models[0],L"USB\\CLASS_FF&SUBCLASS_5D&PROT_01"));
+    assert(KeyboardInterface(Models[1],L"HID#VID_19F5&PID_6135&MI_03&COL01"));
+    assert(!KeyboardInterface(Models[1],L"HID#VID_19F5&PID_6135&MI_00#"));
+    assert(!MissingTravel(true,false,false)); // Unknown depth while idle.
+    assert(!MissingTravel(true,true,true));
+    assert(MissingTravel(true,false,true));
+    assert(MissingTravel(false,false,false));
+    SetSearchObservation(true,false,NuPhyVirtualGamepad);
+    assert(GetStatusSnapshot().frozenModels==NuPhyVirtualGamepad);
+    assert(!ShouldAutoSaveSupportLog(GetStatusSnapshot()));
+    SetSearchObservation(false,false);
+
     // Owner-confirmed HE108 RF: no trial banner in either connection state.
     for(bool connected:{false,true})
         assert(!ResearchNotice(22,0x3151,0x5038,true,connected,false,L"EPOMAKER HE108"));
@@ -220,6 +246,9 @@ int main()
     assert(NativeNotice(22,0xAF43FE4CDBE91EBFull,true,0x5030)==0);
     assert(NativeNotice(22,0x5F95BAB8BCAB36D1ull,true,0x5029)!=0);
     assert(NativeNotice(22,0,true,0x5030)!=0);
+    assert(NativeNotice(22,0x325613F58454977Dull,true,0x0001)==0);
+    assert(NativeNotice(22,0x325613F58454977Dull,true,0x5030)==RongYuanStream);
+    assert(NativeNotice(22,0,true,0x0001)==RongYuanStream);
     assert(NativeNotice(17,0x5348583635414E53ull,true)==0);
     assert(NativeNotice(17,0x5348583638414E53ull,true)==AttackShark);
     assert(NativeNotice(17,0x683D58FC5C0C5E90ull,true,0x5029)==0);

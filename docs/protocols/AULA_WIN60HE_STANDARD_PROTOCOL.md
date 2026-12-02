@@ -84,8 +84,9 @@ persistent keyboard state:
    product; if the command is unavailable, an exact HID marketing name is a
    compatibility fallback, never a substring match;
 3. query opcode `21`, subcommand `04`, and validate the travel descriptor;
-4. read opcode `18`, selector `80`, and validate one complete 132-record
-   override-map generation;
+4. use the reviewed physical map for confirmed WIN68 Standard. Other W669
+   routes still read opcode `18`, selector `80`, and validate one complete
+   132-record override-map generation;
 5. only after the independent responses, claim the exact interface path;
 6. install the RAM-only live mask with opcode `21`, subcommand `02`.
 
@@ -268,7 +269,7 @@ not issue any of them during discovery, proof or analogue streaming.
 - Parse subtype `01` with either proved declared length and treat subtype `05`
   only as per-key configuration.
 - Do not fail the entire device on one unknown, late or malformed report.
-- Do not publish until the HID shape, range and complete map are proven.
+- Do not publish until the HID shape, range and physical mapping are proven.
 - Never send mutating calibration/configuration subcommands.
 - Never publish `21/0E` sensor-domain values as processed travel.
 - On any reconnect, clear published state and repeat the complete proof.
@@ -299,3 +300,79 @@ The firmware is the authority for dispatcher behavior and safety properties.
 The official driver is used as an independent cross-check for frame indexing,
 the 22-byte subscription mask, the ten-fragment base map, travel decoding and
 the product-family catalog.
+
+## WIN 68 HE Standard USB report, 2026-12-02
+
+Two tester exports from 2026-12-01 cover this wired `2E3C:C365` unit.
+
+| HallJoy | Export UTC | W669 snapshots | SHA-256 |
+| --- | --- | ---: | --- |
+| 1.6.14.0 | 14:44:35Z | 7 | `e7839d1e42b8520c28657f6e848df038db34d6dca1a472b0812e0031693b0124` |
+| 1.6.16.0 | 14:50:21Z | 5 | `a9b652b0d01f6b029d2aba3de296daf367a69bcfb119ec9ebf2beb0784906809` |
+
+Both enumerate `WIN 68 HE` on USB interfaces `00`, `01` and `02`. W669
+never becomes present or connected and the UI has zero analogue sources.
+W669 presence is set after proof and routing, so `not_present` leaves the
+failed step unknown. The generic lifecycle start error is separate from the
+HID open result. These reports omit W669 open, travel descriptor and
+override-map failure details. The tester reports live travel in the
+[official AULA web configurator](https://hed.aulacn.com/).
+An [independent dump of this model](https://github.com/MrWhosNexus/Aether-HE/issues/20)
+shows `FF1B:0091` on `MI_02` and provides a reference for the next capture.
+
+Before this change the W669 backend matched the archived 1.6.16 source. The official
+SI2828 layout still matches the pinned SHA-256. The layout pipeline confirms
+the embedded 68-key ANSI preset and its exact `SI2828HEARGB` and
+`SI2828KZHEARGB` bindings. The static backend audit passes. The README lists
+the model under Supported at intake. For this unit, the available HallJoy hardware
+reports show a connection failure.
+
+### Experimental implementation
+
+The route requires the W669 HID collection and valid travel metadata, plus
+`SI2828HEARGB` or `SI2828KZHEARGB` on USB `2E3C:C365`. If firmware identity
+is unavailable, the exact `WIN 68 HE` HID product name, the same collection
+and a valid travel descriptor can establish the physical route. An explicit
+different firmware product cannot enter through that fallback. Both
+identity paths select the built-in 68-key ANSI layout.
+
+WIN68 Standard subscribes to all 68 physical positions in its official
+factory map. The firmware remap table is irrelevant to those positions
+and is skipped for this model. HallJoy binds analog by physical key
+position. Firmware remaps continue to control what the keyboard types.
+Other W669 models retain the existing override-map path. A valid two-byte
+travel maximum may contain a zero byte, so the parser validates the combined
+value.
+
+Admission still requires the correct collection, an open transport, a
+valid travel scale and an uncontested HallJoy route. The worker rechecks
+identity before subscription. Cancellation or an unsuccessful subscription
+leaves the source disconnected. Normal cleanup sends the RAM-only disable
+command and clears all published values. The test receipt uses reconstructed
+reports through the production proof, subscription, decoding and cleanup
+functions.
+
+`trace.w669.collection` and `trace.w669.admission` report the collection caps,
+opening mode and Win32 result, the proof stage, subscription, first valid
+sample and cleanup. The report also includes aggregate release and peak
+simultaneous input. The evidence is available via Open log with continuous
+logging off. Hardware validation should use the installed firmware, with the
+web configurator closed for the HallJoy run. Verify partial presses,
+simultaneous movement and return to zero in Gamepad Tester.
+
+On 2026-12-02 the compatibility status for AULA WIN 68 HE Standard moved
+from Supported to Experimental. Live `Main!C156` was changed to
+`Implemented; awaiting hardware testing`. Readback preserved its dropdown
+and both neighboring rows. B156:C156 use the yellow effective color
+RGB `1, 0.9019608, 0.6392157`. All 287 yellow Sheet rows matched the
+local runtime notice catalog.
+
+The ordinary HallJoy 1.6.19.0 tester EXE was installed in
+`build/bin/Release/x64/HallJoy.exe`, SHA-256
+`726383a9e7e77d3b39f76edbc7966f11a8950035be59286d01578fb06a2569a6`.
+The installed bytes match the 33-family tester receipt. WIN68 passed
+three positive and eight negative scenarios covering all 68 mask positions,
+first zero sample, independent depth, simultaneous held keys, release,
+unsubscription and exact ANSI identity. Native and profile gates passed.
+The compiled catalog audit confirms the WIN68 Standard ANSI preset.
+The first live run on the reported unit remains pending.

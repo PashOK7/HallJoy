@@ -62,7 +62,7 @@ struct Candidate {std::wstring path; HIDP_CAPS caps{};std::uint16_t pid=0;};
 bool AcceptCollection(unsigned pid, const HIDP_CAPS& caps) {
  const auto page=caps.UsagePage,usage=caps.Usage,in=caps.InputReportByteLength,
             out=caps.OutputReportByteLength,feature=caps.FeatureReportByteLength;
- if(pid==mp::kPid)return mp::Collection(page,usage,in,out,feature);
+ if(tp::IsMiniWireless(pid))return mp::Collection(page,usage,in,out,feature);
  if(pid==tg::kPid)return tg::Collection(page,usage,in,out,feature);
  return tp::SupportedCollection(page,usage,in,out,feature);
 }
@@ -104,15 +104,16 @@ void Clear() {
  g_connected.store(false);g_gen3RemapReady.store(false);halljoy::native_layout::Clear(g_layoutToken.exchange(0));
  g_values.Clear();for(auto& values:g_assigned)values.Clear();g_last.store(0);g_maxIntervalUs.store(0);g_averageIntervalUs.store(0);
 }
-enum class RequestFlavor { Legacy, Gen3, Mini };
+enum class RequestFlavor { Legacy, Gen3, Mini, MiniRadio };
 using LateReply = bool (*)(const tp::Report&);
 ExchangeResult ExchangeReport(HANDLE handle,const tp::Report& request,tp::Report& reply,RequestFlavor flavor, LateReply lateReply=nullptr) {
- const bool allowed = flavor==RequestFlavor::Mini ? mp::ReadOnlyRequest(request) :
+ const bool allowed = flavor==RequestFlavor::MiniRadio ? mp::ReadOnlyRequest(request,mp::Transport::Radio) :
+                      flavor==RequestFlavor::Mini ? mp::ReadOnlyRequest(request) :
                       flavor==RequestFlavor::Gen3 ? tg::ReadOnlyRequest(request) :
                                                    tp::ReadOnlyRequest(request);
  if(!allowed || g_stop.load())return ExchangeResult::Failed;
  HidIoOperation write(handle),read(handle);DWORD done=0,error=0;
- const auto deadline=GetTickCount64()+100;
+ const auto deadline=GetTickCount64()+(flavor==RequestFlavor::MiniRadio?250:100);
  bool timedOut=false;
  auto finish=[&](HidIoOperation& op,HidIoOperation::StartResult start) {
   if(start==HidIoOperation::StartResult::Failed)return false;
@@ -348,21 +349,28 @@ void RunGen3(ExchangeGen3&& exchange,Claim&& claim,Clock&& clock,unsigned refres
  log();SupportLog_Event("apex.gen3_session_end",g_stop.load()?1:0);
 }
 
-bool RunMini(HANDLE handle, const Candidate& candidate) {
+enum class MiniResult { Stopped, Rejected, RetryRadio };
+
+MiniResult RunMini(HANDLE handle, const Candidate& candidate) {
     SupportLog_Event("apex.mini_begin", candidate.pid);
-    mp::Session session;
+    const bool radio = candidate.pid == mp::kReceiverPid;
+    const auto transport = radio ? mp::Transport::Radio : mp::Transport::Usb;
+    const auto requestFlavor = radio ? RequestFlavor::MiniRadio : RequestFlavor::Mini;
+    mp::Session session(transport);
     bool firstRead = true;
     auto exchange = [&](const tp::Report& request, tp::Report& reply, bool layoutMayBePending=false) {
         if (firstRead && request[2] == 0xa2) {
             firstRead = false;
             SupportLog_Event("apex.mini_first_request", 0xa2);
         }
-        const auto result = ExchangeReport(handle, request, reply, RequestFlavor::Mini,
+        const auto result = ExchangeReport(handle, request, reply, requestFlavor,
                                            layoutMayBePending ? mp::IsLateLayoutReply : nullptr);
         if (result == ExchangeResult::Received &&
-            (request == mp::NordicVersionRequest() || request == mp::StmVersionRequest()))
+            (request == mp::NordicVersionRequest() || request == mp::StmVersionRequest(transport) ||
+             (radio && request == mp::ReceiverVersionRequest())) &&
+            (!radio || reply[1] != 0x40))
             SupportLog_Event("apex.mini_firmware", FirmwareBytes(reply), SupportLog_Data(request[1]));
-        if (request == mp::LayoutRequest() && result != ExchangeResult::Received)
+        if (request == mp::LayoutRequest(transport) && result != ExchangeResult::Received)
             SupportLog_Event("apex.mini_layout_unavailable", static_cast<unsigned>(result));
         return result;
     };
@@ -374,16 +382,22 @@ bool RunMini(HANDLE handle, const Candidate& candidate) {
         if (outcome.envelope)
             SupportLog_Event("apex.mini_reply_shape", outcome.envelope, SupportLog_Data(outcome.page));
     };
+    const auto onFailure = [&](const mp::Outcome& failure) {
+        if (g_stop.load()) return MiniResult::Stopped;
+        refuse(failure);
+        if (radio && (failure.error == mp::Error::Timeout || failure.error == mp::Error::ReceiverStatus)) {
+            SupportLog_Event("apex.mini_radio_retry", mp::kReceiverRecoveryMs, SupportLog_Data(failure.envelope));
+            return MiniResult::RetryRadio;
+        }
+        return MiniResult::Rejected;
+    };
     auto outcome = session.Start(exchange);
-    if (!outcome) {
-        refuse(outcome);
-        return false;
-    }
-    if (g_stop.load()) return false;
+    if (!outcome) return onFailure(outcome);
+    if (g_stop.load()) return MiniResult::Stopped;
     if (!NativeAnalogRouting_Claim(tp::kVid, candidate.pid, candidate.path.c_str(), NativeAnalogProtocol::SteelSeriesApex) &&
         !NativeAnalogRouting_IsClaimedBy(candidate.path.c_str(), NativeAnalogProtocol::SteelSeriesApex)) {
         SupportLog_Event("apex.mini_ownership_refused", candidate.pid);
-        return false;
+        return MiniResult::Rejected;
     }
     session.Bind(g_values);
     if (session.Ansi())
@@ -398,6 +412,7 @@ bool RunMini(HANDLE handle, const Candidate& candidate) {
         SupportLog_Event("apex.mini_releases", releases);
     };
     auto previousUs = Gen3NowUs();
+    auto result = MiniResult::Stopped;
     while (!g_stop.load()) {
         const auto now = GetTickCount64(), nowUs = Gen3NowUs();
         if (frames) {
@@ -416,24 +431,29 @@ bool RunMini(HANDLE handle, const Candidate& candidate) {
             log();
             lastLog = now;
         }
-        // The stock USB tunnel waits synchronously for STM ready. Keep requests
-        // serialized and leave slack for typing and other controller work.
-        WaitForSingleObject(g_wake, 8);
+        // Leave airtime for keyboard reports on the shared 2.4 GHz link.
+        // Wired timing retains the reviewed STM ready gap.
+        WaitForSingleObject(g_wake, radio ? 32 : 8);
         if (g_stop.load()) break;
         const auto started = GetTickCount64();
         outcome = session.ReadFrame(exchange);
         if (!outcome || GetTickCount64() - started > kHold) {
-            if (outcome) outcome = {mp::Stage::Live, mp::Error::Transport};
-            refuse(outcome);
+            if (outcome) outcome = {mp::Stage::Live, radio ? mp::Error::Timeout : mp::Error::Transport};
+            result = onFailure(outcome);
             break;
         }
     }
     Clear();
     log();
-    return g_stop.load();
+    return result;
 }
 
-void Run(const Candidate& c,std::vector<std::wstring>& miniBlocked) {
+struct MiniSuspension {
+ std::wstring path;
+ std::uint64_t retryAt;  // Zero means wait for device removal.
+};
+
+void Run(const Candidate& c,std::vector<MiniSuspension>& miniBlocked) {
  Clear();g_pid.store(c.pid);g_bytes.store(65);g_page.store(c.caps.UsagePage);g_usage.store(c.caps.Usage);
  Handle input(CreateFileW(c.path.c_str(),GENERIC_READ|GENERIC_WRITE,0,
                          nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr));
@@ -457,10 +477,14 @@ void Run(const Candidate& c,std::vector<std::wstring>& miniBlocked) {
  if(!validCaps){SupportLog_Event("apex.opened_caps_refused",c.pid);++g_bad;return;}
  SupportLog_Event("apex.device",c.pid);
  if(!HidD_FlushQueue(input.v)) {SupportLog_Event("apex.flush_failed",0,SupportLog_Win32(GetLastError()));++g_bad;DebugLog_Write(L"[steelseries_apex] input queue flush failed error=%lu",GetLastError());return;}
- if(c.pid==mp::kPid) {
-  if(!RunMini(input.v,c) && !g_stop.load())miniBlocked.push_back(c.path);
+ if(tp::IsMiniWireless(c.pid)) {
+  const auto result=RunMini(input.v,c);
+  if(result!=MiniResult::Stopped && !g_stop.load()){
+   const auto retryAt=result==MiniResult::RetryRadio?GetTickCount64()+mp::kReceiverRecoveryMs:0;
+   miniBlocked.push_back({c.path,retryAt});
+  }
   Clear();
-  SupportLog_Event("apex.mini_cleanup",g_stop.load()?1:0);
+  SupportLog_Event("apex.mini_cleanup",g_stop.load()?1:0,SupportLog_Data(c.pid));
   return;
  }
  if(c.pid==tg::kPid){
@@ -526,20 +550,23 @@ void Run(const Candidate& c,std::vector<std::wstring>& miniBlocked) {
 }
 unsigned __stdcall Worker(void*) {
  try {
-  std::vector<std::wstring> miniBlocked;
+  std::vector<MiniSuspension> miniBlocked;
   while(!g_stop.load()) {
-   const auto devices=Enumerate();g_present.store(!devices.empty());
-   miniBlocked.erase(std::remove_if(miniBlocked.begin(),miniBlocked.end(),[&](const auto& path) {
-    return std::none_of(devices.begin(),devices.end(),[&](const Candidate& c) { return c.path==path; });
+   auto devices=Enumerate();g_present.store(!devices.empty());
+   std::stable_partition(devices.begin(),devices.end(),[](const Candidate& c){return c.pid!=mp::kReceiverPid;});
+   const auto now=GetTickCount64();
+   miniBlocked.erase(std::remove_if(miniBlocked.begin(),miniBlocked.end(),[&](const MiniSuspension& entry) {
+    return (entry.retryAt && now>=entry.retryAt) ||
+           std::none_of(devices.begin(),devices.end(),[&](const Candidate& c){return c.path==entry.path;});
    }),miniBlocked.end());
    for(const auto& c:devices) {
     if(g_stop.load())break;
     if(NativeAnalogRouting_IsClaimed(c.path.c_str()) &&
        !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::SteelSeriesApex)) {
-     if(c.pid==mp::kPid)SupportLog_Event("apex.mini_ownership_refused",c.pid);
+     if(tp::IsMiniWireless(c.pid))SupportLog_Event("apex.mini_ownership_refused",c.pid);
      continue;
     }
-    if(std::find(miniBlocked.begin(),miniBlocked.end(),c.path)==miniBlocked.end())Run(c,miniBlocked);
+    if(std::none_of(miniBlocked.begin(),miniBlocked.end(),[&](const MiniSuspension& entry){return entry.path==c.path;}))Run(c,miniBlocked);
    }
    // A transient metadata/open failure must not strand an already attached device.
    if(!g_stop.load())WaitForSingleObject(g_wake,devices.empty()?2000:1000);
@@ -597,11 +624,14 @@ void Telemetry(NativeAnalogBackendTelemetry* out) {
  out->maximumIntervalUs=g_maxIntervalUs.load();
  out->averageIntervalUs=g_averageIntervalUs.load();
  out->updateHz10=out->averageIntervalUs?10000000u/out->averageIntervalUs:0;
- if(Connected() && (out->productId==tg::kPid || out->productId==mp::kPid))out->verifiedLayoutToken=g_layoutToken.load();
+ if(Connected() && (out->productId==tg::kPid || tp::IsMiniWireless(out->productId)))out->verifiedLayoutToken=g_layoutToken.load();
  // The original full-size Apex Pro uses its fixed official GG layout.
  if(Connected() && out->productId==tp::kPid)
   out->verifiedLayoutToken=halljoy::layout_identity::Token("steelseries-apex","APEXPRO-1038-1610");
- wcscpy_s(out->status,Connected()?UiText(L"Apex Pro: analog sensors connected"):
+ wcscpy_s(out->status,out->productId==mp::kReceiverPid?
+                              (Connected()?UiText(L"Apex Pro Mini Wireless: 2.4 GHz analog sensors connected"):
+                                           UiText(L"Apex Pro Mini Wireless: waiting for 2.4 GHz firmware 3.24.1 and live sensors")):
+                              Connected()?UiText(L"Apex Pro: analog sensors connected"):
                               out->productId==mp::kPid?UiText(L"Apex Pro Mini Wireless: waiting for USB firmware 3.24.1 and live sensors"):
                               out->productId==tg::kPid?UiText(L"Apex Pro TKL Gen 3: waiting for reviewed firmware 1.19.7 and live sensors"):
                               UiText(L"Apex Pro: waiting for firmware 4.16.8 and calibrated sensor data"));
@@ -624,8 +654,9 @@ int SteelSeriesApex_TestMini() {
     caps.OutputReportByteLength = 65;
     caps.FeatureReportByteLength = 642;
     if (!tp::SupportedIdentity(tp::kVid, mp::kPid) || !AcceptCollection(mp::kPid, caps)) return 2;
-    if (tp::SupportedIdentity(tp::kVid, 0x1624) || tp::SupportedIdentity(tp::kVid, 0x1627) ||
-        tp::SupportedIdentity(0x3151, mp::kPid)) return 3;
+    if (tp::SupportedIdentity(tp::kVid, 0x1627) || tp::SupportedIdentity(0x3151, mp::kPid) ||
+        mp::ReadOnlyRequest(mp::ReceiverVersionRequest()) ||
+        mp::ReadOnlyRequest(mp::StmVersionRequest(mp::Transport::Radio))) return 3;
     caps.UsagePage = 0xffc1;
     if (AcceptCollection(mp::kPid, caps)) return 4;
     caps.UsagePage = 0xffc0;
@@ -758,6 +789,161 @@ int SteelSeriesApex_TestMini() {
         if (values.Owns(26) || values.Owns(4) || values.Read(4, 3).fresh || invalidCommand) return 18;
     }
     std::puts("APEX_MINI_USB_SELF_TEST=PASS scenarios=7 negatives=10 physical_channels=61 layout_fallback=1 "
+              "proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 hardware_opened=0");
+    return 0;
+}
+
+int SteelSeriesApex_TestMiniRadio() {
+    constexpr auto radio = mp::Transport::Radio;
+    const auto token = halljoy::layout_identity::Token("steelseries-apex", mp::kAnsiProduct);
+    if (!token || !halljoy::layout_identity::Match(token)) return 1;
+    if (!tp::SupportedIdentity(tp::kVid, mp::kReceiverPid) ||
+        tp::SupportedIdentity(0x3151, mp::kReceiverPid) || tp::SupportedIdentity(tp::kVid, 0x1627))
+        return 2;
+    HIDP_CAPS caps{};
+    caps.UsagePage=0xffc0; caps.Usage=1;
+    caps.InputReportByteLength=caps.OutputReportByteLength=65;
+    caps.FeatureReportByteLength=642;
+    if (!AcceptCollection(mp::kReceiverPid, caps)) return 3;
+    caps.UsagePage=0xffc1;
+    if (AcceptCollection(mp::kReceiverPid, caps)) return 4;
+    caps.UsagePage=0xffc0; caps.FeatureReportByteLength=643;
+    if (AcceptCollection(mp::kReceiverPid, caps)) return 5;
+    if (mp::ReadOnlyRequest(mp::StmPage(0xa2, 0, 32), radio) ||
+        mp::ReadOnlyRequest(mp::StmPage(0x20, 0, 1, radio), radio) ||
+        mp::ReadOnlyRequest(mp::StmPage(0xa2, 0, 33, radio), radio)) return 6;
+
+    enum class Scenario {
+        Ansi, KeycapRegion, UnknownLayout, SparseCalibration,
+        ReceiverFirmware, NordicFirmware, StmFirmware, Offline, BusyLive, LayoutTimeout,
+        InvalidCalibrationReply, InvalidSensorReply, NoCalibration,
+    };
+    for (const auto scenario : {Scenario::Ansi, Scenario::KeycapRegion, Scenario::UnknownLayout,
+                                Scenario::SparseCalibration, Scenario::ReceiverFirmware,
+                                Scenario::NordicFirmware, Scenario::StmFirmware, Scenario::Offline,
+                                Scenario::BusyLive, Scenario::LayoutTimeout, Scenario::InvalidCalibrationReply,
+                                Scenario::InvalidSensorReply, Scenario::NoCalibration}) {
+        mp::Session session(radio);
+        halljoy::physical_analog::Publication values;
+        unsigned step = 0, analog = 0, sweep = 0;
+        bool invalidRequest = false;
+        auto exchange = [&](const tp::Report& request, tp::Report& reply, bool lateLayout=false) {
+            ++step;
+            reply.fill(0);
+            unsigned selector = step==1 ? 0x90 : step==2 ? 0xd0 : step==4 ? 0xf4 : 0x45;
+            const bool prefix = request[1]==selector &&
+                (step<=4 || request[2]==(step<=9 ? 0xb1 : 0xa2));
+            if (!prefix || lateLayout || !mp::ReadOnlyRequest(request, radio)) {
+                invalidRequest = true;
+                return ExchangeResult::Failed;
+            }
+            const auto put = [&](unsigned index, unsigned value) {
+                reply[index] = static_cast<unsigned char>(value);
+                reply[index+1] = static_cast<unsigned char>(value >> 8);
+            };
+            if (step <= 3) {
+                if (step==2 && scenario==Scenario::Offline) {
+                    put(1,0x0f40);
+                    return ExchangeResult::Received;
+                }
+                const bool foreign = (step==1 && scenario==Scenario::ReceiverFirmware) ||
+                                     (step==2 && scenario==Scenario::NordicFirmware) ||
+                                     (step==3 && scenario==Scenario::StmFirmware);
+                std::memcpy(reply.data()+1,foreign ? "3.24.0" : "3.24.1",7);
+            } else if (step == 4) {
+                if (scenario==Scenario::LayoutTimeout) return ExchangeResult::ReadTimeout;
+                if (scenario==Scenario::KeycapRegion) reply[5]=1;
+                if (scenario==Scenario::UnknownLayout) reply[1]=1;
+            } else if (request[2]==0xb1) {
+                const unsigned count=request[3],offset=request[4];
+                reply[1]=0xb1;
+                reply[2]=request[3];
+                reply[3]=request[4];
+                if (scenario==Scenario::InvalidCalibrationReply) ++reply[3];
+                if (scenario==Scenario::NoCalibration) {
+                    reply[4]=7;
+                    return ExchangeResult::Received;
+                }
+                for (unsigned i=0;i<count;++i) {
+                    if (scenario==Scenario::SparseCalibration && offset+i==1) continue;
+                    put(5+4*i,700); put(7+4*i,3200);
+                }
+            } else {
+                ++analog;
+                const unsigned count=request[3],offset=request[4];
+                if (sweep==2 && scenario==Scenario::BusyLive && offset==32) {
+                    // All padding looks like plausible ADC data in this fixture.
+                    put(1,0x0a40);
+                    return ExchangeResult::Received;
+                }
+                for (unsigned i=0;i<count;++i) {
+                    const auto slot=offset+i;
+                    unsigned sample=700;
+                    if (sweep==1 && slot==16) sample=1700;
+                    if ((sweep==1 || sweep==2) && slot==66) sample=2700;
+                    if (scenario==Scenario::InvalidSensorReply && slot==16) sample=65535;
+                    put(1+2*i,sample);
+                }
+            }
+            return ExchangeResult::Received;
+        };
+        const auto result = session.Start(exchange);
+        if (invalidRequest) return 7;
+        switch (scenario) {
+        case Scenario::ReceiverFirmware:
+            if (step!=1 || analog || result.stage!=mp::Stage::ReceiverVersion || result.error!=mp::Error::Firmware) return 8;
+            continue;
+        case Scenario::NordicFirmware:
+            if (step!=2 || analog || result.stage!=mp::Stage::NordicVersion || result.error!=mp::Error::Firmware) return 9;
+            continue;
+        case Scenario::StmFirmware:
+            if (step!=3 || analog || result.stage!=mp::Stage::StmVersion || result.error!=mp::Error::Firmware) return 10;
+            continue;
+        case Scenario::Offline:
+            if (step!=2 || analog || result.error!=mp::Error::ReceiverStatus || result.envelope!=15) return 11;
+            continue;
+        case Scenario::LayoutTimeout:
+            if (step!=4 || analog || result.stage!=mp::Stage::Layout || result.error!=mp::Error::Timeout) return 12;
+            continue;
+        case Scenario::InvalidCalibrationReply:
+            if (step!=5 || analog || result.error!=mp::Error::CalibrationEnvelope || result.envelope!=8) return 13;
+            continue;
+        case Scenario::InvalidSensorReply:
+            if (analog!=1 || result.error!=mp::Error::SensorEnvelope || result.envelope!=2) return 14;
+            continue;
+        case Scenario::NoCalibration:
+            if (analog!=3 || result.error!=mp::Error::NoCalibration) return 15;
+            continue;
+        default:
+            break;
+        }
+        const bool ansi=scenario!=Scenario::UnknownLayout;
+        if (!result || analog!=3 || session.Ansi()!=ansi ||
+            session.Mapped()!=(ansi ? (scenario==Scenario::SparseCalibration ? 60u : 61u) : 54u))
+            return 16;
+        session.Bind(values);
+        std::uint64_t releases=0;
+        if (session.Publish(values,1,releases) || !values.Read(26,1).fresh) return 17;
+        sweep=1;
+        if (!session.ReadFrame(exchange) || session.Publish(values,2,releases)!=2 ||
+            values.Read(26,2).milli!=400 || values.Read(228,2).milli!=800) return 18;
+        sweep=2;
+        if (scenario==Scenario::BusyLive) {
+            const auto failed=session.ReadFrame(exchange);
+            if (failed.error!=mp::Error::ReceiverStatus || failed.stage!=mp::Stage::Live ||
+                failed.page!=32 || analog!=8 || failed.envelope!=10) return 19;
+            // An incomplete matrix cannot replace the previously complete one.
+            if (session.Publish(values,3,releases)!=2 || releases) return 20;
+        } else {
+            if (!session.ReadFrame(exchange) || session.Publish(values,3,releases)!=1 ||
+                releases!=1 || values.Read(26,3).milli || values.Read(228,3).milli!=800) return 21;
+            sweep=3;
+            if (!session.ReadFrame(exchange) || session.Publish(values,4,releases) || releases!=2) return 22;
+        }
+        values.Clear();
+        if (values.Read(26,4).fresh || values.Read(228,4).fresh || invalidRequest) return 23;
+    }
+    std::puts("APEX_MINI_RADIO_SELF_TEST=PASS scenarios=4 negatives=11 physical_channels=61 layout_auto=1 "
               "proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 hardware_opened=0");
     return 0;
 }

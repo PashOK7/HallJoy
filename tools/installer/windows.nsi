@@ -13,10 +13,12 @@ SetCompressor /SOLID lzma
 
 !define APPID "HallJoy.WindowsInstaller"
 !ifdef TEST_ROOT
+  !define STARTUP_KEY "Software\HallJoyInstallerTests\Startup-${TEST_ID}"
   !define REGKEY "Software\HallJoyInstallerTests\${TEST_ID}"
   !define MUTEX "Local\HallJoyInstallerTest-${TEST_ID}"
   InstallDir "${TEST_ROOT}\Install"
 !else
+  !define STARTUP_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
   !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HallJoy"
   !define MUTEX "Local\HallJoyInstaller"
   InstallDir "$LOCALAPPDATA\Programs\HallJoy"
@@ -260,6 +262,12 @@ Section "Uninstall"
       Abort
     ${EndIf}
     Call un.RemoveUserData
+  ${EndIf}
+  ; Remove only the startup command pointing at this installed copy.
+  ReadRegStr $0 HKCU "${STARTUP_KEY}" "HallJoy"
+  StrCpy $1 '$\"$INSTDIR\HallJoy.exe$\" --windows-startup'
+  ${If} $0 == $1
+    DeleteRegValue HKCU "${STARTUP_KEY}" "HallJoy"
   ${EndIf}
   ; Enumerate owned program files; preserve unknown installation files.
   Delete "$INSTDIR\HallJoy.exe"

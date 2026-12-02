@@ -202,8 +202,8 @@ bool WomierReplayCase(WomierCase mode,bool positive){
 }
 int RongYuanStream_TestWomier(){
   HIDP_CAPS caps{};caps.UsagePage=0xffff;caps.Usage=2;caps.FeatureReportByteLength=65;
-  if(!Shared9016Control(L"fixture&MI_02#",caps) || Shared9016Control(L"fixture&mi_00#",caps))return 1;
-  caps.Usage=1;if(Shared9016Control(L"fixture&MI_02#",caps))return 2;
+  if(!RongYuanMi02Control(L"fixture&MI_02#",caps) || RongYuanMi02Control(L"fixture&mi_00#",caps))return 1;
+  caps.Usage=1;if(RongYuanMi02Control(L"fixture&MI_02#",caps))return 2;
   for(int i=0;i<=static_cast<int>(WomierCase::Cancel);++i)
     if(!WomierReplayCase(static_cast<WomierCase>(i),i<=static_cast<int>(WomierCase::ReleaseTrace)))return 10+i;
   const char line[]="WOMIER_M68_SELF_TEST=PASS scenarios=14 negatives=11 busy_telemetry=1 release_trace=1 table_zero_timing=1 depth_recovery=1 stale_page_rejected=1 idle_restart=1 stream_fallback=1 physical_channels=67 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 hardware_opened=0 layout_auto=1\n";

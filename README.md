@@ -57,15 +57,15 @@ Wooting Analog SDK and Universal Analog Plugin do not need to be installed separ
 
 ## Compatible keyboards for gamepad mode
 
-The lists cover analog versions of the models below. Firmware, connection and regional requirements are in the [hardware compatibility guide](docs/SUPPORTED_HARDWARE.md). The [keyboard support spreadsheet](https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit#gid=0) also covers models under investigation.
+The lists cover analog versions of the models below. The [keyboard support spreadsheet](https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit#gid=0) also covers models under investigation.
 
 ## Supported
 
 **AJAZZ:** AK680 MAX HE, AK820 MAX HE Wired RGB  
-**Akko:** 5075 V5 HE-B, TAC75 HE (BY)  
+**Akko:** 5075 V5 HE-B, MOD68 HE, TAC75 HE (BY)  
 **ATK:** Hex80  
 **ATTACK SHARK:** R85 HE, X65 Pro, X82 HE  
-**AULA:** AG75, WIN 60 HE MAX, WIN 60 HE, WIN 68 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX  
+**AULA:** AG75, WIN 60 HE MAX, WIN 60 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX  
 **CORSAIR:** K70 PRO TKL  
 **DrunkDeer:** A75, A75 Pro, G60, G65, G75  
 **E-YOOSO:** HZ-94  
@@ -81,7 +81,7 @@ The lists cover analog versions of the models below. Firmware, connection and re
 **Lemokey:** P1 HE  
 **MADLIONS:** MAD 68 Pro R, MAD60HE, MAD68 HE V2 Flagship, MAD68HE, MAD68R  
 **MCHOSE:** Ace 60 Pro, Ace 68 Air II, Ace 68 Air III, Ace 68 GT, Jet 75 II, Mix 87 III  
-**MonsGeek:** FUN60 Pro, FUN60 Ultra TMR, FUN68 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
+**MonsGeek:** FUN60 Pro, FUN60 Ultra TMR, FUN68 HE, FUN87 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
 **NuPhy:** Air60 HE, Air75 HE, Field75 HE  
 **Razer:** Huntsman V2 Analog, Huntsman Mini Analog, Huntsman V3 Pro, Huntsman V3 Pro Mini, Huntsman V3 Pro Tenkeyless  
 **Rampage:** ZENITH PRO  
@@ -110,7 +110,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **ATK:** 60 RX, 68 RX, 68 V2 Pro, 68 V3, EDGE 60 HE, EDGE 63 HE, EDGE 75 HE, RS6, RS6 Air, RS6 Cube, RS6 Ultra, RS6 Ultra+, RS6+, RS63 Air, RS7, RS7 Air, RS7 Turbo, RS7 V2, RS7 V2 Ultra  
 **ATTACK SHARK:** Beat75, K85, K85 Pro HE, R68 HE, R82 HE, R82 Pro HE, R85 Ultra, R86 Pro HE, R98 GT, R98 HE, R98 Pro, R98 Ultra, X60 HE, X65, X65 HE, X68 HE, X68 MAX, X68 Pro HE, X68 Ultra, X82 Pro HE, X820 Pro, X85 Ultra, X87 Ultra, X96 HE, X98 HE  
 **ATWO:** GK7 MX  
-**AULA:** HERO 68 Air, HERO 68 HE, HERO 68 HE PRO, HERO 68 MINI, HERO 99 HE, HERO84 HE, WIN 60 HE PRO, WIN 68 HE MAX, WIN 68 HE PRO, WIN 68 HE Ultra  
+**AULA:** HERO 68 Air, HERO 68 HE, HERO 68 HE PRO, HERO 68 MINI, HERO 99 HE, HERO84 HE, WIN 60 HE PRO, WIN 68 HE, WIN 68 HE MAX, WIN 68 HE PRO, WIN 68 HE Ultra  
 **Blackstorm:** Renegade HE  
 **BOYI:** H60 Pro  
 **CHERRY XTRFY:** K5 Pro TMR Compact  
@@ -164,7 +164,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **MEETION:** Magic A68, Magic A75  
 **MelGeek:** MADE68 Air  
 **MICROPACK:** K-68M  
-**MonsGeek:** FUN75, M1 V5 HE, M3 V5 HE  
+**MonsGeek:** FUN60 Max, FUN75, M1 V5 HE, M3 V5 HE  
 **MSI:** STRIKE 700 HE  
 **Neo:** Neo65 Sonic HE+  
 **Ninjadog:** Varna Atlas  

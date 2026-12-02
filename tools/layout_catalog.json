@@ -242,7 +242,7 @@
           "variant": "ANSI",
           "count": 61,
           "source": "docs/research/neo-k617-layouts/redragon_k617_he_ansi.json",
-          "sha256": "4db563c6f129ccc71d48ec356aa35c292a2a9ead8b9e1a328f6ca4df307884a0",
+          "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
           "products": [
             "7153USHEXYXCPARGB"
           ],
@@ -1653,6 +1653,32 @@
           "url": ""
         },
         {
+          "id": "ry_layout_4088",
+          "brand": "MonsGeek",
+          "model": "FUN87 HE",
+          "variant": "ANSI",
+          "count": 88,
+          "source": "docs/research/rongyuan-layouts/ry_layout_4088.json",
+          "sha256": "9ada905bce8a1599d9c594a1e260b326f2efbe4932f0bbd9e9261ce12be00e24",
+          "products": [
+            "RY1B-4088"
+          ],
+          "url": "https://app.monsgeek.com/js/963ba66b.js"
+        },
+        {
+          "id": "ry_layout_2306",
+          "brand": "MonsGeek",
+          "model": "FUN60 Max",
+          "variant": "ANSI",
+          "count": 61,
+          "source": "docs/research/rongyuan-layouts/ry_layout_2306.json",
+          "sha256": "e4b77fbec25cd7f98e4181edc81f4bd694b1999198636534c260313587448b72",
+          "products": [
+            "RY1B-2306"
+          ],
+          "url": ""
+        },
+        {
           "id": "ry_layout_2352",
           "brand": "MonsGeek",
           "model": "FUN60 Ultra TMR",
@@ -2025,6 +2051,19 @@
           "products": [
             "RY1B-3964",
             "RY1B-4060"
+          ],
+          "adapter": "reviewed-report"
+        },
+        {
+          "id": "akko_mod68_he_ansi",
+          "brand": "Akko",
+          "model": "MOD68 HE",
+          "variant": "ANSI",
+          "count": 68,
+          "source": "docs/research/akko-mod68-he-ansi.json",
+          "sha256": "cf7b56333b52415a0464f6564fd72ff482dc553b26daf4f27c16a67c77ddf1e5",
+          "products": [
+            "AKKOMOD68HE-3163"
           ],
           "adapter": "reviewed-report"
         }
@@ -2724,6 +2763,35 @@
       "runtime": true,
       "guide": "docs/current/RONGYUAN_BATCH_2_2026-09-24.md",
       "models": [
+        {
+          "adapter": "reviewed-report",
+          "id": "hator_skyfall_65_mag_ultima_ansi",
+          "brand": "HATOR",
+          "model": "Skyfall 65 MAG Ultima 8K Wireless",
+          "variant": "ANSI",
+          "count": 66,
+          "source": "docs/research/supported-gap-layout-reports/hator_skyfall_65_mag_ultima_ansi.json",
+          "sha256": "cd9e11513af11b653482f207fe05ec18426084345b8ac6ccc3b4c28e273a6588",
+          "products": [
+            "RY1B-2876",
+            "RY1B-2919"
+          ],
+          "url": ""
+        },
+        {
+          "adapter": "reviewed-report",
+          "id": "hator_skyfall_65_mag_ultima_iso",
+          "brand": "HATOR",
+          "model": "Skyfall 65 MAG Ultima 8K Wireless",
+          "variant": "ISO",
+          "count": 67,
+          "source": "docs/research/supported-gap-layout-reports/hator_skyfall_65_mag_ultima_iso.json",
+          "sha256": "c10b7441d18ea2ee3fb8cd39dcb1c174224953762dfe1e10aba1913b614cc74e",
+          "products": [
+            "RY1B-2920"
+          ],
+          "url": ""
+        },
         {
           "adapter": "reviewed-report",
           "id": "hator_skyfall_80_mag_ultima_ansi",

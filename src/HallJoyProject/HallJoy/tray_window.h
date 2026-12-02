@@ -96,12 +96,13 @@ public:
         }
     }
     bool Hidden() const { return hidden_; }
-    bool Hide() {
+    bool RestoreMaximized() const { return maximized_; }
+    bool Hide(bool restoreMaximized = false) {
         if (hidden_) return true;
         if (!Add()) return false;
         WINDOWPLACEMENT placement{ sizeof(placement) };
         GetWindowPlacement(window_, &placement);
-        maximized_ = IsZoomed(window_) ||
+        maximized_ = restoreMaximized || IsZoomed(window_) ||
             (IsIconic(window_) && (placement.flags & WPF_RESTORETOMAXIMIZED));
         hidden_ = true;
         ShowWindow(window_, SW_HIDE);

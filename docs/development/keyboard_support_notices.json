@@ -193,6 +193,21 @@
       ]
     },
     {
+      "id": "AulaWin68Standard",
+      "flag": 4398046511104,
+      "protocol": 7,
+      "tokens": [
+        "70ED6CA4FED0C9F6"
+      ],
+      "models": [
+        {
+          "brand": "AULA",
+          "model": "WIN 68 HE",
+          "status": "Implemented; awaiting hardware testing"
+        }
+      ]
+    },
+    {
       "id": "AulaRm",
       "flag": 8192,
       "protocol": 6,
@@ -399,6 +414,13 @@
           "board": 3091,
           "brand": "MonsGeek",
           "model": "FUN68 HE"
+        },
+        {
+          "token": "AE77612409A7F572",
+          "pid": 20521,
+          "brand": "Akko",
+          "model": "MOD68 HE",
+          "board": 3163
         }
       ]
     },

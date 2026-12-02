@@ -378,6 +378,42 @@ guidance, 5 start generation, 6 restore UI input) and
 only; no keys, input values or paths. See
 `docs/current/STARTUP_PAUSE_FIX_2026-10-05.md`.
 
+## Resume shortcut — 2026-11-29
+
+While pausing or paused, `engine.resume_key` records only the configured
+Resume or shared toggle's main-key outcome: 1 capture, 2 already digitally
+pressed, 3 unmatched, 4 matched, 5 modifier mismatch, 6 action unavailable
+in the current phase, 7 still held in the analog path. Detail is 1 for
+HallJoy foreground and 0 otherwise. Each outcome/foreground pair appears
+at most once per Pause cycle. `engine.resume_shortcut_armed` records whether
+a Resume binding was configured at Pause completion.
+
+`engine.resume_raw_key` and `engine.resume_window_key` record the configured
+key at Windows Raw Input and in the main message pump before the UI filter.
+Value is 1 for down or 2 for up. Detail is the foreground flag. Raw Input
+is observed during Pause only and is never forwarded to the shortcut
+engine. A lower-level hook can consume the keyboard message legitimately,
+so a successful hook match need not appear in the main message pump.
+`engine.resume_hook_release` indicates the hook observed the configured
+key's release. Raw Input registration and hook errors are also recorded.
+
+Each snapshot's `input.config` identifies the focused Resume fallback with
+`resume_probe=3`. The previous observation-only build reports `resume_probe=2`.
+The aggregate `resume_input_mask` has bits for hook keyboard activity (0),
+configured-key hook release (1), raw keyboard activity (2), a Raw Input
+read failure (3), configured-key raw down/up in foreground (4/5), raw
+down/up in background (6/7) and the configured-key window down/up (8/9).
+General activity is only a flag, never an event stream. The log contains
+no key identifiers, modifier values, window titles, or device handles.
+`engine.resume_request` identifies the source (1 shortcut, 2 deferred
+shortcut, 3 preview button, 4 toggle command, 5 retry, 6 focused window
+fallback). Its detail is the
+owner submission status. The ordinary logger also reports failed posting
+and shortcut rejection due to a stale generation (1) or active capture (2).
+`engine.resume_shortcut_ui_state` gives the engine phase when the UI
+receives Resume but cannot submit it immediately. These events never
+request automatic logging.
+
 ## JingTai/IROK admission failure — 2026-10-05
 
 `mg75.admission_failed value=<packed>` (Win32 detail) records why the

@@ -90,7 +90,8 @@ to synthesize analogue depth.
 |---|---|---|
 | AJAZZ | **AK680 MAX HE** (USB) | Supported by owner decision after user confirmation. Exact existing RongYuan profiles2255/2336/2343/2371; built-in automatic68-key ANSI layout. [Evidence](current/AJAZZ_AK680MAX_SUPPORTED_2026-11-05.md). |
 | AJAZZ | **AK820 MAX HE (wired, RGB)** | Wired-only 8K RGB version (firmware `SG8994HERGB`, 0416:7372; tester unit is the AJAZZ x NACODEX colourway), formerly listed as "AK820 MAX RGB" after the vendor driver name. The no-light wired (`SG8994HE`) and tri-mode screen versions are not admitted; native raw analog with automatic per-key ranges. Published in 1.6.2 after tester confirmation. |
-| Aula | **WIN 60 HE MAX**, **WIN 60 HE**, **WIN 68 HE**, **KP-TE153**, **MINI 60 HE**, **MINI 60 HE Pro**, **MINI 60 HE MAX** | MINI 60 models: wired USB. PRO support was added in 1.5.3 with tester-confirmed independent depths. Base MINI 60 HE (V1.18) and MAX (V1.52) are included in 1.6.1 using their verified common protocol. The 2.4 GHz receivers are not supported. |
+| Aula | **WIN 60 HE MAX**, **WIN 60 HE**, **KP-TE153**, **MINI 60 HE**, **MINI 60 HE Pro**, **MINI 60 HE MAX** | MINI 60 models: wired USB. PRO support was added in 1.5.3 with tester-confirmed independent depths. Base MINI 60 HE (V1.18) and MAX (V1.52) are included in 1.6.1 using their verified common protocol. The 2.4 GHz receivers are not supported. |
+| Aula (experimental, wired USB) | **WIN 68 HE Standard** (`2E3C:C365`, SI2828) | Live W669 travel on 68 factory physical positions and automatic ANSI layout. Keyboard firmware remaps are separate from physical analog positions. Hardware confirmation pending. [WIN68 USB report](protocols/AULA_WIN60HE_STANDARD_PROTOCOL.md#win-68-he-standard-usb-report-2026-12-02). |
 | Aula (experimental, wired USB) | **HERO84 HE**, **HERO 68 HE**, **HERO 68 Air**, **HERO 68 MINI**, **HERO 99 HE**, **WIN 68 HE Ultra**, **WIN 60 HE PRO**, **WIN 68 HE PRO**, **WIN 68 HE MAX**, **HERO 68 HE PRO** | Complete input paths enabled with yellow notices. Known protocols, exact identities and automatic layouts; remaining range/firmware behavior awaits hardware feedback. No tester is required to use them. |
 | ATTACK SHARK | **R85 HE**, **X65 Pro**, **X82 HE** | X82 HE (board 3086, wired USB `3151:5029`; the vendor catalog lists `3151:5030`, also admitted): a user's 1.6.12 log shows the keyboard connected, 83 keys, about 27,000 updates, 0 failures, and a bound key driving the gamepad trigger through its full range; automatic layout "ATTACK SHARK X82 HE ANSI"; no testing notice. R85 HE: tester-confirmed wired analog, enabled in 1.6.2 with shared HID access; no testing notice. R85 Ultra remains experimental. X65 Pro: tester-confirmed analogue input and gameplay, including external gamepad output with Block Bound Keys enabled. |
 | Chilkey (experimental, wired USB) | **Slice75 HE** | Native full-matrix travel,80 keys including Fn, automatic ANSI layout and live base assignments. Official1.1.7.3 firmware/protocol review; no physical test. Default3.3mm scale, alternate switches unverified. |
@@ -139,6 +140,7 @@ are implemented. No physical testing of these models is claimed.
 
 | Brand | Models | Exact reviewed boards |
 |---|---|---|
+| Akko | **MOD68 HE** (USB ANSI, board 3163, `3151:5029`) | Supported on the confirmed wired board. Built-in ANSI auto-layout and read-only depth polling. The tester confirmed gameplay, varying depth and releases. [Hardware evidence](current/AKKO_MOD68_3163_2026-12-02.md#physical-confirmation-on-board-3163). |
 | Akko (experimental) | TAC75 HE (RongYuan) | Board 2782 on 3151:502D retains hardware testing. [Research](current/AKKO_TAC75_HE_BY_2026-11-24.md). |
 | GamaKay | TK75 TMR | 3590 ANSI, 3591 ISO |
 | Keydous | NJ80-CP V3 HE, NJ81-CP V3 HE, NJ98-CP V4 HE | 3466, 3459, 3496 respectively |
@@ -575,7 +577,7 @@ Experimental wired USB support; detection, analog input, bindings and gamepad ou
 | ASTROMEDA AMGK80-001 | 3536, 3537 | 4.0 |
 | DSPIXEL DS KEY | 2788, 3189 | 3.3 |
 | DSPIXEL Magic 80 | 3714 | 3.3 |
-| HATOR Skyfall 65 MAG Ultima 8K Wireless | 2876, 2919, 2920 | 3.5 |
+| HATOR Skyfall 65 MAG Ultima 8K Wireless (USB `379A:1803` / `379A:1809`) | 2876, 2919 (ANSI), 2920 (ISO) | 3.5 |
 | HATOR Skyfall 65 MAG Ultra 8K | 2917, 2918 | 3.5 |
 | HATOR Skyfall 80 MAG Ultima 8K Wireless | 2800, 2857, 2858, 3627, 3628, 3629 | 3.5 |
 | HATOR Skyfall 80 MAG Ultra 8K | 2853, 2856 | 3.5 |

@@ -1,5 +1,23 @@
 # Next release (unreleased)
 
+- Added Start with Windows in Global settings. Sign-in launches start in the tray
+  when minimize-to-tray is enabled.
+
+- Jet75-family analog event reads now stay pending during idle periods.
+
+- HallJoy warns when Virtual Gamepad is active over USB and key travel is
+  missing on the NuPhy Halo65 HE, BH65, Field75 HE or WH80.
+
+- Experimental wired analog for Akko MOD68 HE board 3163 with automatic ANSI layout.
+
+- Experimental wired analog for HATOR Skyfall 65 MAG Ultima 8K Wireless
+  (`379A:1809`, boards 2876, 2919 and 2920) with automatic ANSI and ISO layouts.
+
+- The separate Resume shortcut now works when pressed while Pause is still
+  releasing devices. HallJoy resumes after cleanup completes.
+- The Resume shortcut can also use the focused HallJoy window's keyboard
+  message if the global keyboard hook misses the press while paused.
+
 - Configuration: adjustable post-curve activation threshold for digital gamepad
   buttons and D-pad (0.1–100%, default10%), independently overridable per key.
   Sticks and analog triggers keep their continuous output. Profiles preserve the

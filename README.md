@@ -62,10 +62,10 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 ## Supported
 
 **AJAZZ:** AK680 MAX HE, AK820 MAX HE Wired RGB  
-**Akko:** 5075 V5 HE-B, TAC75 HE (BY)  
+**Akko:** 5075 V5 HE-B, MOD68 HE, TAC75 HE (BY)  
 **ATK:** Hex80  
 **ATTACK SHARK:** R85 HE, X65 Pro, X82 HE  
-**AULA:** AG75, WIN 60 HE MAX, WIN 60 HE, WIN 68 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX  
+**AULA:** AG75, WIN 60 HE MAX, WIN 60 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX  
 **CORSAIR:** K70 PRO TKL  
 **DrunkDeer:** A75, A75 Pro, G60, G65, G75  
 **E-YOOSO:** HZ-94  
@@ -110,7 +110,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **ATK:** 60 RX, 68 RX, 68 V2 Pro, 68 V3, EDGE 60 HE, EDGE 63 HE, EDGE 75 HE, RS6, RS6 Air, RS6 Cube, RS6 Ultra, RS6 Ultra+, RS6+, RS63 Air, RS7, RS7 Air, RS7 Turbo, RS7 V2, RS7 V2 Ultra  
 **ATTACK SHARK:** Beat75, K85, K85 Pro HE, R68 HE, R82 HE, R82 Pro HE, R85 Ultra, R86 Pro HE, R98 GT, R98 HE, R98 Pro, R98 Ultra, X60 HE, X65, X65 HE, X68 HE, X68 MAX, X68 Pro HE, X68 Ultra, X82 Pro HE, X820 Pro, X85 Ultra, X87 Ultra, X96 HE, X98 HE  
 **ATWO:** GK7 MX  
-**AULA:** HERO 68 Air, HERO 68 HE, HERO 68 HE PRO, HERO 68 MINI, HERO 99 HE, HERO84 HE, WIN 60 HE PRO, WIN 68 HE MAX, WIN 68 HE PRO, WIN 68 HE Ultra  
+**AULA:** HERO 68 Air, HERO 68 HE, HERO 68 HE PRO, HERO 68 MINI, HERO 99 HE, HERO84 HE, WIN 60 HE PRO, WIN 68 HE, WIN 68 HE MAX, WIN 68 HE PRO, WIN 68 HE Ultra  
 **Blackstorm:** Renegade HE  
 **BOYI:** H60 Pro  
 **CHERRY XTRFY:** K5 Pro TMR Compact  

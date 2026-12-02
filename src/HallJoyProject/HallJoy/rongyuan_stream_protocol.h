@@ -295,7 +295,13 @@ inline constexpr Model kModels[]={
 // canonical board's identical factory matrix and stream parent (FUN60 Pro 2304:
 // MonsGeek web driver class `extends k`, matrix equal to 2600's; 2026-10-07).
 struct UsbAlias { unsigned board,vid,pid,canonicalVid,canonicalPid,canonicalBoard; };
-inline constexpr UsbAlias kUsbAliases[]={{2683,12625,20528,12625,20521,2683},{2704,12625,20528,12625,20521,2704},{2398,14154,41506,12625,20528,2398},{2304,12625,20525,12625,20521,2600},{2307,12625,20528,12625,20521,2352},{3613,12625,20528,12625,20564,3613},{2634,12625,20521,12625,20528,2634},{3719,14763,36886,12625,20521,3719}};
+inline constexpr UsbAlias kUsbAliases[]={{2683,12625,20528,12625,20521,2683},{2704,12625,20528,12625,20521,2704},{2398,14154,41506,12625,20528,2398},{2304,12625,20525,12625,20521,2600},{2307,12625,20528,12625,20521,2352},{3613,12625,20528,12625,20564,3613},{2634,12625,20521,12625,20528,2634},{3719,14763,36886,12625,20521,3719},
+ {2876,14234,6153,14234,6147,2876},
+ {2919,14234,6153,14234,6147,2919},
+ {2920,14234,6153,14234,6147,2920}};
+inline constexpr bool Hator65WiredUsb(unsigned vid,unsigned pid) noexcept {
+ return vid==0x379a && pid==0x1809;
+}
 inline Report HatorRequest(std::uint8_t command,std::uint8_t a=0,std::uint8_t b=0,std::uint8_t page=0) noexcept {
  // SyncHUB Bit7 puts the checksum at payload index 7 (report ID is separate).
  Report report{};report[1]=command;report[2]=a;report[3]=b;report[4]=page;

@@ -2417,7 +2417,8 @@ bool KeyboardLayout_TestAutomatic()
     }
     for(const auto& [protocol,product]:{
             std::pair{"mchose-ace68","ACE68III-3837-3003"},
-            std::pair{"rongyuan-stream","RY1B-2729"}}) {
+            std::pair{"rongyuan-stream","RY1B-2729"},
+            std::pair{"rongyuan-snapshot","AKKOMOD68HE-3163"}}) {
         KeyboardLayout_SetAutomatic(false);KeyboardLayout_SetPresetIndex(2);KeyboardLayout_SetAutomatic(true);
         BackendAnalogTelemetry proof{};
         proof.deviceCount=1;proof.nativeIdentityDeviceCount=1;proof.nativeProtocolCount=1;

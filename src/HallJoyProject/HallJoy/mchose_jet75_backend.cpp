@@ -18,6 +18,8 @@
 #include "furycube_m30_protocol.h"
 #include "madlions_nano68_protocol.h"
 #include "hid_io_operation.h"
+#include "hid_interrupt_read.h"
+#include "input_trace.h"
 #include "support_log.h"
 #include "keyboard_support_status.h"
 #include "generated/layout_pipeline/identities.h"
@@ -195,8 +197,18 @@ public:
     bool Receive(Report& report,DWORD timeout){
         std::array<std::uint8_t,65> wire{};
         if(!Io(handle.v,false,wire.data(),65,timeout))return false;
-        if(wire[0]){SetLastError(ERROR_INVALID_DATA);return false;}
-        std::copy(wire.begin()+1,wire.end(),report.begin());return true;
+        return Unpack(wire, report);
+    }
+    bool ReceiveStream(Report& report) {
+        std::array<std::uint8_t,65> wire{};
+        const DWORD error = halljoy::hid::ReadInterrupt(handle.v, wire.data(), static_cast<DWORD>(wire.size()), g_stop, 50);
+        if (error != ERROR_SUCCESS) { SetLastError(error); return false; }
+        return Unpack(wire, report);
+    }
+    static bool Unpack(const std::array<std::uint8_t,65>& wire, Report& report) {
+        if (wire[0]) { SetLastError(ERROR_INVALID_DATA); return false; }
+        std::copy(wire.begin()+1, wire.end(), report.begin());
+        return true;
     }
     bool Exchange(const Report& request,Report& reply,bool gtInfo=false,bool (*accept)(const Report&)=nullptr){
         std::array<std::uint8_t,65> wire{};std::copy(request.begin(),request.end(),wire.begin()+1);
@@ -947,10 +959,12 @@ void Run(const Candidate& c){
     // this keyboard fails the next read (stream_failed) instead.
     while(!g_stop.load()){
         Report report{};
-        if(!session.Receive(report,50)){
-            if(GetLastError()==WAIT_TIMEOUT)continue; // idle is valid, never expire held keys
-            Failure("jet75.stream_failed",SupportLog_Win32(GetLastError()));return;
+        if (!session.ReceiveStream(report)) {
+            const DWORD error = GetLastError();
+            if (!g_stop.load()) Failure("jet75.stream_failed", SupportLog_Win32(error));
+            return;
         }
+        if (g_stop.load()) return;
         if(report[0]==0xa1 || report[0]==0xa2 || report[0]==0xa3 || report[0]==0xaa || report[0]==0xab){
             // A profile switch (A1) or configurator activity can stop debug
             // output without a USB disconnect. Neutralize and require a new
@@ -960,6 +974,10 @@ void Run(const Candidate& c){
         tp::Sample sample{};
         if(tp::Decode(report,allowed,sample)){
             g_observation.Store(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.milli);
+            if (model.vid == 0x41e4 && model.pid == 0x2116) {
+                const unsigned depth = (report[6] << 8) | report[7];
+                InputTrace_Source("ace68ii", 0, 0, depth, sample.milli, static_cast<std::uint16_t>(sample.hid));
+            }
             g_last.store(GetTickCount64());++g_good;
             if(!g_connected.exchange(true))SupportLog_Event("jet75.first_sample",1);
         }else if(report[0]==0xa0 && report[1]==0x10){

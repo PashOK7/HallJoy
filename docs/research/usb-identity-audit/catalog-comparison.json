@@ -304,6 +304,45 @@
           "record": "id:3719,vid:14763,pid:36886,keyLayout:u.Common67_K2506MA,name:\"ry5088_womier_m68_he_pro_1m_8k\",displayName:\"M68 HE PRO\""
         }
       ]
+    },
+    {
+      "board": 2876,
+      "vid": 14234,
+      "pid": 6153,
+      "decision": "approved: official stock USB descriptor, analog handler replay and exact SyncHUB layout",
+      "evidence": [
+        {
+          "source": ".local/research/hator65-1809-20261129/2876-firmwareFile.bin",
+          "sha256": "888872ead104eab5340b6fea9c275929a6dfc5b685971b7b3e3440a22b850b07",
+          "record": "12010002000000409a370918190501020001"
+        }
+      ]
+    },
+    {
+      "board": 2919,
+      "vid": 14234,
+      "pid": 6153,
+      "decision": "approved: official stock USB descriptor, analog handler replay and exact SyncHUB layout",
+      "evidence": [
+        {
+          "source": ".local/research/hator65-1809-20261129/2919-firmwareFile.bin",
+          "sha256": "872d9e167d5ad0e741cfff0d5ebe2f1511ddc3739c3429066f765ef70d2a93f6",
+          "record": "12010002000000409a370918150501020001"
+        }
+      ]
+    },
+    {
+      "board": 2920,
+      "vid": 14234,
+      "pid": 6153,
+      "decision": "approved: official stock USB descriptor, analog handler replay and exact SyncHUB layout",
+      "evidence": [
+        {
+          "source": ".local/research/hator65-1809-20261129/2920-firmwareFile.bin",
+          "sha256": "b36d93d3f669e203e677a611bbd7821c288e5a48c63bddda970c556cf6e9c4c4",
+          "record": "12010002000000409a370918180501020001"
+        }
+      ]
     }
   ]
 }

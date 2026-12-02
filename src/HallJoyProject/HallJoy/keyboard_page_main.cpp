@@ -75,7 +75,9 @@ static bool CommunicationWarningVisible() { return halljoy::keyboard_support::Ge
 // A supported keyboard was found, but another program (for example its web
 // driver in a browser tab) holds the interface HallJoy must open.
 static bool KeyboardBusyVisible() { return (halljoy::keyboard_support::GetStatusSnapshot().frozenModels & halljoy::keyboard_support::KeyboardBusy) != 0; }
+static bool NuPhyVirtualGamepadVisible() { return (halljoy::keyboard_support::GetStatusSnapshot().frozenModels & halljoy::keyboard_support::NuPhyVirtualGamepad) != 0; }
 static bool AppConflictVisible() { return CommunicationWarningVisible() || KeyboardBusyVisible(); }
+static bool ActionableSupportVisible() { return AppConflictVisible() || NuPhyVirtualGamepadVisible(); }
 // Alumix 68 present but its firmware version was not recognized: the backend
 // withholds the depth path and no analog source is connected.
 static bool Alumix68Unverified() {
@@ -83,7 +85,7 @@ static bool Alumix68Unverified() {
     return (s.frozenModels & halljoy::keyboard_support::RedSquareAlumix68) && !s.analogSourceConnected;
 }
 static bool FrozenSupportVisible() { return AppConflictVisible() || halljoy::keyboard_support::GetStatusSnapshot().frozenModels != 0; }
-static bool ImplementedSupportVisible() { return AppConflictVisible() || (halljoy::keyboard_support::GetStatusSnapshot().frozenModels & halljoy::keyboard_support::ImplementedModels) != 0; }
+static bool ImplementedSupportVisible() { return ActionableSupportVisible() || (halljoy::keyboard_support::GetStatusSnapshot().frozenModels & halljoy::keyboard_support::ImplementedModels) != 0; }
 // A keyboard from the red Sheet rows is connected and nothing else explains the
 // missing analog source: say plainly that it will not be supported.
 static bool UnsupportedVisible() {
@@ -110,6 +112,7 @@ static int SupportBannerHeight() { return FrozenSupportVisible() || UnsupportedV
 static const wchar_t* FrozenSupportTitle() {
     if(Mix87LimitedVisible()) return L"MCHOSE Mix87 III: limited analog";
     if(Mad68LimitedVisible()) return L"MAD 68 V2 Dual: low-quality firmware analog";
+    if(NuPhyVirtualGamepadVisible()) return L"NuPhy: Virtual Gamepad is on";
     if(KeyboardBusyVisible())return L"Keyboard HID interface is busy";
     if(CommunicationWarningVisible())return L"Keyboard communication is unstable";
     if(Alumix68Unverified()) return L"Red Square Alumix 68: unrecognized firmware";
@@ -145,6 +148,7 @@ static const wchar_t* FrozenSupportTitle() {
     case SparkLinkV2: return L"Keyboard: hardware testing incomplete";
     case RongYuanStream: return L"Keyboard: hardware testing incomplete";
     case AulaRm: return L"AULA: hardware testing incomplete";
+    case AulaWin68Standard: return L"AULA WIN 68 HE: experimental analog";
     case GravaStar: return L"GravaStar: hardware testing incomplete";
     case Ipi: return L"IPI / QBZ: hardware testing incomplete";
     case Redragon: return L"Redragon: hardware testing incomplete";
@@ -159,6 +163,7 @@ static const wchar_t* FrozenSupportBody() {
     if(CorsairLimitedVisible()) return L"Stock firmware 2.8.171; 0.1 mm depth steps. Close CORSAIR WEB HUB and other keyboard apps. Do not recalibrate or change switches/settings while HallJoy is active; pause and resume afterwards. Typing latency and USB behavior still need hardware testing.";
     if(Mix87LimitedVisible()) return L"Very shallow presses are not reported by this firmware. Analog mode is saved in the keyboard and stays enabled after closing HallJoy.";
     if(Mad68LimitedVisible()) return L"This firmware has no suitable analog protocol. This is the best available method: shallow input is lost, small changes are delayed, and normal typing is blocked. Exit HallJoy to restore typing.";
+    if(NuPhyVirtualGamepadVisible()) return L"HallJoy is not receiving analog key travel from this keyboard. Turn off Virtual Gamepad in NuPhy IO and reconnect the keyboard.";
     if(KeyboardBusyVisible())return L"Windows reported a sharing or lock violation on a keyboard HID interface. HallJoy will retry automatically. The log records where access failed.";
     if(CommunicationWarningVisible())return L"Another app may be interfering. Close keyboard configuration apps and browser configurator tabs, then try again. Keep software required for analog input running. If this continues, check the USB connection.";
     const auto models=halljoy::keyboard_support::GetStatusSnapshot().frozenModels;
@@ -176,6 +181,8 @@ static const wchar_t* FrozenSupportBody() {
         return L"Tested firmware image: stock v1.08. Close FGG HUB before using HallJoy. Pause HallJoy before changing keyboard settings.";
     if(models & halljoy::keyboard_support::FuryCubeM30)
         return L"Requires the first keyboard profile and reviewed firmware 1.11. Pause HallJoy before changing keyboard settings.";
+    if(models & halljoy::keyboard_support::AulaWin68Standard)
+        return L"USB analog uses the factory key positions. Close the AULA web configurator before using HallJoy. This model still needs hardware testing.";
     if(models==halljoy::keyboard_support::TartarusPro)
         return L"Support is enabled; hardware testing is incomplete. Keep Razer Synapse running. HallJoy uses factory key positions; Synapse remaps are not imported.";
     if(models==halljoy::keyboard_support::GenericProtocol)
@@ -319,7 +326,7 @@ static SupportBannerLayout SupportBanner_GetLayout(HWND hWnd, const RECT& rc)
         result.copy = {result.join.right + gap, result.join.top, result.join.right + gap + copyW, result.join.bottom};
     }
     result.log = {result.copy.right + gap, result.copy.top, result.copy.right + gap + S(hWnd,96), result.copy.bottom};
-    if (AppConflictVisible() || UnsupportedVisible()) {
+    if (ActionableSupportVisible() || UnsupportedVisible()) {
         result.title.right=rc.right-pad;
         result.body={pad,result.title.bottom+S(hWnd,8),rc.right-pad,S(hWnd,108)};
         result.log={pad,S(hWnd,114),pad+S(hWnd,96),S(hWnd,146)};
@@ -472,7 +479,7 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
         }
         CustomPage_DrawButton(g, hdc, layout.log, L"Open log",
             g_supportBannerHot == SupportBannerAction::Log, g_supportBannerPressed == SupportBannerAction::Log, true);
-        if (!AppConflictVisible() && !Mix87LimitedVisible() && !UnsupportedVisible()) {
+        if (!ActionableSupportVisible() && !Mix87LimitedVisible() && !UnsupportedVisible()) {
         CustomPage_DrawButton(g, hdc, layout.join, L"Join Discord",
             g_supportBannerHot == SupportBannerAction::Join, g_supportBannerPressed == SupportBannerAction::Join, true);
         CustomPage_DrawButton(g, hdc, layout.copy, L"Copy link",

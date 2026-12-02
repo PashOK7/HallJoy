@@ -19,6 +19,7 @@
 #include "rongyuan_stream_backend.h"
 #include "mchose_mix87_backend.h"
 #include "aula_f75_backend.h"
+#include "aula_w669_backend.h"
 #include "mchose_gt75_backend.h"
 #include "native_analog_backend_registry.h"
 #include "addressed_analog_backend.h"
@@ -37,6 +38,7 @@
 #include "embedded_analog_stack.h"
 #include "instance_guard.h"
 #include "tray_window.h"
+#include "windows_startup.h"
 
 #include "app.h"
 #include "win_util.h"
@@ -244,6 +246,8 @@ int WINAPI wWinMain(
     const bool urxCore75Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-urx-core75he-self-test")==0;
     const bool fun60MaxTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-fun60-max-self-test")==0;
+    const bool hator65WiredTest=supportArgv && supportArgc==2 &&
+        wcscmp(supportArgv[1],L"--halljoy-hator65-wired-self-test")==0;
     const bool fun87HeTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-fun87-he-self-test")==0;
     const bool tac75Test=supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-akko-tac75-self-test")==0;
@@ -253,6 +257,8 @@ int WINAPI wWinMain(
         wcscmp(supportArgv[1],L"--halljoy-apex-mini-radio-self-test")==0;
     const bool apexGen3Test=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-apex-gen3-usb-self-test")==0;
+    const bool windowsStartup = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], halljoy::windows_startup::Argument) == 0;
     if(supportArgv)LocalFree(supportArgv);
     if(apexGen3Test)return SteelSeriesApex_TestGen3();
     if(apexMiniTest)return SteelSeriesApex_TestMini();
@@ -261,6 +267,7 @@ int WINAPI wWinMain(
     if(akko5075Test)return RongYuanStream_TestAkko5075();
     if(urxCore75Test)return RongYuanStream_TestUrxCore75He();
     if(fun60MaxTest)return RongYuanStream_TestFun60Max();
+    if(hator65WiredTest)return RongYuanStream_TestHator65Wired();
     if(fun87HeTest)return RongYuanStream_TestFun87He();
     if(jedelTest)return RongYuanStream_TestJedelKl166();
     if(womierTest)return RongYuanStream_TestWomier();
@@ -326,6 +333,7 @@ int WINAPI wWinMain(
     if (IrokNa87_TryRunSelfTest(na87Exit)) return na87Exit;
     if (RongYuanSnapshot_TryRunSelfTest(na87Exit)) return na87Exit;
     if (AulaF75_TryRunSelfTest(na87Exit)) return na87Exit;
+    if (wcsstr(GetCommandLineW(), L"--halljoy-aula-win68-self-test")) return AulaW669_TestWin68();
     if (MchoseGt75_TryRunSelfTest(na87Exit)) return na87Exit;
 
     // This is deliberately after every same-image child-role branch above,
@@ -353,7 +361,7 @@ int WINAPI wWinMain(
     {
         const bool conflict = instanceResult == halljoy::instance_guard::AcquireResult::Conflicted;
         wchar_t message[512]{};
-        if (conflict && halljoy::tray::ShowExisting()) return 0;
+        if (conflict && (windowsStartup || halljoy::tray::ShowExisting())) return 0;
         if (conflict)
         {
             StringCchCopyW(message, sizeof(message) / sizeof(message[0]),
@@ -487,7 +495,7 @@ int WINAPI wWinMain(
     try
     {
         halljoy::perf::Mark("main.app_run.begin");
-        result = App_Run(hInst, nCmdShow);
+        result = App_Run(hInst, nCmdShow, windowsStartup);
         halljoy::perf::Mark("main.app_run.end");
         StabilityTrace_Write(result == 0 ? L"INFO" : L"WARN", L"main", L"app.exit", L"result=%d", result);
         DebugLog_Write(L"[main] App_Run returned=%d", result);

@@ -30,6 +30,13 @@ void NativeLayoutDevices_Invalidate() noexcept;
 
 // Cached USB product metadata, refreshed only after device-topology changes.
 std::uint64_t NativeLayoutDevices_QueryFrozen();
+struct NativeNuPhyGamepadObservation {
+    std::uint32_t modes=0;
+    std::uint32_t pressed=0;
+};
+NativeNuPhyGamepadObservation NativeLayoutDevices_QueryNuPhyGamepads(std::uint64_t nowMs);
+// Called from the main thread on a Raw Input key-down. Retains only a timestamp per model.
+void NativeLayoutDevices_ObserveNuPhyKey(std::uintptr_t rawDevice, unsigned hid, std::uint64_t nowMs) noexcept;
 // Same cached scan: 1-based unsupported keyboard catalog index of the first
 // connected red-row keyboard, 0 when none.
 unsigned NativeLayoutDevices_QueryUnsupported();

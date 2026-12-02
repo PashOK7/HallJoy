@@ -73,12 +73,12 @@ require("result.eligibleDurationMs < policy.minimumDurationMs" not in model and
         "schema=2" in report and "duration_is_informational=1" in report,
         "arbitrary wall-clock duration cannot gate equality qualification")
 require(main.index("ProviderV2QualificationReport_Begin()") <
-        main.index("App_Run(hInst, nCmdShow)"),
+        main.index("App_Run(hInst, nCmdShow, windowsStartup)"),
         "qualification starts before ordinary application execution")
 require(main.index("App_RequiresImmediateProcessExit()") <
         main.index("ProviderV2QualificationReport_Finalize(result)"),
         "poisoned shutdown cannot receive a finalized qualification report")
-require(main.index("ShutdownDebugLogSafely()", main.index("App_Run(hInst, nCmdShow)")) <
+require(main.index("ShutdownDebugLogSafely()", main.index("App_Run(hInst, nCmdShow, windowsStartup)")) <
         main.index("ProviderV2QualificationReport_Finalize(result)"),
         "qualification finalizes only after successful logger shutdown")
 require("#if defined(HALLJOY_PROVIDER_V2_QUALIFICATION)" in report and

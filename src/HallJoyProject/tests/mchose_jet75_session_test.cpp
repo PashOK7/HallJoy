@@ -204,6 +204,7 @@ void StreamStep(unsigned char* p){
     if(stream==3){assert(Get(26)==0);StopTest();}
 }
 void StopTest(){g_stop.store(true);}
+void InputTrace_Source(const char*,unsigned,unsigned,unsigned,unsigned,std::uint16_t) noexcept{}
 void SupportLog_Event(const char*,std::uint64_t,SupportLogDetail) noexcept{}
 void SupportLog_Evidence(const char* line,bool) noexcept{
     if(std::strstr(line,"evidence.nano68 access_probe "))

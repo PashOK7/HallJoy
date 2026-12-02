@@ -22,6 +22,23 @@ def check():
         key=tuple(a[k] for k in ('board','vid','pid','canonical_vid','canonical_pid'))+(canonical_board,)
         assert key not in expected;expected.add(key)
         canonical=next(p for p in profiles if (p['board'],p['vid'],p['pid'])==(canonical_board,a['canonical_vid'],a['canonical_pid']))
+        if a.get('kind')=='firmware-usb-descriptor':
+            assert canonical_board==a['board'] and a['vid']==a['canonical_vid'] and a['pid']!=a['canonical_pid']
+            descriptor=bytes.fromhex(a['descriptor_hex'])
+            assert len(descriptor)==18 and descriptor[:2]==bytes([18,1])
+            assert int.from_bytes(descriptor[8:10],'little')==a['vid']
+            assert int.from_bytes(descriptor[10:12],'little')==a['pid']
+            assert hashlib.sha256(bytes(canonical['matrix'])).hexdigest()==a['matrix_sha256']
+            assert re.fullmatch(r'[a-f0-9]{64}',a['firmware_sha256'])
+            diff=next(d for d in ledger['differences'] if (d['board'],d['vid'],d['pid'])==key[:3])
+            assert diff['evidence'][0]==dict(source=a['firmware_local'],sha256=a['firmware_sha256'],record=a['descriptor_hex'])
+            path=ROOT/a['firmware_local']
+            if path.exists():
+                raw=path.read_bytes()
+                assert hashlib.sha256(raw).hexdigest()==a['firmware_sha256']
+                offset=a['tuple_offset']
+                assert raw[offset:offset+6]==descriptor[8:14]
+            continue
         if a.get('kind')=='legacy-driver-stream':
             assert key==(2634,12625,20521,12625,20528,2634)
             assert re.fullmatch(r'[a-f0-9]{64}',a['tester_log_sha256'])

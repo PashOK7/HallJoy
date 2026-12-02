@@ -36,6 +36,7 @@
 #include "aula_rm_family.h"
 #include "attackshark_pro_layout_identity.h"
 #include "native_layout_devices.h"
+#include "nuphy_gamepad_mode.h"
 #include "native_analog_routing.h"
 #include "irok_na87_identity.h"
 #include "settings.h"
@@ -377,6 +378,27 @@ static halljoy::keyboard_support::NoticeMask NativeSupportNotices(const BackendA
     return notices;
 }
 
+static halljoy::keyboard_support::NoticeMask NuPhyGamepadWarning(const BackendAnalogTelemetry& telemetry,
+    NativeNuPhyGamepadObservation observation) noexcept
+{
+    using namespace halljoy::nuphy_gamepad;
+    if (!observation.modes || !telemetry.pluginHostReady || !telemetry.pluginDeviceSnapshotValid) return 0;
+    Mask sources=0, travel=0;
+    for (int i=0;i<std::clamp(telemetry.pluginDeviceCount,0,kBackendMaxAnalogDevices);++i) {
+        const auto& device=telemetry.pluginDevices[i];
+        const auto model=Index(device.vendorId,device.productId);
+        if(model>=Models.size()) continue;
+        sources |= Bit(model);
+        if(device.activeKeys!=0 || device.observedDistinctLevels>1) travel |= Bit(model);
+    }
+    for(std::size_t i=0;i<Models.size();++i) {
+        const auto bit=observation.modes & Bit(i);
+        if(bit && MissingTravel(sources & bit,travel & bit,observation.pressed & bit))
+            return halljoy::keyboard_support::NuPhyVirtualGamepad;
+    }
+    return 0;
+}
+
 bool KeyboardUI_TestNativeSupportNotices() noexcept
 {
     using namespace halljoy::keyboard_support;
@@ -407,7 +429,33 @@ bool KeyboardUI_TestNativeSupportNotices() noexcept
         return false;
 
     akko.connected = false;
-    return NativeSupportNotices(telemetry) == CorsairK70TklPending;
+    if (NativeSupportNotices(telemetry) != CorsairK70TklPending) return false;
+
+    using namespace halljoy::nuphy_gamepad;
+    if (NuPhyGamepadWarning(telemetry,{Bit(0),Bit(0)})) return false; // UAP still starting.
+    telemetry.pluginHostReady = telemetry.pluginDeviceSnapshotValid = true;
+    telemetry.pluginDeviceCount = 1;
+    auto& otherKeyboard=telemetry.pluginDevices[0];
+    otherKeyboard.vendorId=VendorId;
+    otherKeyboard.productId=0x6112;
+    otherKeyboard.observedDistinctLevels=20;
+    if (NuPhyGamepadWarning(telemetry,{0,Bit(0)})) return false;
+    telemetry.pluginDeviceCount = 2;
+    auto& tested=telemetry.pluginDevices[1];
+    tested.vendorId=VendorId;
+    for(std::size_t i=0;i<Models.size();++i) {
+        const auto bit=Bit(i);
+        tested.productId=0;
+        tested.observedDistinctLevels=0;
+        if (NuPhyGamepadWarning(telemetry,{bit,0})!=NuPhyVirtualGamepad) return false;
+        tested.productId=Models[i].pid;
+        if (NuPhyGamepadWarning(telemetry,{bit,0}) ||
+            NuPhyGamepadWarning(telemetry,{bit,bit})!=NuPhyVirtualGamepad) return false;
+        tested.observedDistinctLevels=4; // A working stream dismisses the warning even when idle.
+        if (NuPhyGamepadWarning(telemetry,{bit,bit}) ||
+            NuPhyGamepadWarning(telemetry,{bit|Bit((i+1)%Models.size()),bit})!=NuPhyVirtualGamepad) return false;
+    }
+    return true;
 }
 
 void KeyboardUI_OnTimerTick(HWND)
@@ -443,7 +491,10 @@ void KeyboardUI_OnTimerTick(HWND)
     if (!root || !IsWindowVisible(root) || IsIconic(root)) return;
     const bool analogSourceConnected = HasSupportedAnalogSource(telemetry);
     const bool publishedAnalogSourceConnected = searchCompleted && analogSourceConnected;
+    using halljoy::keyboard_support::NuPhyVirtualGamepad;
     auto frozenModels = NativeLayoutDevices_QueryFrozen();
+    if (searchCompleted)
+        frozenModels |= NuPhyGamepadWarning(telemetry,NativeLayoutDevices_QueryNuPhyGamepads(GetTickCount64()));
     if (!analogSourceConnected && RongYuanStream_WomierWaitingForDepth())
         frozenModels |= halljoy::keyboard_support::WomierDepthPending;
     if (!analogSourceConnected && RongYuanStream_UrxWaitingForDepth())
@@ -470,6 +521,8 @@ void KeyboardUI_OnTimerTick(HWND)
         if ((frozenModels & halljoy::keyboard_support::Alumix104Research) !=
             (previousObservation.frozenModels & halljoy::keyboard_support::Alumix104Research))
             SupportLog_Event("support.alumix104_research", (frozenModels & halljoy::keyboard_support::Alumix104Research) ? 1 : 0);
+        if ((frozenModels ^ previousObservation.frozenModels) & NuPhyVirtualGamepad)
+            SupportLog_Event("support.nuphy_virtual_gamepad", (frozenModels & NuPhyVirtualGamepad) != 0);
         if(communicationWarning!=previousObservation.communicationWarning)
             SupportLog_Event("keyboard.communication_warning",communicationWarning?1:0);
         if(unsupportedModel!=previousObservation.unsupportedModel)

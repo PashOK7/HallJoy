@@ -123,3 +123,24 @@ Fix:
 Any physical keyboard already worked through the digital path; chords may mix
 keyboards (e.g. Ctrl on one, Numpad8 on another). Remote input carries no
 analog depth: shortcuts there are digital only.
+
+## 2026-11-29 separate Resume during Pause cleanup
+
+The hook remains active during Pause. The separate Resume shortcut now accepts
+one physical press while the runtime is still stopping work or releasing leases.
+The UI remembers that Pause generation and uses the existing Resume path after
+the owner reports Paused. A fault or a different generation discards the request.
+A shared Pause/Resume toggle still waits for a stable state, and held keys keep
+the existing command deduplication. The final analog state is cleared before
+publishing the paused shortcut state.
+
+This addresses the early-press failure identified in the AE68 Max report
+review. The reported focus dependence after a completed Pause still needs
+a hardware retest.
+
+The Windows shortcut regression passed for a digital Resume across Pause
+phases, press deduplication, same-generation execution, fault cancellation
+and unchanged shared-toggle behavior. The native checks and ordinary build
+passed, including exact-image checks and the Windows profile and recovery
+suites. The installed 1.6.19.0 HallJoy.exe SHA-256 is
+`08c3945c6c86d7f2c62cf1fc8361d3947a99331a08d7f1518d478881dac776bc`.

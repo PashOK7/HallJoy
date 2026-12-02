@@ -799,16 +799,17 @@ RongYuanSnapshot_GetNativeBackendDescriptor() {
 bool RongYuanSnapshot_TryRunSelfTest(int& result) noexcept {
   int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
   const bool mod007=argv && argc==2 && wcscmp(argv[1],L"--halljoy-akko3113-self-test")==0;
+  const bool mod68=argv && argc==2 && wcscmp(argv[1],L"--halljoy-akko3163-self-test")==0;
   const bool fun68=argv && argc==2 && wcscmp(argv[1],L"--halljoy-fun68-3091-self-test")==0;
   const bool mg75s=argv && argc==2 && wcscmp(argv[1],L"--halljoy-mg75s-self-test")==0;
-  const bool selected=fun68 || mg75s || mod007 || (argv && argc==2 && wcscmp(argv[1],L"--halljoy-akko3131-self-test")==0);
+  const bool selected=mod68 || fun68 || mg75s || mod007 || (argv && argc==2 && wcscmp(argv[1],L"--halljoy-akko3131-self-test")==0);
   if(argv) LocalFree(argv);
   if(!selected) return false;
   bool pass=false;
-  try {pass=SnapshotSelfTest(fun68?3091u:mg75s?1674u:mod007?3113u:3131u);} catch(...) {pass=false;}
-  if(fun68) {
-    wprintf(L"FUN68_3091_SELF_TEST=%ls scenarios=17 negatives=13 physical_channels=68 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 metadata_optional=1 read_only=1 echo_completion=1 late_page=1 stale_recovery=1 pending_cancel=1 header_echo=1 layout_autoselect=1 hardware_opened=0\n",
-            pass?L"PASS":L"FAIL");
+  try {pass=SnapshotSelfTest(mod68?3163u:fun68?3091u:mg75s?1674u:mod007?3113u:3131u);} catch(...) {pass=false;}
+  if(fun68 || mod68) {
+    wprintf(L"%ls=%ls scenarios=17 negatives=13 physical_channels=68 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 metadata_optional=1 read_only=1 echo_completion=1 late_page=1 stale_recovery=1 pending_cancel=1 header_echo=1 layout_autoselect=1 hardware_opened=0\n",
+            mod68?L"AKKO3163_SELF_TEST":L"FUN68_3091_SELF_TEST",pass?L"PASS":L"FAIL");
     result=pass?0:10;return true;
   }
   wprintf(L"%ls=%ls scenarios=%u negatives=%u physical_channels=%u proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 metadata_optional=1 read_only=1 echo_completion=1 late_page=1 stale_recovery=1 pending_cancel=1 header_echo=1 nonce_fence=%u retained_reply=%u legacy_metadata=%u two_wire_pages=%u firmware_pinned=%u rf_version_command=%u hardware_opened=0\n",mg75s?L"MG75S_SELF_TEST":mod007?L"AKKO3113_SELF_TEST":L"AKKO3131_SELF_TEST",pass?L"PASS":L"FAIL",mg75s?21u:17u,mg75s?15u:13u,mg75s?83u:mod007?80u:87u,mg75s?1u:0u,mg75s?1u:0u,mg75s?1u:0u,mg75s?1u:0u,mg75s?1u:0u,mg75s?128u:0u);

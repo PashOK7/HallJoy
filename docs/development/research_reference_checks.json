@@ -94,7 +94,7 @@
       },
       {
         "path": "docs/development/keyboard_support_notices.json",
-        "sha256": "0b8b9b3362a202b38c0de0426747a9b91c4acc24437e3af79cec9420d72d15dd",
+        "sha256": "c37fe1adb14b440332c0fb1d2dd24575fffc36abd77609aa45e2b3c3b0d75386",
         "private": false
       },
       {
@@ -1399,7 +1399,7 @@
       },
       {
         "path": "docs/research/usb-identity-audit/approved-aliases.json",
-        "sha256": "b32bc87d674c1d391bd1cb6195bf306f2916e2e4bf65948ef1d7b906b3792604",
+        "sha256": "2187184b1f3e352b3b001e576453d8c53d699c958fc2be2e1da864592f1b9197",
         "private": false
       },
       {
@@ -1409,7 +1409,7 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
-        "sha256": "93f9b2a7bef60fa510e07c469ea394069760ecf6e4b220abe2850f9ea75789aa",
+        "sha256": "b098aecb7ea48a454674c384a537c65f057a58a8f8d7664fee83c34115bae8b0",
         "private": false
       },
       {
@@ -1444,7 +1444,7 @@
       },
       {
         "path": "tools/layout_catalog.json",
-        "sha256": "aec1892cf27c5ae42681bca98706c10994ad571a17764a6702c4059815f2e0c9",
+        "sha256": "df3956a692996052944348ef59ab9466b06ff30e1f68a447a1e4fbb00bbc740d",
         "private": false
       },
       {
@@ -2014,7 +2014,7 @@
       },
       {
         "path": "tools/layout_catalog.json",
-        "sha256": "aec1892cf27c5ae42681bca98706c10994ad571a17764a6702c4059815f2e0c9",
+        "sha256": "df3956a692996052944348ef59ab9466b06ff30e1f68a447a1e4fbb00bbc740d",
         "private": false
       },
       {
@@ -2168,12 +2168,12 @@
       },
       {
         "path": "docs/research/neo-k617-layouts/redragon_k617_he_ansi.json",
-        "sha256": "4db563c6f129ccc71d48ec356aa35c292a2a9ead8b9e1a328f6ca4df307884a0",
+        "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp",
-        "sha256": "a2f13e11f98568178d35612c6385963aa5e7d1f7c6e5bfad4654ad42421ff539",
+        "sha256": "001800fd404d5c65ecd2d4864af58a171bdfdaf3fcc855f41ac93205e11824f2",
         "private": false
       },
       {
@@ -3229,6 +3229,11 @@
         "private": false
       },
       {
+        "path": "docs/exports/layout-pipeline/Akko MOD68 HE ANSI.ini",
+        "sha256": "d670121896c849f671c2ff8f849d6498a7a71c86007e55dfa33583dd18a14e38",
+        "private": false
+      },
+      {
         "path": "docs/exports/layout-pipeline/Akko Ray68 HE ANSI.ini",
         "sha256": "1db8ad0ca7dfb7f1e18f19e3790f52564b33bfafa4148c931b847a63fbcdbb3e",
         "private": false
@@ -3256,6 +3261,11 @@
       {
         "path": "docs/exports/layout-pipeline/akko_mod007_v5_he_ansi-review.json",
         "sha256": "c79d8f3a677123b273bef3458de308f6f3e7fd05b352bbc830697aea3262aca9",
+        "private": false
+      },
+      {
+        "path": "docs/exports/layout-pipeline/akko_mod68_he_ansi-review.json",
+        "sha256": "cf7b56333b52415a0464f6564fd72ff482dc553b26daf4f27c16a67c77ddf1e5",
         "private": false
       },
       {
@@ -3615,12 +3625,12 @@
       },
       {
         "path": "docs/exports/layout-pipeline/aula_win60_standard_ansi-review.json",
-        "sha256": "93018cc38f2c475620212be9bbb1d0e11e2fe1050e3f45e13350ef3f12a7e0ed",
+        "sha256": "de0aee290813c0ebbdd134c62d4cb1c374b606e665197aea82a2043d35534def",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/aula_win68_standard_ansi-review.json",
-        "sha256": "e69cf5a0f91390b82931cc41ebb9c7640886f6fad767e84b27058d89f8a47c8c",
+        "sha256": "79863f5cf4b65832c6060267c15f52087f80bd46393af61f6046c4038f0bb697",
         "private": false
       },
       {
@@ -3939,6 +3949,16 @@
         "private": false
       },
       {
+        "path": "docs/exports/layout-pipeline/HATOR Skyfall 65 MAG Ultima 8K Wireless ANSI.ini",
+        "sha256": "4d8d6ba2c0f80c8ab250c6a7e17eb63f4c610be11f3f6bde49782b686da43a45",
+        "private": false
+      },
+      {
+        "path": "docs/exports/layout-pipeline/HATOR Skyfall 65 MAG Ultima 8K Wireless ISO.ini",
+        "sha256": "994e70d2ca369d18b3c859f8bca501a63bc20a174fcdf5bcc3d95f509531491c",
+        "private": false
+      },
+      {
         "path": "docs/exports/layout-pipeline/HATOR Skyfall 80 MAG Ultima 8K Wireless ANSI.ini",
         "sha256": "a1b9f03b89d789ce357ca23af9eb19c1a87c2d771c4b849881c82d1d94bdb96d",
         "private": false
@@ -3946,6 +3966,16 @@
       {
         "path": "docs/exports/layout-pipeline/HATOR Skyfall 80 MAG Ultima 8K Wireless ISO.ini",
         "sha256": "31965ca87d83d6eed2e91e60d3757eb66c9da075a61c49e8f3db6367fd0a7ca9",
+        "private": false
+      },
+      {
+        "path": "docs/exports/layout-pipeline/hator_skyfall_65_mag_ultima_ansi-review.json",
+        "sha256": "cd9e11513af11b653482f207fe05ec18426084345b8ac6ccc3b4c28e273a6588",
+        "private": false
+      },
+      {
+        "path": "docs/exports/layout-pipeline/hator_skyfall_65_mag_ultima_iso-review.json",
+        "sha256": "c10b7441d18ea2ee3fb8cd39dcb1c174224953762dfe1e10aba1913b614cc74e",
         "private": false
       },
       {
@@ -4575,52 +4605,52 @@
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k552m_br_abnt2-review.json",
-        "sha256": "2faecf8108a9fab8b25faedf1d985f6b8c215a79dc0ae6621354166e35bf984f",
+        "sha256": "386e98ec35b958f10d1ab6aa8267c45eba6e3317ad52998777e60ffa86e5916b",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k552m_uk_iso-review.json",
-        "sha256": "b0375716c515dc7e621a06848606252a264ff3d7a305d2580655338961d03491",
+        "sha256": "4109938d2ce7bf76a07a2ab3ecee983b127fc055a68cefef8b34227d1a879875",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k552m_us_ansi-review.json",
-        "sha256": "ab9bec94331dc3e266df369f7c1ddbc1d9017a84d6582b35a44148c36f5516a6",
+        "sha256": "282df949035a090565ea0e8ece3f1fa3152ee2dd0f0435cba50128df77b75300",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k617_he_ansi-review.json",
-        "sha256": "4db563c6f129ccc71d48ec356aa35c292a2a9ead8b9e1a328f6ca4df307884a0",
+        "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k673_br_abnt2-review.json",
-        "sha256": "64cd0651427b7c29b6a870c1a26e4559631006c8b24c39339b6d47005912d728",
+        "sha256": "c1ddc53949f8f3fbc39e6b077dc4e94898897333f4bdc31c36c6abb7c36d4334",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k673_uk_iso-review.json",
-        "sha256": "bf490dddc1892830f6e708ef30d5905de6dfcc22a36c5d1e81a6b73c0063aaa4",
+        "sha256": "f25ceddaeafda355e0b67fb85e78f2bda2304f007c5f02e4efbf9dabdcd40297",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k673_us_ansi-review.json",
-        "sha256": "069f095a6a5d3f3645a42882e4531e09b312033ae49ed2b62bccf46cd3344f41",
+        "sha256": "e01669ed43133fb7d2ff17aaee7069925e659aa105ae46a1ac4769e86f10d88c",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k686_uk_iso-review.json",
-        "sha256": "7373e03846613e348894d301bcd9b972e743a4b750edee020ea8158471fc9883",
+        "sha256": "08d7b20b285d0574a5d48eae2211a6f44b8878c587ba1f23c3e567024d416ec1",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k686bg_br_iso-review.json",
-        "sha256": "286f9d431e629ed47dabd066a3a26aa62053a45f45251bf91068907fb7a18ce0",
+        "sha256": "18750a518500ca4baa1882f63303fda12fa14f19fe5ffd2d95f4d4143faebabc",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k686bg_us_ansi-review.json",
-        "sha256": "0e1b8bb663196eb9dbef378bd2c5614dc851cca7b5dede8149c171ba5f742016",
+        "sha256": "9c7576bd7270cfdbea3e705ad2d930ac9c5114de7f4a2d52dd65475d40ca637c",
         "private": false
       },
       {
@@ -5231,6 +5261,11 @@
       {
         "path": "docs/research/akko-mod007-v5-he-ansi.json",
         "sha256": "c79d8f3a677123b273bef3458de308f6f3e7fd05b352bbc830697aea3262aca9",
+        "private": false
+      },
+      {
+        "path": "docs/research/akko-mod68-he-ansi.json",
+        "sha256": "cf7b56333b52415a0464f6564fd72ff482dc553b26daf4f27c16a67c77ddf1e5",
         "private": false
       },
       {
@@ -6785,7 +6820,7 @@
       },
       {
         "path": "docs/research/neo-k617-layouts/redragon_k617_he_ansi.json",
-        "sha256": "4db563c6f129ccc71d48ec356aa35c292a2a9ead8b9e1a328f6ca4df307884a0",
+        "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
         "private": false
       },
       {
@@ -7524,6 +7559,16 @@
         "private": false
       },
       {
+        "path": "docs/research/supported-gap-layout-reports/hator_skyfall_65_mag_ultima_ansi.json",
+        "sha256": "cd9e11513af11b653482f207fe05ec18426084345b8ac6ccc3b4c28e273a6588",
+        "private": false
+      },
+      {
+        "path": "docs/research/supported-gap-layout-reports/hator_skyfall_65_mag_ultima_iso.json",
+        "sha256": "c10b7441d18ea2ee3fb8cd39dcb1c174224953762dfe1e10aba1913b614cc74e",
+        "private": false
+      },
+      {
         "path": "docs/research/supported-gap-layout-reports/hator_skyfall_80_mag_ultima_ansi.json",
         "sha256": "16ed3f735b061cc41591d8b5478aa24e347e6b8da220b57ace9d190c66a45a86",
         "private": false
@@ -7586,6 +7631,16 @@
       {
         "path": "docs/research/supported-gap-layout-reports/steelseries_apex_pro_ansi.json",
         "sha256": "0ddd369d0388fb50580b12436ff1a4da4fa32a3aec17bbcd05d0a513f8869d43",
+        "private": false
+      },
+      {
+        "path": "docs/research/supported-gap-layout-sources/hator_skyfall_65_mag_ultima_ansi.json",
+        "sha256": "a08b8f156eda5de919688550f0f60ddc339a7ee96b6469a1a83b5ea1b57f23cc",
+        "private": false
+      },
+      {
+        "path": "docs/research/supported-gap-layout-sources/hator_skyfall_65_mag_ultima_iso.json",
+        "sha256": "4d84b647c486ba01c6150a4eb32b436304e1a2459b987b2d392dd85ce450a16d",
         "private": false
       },
       {
@@ -7755,7 +7810,7 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp",
-        "sha256": "a2f13e11f98568178d35612c6385963aa5e7d1f7c6e5bfad4654ad42421ff539",
+        "sha256": "001800fd404d5c65ecd2d4864af58a171bdfdaf3fcc855f41ac93205e11824f2",
         "private": false
       },
       {
@@ -7770,22 +7825,22 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/generated/layout_pipeline/identities.h",
-        "sha256": "0d4eb6998cb7b66fa815268b56fd0e955fd11b0cc713c2948360d32ebc89eeae",
+        "sha256": "9e476dccfd7152f9aed028fc1f538c4851760f3719d32513fad49b28005a018f",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/generated/layout_pipeline/identities.inc",
-        "sha256": "1472aeb865667e52d1cc188c9f11f02252e737ffd5bfd6683f53f98e68b34b94",
+        "sha256": "a22affec755c78f7494f5ea17b2cc2bd23fcf4f1a844a82d224dfef37d22054c",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/generated/layout_pipeline/layouts.h",
-        "sha256": "9fba8eadb906a212a377a973d354575fde59bf5705ca485b46f819070d18872f",
+        "sha256": "99a72bed4f35ebb6ff193b105591d9f32869f08e2cd753e2f27468007849b9e4",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/generated/layout_pipeline/presets.inc",
-        "sha256": "dc3b3f077e6f495c3d2965a9da65521a4e134916acee5774953e279b5fb6cdcb",
+        "sha256": "c76b8c6c25424d71ac13694e2fe74948bd750107fa243f8b648b29ad0ea646d9",
         "private": false
       },
       {
@@ -7870,7 +7925,7 @@
       },
       {
         "path": "tools/layout_catalog.json",
-        "sha256": "aec1892cf27c5ae42681bca98706c10994ad571a17764a6702c4059815f2e0c9",
+        "sha256": "df3956a692996052944348ef59ab9466b06ff30e1f68a447a1e4fbb00bbc740d",
         "private": false
       },
       {

@@ -17,6 +17,7 @@
 #include "../HallJoy/keyboard_profiles.h"
 #include "../HallJoy/file_name_policy.h"
 #include "tray_window_test.h"
+#include "../HallJoy/windows_startup.h"
 #include "game_profiles_test.h"
 extern bool ProfilesPage_Test();
 extern bool CustomPage_TestPrintTree();
@@ -512,6 +513,35 @@ bool HallJoy_RunProfileTransactionTests() {
         result << "window_roundtrip_and_profile_isolation=PASS window_atomic_failure=PASS layout_base_save=PASS\n";
         Check(halljoy::tray::test::Run(), "tray lifecycle failed");
         result << "tray_lifecycle=PASS shell_failure_restart_restore_maximized private_desktop=PASS\n";
+        {
+            using namespace halljoy::windows_startup;
+            const auto tempKey = L"Software\\HallJoyStartupTest-" +
+                std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+            struct TestRegistry {
+                const std::wstring& name;
+                HKEY root = nullptr;
+                ~TestRegistry() {
+                    if (root) { RegCloseKey(root); RegDeleteTreeW(HKEY_CURRENT_USER, name.c_str()); }
+                }
+            } isolated{tempKey};
+            Check(RegCreateKeyExW(HKEY_CURRENT_USER, tempKey.c_str(), 0, nullptr, 0,
+                KEY_READ | KEY_WRITE, nullptr, &isolated.root, nullptr) == ERROR_SUCCESS, "isolated autorun key");
+            const auto command = Command(L"C:\\Program Files\\HallJoy\\HallJoy.exe");
+            const auto other = Command(L"D:\\Portable HallJoy\\HallJoy.exe");
+            Check(command == LR"("C:\Program Files\HallJoy\HallJoy.exe" --windows-startup)",
+                "autorun command quoting");
+            Check(!Registered(isolated.root, command) && Command(std::wstring(260, L'a')).empty(),
+                "autorun defaults or length check");
+            Check(Set(isolated.root, command, true) == ERROR_SUCCESS && Registered(isolated.root, command),
+                "enable autorun");
+            Check(Set(isolated.root, other, false) == ERROR_SUCCESS && Registered(isolated.root, command),
+                "another copy removed autorun");
+            Check(Set(isolated.root, other, true) == ERROR_SUCCESS &&
+                Registered(isolated.root, other) && !Registered(isolated.root, command), "retarget autorun");
+            Check(Set(isolated.root, other, false) == ERROR_SUCCESS && !Registered(isolated.root, other),
+                "disable autorun");
+        }
+        result << "windows_startup_registration=PASS quoted_path enable retarget disable isolated_registry=1\n";
         Check(KeyboardSubpages_TestOverlayTextEditing(), "overlay edit production event test failed");
         result << "overlay_edit_production_events=PASS private_desktop=PASS\n";
         const int curvePresetStage = KeyboardSubpages_TestCurvePresetCreation();

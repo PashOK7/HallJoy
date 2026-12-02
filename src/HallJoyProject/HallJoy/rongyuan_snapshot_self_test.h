@@ -42,6 +42,7 @@ bool SnapshotFixtureCase(SnapshotFixture f,unsigned boardId) {
   const auto& matrix=*fixtureModel->matrix;unsigned physicalCount=0;
   for(unsigned slot=0;slot<128;++slot)physicalCount+=mg::Decode(matrix.data()+slot*4)!=0;
   if(boardId==3091 && f.variant==0)f.name="tester_fun68_3091_factory";
+  if(boardId==3163 && f.variant==0)f.name="tester_akko3163_factory";
   if(boardId==3113 && f.variant==0)f.name="tester_3113_factory";
   Clear();g_stop=false;NativeAnalogRouting_Reset();
   {std::lock_guard<std::mutex> lock(g_evidenceLock);g_evidence={};}
@@ -143,10 +144,16 @@ bool SnapshotFixtureCase(SnapshotFixture f,unsigned boardId) {
           if(n==12) {
             result.multiple=values && g_factory.Active(GetTickCount64())==physicalCount;
             halljoy::native_layout::activeToken=g_token.load();
-            if(boardId==3091) {
+            if(boardId==3091 || boardId==3163) {
               const auto* preset=halljoy::layout_identity::Match(g_token.load());
-              result.multiple=result.multiple && physicalCount==68 && preset &&
-                  wcscmp(preset,L"MonsGeek FUN68 HE ANSI")==0;
+              const auto* expected=boardId==3163?L"Akko MOD68 HE ANSI":L"MonsGeek FUN68 HE ANSI";
+              result.multiple=result.multiple && physicalCount==68 && preset && wcscmp(preset,expected)==0;
+            }
+            if(boardId==3163) {
+              const auto notice=halljoy::keyboard_support::NativeNotice(
+                  static_cast<unsigned>(NativeAnalogProtocol::RongYuanSnapshot),g_token.load(),
+                  Connected(),c.attributes.ProductID);
+              result.multiple=result.multiple && c.attributes.ProductID==0x5029 && notice==0;
             }
             if(f.variant==1) result.multiple=result.multiple && Get(132)==1000;
             else if(f.variant==2 || f.variant==4) result.multiple=result.multiple && !Owns(26);

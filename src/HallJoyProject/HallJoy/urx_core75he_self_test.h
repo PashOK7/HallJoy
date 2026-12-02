@@ -188,9 +188,9 @@ int RongYuanStream_TestUrxCore75He() {
   if(mg::Find(4175,0x36b0,0x3130) || mg::Find(4260,0x39ab,0x9016) ||
      !mg::Find(3719,0x39ab,0x9016) || mg::UrxCore75HeBoard(3719,0x39ab,0x9016))return 1;
   HIDP_CAPS caps{};caps.UsagePage=0xffff;caps.Usage=2;caps.FeatureReportByteLength=65;
-  if(!Shared9016Control(L"fixture&mi_02#",caps) || Shared9016Control(L"fixture&mi_00#",caps))return 2;
+  if(!RongYuanMi02Control(L"fixture&mi_02#",caps) || RongYuanMi02Control(L"fixture&mi_00#",caps))return 2;
   --caps.FeatureReportByteLength;
-  if(Shared9016Control(L"fixture&mi_02#",caps))return 3;
+  if(RongYuanMi02Control(L"fixture&mi_02#",caps))return 3;
   for(const auto board:{4175u,4248u,4325u})
     if(!CheckUrxCore75(board,UrxCore75Case::Factory))return 4;
   for(unsigned i=1;i<=static_cast<unsigned>(UrxCore75Case::InvalidFrame);++i){

@@ -7,13 +7,14 @@ inline std::uint64_t NativeNotice(unsigned protocol, std::uint64_t token, bool c
     std::uint64_t result=0;
     if(protocol==17u && token!=0x5348583635414E53ull && !(token==0x683D58FC5C0C5E90ull && productId==20521u) && !(token==0x007116390F63150Eull && productId==20521u) && !(token==0x007116390F63150Eull && productId==20528u))result|=256u; // AttackShark
     if(protocol==12u)result|=8u; // Hero84
+    if(protocol==7u && (token==0x70ED6CA4FED0C9F6ull))result|=4398046511104ull; // AulaWin68Standard
     if(protocol==6u && (token==0x57494E363050524Full || token==0x57494E363850524Full || token==0x484552363850524Full))result|=8192u; // AulaRm
     if(protocol==6u && (token==0x98E6602F43E0E69Cull || token==0x93B5A992A4E00487ull))result|=512u; // GravaStar
     if(protocol==3u && (token==0x798EDA38A47F0E95ull || token==0x36A3739BD6AEEEF8ull || token==0xBEE2B020B2BFBA27ull))result|=1024u; // Ipi
     if(protocol==18u && !(token==0xE6D996D6FD1177ECull && productId==63623u))result|=128u; // Mg75Pro
     if(protocol==7u && (token==0xF3B7ECFB2D628746ull || token==0x4B36313700000001ull || token==0x4B36313700000002ull))result|=2048u; // Redragon
     if(protocol==20u)result|=16384u; // Slice75
-    if(protocol==21u && !(token==0xDF4A12B312935A57ull && productId==20489u) && !(token==0x58D32FE0DD99F70Eull && productId==20521u))result|=32768u; // RongYuan
+    if(protocol==21u && !(token==0xDF4A12B312935A57ull && productId==20489u) && !(token==0x58D32FE0DD99F70Eull && productId==20521u) && !(token==0xAE77612409A7F572ull && productId==20521u))result|=32768u; // RongYuan
     if((protocol==22u && !(token==0x5F95BAB8BCAB36D1ull && productId==20528u) && !(token==0xA8F2AB22424F610Full && productId==20521u) && !(token==0xFA1CC577FE4D36FEull && productId==20528u) && !(token==0xB51ADB7F896F227Full && productId==20528u) && !(token==0x425369D390861354ull && productId==20528u) && !(token==0x844A661FF1F203A0ull && productId==20528u) && !(token==0x6925DAEF3FAE6969ull && productId==20564u) && !(token==0x6925DAEF3FAE6969ull && productId==20528u) && !(token==0x0C659D0F66768267ull && productId==20528u) && !(token==0xAF43FE4CDBE91EBFull && productId==20528u) && !(token==0xE8EB300245326B1Cull && productId==20525u) && !(token==0xE8EB300245326B1Cull && productId==20527u) && !(token==0xE8EB300245326B1Cull && productId==20527u) && !(token==0xE8EB300245326B1Cull && productId==20527u) && !(token==0xAE13549FBC0D40D0ull && productId==20521u) && !(token==0xAE13549FBC0D40D0ull && productId==20528u) && !(token==0x5F95BAB8BCAB36D1ull && productId==20536u) && !(token==0x8C54FBB83457E44Bull && productId==20525u) && !(token==0x8C54FBB83457E44Bull && productId==20521u) && !(token==0x8C54FBB83457E44Bull && productId==20528u) && !(token==0x1C286E819B3E04C8ull && productId==20525u) && !(token==0x56DAC21B6B54F0C5ull && productId==36886u) && !(token==0x325613F58454977Dull && productId==1u)) || (protocol==3u && (token==0xACC04304236981F1ull) && !(token==0xACC04304236981F1ull && productId==22u)))result|=65536u; // RongYuanStream
     if(protocol==23u)result|=131072u; // TartarusPro
     if(protocol==24u)result|=262144u; // Neo65

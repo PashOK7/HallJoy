@@ -2,7 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-int App_Run(HINSTANCE hInst, int nCmdShow);
+int App_Run(HINSTANCE hInst, int nCmdShow, bool windowsStartup);
 void App_ForceFinalShutdown() noexcept;
 void App_DisarmShutdownWatchdog() noexcept;
 bool App_RequiresImmediateProcessExit() noexcept;

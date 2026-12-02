@@ -32,6 +32,7 @@ def audit(catalog):
     profiles.extend(checked_urx_core75he())
     held={r['product']:r['reason'] for r in json.loads((ROOT/'docs/research/rongyuan-layouts/inventory.json').read_bytes())['held']}
     aliases={('ATTACK SHARK','X65'):'ATTACK SHARK X65 Pro HE ANSI',
+             ('AULA','WIN 68 HE'):'Aula WIN 68 HE Standard ANSI',
              ('AULA','WIN 68 HE MAX'):'Aula WIN 68 HE PRO / MAX ANSI',
              # One Sheet row, three official firmware products (iLLumiPC names).
              ('Redragon','K686 HE'):('Redragon K686BG-RGB-M ANSI','Redragon K686BG-RGB-M ISO','Redragon K686RGB-M ISO'),

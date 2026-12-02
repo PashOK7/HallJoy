@@ -185,12 +185,9 @@ and no manual calibration. Depth scale remains provisional; Main!C61 yellow.
 2026-11-14 [BOOM68-USB](BOOM68_USB_2026-11-14.md): Supported USB stock1.10 ANSI.
 Tester confirmed. Log shows67 channels,9 exercised/9 released,3 simultaneous.
 Sheet Main!C482 green. Trial notice retained for the alternate status getter.
-2026-11-14 [MCHOSE GT75](MCHOSE_GT75_2026-11-14.md): exact3837:302D USB,
-V108 firmware acquired/replayed; E0 absent, separate04/05/06 protocol36.
-81 magnetic A0 channels includingFn +83-control ANSI auto-layout. Guarded debug
-bit persists in flash; restore owned bit on exit, preserve pre-enabled. Source
-cutoff<=9/bottomsnap5, physical typing/loss/range pending; LIMITED_ONLY review.
-GT75 session/I/O/build checks PASS; C548 yellow. Tester confirmed11-14; log pending.
+2026-11-14 [MCHOSE GT75](MCHOSE_GT75_2026-11-14.md): USB 3837:302D V108,
+81 depths and ANSI auto-layout. LIMITED_ONLY, preserve pre-enabled debug
+mode and restore only owned changes. Main!C548 yellow, tester log pending.
 [UI](GAMEPAD_BINDING_CURVES_2026-11-16.md):HJP4 flashed.
 [HE108](HE108_RESTART_LOG62_2026-11-17.md):19 PASS; C264 green11-17.
 
@@ -203,3 +200,8 @@ GT75 session/I/O/build checks PASS; C548 yellow. Tester confirmed11-14; log pend
 [Ace 68 III and KL166](ACE68III_KL166_TESTER_LOGS_2026-11-24.md): Experimental, EXE 094891bd verified. Physical retest pending.
 
 [FUN68 / AK980](FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md): 3091 Supported; 2811 yellow; 8043 incomplete.
+
+2026-12-02 [AULA WIN68 Standard](../protocols/AULA_WIN60HE_STANDARD_PROTOCOL.md):
+USB `2E3C:C365` experimental, C156 yellow, hardware retest pending.
+
+[Akko MOD68](AKKO_MOD68_3163_2026-12-02.md): 3163 USB ANSI Supported, Main!C43 green.

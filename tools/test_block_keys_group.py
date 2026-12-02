@@ -43,7 +43,7 @@ print("BLOCK_KEYS_GROUP_SOURCE_TEST=PASS")
 app = (root / "src/HallJoyProject/HallJoy/app.cpp").read_text(encoding="utf-8-sig")
 hook = body("static LRESULT CALLBACK KeyboardBlockHookProc(int nCode, WPARAM wParam, LPARAM lParam)\n", app)
 # One shortcut engine (digital + analog) decides before Block Bound Keys routing.
-assert "halljoy::shortcuts::Digital(hid, isDown)" in hook
+assert "halljoy::shortcuts::Digital(hid, isDown," in hook
 assert hook.index("halljoy::shortcuts::Digital") < hook.index("g_blockPressRoutes.Filter")
 dispatch = body("static void ShortcutDispatch(halljoy::shortcuts::Action action)", app)
 assert dispatch.index("Settings_SetBlockBoundKeys") < dispatch.index("WM_APP_BLOCK_TOGGLED")

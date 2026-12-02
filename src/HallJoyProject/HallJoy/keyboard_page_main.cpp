@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include "keyboard_ui.h"
 #include "keyboard_ui_state.h"
@@ -49,6 +50,7 @@
 
 #include "win_util.h"
 #include "app_paths.h"
+#include "ui_font.h"
 #include "ui_theme.h"
 #include "tab_dark.h"
 #include "profiles_page.h"
@@ -109,7 +111,6 @@ static const wchar_t* UnsupportedBody() {
         return UiText(L"No usable analog input was found on the reviewed stock firmware. HallJoy support is unavailable; the keyboard keeps working normally. Research is preserved.");
     return UiText(L"HallJoy has checked this keyboard: its firmware does not provide analog key travel that HallJoy can use, so this keyboard will not be supported. It keeps working as a normal keyboard.");
 }
-static int SupportBannerHeight() { return FrozenSupportVisible() || UnsupportedVisible() ? 154 : kSupportBannerHeightPx; }
 static std::wstring FrozenSupportTitle() {
     if(Mix87LimitedVisible()) return UiCompose(L"{0}: limited analog", {L"MCHOSE Mix87 III"});
     if(Mad68LimitedVisible()) return UiCompose(L"{0}: low-quality firmware analog", {L"MAD 68 V2 Dual"});
@@ -274,81 +275,171 @@ static constexpr UINT_PTR kMix87ModeTimer = 2;
 static std::uint64_t g_supportLogRequest = 0;
 static ULONGLONG g_supportLogDeadline = 0;
 static constexpr UINT_PTR kSupportLogTimer = 1;
-struct SupportBannerLayout { RECT title{}, body{}, join{}, copy{}, log{}, qr{}, mode{}, close{}; };
+struct SupportBannerLayout { RECT title{}, body{}, join{}, copy{}, log{}, qr{}, mode{}, close{}; int height = 0; };
+enum class SupportBannerKind { Prompt, Details, LogOnly, ModeAndLog };
 static SupportBannerAction g_supportBannerHot = SupportBannerAction::None;
 static SupportBannerAction g_supportBannerPressed = SupportBannerAction::None;
 static const wchar_t* SupportPrompt() { return UiText(L"Want to help add support for your analogue keyboard?"); }
 
-static HFONT SupportBanner_Font(HWND hwnd, bool heading)
+static HFONT SupportBanner_Font(UINT dpi, bool heading)
 {
     // Scalable counterpart of the MS Sans Serif GUI font used by HallJoy's
     // native controls. Do not introduce a separate Segoe UI family here.
-    return CreateFontW(-S(hwnd, heading ? 24 : 16), 0, 0, 0,
+    return CreateFontW(-MulDiv(heading ? 24 : 16, dpi, 96), 0, 0, 0,
         heading ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH | FF_DONTCARE, L"Microsoft Sans Serif");
 }
 
-static SupportBannerLayout SupportBanner_GetLayout(HWND hWnd, const RECT& rc)
+static HFONT SupportBanner_Font(HWND hwnd, bool heading)
 {
-    const int pad = S(hWnd, 16), gap = S(hWnd, 10);
-    const int qrSize = S(hWnd, 94);
-    SupportBannerLayout result{};
-    const bool dismissible = halljoy::support_banner::Dismissible(halljoy::keyboard_support::GetStatusSnapshot());
-    const int closeWidth = dismissible ? S(hWnd, 34) : 0;
-    if (dismissible && g_supportBannerSession.Ready(GetTickCount64()))
-        result.close = {rc.right-S(hWnd,34), S(hWnd,10), rc.right-S(hWnd,6), S(hWnd,38)};
-    const int qrTop = (rc.bottom - qrSize) / 2;
-    result.qr = { rc.right - closeWidth - S(hWnd, 10) - qrSize, qrTop, rc.right - closeWidth - S(hWnd, 10), qrTop + qrSize };
-    const int textRight = result.qr.left - pad;
-    result.title = { pad, S(hWnd, 9), textRight, S(hWnd, 40) };
-    const int joinW = S(hWnd, 112), copyW = S(hWnd, 88);
-    HDC dc = GetDC(hWnd);
-    HFONT heading = SupportBanner_Font(hWnd, true);
-    HGDIOBJ previous = heading ? SelectObject(dc, heading) : nullptr;
+    return SupportBanner_Font(WinUtil_GetDpiForWindowCompat(hwnd), heading);
+}
+
+static int SupportBanner_TextWidth(HDC dc, const wchar_t* text)
+{
+    RECT measured{};
+    DrawTextW(dc, text, -1, &measured, DT_SINGLELINE | DT_CALCRECT);
+    return measured.right;
+}
+
+static SupportBannerLayout SupportBanner_Layout(HDC dc, int width, UINT dpi,
+    SupportBannerKind kind, bool dismissible, bool showClose)
+{
+    const auto scale = [dpi](int px) { return MulDiv(px, dpi, 96); };
+    const int pad = scale(16), gap = scale(10), qrSize = scale(94);
+    const int buttonHeight = scale(32);
+    const int closeWidth = dismissible ? scale(34) : 0;
+    const bool prompt = kind == SupportBannerKind::Prompt;
+    const bool hasInvite = prompt || kind == SupportBannerKind::Details;
+
+    const auto deviceDpi = static_cast<unsigned>(GetDeviceCaps(dc, LOGPIXELSY));
+    const HFONT heading = SupportBanner_Font(dpi, true);
+    const HFONT body = SupportBanner_Font(dpi, false);
+    const auto fallback = static_cast<HFONT>(GetStockObject(SYSTEM_FONT));
+    const auto original = SelectObject(dc, UiLocaleFont(heading ? heading : fallback, deviceDpi));
     TEXTMETRICW metrics{};
     GetTextMetricsW(dc, &metrics);
-    // Reserve the complete ascent/descent plus breathing room, independently
-    // of the font mapper and DPI. Never clip descenders to a fixed row height.
-    result.title.bottom = result.title.top + metrics.tmHeight + S(hWnd, 4);
-    if (previous) SelectObject(dc, previous);
+    const int titleBottom = scale(9) + metrics.tmHeight + scale(4);
+
+    // Measure with the same locale substitution and GDI flags as the renderer.
+    SelectObject(dc, UiLocaleFont(body ? body : fallback, deviceDpi));
+    const auto buttonWidth = [&](const wchar_t* title, int minimum) {
+        return std::max(scale(minimum), SupportBanner_TextWidth(dc, title) + scale(24));
+    };
+    const int joinW = hasInvite ? buttonWidth(UiText(L"Join Discord"), 112) : 0;
+    const int copyW = hasInvite ? buttonWidth(UiText(L"Copy link"), 88) : 0;
+    const int logW = buttonWidth(UiText(L"Open log"), 96);
+    const int modeW = kind == SupportBannerKind::ModeAndLog
+        ? std::max(scale(220), SupportBanner_TextWidth(dc, UiText(L"Analog mode")) + scale(38)) : 0;
+    const int promptW = prompt ? SupportBanner_TextWidth(dc, SupportPrompt()) : 0;
+    SelectObject(dc, original);
     if (heading) DeleteObject(heading);
-    HFONT font = SupportBanner_Font(hWnd, false);
-    HGDIOBJ old = font ? SelectObject(dc, font) : nullptr;
-    SIZE measured{};
-    const auto* prompt = SupportPrompt();
-    GetTextExtentPoint32W(dc, prompt, static_cast<int>(wcslen(prompt)), &measured);
-    if (old) SelectObject(dc, old);
-    if (font) DeleteObject(font);
-    ReleaseDC(hWnd, dc);
-    const bool inlineButtons = pad + measured.cx + gap + joinW + gap + copyW + gap + S(hWnd, 96) <= textRight;
-    const int bodyTop = std::max(S(hWnd, inlineButtons ? 51 : 39), static_cast<int>(result.title.bottom));
-    result.body = { pad, bodyTop, textRight, bodyTop + S(hWnd, inlineButtons ? 32 : 21) };
-    const int buttonX = inlineButtons ? pad + measured.cx + gap : pad;
-    const int buttonY = inlineButtons ? bodyTop : std::max(S(hWnd, 62), static_cast<int>(result.body.bottom) + S(hWnd, 2));
-    result.join = { buttonX, buttonY, buttonX + joinW, buttonY + S(hWnd, 32) };
-    result.copy = { result.join.right + gap, buttonY, result.join.right + gap + copyW, result.join.bottom };
-    if (inlineButtons) result.body.right = result.join.left - gap;
-    if (FrozenSupportVisible()) {
-        result.body = {pad, result.title.bottom + S(hWnd,4), textRight, S(hWnd,108)};
-        result.join = {pad, S(hWnd,114), pad + joinW, S(hWnd,146)};
-        result.copy = {result.join.right + gap, result.join.top, result.join.right + gap + copyW, result.join.bottom};
+    if (body) DeleteObject(body);
+
+    SupportBannerLayout result{};
+    if (showClose)
+        result.close = {width - scale(34), scale(10), width - scale(6), scale(38)};
+    const int qrRight = width - closeWidth - scale(10);
+    const bool showQr = hasInvite && qrRight - qrSize - 2 * pad >= std::max({joinW, copyW, logW});
+    const int textRight = std::max(pad + 1, (showQr ? qrRight - qrSize : width - closeWidth) - pad);
+    result.title = {pad, scale(9), textRight, titleBottom};
+
+    const bool inlineButtons = prompt && pad + promptW + 3 * gap + joinW + copyW + logW <= textRight;
+    int x = inlineButtons ? pad + promptW + gap : pad;
+    int y = scale(114);
+    if (prompt) {
+        const int bodyTop = std::max(scale(inlineButtons ? 51 : 39), titleBottom);
+        result.body = {pad, bodyTop, inlineButtons ? x - gap : textRight,
+            bodyTop + (inlineButtons ? buttonHeight : scale(21))};
+        y = inlineButtons ? bodyTop : std::max(scale(62), static_cast<int>(result.body.bottom) + scale(2));
+    } else {
+        result.body = {pad, titleBottom + scale(hasInvite ? 4 : 8), textRight, scale(108)};
     }
-    result.log = {result.copy.right + gap, result.copy.top, result.copy.right + gap + S(hWnd,96), result.copy.bottom};
-    if (ActionableSupportVisible() || UnsupportedVisible()) {
-        result.title.right=rc.right-pad;
-        result.body={pad,result.title.bottom+S(hWnd,8),rc.right-pad,S(hWnd,108)};
-        result.log={pad,S(hWnd,114),pad+S(hWnd,96),S(hWnd,146)};
-        result.join={};result.copy={};result.qr={};
+
+    const auto place = [&](RECT& rect, int size) {
+        if (x != pad && x + size > textRight) {
+            x = pad;
+            y += buttonHeight + gap;
+        }
+        rect = {x, y, std::min(x + size, textRight), y + buttonHeight};
+        x = rect.right + gap;
+    };
+    if (hasInvite) {
+        place(result.join, joinW);
+        place(result.copy, copyW);
     }
-    if (Mix87LimitedVisible()) {
-        result.title.right=rc.right-pad;
-        result.body={pad,result.title.bottom+S(hWnd,8),rc.right-pad,S(hWnd,108)};
-        result.mode={pad,S(hWnd,114),pad+S(hWnd,220),S(hWnd,146)};
-        result.log={result.mode.right+gap,result.mode.top,result.mode.right+gap+S(hWnd,96),result.mode.bottom};
-        result.join={};result.copy={};result.qr={};
+    if (modeW)
+        place(result.mode, modeW);
+    place(result.log, logW);
+    result.height = std::max(scale(prompt ? kSupportBannerHeightPx : 154), static_cast<int>(result.log.bottom) + scale(6));
+    if (showQr) {
+        const int qrTop = (result.height - qrSize) / 2;
+        result.qr = {qrRight - qrSize, qrTop, qrRight, qrTop + qrSize};
     }
     return result;
+}
+
+static SupportBannerLayout SupportBanner_GetLayout(HWND hwnd, int width)
+{
+    const auto kind = Mix87LimitedVisible() ? SupportBannerKind::ModeAndLog :
+        (ActionableSupportVisible() || UnsupportedVisible()) ? SupportBannerKind::LogOnly :
+        FrozenSupportVisible() ? SupportBannerKind::Details : SupportBannerKind::Prompt;
+    const bool dismissible = halljoy::support_banner::Dismissible(halljoy::keyboard_support::GetStatusSnapshot());
+    HDC dc = GetDC(hwnd);
+    const auto result = SupportBanner_Layout(dc, width, WinUtil_GetDpiForWindowCompat(hwnd),
+        kind, dismissible, dismissible && g_supportBannerSession.Ready(GetTickCount64()));
+    ReleaseDC(hwnd, dc);
+    return result;
+}
+
+bool KeyboardUI_TestSupportBannerButtonWidths()
+{
+    using namespace halljoy::ui_language;
+    const auto previousLanguage = Get();
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    bool ok = true;
+    for (unsigned language = 0; language < count; ++language) {
+        Set(static_cast<Language>(language));
+        for (const UINT dpi : {96u, 120u, 144u, 192u}) {
+            HFONT font = SupportBanner_Font(dpi, false);
+            if (!font) { ok = false; continue; }
+            const auto previous = SelectObject(dc, UiLocaleFont(font, GetDeviceCaps(dc, LOGPIXELSY)));
+            for (const int logicalWidth : {300, 420, 820, 1100}) {
+                const int width = MulDiv(logicalWidth, dpi, 96);
+                for (const auto kind : {SupportBannerKind::Prompt, SupportBannerKind::Details,
+                        SupportBannerKind::LogOnly, SupportBannerKind::ModeAndLog}) {
+                    const bool dismissible = kind == SupportBannerKind::Details;
+                    const auto layout = SupportBanner_Layout(dc, width, dpi, kind, dismissible, dismissible);
+                    const std::array buttons{std::pair{layout.join, UiText(L"Join Discord")},
+                        std::pair{layout.copy, UiText(L"Copy link")},
+                        std::pair{layout.log, UiText(L"Open log")},
+                        std::pair{layout.mode, UiText(L"Analog mode")}};
+                    const bool hasInvite = kind == SupportBannerKind::Prompt || kind == SupportBannerKind::Details;
+                    ok &= !IsRectEmpty(&layout.log) && (!IsRectEmpty(&layout.join) == hasInvite) &&
+                        (!IsRectEmpty(&layout.copy) == hasInvite) &&
+                        (!IsRectEmpty(&layout.mode) == (kind == SupportBannerKind::ModeAndLog));
+                    for (std::size_t i = 0; i < buttons.size(); ++i) {
+                        const auto& [rect, label] = buttons[i];
+                        if (IsRectEmpty(&rect)) continue;
+                        const int padding = MulDiv(i == 3 ? 38 : 24, dpi, 96);
+                        ok &= rect.right - rect.left >= SupportBanner_TextWidth(dc, label) + padding &&
+                            rect.left >= 0 && rect.right <= width && rect.top >= 0 && rect.bottom < layout.height;
+                        RECT overlap{};
+                        ok &= !IntersectRect(&overlap, &rect, &layout.qr) && !IntersectRect(&overlap, &rect, &layout.close);
+                        for (std::size_t j = 0; j < i; ++j)
+                            ok &= !IntersectRect(&overlap, &rect, &buttons[j].first);
+                    }
+                }
+            }
+            SelectObject(dc, previous);
+            DeleteObject(font);
+        }
+    }
+    DeleteDC(dc);
+    Set(previousLanguage);
+    return ok;
 }
 
 static SupportBannerAction SupportBanner_HitTest(const SupportBannerLayout& layout, POINT point)
@@ -476,7 +567,7 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
         }
         HGDIOBJ oldBitmap = SelectObject(hdc, bitmap);
         {
-        const SupportBannerLayout layout = SupportBanner_GetLayout(hWnd, rc);
+        const SupportBannerLayout layout = SupportBanner_GetLayout(hWnd, rc.right);
         FillRect(hdc, &rc, UiTheme::Brush_PanelBg());
         const int saved = SaveDC(hdc);
         HFONT headingFont = SupportBanner_Font(hWnd, true);
@@ -507,7 +598,7 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
         CustomPage_DrawButton(g, hdc, layout.copy, UiText(L"Copy link"),
             g_supportBannerHot == SupportBannerAction::Copy, g_supportBannerPressed == SupportBannerAction::Copy, true);
         SelectObject(hdc, GetStockObject(SYSTEM_FONT));
-        DrawSupportQr(g, hWnd, layout.qr);
+        if (!IsRectEmpty(&layout.qr)) DrawSupportQr(g, hWnd, layout.qr);
         }
         if (!IsRectEmpty(&layout.close)) {
             const bool hot = g_supportBannerHot == SupportBannerAction::Dismiss;
@@ -538,7 +629,7 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
         RECT rc{}; GetClientRect(hWnd, &rc);
         const POINT point{ static_cast<LONG>(static_cast<short>(LOWORD(lParam))),
             static_cast<LONG>(static_cast<short>(HIWORD(lParam))) };
-        const auto hot = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc), point);
+        const auto hot = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc.right), point);
         if (hot != g_supportBannerHot) { g_supportBannerHot = hot; InvalidateRect(hWnd, nullptr, FALSE); }
         TRACKMOUSEEVENT track{ sizeof(track), TME_LEAVE, hWnd, 0 };
         TrackMouseEvent(&track);
@@ -561,14 +652,14 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
     {
         POINT point{}; GetCursorPos(&point); ScreenToClient(hWnd, &point);
         RECT rc{}; GetClientRect(hWnd, &rc);
-        const auto hit = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc), point);
+        const auto hit = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc.right), point);
         SetCursor(LoadCursorW(nullptr, hit == SupportBannerAction::None ? IDC_ARROW : IDC_HAND));
         return TRUE;
     }
     if (msg == WM_LBUTTONDOWN)
     {
         RECT rc{}; GetClientRect(hWnd, &rc);
-        g_supportBannerPressed = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc),
+        g_supportBannerPressed = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc.right),
             { static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam))) });
         if (g_supportBannerPressed != SupportBannerAction::None) { SetCapture(hWnd); InvalidateRect(hWnd, nullptr, FALSE); }
         return 0;
@@ -579,7 +670,7 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
         g_supportBannerPressed = SupportBannerAction::None;
         if (GetCapture() == hWnd) ReleaseCapture();
         RECT rc{}; GetClientRect(hWnd, &rc);
-        const auto hit = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc),
+        const auto hit = SupportBanner_HitTest(SupportBanner_GetLayout(hWnd, rc.right),
             { static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam))) });
         InvalidateRect(hWnd, nullptr, FALSE);
         if (pressed == hit && hit != SupportBannerAction::None)
@@ -1289,16 +1380,18 @@ static void ResizeSubUi(HWND hWnd)
     if (showBanner && !previousBanner && halljoy::keyboard_support::ShouldAutoSaveSupportLog(supportStatus)) SupportLog_ReportMissingSource();
     previousBanner = showBanner;
     const int bannerY = kbBottom + S(hWnd, 8);
+    const int bannerWidth = std::max(10, static_cast<int>(rc.right - rc.left) - S(hWnd, 24));
+    int bannerHeight = 0;
     if (g_hSupportBanner)
     {
         ShowWindow(g_hSupportBanner, showBanner ? SW_SHOW : SW_HIDE);
         if (showBanner)
         {
-            SetWindowPos(g_hSupportBanner, nullptr, x, bannerY, (rc.right - rc.left) - S(hWnd, 24),
-                S(hWnd, SupportBannerHeight()), SWP_NOZORDER);
+            bannerHeight = SupportBanner_GetLayout(g_hSupportBanner, bannerWidth).height;
+            SetWindowPos(g_hSupportBanner, nullptr, x, bannerY, bannerWidth, bannerHeight, SWP_NOZORDER);
         }
     }
-    int y = showBanner ? bannerY + S(hWnd, SupportBannerHeight() + 8) : kbBottom + S(hWnd, 12);
+    int y = bannerHeight ? bannerY + bannerHeight + S(hWnd, 8) : kbBottom + S(hWnd, 12);
 
     int w = (rc.right - rc.left) - S(hWnd, 24);
     int h = (rc.bottom - rc.top) - y - S(hWnd, 12);
@@ -2807,10 +2900,10 @@ bool KeyboardUI_TestSupportDismissal()
     bool ok = host && card;
     RECT rc{}; GetClientRect(card,&rc);
     g_supportBannerSession = {GetTickCount64()};
-    auto layout = SupportBanner_GetLayout(card,rc);
+    auto layout = SupportBanner_GetLayout(card,rc.right);
     ok &= IsRectEmpty(&layout.close) != FALSE;
     g_supportBannerSession.startedAt = GetTickCount64()-60000;
-    layout = SupportBanner_GetLayout(card,rc);
+    layout = SupportBanner_GetLayout(card,rc.right);
     ok &= !IsRectEmpty(&layout.close) && layout.close.left > layout.qr.right && layout.close.right <= rc.right;
     const auto center = MAKELPARAM((layout.close.left+layout.close.right)/2,(layout.close.top+layout.close.bottom)/2);
     SendMessageW(card,WM_LBUTTONDOWN,MK_LBUTTON,center);
@@ -3113,6 +3206,7 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
             TabCtrl_SetItem(g_hSubTab, i, &item);
         }
         halljoy::tab_transition::InvalidateCache();
+        if (g_hSupportBanner) InvalidateRect(g_hSupportBanner, nullptr, FALSE);
         ResizeSubUi(hWnd);
         return 0;
     }

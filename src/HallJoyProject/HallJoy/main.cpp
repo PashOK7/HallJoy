@@ -324,6 +324,8 @@ int WINAPI wWinMain(
     }
     if(supportTest) {
         if (!KeyboardUI_TestNativeSupportNotices()) return 203;
+        extern bool KeyboardUI_TestSupportBannerButtonWidths();
+        if (!KeyboardUI_TestSupportBannerButtonWidths()) return 204;
         int line=0; return AulaHero84He_TestPublication(&line) ? 0 : (line % 200 + 1);
     }
     int na87Exit = 0;

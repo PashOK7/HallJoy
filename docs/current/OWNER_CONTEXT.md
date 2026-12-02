@@ -149,30 +149,28 @@ Wired ANSI 1.19.7. Обратный отклик после кривой; Roblox
 
 [R82 HE](ATTACK_SHARK_R82HE_LOG27_2026-10-31.md): Experimental, discovery rev2, ретест pending. [Redragon](REDRAGON_TESTER_FEEDBACK_2026-10-31.md): K552-M ISO/K686BG-RGB Supported, Sheet/build PASS.
 
-2026-11-02 [CORSAIR VANGUARD PRO 96](CORSAIR_VANGUARD_PRO96_2026-11-02.md):
-limited stock2.8.171 C6-calibration/C7-snapshot, exact1B1C:2B0E, protocol33.
-ANSI/ISO/JIS; BR excluded(sensor0 collision). Close SESSION after each read to
-avoid settings reload; no004B open, calibration-start or configuration writes.
-Log23 proves ISO/saved calibration/97 keys/5026 snapshots/0 failures;
-hold/range/gamepad/typing still need functional testing. Sheet C183 yellow.
-Detailed revision2 admission, lifecycle and exact-image checks in linked report.
+[CORSAIR VANGUARD PRO 96](CORSAIR_VANGUARD_PRO96_2026-11-02.md): limited stock
+2.8.171 USB 1B1C:2B0E, C6/C7, ANSI/ISO/JIS. BR исключён. Закрывать SESSION
+после чтения. 004B, calibration-start и запись конфигурации исключены.
+Log23 подтвердил ISO и сохранённую калибровку. Функциональный ретест pending, C183 yellow.
 
-2026-11-05 [ZENITH PRO](RAMPAGE_ZENITH_PRO_2026-11-05.md): US driver board2310; test pending.
+[ZENITH PRO](RAMPAGE_ZENITH_PRO_2026-11-05.md): USB board 2310 Supported,
+board 2466 ждёт проверки.
 
 2026-11-05 [AK680 MAX HE](AJAZZ_AK680MAX_SUPPORTED_2026-11-05.md): Supported per tester/owner; Sheet/build PASS.
 
 [F68](FREEWOLF_F68_2026-11-07.md): Supported USB ANSI (2026-11-07).
 
 [SU75 revision identities](EVERGLIDE_SU75_REVISIONS_2026-11-14.md): XS117/V1=1CA6:3002; seller V2/Ultra XS125=1CA6:3007.
-2026-11-15 [SU75 implementation](EVERGLIDE_SU75_IMPLEMENTATION_2026-11-15.md): V1/V2 automatic ANSI presets after board+live proof; physical channels retained through unbound/remapped metadata; cached ordinary-log identity/release aggregates. Existing admission/statuses retained; ordinary EXE6a12acdd installed. Release/image/layout/profile/recovery gates PASS. One shared menu entry; manual legacy names preserved. No GitHub publication or physical V2 result.
+[SU75 implementation](EVERGLIDE_SU75_IMPLEMENTATION_2026-11-15.md): V1/V2 ANSI
+автовыбор после board+live proof, общий пункт меню и legacy names сохранены.
+Физические каналы сохраняются при remap. V1 Supported, V2 Experimental.
 
 2026-11-16 [NJ98 RF rev8](KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md): late pages applied; vendor10ms command handoff restored. RF retest pending; USB confirmed.
 
-2026-11-24 [IPI Flash 75 PRO / Gemini Seven-Star](IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md):
-Supported on wired 1CA6:1A10, board 001A0010. Official 82-key ANSI preset with
-live SparkLink autoselection. Earlier physical log28 showed 353121 updates and
-0 failures. Main!C388 green and compiled catalog verified. Ordinary EXE
-f5824d84 installed after production replay and profile tests.
+[IPI Flash 75 PRO / Gemini Seven-Star](IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md):
+Supported USB 1CA6:1A10, board 001A0010, 82-key ANSI auto-layout. Лог и проверки
+каталога, таблицы и образа сохранены в отчёте.
 
 2026-11-13 [ARDOR Viper](ARDOR_VIPER_2026-11-13.md): raw82-channel0x23
 trial replaces lossy events. Tester confirmed operation 11-15. ANSI auto-layout
@@ -205,3 +203,5 @@ mode and restore only owned changes. Main!C548 yellow, tester log pending.
 USB `2E3C:C365` experimental, C156 yellow, hardware retest pending.
 
 [Akko MOD68](AKKO_MOD68_3163_2026-12-02.md): 3163 USB ANSI Supported, Main!C43 green.
+
+2026-12-02 [1.6.19 prep](RELEASE_READINESS_2026-12-02.md): патчноут готов, владелец проверил EXE.

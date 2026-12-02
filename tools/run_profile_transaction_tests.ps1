@@ -2,6 +2,8 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# Windows PowerShell jobs can inherit a PowerShell 7 module search path.
+. (Join-Path $PSScriptRoot 'build_environment.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'src\HallJoyProject\HallJoy\HallJoy.vcxproj'
 $exe = Join-Path $root 'build\bin\AnalogSimulator\Release\x64\HallJoyV14Simulator.exe'

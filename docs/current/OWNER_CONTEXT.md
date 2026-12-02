@@ -121,7 +121,7 @@
 
 ## Текущий baseline и отложенные направления
 
-Публикация по локальной записи: [1.6.16](RELEASE_1.6.16_PUBLICATION_2026-11-16.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
+Публикация по локальной записи: [1.6.19](RELEASE_1.6.19_PUBLICATION_2026-12-02.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
 [MIDI M2](MIDI_M2_TOUCH_2026-11-15.md), [настройки](MIDI_SETTINGS_UI_2026-11-15.md): отдельная вкладка с живым графиком при MIDI on. Default: 1 pad, MIDI off. Musical gate open.
 2026-11-15: владелец запросил обычный тестовый EXE и следующий релиз без MIDI.
 Код MIDI доступен для разработки с /p:HallJoyMidi=true. Обычная сборка оставляет
@@ -204,4 +204,4 @@ USB `2E3C:C365` experimental, C156 yellow, hardware retest pending.
 
 [Akko MOD68](AKKO_MOD68_3163_2026-12-02.md): 3163 USB ANSI Supported, Main!C43 green.
 
-2026-12-02 [1.6.19 prep](RELEASE_READINESS_2026-12-02.md): патчноут готов, владелец проверил EXE.
+2026-12-02 [1.6.19](RELEASE_1.6.19_PUBLICATION_2026-12-02.md): published; EXE 4224267b; CPU90%.

@@ -6,7 +6,11 @@ Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'build_environment.ps1')
-$null = Initialize-HallJoyBuildEnvironment -PythonPath $PythonPath -RequireClang
+$buildEnvironment = Initialize-HallJoyBuildEnvironment -PythonPath $PythonPath -RequireClang
+if (-not $env:CXX) {
+    $env:CXX = Join-Path (Split-Path -Parent $buildEnvironment.ClangPath) 'clang++.exe'
+}
+Write-Host "Native test C++ compiler: $env:CXX"
 if ($CheckOnly) {
     Write-Output 'FULL_BUILD_ENVIRONMENT=PASS Python and x64 Clang found; no compilation, downloads or packaging started.'
     return

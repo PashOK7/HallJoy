@@ -36,7 +36,9 @@ The MSBuild source-encoding target uses the discovered python on PATH; a separat
 py.exe launcher is not required for installed uv-managed Python interpreters.
 Discovery regression: python -m unittest discover -s tools/tests -p test_compiler_discovery.py
 Full BUILD.cmd initializes that same environment before its first Python command.
-It also finds x64 Clang for the dependency build. The normal double-click build
+It uses the discovered x64 Clang for the dependency build and, unless CXX
+is explicitly set, for native checks. This keeps the full build's test
+executables on the same Windows toolchain as CI. The normal double-click build
 does not require changing Windows App execution aliases or the permanent PATH.
 Read-only Python/Clang discovery: BUILD.cmd -CheckOnly
 This command ends after FULL_BUILD_ENVIRONMENT=PASS. It does not compile the

@@ -73,7 +73,7 @@ public:
             ++status;
             if(variant_!=13 && variant_!=14 && variant_!=109)return true; // exact old-style echo
             for(unsigned i=0;i<count;i+=8){
-                const unsigned slot=r[9+i],raw=Value(slot);std::fill_n(reply_.begin()+9+i,8,0);
+                const unsigned slot=r[9+i],raw=Value(slot);std::fill_n(reply_.begin()+9+i,8,std::uint8_t{0});
                 reply_[10+i]=0x34;reply_[11+i]=0x08;reply_[12+i]=std::uint8_t(raw);reply_[13+i]=std::uint8_t(raw>>8);
                 covered_[slot]=true;
             }

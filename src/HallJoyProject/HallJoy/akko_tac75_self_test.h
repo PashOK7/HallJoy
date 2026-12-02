@@ -90,7 +90,7 @@ bool Tac75Replay(Tac75Case scenario)
         if (cal && scenario==Tac75Case::PartialCalibration && ids[count-1]==103)
         {
             reply[6]-=6;
-            std::fill_n(reply.begin()+7+reply[6],6,0);
+            std::fill_n(reply.begin()+7+reply[6],6,std::uint8_t{0});
         }
         ipi::Finish(reply);
         if (live && scenario==Tac75Case::InvalidLive) reply[63]^=1;

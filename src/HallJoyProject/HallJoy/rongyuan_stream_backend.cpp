@@ -638,8 +638,8 @@ public:
   }
   bool Match(const mg::Report& r) {
     const auto answered=mg::Board(r);
-    const auto* model=Model(r);
-    const bool match=model && (!candidate.jedelAlternate || mg::JedelKl166Board(answered,VendorId(),ProductId()));
+    const auto* matchedModel=Model(r);
+    const bool match=matchedModel && (!candidate.jedelAlternate || mg::JedelKl166Board(answered,VendorId(),ProductId()));
     if(answered && !match) identityRejected=true;
     if(answered && !match && answered!=lastRejectedBoard){lastRejectedBoard=answered;
       SupportLog_Event("rongyuan.identity_pair_rejected",answered,SupportLog_Data((unsigned(candidate.attributes.VendorID)<<16)|candidate.attributes.ProductID));

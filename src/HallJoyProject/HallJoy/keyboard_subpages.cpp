@@ -628,7 +628,7 @@ bool KeyboardSubpages_TestGamepadTesterFrameSync()
             unsigned expected = paints;
 
             // Exercise the frame path alone, with no timer or queued paint dispatch.
-            for (const SHORT lx : {8110, 16580, 32767, 0}) {
+            for (const SHORT lx : {SHORT{8110}, SHORT{16580}, SHORT{32767}, SHORT{0}}) {
                 XUSB_REPORT report{};
                 report.sThumbLX = lx;
                 Backend_TestPublishGamepadTesterReport(report);

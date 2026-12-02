@@ -195,7 +195,7 @@ public:
   // completion without accepting a cached previous response as fresh depth.
   bool Fence() {
     auto request=mg::Request(0x80);
-    std::fill(request.begin()+9,request.end(),255);
+    std::fill(request.begin()+9,request.end(),std::uint8_t{255});
     static std::atomic<std::uint64_t> sequence{[] {
       LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);
       return static_cast<std::uint64_t>(stamp.QuadPart) ^ (std::uint64_t(GetCurrentProcessId())<<32);

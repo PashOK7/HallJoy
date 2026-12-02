@@ -10,7 +10,7 @@ struct Ace68IIIReplay {
 
     explicit Ace68IIIReplay(Case scenario) : scenario(scenario) {
         settings.fill(0xff);
-        std::fill_n(settings.begin(),256,0);
+        std::fill_n(settings.begin(),256,std::uint8_t{0});
         settings[136]=0x55;
         if(scenario==Case::AlreadyEnabled)settings[135]=8;
     }

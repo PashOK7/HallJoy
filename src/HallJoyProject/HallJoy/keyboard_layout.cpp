@@ -1457,7 +1457,11 @@ bool KeyboardLayout_TestFirstRunSelection()
         ok &= !IsUneditedMergedLegacy(legacy);
         legacy.labels[0] = first->keys[0].label; legacy.uniformSpacing = true;
         ok &= !IsUneditedMergedLegacy(legacy);
-        if (!ok) throw std::runtime_error("Merged layout regression: " + std::string(merge.name, merge.name + wcslen(merge.name)));
+        if (!ok) {
+            const auto utf8Name = fs::path(merge.name).u8string();
+            throw std::runtime_error("Merged layout regression: " +
+                std::string(reinterpret_cast<const char*>(utf8Name.data()), utf8Name.size()));
+        }
     }
     KeyboardLayout_SetOverlayPresetIndex(previousOverlayIndex);
     KeyboardLayout_ArmFirstRunSelection();

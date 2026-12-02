@@ -104,7 +104,7 @@ inline bool Positive(unsigned which){
     c.RequireResponseSync();
     io.delayMarker=which==3?5:0;io.delayStatus=which==1?7:0;io.delayFetch=which==2?11:0;
     if(which==4)io.version=0xfedcba98; // Version is evidence, never an admission allowlist.
-    const unsigned units=(which==5 || which==8)?1000:100;
+    const std::uint16_t units=(which==5 || which==8)?1000:100;
     if(which==12){io.visible={};io.visible[1]=0xf0;io.visible[8]=129;}
     if(which==10 || which==13 || which==15){
         io.noMarker=which==10;io.wrongEcho=which==13;io.echoMarker=which==15;rongyuan::Values p{};p.fill(77);
@@ -142,7 +142,7 @@ inline bool Positive(unsigned which){
     // Every valid source page is admitted, including byte-for-byte F7/F0 shapes.
     if(which==7){io.depth[0]=257;io.depth[2]=257;io.depth[3]=1;}
     else if(which==8){io.depth[0]=496;io.depth[3]=3840;}
-    else if(which!=9){io.depth[14]=units*2;io.depth[9]=units;}
+    else if(which!=9){io.depth[14]=static_cast<std::uint16_t>(units*2);io.depth[9]=units;}
     if(which==6)for(unsigned page=0;page<4;++page)io.depth[32*page]=37;
     std::array<std::uint16_t,128> frame{};
     if(!c.Frame(units,frame) || frame!=io.depth)return false;

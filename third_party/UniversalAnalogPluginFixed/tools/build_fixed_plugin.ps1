@@ -18,6 +18,21 @@ $PluginOut = Join-Path $DistRoot 'universal-analog-plugin'
 $BuildToolsRoot = Join-Path $RepoRoot '.cache\uap\build-tools'
 $SunRoot = Join-Path $BuildToolsRoot 'Sun'
 
+# Git refuses repositories whose owner differs from the current user ("dubious
+# ownership"), e.g. on FAT/exFAT drives or folders created by an elevated build.
+# Trust only this build-owned dependency cache, for this process and its children,
+# without touching the user's global git configuration.
+function Add-HallJoyCacheSafeDirectory([string]$Path) {
+    $count = 0
+    if ($env:GIT_CONFIG_COUNT) { $count = [int]$env:GIT_CONFIG_COUNT }
+    $value = [IO.Path]::GetFullPath($Path) -replace '\\', '/'
+    Set-Item -LiteralPath "Env:GIT_CONFIG_KEY_$count" -Value 'safe.directory'
+    Set-Item -LiteralPath "Env:GIT_CONFIG_VALUE_$count" -Value $value
+    $env:GIT_CONFIG_COUNT = [string]($count + 1)
+}
+Add-HallJoyCacheSafeDirectory $SunRoot
+Add-HallJoyCacheSafeDirectory $SoupRoot
+
 if (-not $DependencyLock) {
     $DependencyLock = Join-Path $Root '..\..\tools\dependency-lock.json'
 }

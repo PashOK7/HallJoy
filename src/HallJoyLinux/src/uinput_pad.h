@@ -22,8 +22,7 @@ struct PadEvent final
 // emitted; a trailing SYN_REPORT is appended when anything changed.
 // With `full` set every control is emitted (used for the first frame).
 void TranslateFrame(const controller::VirtualControllerFrameV1& previous,
-    const controller::VirtualControllerFrameV1& next, bool full,
-    std::vector<PadEvent>& out);
+    const controller::VirtualControllerFrameV1& next, bool full, std::vector<PadEvent>& out);
 
 // Virtual Xbox 360 compatible pad through /dev/uinput. Games, SDL and Steam
 // see it like an xpad device (045e:028e), so no extra mapping is needed.

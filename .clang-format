@@ -1,0 +1,42 @@
+# HallJoy C/C++ style. Checked on changed lines by `make lint` (tools/lint.py);
+# `make format` applies it. Matches the prevailing code: Allman braces,
+# 4-space indent, `T* name`, 120 columns. Includes are never reordered
+# (windows.h must stay before the Win32 headers that depend on it).
+BasedOnStyle: Microsoft
+Language: Cpp
+Standard: c++20
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 120
+PointerAlignment: Left
+ReferenceAlignment: Left
+SortIncludes: Never
+IncludeBlocks: Preserve
+LineEnding: DeriveLF
+InsertNewlineAtEOF: true
+NamespaceIndentation: None
+FixNamespaceComments: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortLambdasOnASingleLine: All
+AllowShortEnumsOnASingleLine: false
+BreakBeforeBraces: Allman
+AccessModifierOffset: -4
+IndentCaseLabels: false
+SpaceAfterTemplateKeyword: false
+Cpp11BracedListStyle: true
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+AlignTrailingComments: false
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
+AlignEscapedNewlines: DontAlign
+BinPackArguments: true
+BinPackParameters: true
+ContinuationIndentWidth: 4
+MaxEmptyLinesToKeep: 2
+ReflowComments: false

@@ -22,7 +22,8 @@ std::string Trim(const std::string& text)
 
 void AppendUtf8(std::string& out, unsigned codePoint)
 {
-    if (codePoint < 0x80) out += static_cast<char>(codePoint);
+    if (codePoint < 0x80)
+        out += static_cast<char>(codePoint);
     else if (codePoint < 0x800)
     {
         out += static_cast<char>(0xC0 | (codePoint >> 6));
@@ -161,7 +162,7 @@ bool IniFile::Parse(const std::string& utf8Text)
                 break;
             }
         }
-        if (!duplicate) entries.push_back({ key, value });
+        if (!duplicate) entries.push_back({key, value});
     }
     return true;
 }
@@ -186,7 +187,8 @@ std::vector<std::string> IniFile::Keys(const std::string& section) const
     std::vector<std::string> keys;
     const auto found = sections_.find(ToLowerAscii(section));
     if (found == sections_.end()) return keys;
-    for (const Entry& entry : found->second) keys.push_back(entry.key);
+    for (const Entry& entry : found->second)
+        keys.push_back(entry.key);
     return keys;
 }
 

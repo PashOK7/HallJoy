@@ -171,7 +171,8 @@ UINT Track(HWND owner, const std::vector<Item>& items, POINT anchor) {
     SelectObject(dc, oldFont);
     ReleaseDC(h, dc);
     st.contentHeight = y + top;
-    MONITORINFO mi{ sizeof(mi) };
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &mi);
     const RECT work = mi.rcWork;
     width = std::min(width, std::min<int>(S(h, 560), work.right - work.left));

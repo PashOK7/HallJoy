@@ -37,7 +37,7 @@ struct LinuxConfig final
 
     // [Linux] section, ignored by the Windows build.
     int pollHz = 1000;
-    std::string sdkLibrary;   // empty: default dlopen search
+    std::string sdkLibrary; // empty: default dlopen search
     std::string uinputDevice; // empty: /dev/uinput
 
     // Profile shape after loading (for logging).

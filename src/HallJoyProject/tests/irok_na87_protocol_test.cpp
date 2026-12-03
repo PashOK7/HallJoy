@@ -4,6 +4,13 @@
 #include <cassert>
 #include <iostream>
 #include <set>
+#include <array>
+#include <cstdio>
+// Bounded C-string copy into a fixed identity field (replaces strcpy).
+template<std::size_t N> void SetText(std::array<char, N>& out, const char* text)
+{
+    std::snprintf(out.data(), N, "%s", text);
+}
 int main() {
  const std::array<std::array<std::uint8_t,22>,6> rows{{{0x29,0x0,0x3a,0x3b,0x3c,0x3d,0x0,0x3e,0x3f,0x40,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x0,0x0,0x0,0x0},
 {0x35,0x1e,0x1f,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x2d,0x2e,0x0,0x2a,0x49,0x4a,0x4b,0x0,0x0,0x0,0x0},
@@ -36,8 +43,10 @@ int main() {
   if(raw<=40) assert(hid==0x1a && milli==raw*25);
  }
  irok_nd75::DeviceInfo info{};
- std::strcpy(info.controller.data(),"M484");std::strcpy(info.product.data(),"GK8260HERGB");
- assert(irok_na87::IsExpectedDevice(info));std::strcpy(info.product.data(),"X86HERGB");
+ SetText(info.controller, "M484");
+ SetText(info.product, "GK8260HERGB");
+ assert(irok_na87::IsExpectedDevice(info));
+ SetText(info.product, "X86HERGB");
  assert(!irok_na87::IsExpectedDevice(info));
  irok_na87::MapReader invalid;auto r=irok_na87::MapRequest();r[5]=22;r[4]=6;
  assert(!invalid.Feed(r));

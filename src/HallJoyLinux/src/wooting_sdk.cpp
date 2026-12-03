@@ -13,8 +13,7 @@ constexpr unsigned kKeycodeModeHid = 0;
 constexpr int kResultOk = 1;
 constexpr int kResultNoDevices = -1999;
 
-template <typename Fn>
-bool Resolve(void* handle, const char* name, Fn& out, std::string& error)
+template<typename Fn> bool Resolve(void* handle, const char* name, Fn& out, std::string& error)
 {
     out = reinterpret_cast<Fn>(dlsym(handle, name));
     if (out) return true;
@@ -27,19 +26,32 @@ const char* WootingResultName(int result) noexcept
 {
     switch (result)
     {
-    case 1: return "Ok";
-    case -2000: return "UnInitialized";
-    case -1999: return "NoDevices";
-    case -1998: return "DeviceDisconnected";
-    case -1997: return "Failure";
-    case -1996: return "InvalidArgument";
-    case -1995: return "NoPlugins";
-    case -1994: return "FunctionNotFound";
-    case -1993: return "NoMapping";
-    case -1992: return "NotAvailable";
-    case -1991: return "IncompatibleVersion";
-    case -1990: return "DLLNotFound";
-    default: return "Unknown";
+    case 1:
+        return "Ok";
+    case -2000:
+        return "UnInitialized";
+    case -1999:
+        return "NoDevices";
+    case -1998:
+        return "DeviceDisconnected";
+    case -1997:
+        return "Failure";
+    case -1996:
+        return "InvalidArgument";
+    case -1995:
+        return "NoPlugins";
+    case -1994:
+        return "FunctionNotFound";
+    case -1993:
+        return "NoMapping";
+    case -1992:
+        return "NotAvailable";
+    case -1991:
+        return "IncompatibleVersion";
+    case -1990:
+        return "DLLNotFound";
+    default:
+        return "Unknown";
     }
 }
 
@@ -51,8 +63,8 @@ WootingSdk::~WootingSdk()
 bool WootingSdk::Open(const std::string& libraryPath, std::string& error)
 {
     Close();
-    const char* candidates[] = { "libwooting_analog_sdk.so", "/usr/lib/libwooting_analog_sdk.so",
-        "/usr/local/lib/libwooting_analog_sdk.so" };
+    const char* candidates[] = {
+        "libwooting_analog_sdk.so", "/usr/lib/libwooting_analog_sdk.so", "/usr/local/lib/libwooting_analog_sdk.so"};
     if (!libraryPath.empty())
     {
         handle_ = dlopen(libraryPath.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -69,8 +81,7 @@ bool WootingSdk::Open(const std::string& libraryPath, std::string& error)
     {
         const char* reason = dlerror();
         error = std::string("cannot load the Wooting Analog SDK (libwooting_analog_sdk.so): ") +
-            (reason ? reason : "not found") +
-            ". Install the SDK and an analog plugin; see src/HallJoyLinux/README.md.";
+            (reason ? reason : "not found") + ". Install the SDK and an analog plugin; see src/HallJoyLinux/README.md.";
         return false;
     }
     if (!Resolve(handle_, "wooting_analog_initialise", initialise_, error) ||
@@ -95,8 +106,7 @@ bool WootingSdk::InitialiseLoaded(std::string& error)
     if (result < 0)
     {
         error = std::string("Wooting Analog SDK initialisation failed: ") + WootingResultName(result);
-        if (result == -1995)
-            error += " (no analog plugin installed; see README)";
+        if (result == -1995) error += " (no analog plugin installed; see README)";
         return false;
     }
     initialised_ = true;

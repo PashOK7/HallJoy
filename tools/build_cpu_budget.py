@@ -61,6 +61,40 @@ def apply_current() -> None:
     print(result.stdout.strip().split(" handle=")[0], flush=True)
 
 
+# One MSVC compiler process on a large translation unit can take 1-2 GB. cl /MP
+# defaults to one process per logical CPU, which exhausts memory on many-core
+# machines (C1060 "out of heap space", D8040). HallJoy.vcxproj reads this value.
+_CL_GIB_PER_PROCESS = 1.5
+_CL_RESERVED_GIB = 2.0
+_CL_MAX_PROCESSES = 16
+
+
+def available_physical_gib() -> float | None:
+    if os.name != "nt":
+        return None
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32),
+                    ("ullTotalPhys", ctypes.c_uint64), ("ullAvailPhys", ctypes.c_uint64),
+                    ("ullTotalPageFile", ctypes.c_uint64), ("ullAvailPageFile", ctypes.c_uint64),
+                    ("ullTotalVirtual", ctypes.c_uint64), ("ullAvailVirtual", ctypes.c_uint64),
+                    ("ullAvailExtendedVirtual", ctypes.c_uint64)]
+
+    status = MemoryStatus()
+    status.dwLength = ctypes.sizeof(MemoryStatus)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return status.ullAvailPhys / float(1 << 30)
+
+
+def compiler_processes(available_gib: float | None, cpus: int) -> int:
+    limit = max(1, min(cpus, _CL_MAX_PROCESSES))
+    if available_gib is None:
+        return limit
+    by_memory = int((available_gib - _CL_RESERVED_GIB) // _CL_GIB_PER_PROCESS)
+    return max(1, min(limit, by_memory))
+
+
 def main() -> int:
     command = sys.argv[1:]
     if not command or command.pop(0) != "--run" or not command:
@@ -69,6 +103,12 @@ def main() -> int:
     # Failure is explicit; never silently launch an uncapped compiler.
     apply_current()
     env = dict(os.environ, MSBUILDDISABLENODEREUSE="1")
+    if not env.get("HALLJOY_CL_PROCESSES"):  # an explicit value always wins
+        available = available_physical_gib()
+        processes = compiler_processes(available, os.cpu_count() or 1)
+        env["HALLJOY_CL_PROCESSES"] = str(processes)
+        shown = "unknown" if available is None else f"{available:.1f}"
+        print(f"BUILD_MEMORY_BUDGET available_gib={shown} cl_processes={processes}", flush=True)
     return subprocess.run(command, env=env).returncode
 
 

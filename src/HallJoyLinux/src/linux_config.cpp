@@ -8,9 +8,9 @@ namespace halljoy::linux_port
 {
 namespace
 {
-constexpr const char* kAxisNames[] = { "LX", "LY", "RX", "RY" };
-constexpr const char* kButtonNames[] = { "A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Guide",
-    "LS", "RS", "DpadUp", "DpadDown", "DpadLeft", "DpadRight" };
+constexpr const char* kAxisNames[] = {"LX", "LY", "RX", "RY"};
+constexpr const char* kButtonNames[] = {"A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Guide", "LS", "RS", "DpadUp",
+    "DpadDown", "DpadLeft", "DpadRight"};
 static_assert(std::size(kButtonNames) == 15);
 
 bool ReadCode(const std::string& text, std::uint16_t& code)
@@ -28,8 +28,7 @@ bool ReadCode(const std::string& text, std::uint16_t& code)
 
 // Same rule as the Windows loader: the first key lives in "LX_Plus", extra keys
 // in "LX_Plus2".."LX_Plus8"; the list is compacted and de-duplicated.
-bool ReadAnalogKeys(const IniFile& ini, const std::string& section, const std::string& base,
-    bool& found, AxisKeys& out)
+bool ReadAnalogKeys(const IniFile& ini, const std::string& section, const std::string& base, bool& found, AxisKeys& out)
 {
     AxisKeys keys{};
     std::size_t count = 0;
@@ -62,7 +61,7 @@ bool ParseButtonCodes(const std::string& text, std::array<std::uint64_t, keycode
         unsigned code = 0;
         if (!ParseUnsigned(text.substr(begin, end - begin), static_cast<unsigned>(keycode::kCount - 1), code) || !code)
             return false;
-        mask[code / 64] |= std::uint64_t{ 1 } << (code % 64);
+        mask[code / 64] |= std::uint64_t{1} << (code % 64);
         pos = end;
     }
     return true;
@@ -80,10 +79,10 @@ void ResetToDefaults()
     BindingsSnapshot empty{};
     Bindings_Apply(empty);
     // Same as Backend first-run defaults on Windows (backend.cpp).
-    Bindings_SetAxisMinusForPad(0, Axis::LX, 4);  // A
-    Bindings_SetAxisPlusForPad(0, Axis::LX, 7);   // D
+    Bindings_SetAxisMinusForPad(0, Axis::LX, 4); // A
+    Bindings_SetAxisPlusForPad(0, Axis::LX, 7); // D
     Bindings_SetAxisMinusForPad(0, Axis::LY, 22); // S
-    Bindings_SetAxisPlusForPad(0, Axis::LY, 26);  // W
+    Bindings_SetAxisPlusForPad(0, Axis::LY, 26); // W
 }
 
 bool LoadBindings(const IniFile& ini, bool& foundAny, std::string& error)

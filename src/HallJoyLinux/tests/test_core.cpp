@@ -25,15 +25,15 @@ namespace
 int g_failures = 0;
 int g_checks = 0;
 
-#define CHECK(condition)                                                                 \
-    do                                                                                   \
-    {                                                                                    \
-        ++g_checks;                                                                      \
-        if (!(condition))                                                                \
-        {                                                                                \
-            ++g_failures;                                                                \
+#define CHECK(condition) \
+    do \
+    { \
+        ++g_checks; \
+        if (!(condition)) \
+        { \
+            ++g_failures; \
             std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #condition); \
-        }                                                                                \
+        } \
     } while (0)
 
 using Frames = std::array<VirtualControllerFrameV1, BINDINGS_MAX_GAMEPADS>;
@@ -75,18 +75,18 @@ void TestDefaults()
     CHECK(!config.bindingsFromFile);
     CHECK(engine.PadCount() == 1);
     // Linear default curve: full travel beyond DeadzoneHigh (0.90) -> full stick.
-    auto frames = Tick(engine, { { 26, 1.0f } }); // W
+    auto frames = Tick(engine, {{26, 1.0f}}); // W
     CHECK(frames[0].leftStickY == 32767);
     CHECK(frames[0].leftStickX == 0);
-    frames = Tick(engine, { { 4, 1.0f } }); // A
+    frames = Tick(engine, {{4, 1.0f}}); // A
     CHECK(frames[0].leftStickX == -32768);
     CHECK(frames[0].leftStickY == 0); // W released
     // Below the 0.08 deadzone nothing moves.
-    frames = Tick(engine, { { 7, 0.05f } });
+    frames = Tick(engine, {{7, 0.05f}});
     CHECK(frames[0].leftStickX == 0);
     // Half travel is between the endpoints and strictly monotonic.
-    const auto half = Tick(engine, { { 7, 0.5f } })[0].leftStickX;
-    const auto more = Tick(engine, { { 7, 0.7f } })[0].leftStickX;
+    const auto half = Tick(engine, {{7, 0.5f}})[0].leftStickX;
+    const auto more = Tick(engine, {{7, 0.7f}})[0].leftStickX;
     CHECK(half > 0 && half < more && more < 32767);
     // Releasing everything returns to neutral.
     frames = Tick(engine, {});
@@ -114,25 +114,25 @@ void TestWindowsProfile()
     CHECK(config.bindingsFromFile);
     CHECK(engine.PadCount() == 2);
 
-    auto frames = Tick(engine, { { 20, 1.0f }, { 8, 0.5f } });
+    auto frames = Tick(engine, {{20, 1.0f}, {8, 0.5f}});
     CHECK(frames[0].leftTrigger == 255);
     CHECK(frames[0].rightTrigger > 0 && frames[0].rightTrigger < 255);
 
-    frames = Tick(engine, { { 44, 0.3f }, { 9, 0.5f } });
+    frames = Tick(engine, {{44, 0.3f}, {9, 0.5f}});
     CHECK(frames[0].buttons == (ButtonMask(ButtonV1::South) | ButtonMask(ButtonV1::West)));
 
     // Up arrow is both an extra LY_Plus key and DpadUp on pad 1.
-    frames = Tick(engine, { { 82, 1.0f } });
+    frames = Tick(engine, {{82, 1.0f}});
     CHECK(frames[0].leftStickY == 32767);
     CHECK((frames[0].buttons & ButtonMask(ButtonV1::DpadUp)) != 0);
 
     // Pad 2 owns the left/right arrows; pad 1 does not react.
-    frames = Tick(engine, { { 79, 1.0f } });
+    frames = Tick(engine, {{79, 1.0f}});
     CHECK(frames[1].leftStickX == 32767);
     CHECK(frames[0].leftStickX == 0);
 
     // A button below the press threshold (0.10 after the curve) is not pressed.
-    frames = Tick(engine, { { 44, 0.09f } });
+    frames = Tick(engine, {{44, 0.09f}});
     CHECK(frames[0].buttons == 0);
 }
 
@@ -160,10 +160,14 @@ void TestUtf16File()
 void TestCurves()
 {
     InputCurves::Definition linear{};
-    linear.x0 = 0.1f; linear.y0 = 0.0f;
-    linear.x1 = 0.4f; linear.y1 = 0.3f;
-    linear.x2 = 0.7f; linear.y2 = 0.6f;
-    linear.x3 = 1.0f; linear.y3 = 1.0f;
+    linear.x0 = 0.1f;
+    linear.y0 = 0.0f;
+    linear.x1 = 0.4f;
+    linear.y1 = 0.3f;
+    linear.x2 = 0.7f;
+    linear.y2 = 0.6f;
+    linear.x3 = 1.0f;
+    linear.y3 = 1.0f;
     linear.mode = 1;
     linear = InputCurves::Normalize(linear);
     CHECK(InputCurves::Evaluate(linear, 0.05f) == 0.0f);
@@ -188,8 +192,8 @@ void TestCurves()
     MappingEngine engine;
     CHECK(Load("[KeyDeadzone]\n26_Use=1\n26_Mode=1\n26_L=500\n26_H=900\n", config, engine));
     CHECK(config.perKeyCurves == 1);
-    CHECK(Tick(engine, { { 26, 0.45f } })[0].leftStickY == 0);  // inside W's own deadzone
-    CHECK(Tick(engine, { { 22, 0.45f } })[0].leftStickY < 0);   // S still uses the global curve
+    CHECK(Tick(engine, {{26, 0.45f}})[0].leftStickY == 0); // inside W's own deadzone
+    CHECK(Tick(engine, {{22, 0.45f}})[0].leftStickY < 0); // S still uses the global curve
 }
 
 void TestInvertedGlobalCurve()
@@ -203,7 +207,7 @@ void TestInvertedGlobalCurve()
     // ...opposite stick keys are both "pressed" and cancel out...
     CHECK(frames[0].leftStickX == 0);
     // ...and pressing the key releases it.
-    frames = Tick(engine, { { 20, 1.0f } });
+    frames = Tick(engine, {{20, 1.0f}});
     CHECK(frames[0].leftTrigger == 0);
 }
 
@@ -245,14 +249,14 @@ void TestTranslation()
     CHECK(events.back().type == EV_SYN);
 
     VirtualControllerFrameV1 frame{};
-    frame.leftStickY = 32767;  // XInput up
+    frame.leftStickY = 32767; // XInput up
     frame.rightStickY = -32768; // XInput down
     frame.leftTrigger = 200;
     frame.buttons = ButtonMask(ButtonV1::South) | ButtonMask(ButtonV1::West) | ButtonMask(ButtonV1::North) |
         ButtonMask(ButtonV1::DpadUp) | ButtonMask(ButtonV1::DpadLeft) | ButtonMask(ButtonV1::DpadRight);
     TranslateFrame(neutral, frame, false, events);
     bool found = false;
-    CHECK(FindValue(events, EV_ABS, ABS_Y, found) == -32768 && found);  // Linux up is negative
+    CHECK(FindValue(events, EV_ABS, ABS_Y, found) == -32768 && found); // Linux up is negative
     CHECK(FindValue(events, EV_ABS, ABS_RY, found) == 32767 && found);
     CHECK(FindValue(events, EV_ABS, ABS_Z, found) == 200 && found);
     CHECK(FindValue(events, EV_KEY, BTN_A, found) == 1 && found);

@@ -88,7 +88,11 @@ def compile_command(cxx: str, output: Path, sources: list[Path], include: Path) 
         "-pedantic",
         f"-I{include}",
         f"-I{include.parents[2] / 'third_party' / 'UniversalAnalogPluginFixed'}",
-        f"-I{include.parent / 'third_party' / 'ViGEmClient' / 'include'}",
+        # Vendored third-party SDK: a system include keeps its own diagnostics
+        # (e.g. -Wmicrosoft-enum-value in ViGEm/Client.h) out of HallJoy's
+        # warning gate without editing the pinned upstream header.
+        "-isystem",
+        str(include.parent / 'third_party' / 'ViGEmClient' / 'include'),
         *extra_compile_args,
         *map(str, sources),
         # MinGW often supplies this implicitly; clang/MSVC does not. Windows

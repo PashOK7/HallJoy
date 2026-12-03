@@ -100,7 +100,8 @@ public:
     bool Hide(bool restoreMaximized = false) {
         if (hidden_) return true;
         if (!Add()) return false;
-        WINDOWPLACEMENT placement{ sizeof(placement) };
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
         GetWindowPlacement(window_, &placement);
         maximized_ = restoreMaximized || IsZoomed(window_) ||
             (IsIconic(window_) && (placement.flags & WPF_RESTORETOMAXIMIZED));

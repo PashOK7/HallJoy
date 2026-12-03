@@ -23,6 +23,11 @@ clone от очищенного remote main, сверяя `.local/release-state.
   consumed by build/package scripts and shipped with releases.
 - `BUILD.cmd`, `AGENTS.md` and dotfiles — build entry point and repository rules.
 - Optional `Start.cmd` / `Update.cmd` manage a personal `.local/portable/` copy.
+- `Makefile` — developer shortcuts (`make help`): build, check, start, update, sync,
+  `lint`/`format` (clang-format on lines changed since upstream/main, `tools/lint.py`)
+  and `clean`/`distclean` (`tools/clean_build.py`: build/obj and caches; `.cache` is
+  re-downloaded by BUILD.cmd). EXEs, build/bin, build/runtime, evidence and `.local` stay.
+- `.clang-format` — C/C++ style; vendored `third_party/` folders disable formatting.
 - Setup packaging is an explicit `tools/build_windows_installer.ps1` action; it
   creates new packages under `build/packages/` and preserves the ordinary EXE.
 - `docs/releases/` — all versioned release notes, indexed by `README.md`.

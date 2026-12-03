@@ -124,7 +124,8 @@ void Inventory() {
     if (devices == INVALID_HANDLE_VALUE) { SupportLog_Event("inventory.enumeration_failed", 0,SupportLog_Win32(GetLastError())); return; }
     // Read Windows metadata only. No device opens, feature reports or probes.
     for (DWORD index = 0; index < 256 && !stopping.load(); ++index) {
-        SP_DEVINFO_DATA info{sizeof(info)};
+        SP_DEVINFO_DATA info{};
+        info.cbSize = sizeof(info);
         if (!SetupDiEnumDeviceInfo(devices, index, &info)) {
             if (GetLastError() != ERROR_NO_MORE_ITEMS) SupportLog_Event("inventory.enum_error", index,SupportLog_Win32(GetLastError()));
             break;

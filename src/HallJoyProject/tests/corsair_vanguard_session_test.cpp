@@ -32,12 +32,21 @@ static BOOL FakeEnum(HDEVINFO,PSP_DEVINFO_DATA,const GUID*,DWORD index,PSP_DEVIC
     if(index>=discovered.size()){SetLastError(ERROR_NO_MORE_ITEMS);return FALSE;}
     data->Reserved=index;return TRUE;
 }
-static BOOL FakeDetail(HDEVINFO,PSP_DEVICE_INTERFACE_DATA data,PSP_DEVICE_INTERFACE_DETAIL_DATA_W output,DWORD,PDWORD required,PSP_DEVINFO_DATA) {
+static BOOL FakeDetail(HDEVINFO, PSP_DEVICE_INTERFACE_DATA data, PSP_DEVICE_INTERFACE_DETAIL_DATA_W output,
+    DWORD outputBytes, PDWORD required, PSP_DEVINFO_DATA)
+{
     const auto& path=discovered[data->Reserved];
-    if(required)*required=static_cast<DWORD>(offsetof(SP_DEVICE_INTERFACE_DETAIL_DATA_W,DevicePath)+(path.size()+1)*sizeof(wchar_t));
-    if(!output){SetLastError(ERROR_INSUFFICIENT_BUFFER);return FALSE;}
+    const DWORD needed = static_cast<DWORD>(
+        offsetof(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath) + (path.size() + 1) * sizeof(wchar_t));
+    if (required) *required = needed;
+    if (!output || outputBytes < needed)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
     if(failDetail){SetLastError(ERROR_ACCESS_DENIED);return FALSE;}
-    wcscpy(output->DevicePath,path.c_str());return TRUE;
+    std::memcpy(output->DevicePath, path.c_str(), (path.size() + 1) * sizeof(wchar_t));
+    return TRUE;
 }
 static BOOL FakeDestroy(HDEVINFO){return TRUE;}
 static HANDLE FakeCreate(LPCWSTR,DWORD,DWORD,LPSECURITY_ATTRIBUTES,DWORD,DWORD,HANDLE) {

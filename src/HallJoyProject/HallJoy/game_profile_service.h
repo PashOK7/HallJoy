@@ -99,7 +99,9 @@ inline void Show(const std::wstring& message) {
         if (!popup) return;
     }
     HMONITOR mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi{ sizeof(mi) }; GetMonitorInfoW(mon, &mi);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(mon, &mi);
     const UINT dpi = GetDpiForWindow(popup) ? GetDpiForWindow(popup) : 96;
     const int w = MulDiv(280, dpi, 96), h = MulDiv(40, dpi, 96), m = MulDiv(16, dpi, 96);
     SetWindowPos(popup, HWND_TOPMOST, mi.rcWork.right - w - m, mi.rcWork.bottom - h - m, w, h,

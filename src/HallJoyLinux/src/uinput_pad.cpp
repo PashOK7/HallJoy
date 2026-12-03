@@ -26,17 +26,17 @@ struct ButtonCode
     std::uint16_t code;
 };
 constexpr ButtonCode kButtons[] = {
-    { ButtonV1::South, BTN_A },
-    { ButtonV1::East, BTN_B },
-    { ButtonV1::West, BTN_X },
-    { ButtonV1::North, BTN_Y },
-    { ButtonV1::LeftShoulder, BTN_TL },
-    { ButtonV1::RightShoulder, BTN_TR },
-    { ButtonV1::Select, BTN_SELECT },
-    { ButtonV1::Start, BTN_START },
-    { ButtonV1::Home, BTN_MODE },
-    { ButtonV1::LeftStick, BTN_THUMBL },
-    { ButtonV1::RightStick, BTN_THUMBR },
+    {ButtonV1::South, BTN_A},
+    {ButtonV1::East, BTN_B},
+    {ButtonV1::West, BTN_X},
+    {ButtonV1::North, BTN_Y},
+    {ButtonV1::LeftShoulder, BTN_TL},
+    {ButtonV1::RightShoulder, BTN_TR},
+    {ButtonV1::Select, BTN_SELECT},
+    {ButtonV1::Start, BTN_START},
+    {ButtonV1::Home, BTN_MODE},
+    {ButtonV1::LeftStick, BTN_THUMBL},
+    {ButtonV1::RightStick, BTN_THUMBR},
 };
 
 // XInput: +Y is up. Linux joystick convention (and xpad): +Y is down.
@@ -90,12 +90,12 @@ bool SetupAbs(int fd, std::uint16_t code, std::int32_t minimum, std::int32_t max
 }
 
 void TranslateFrame(const controller::VirtualControllerFrameV1& previous,
-    const controller::VirtualControllerFrameV1& next, bool full,
-    std::vector<PadEvent>& out)
+    const controller::VirtualControllerFrameV1& next, bool full, std::vector<PadEvent>& out)
 {
     out.clear();
-    const auto emit = [&](std::uint16_t type, std::uint16_t code, std::int32_t before, std::int32_t after) {
-        if (full || before != after) out.push_back({ type, code, after });
+    const auto emit = [&](std::uint16_t type, std::uint16_t code, std::int32_t before, std::int32_t after)
+    {
+        if (full || before != after) out.push_back({type, code, after});
     };
     emit(EV_ABS, ABS_X, previous.leftStickX, next.leftStickX);
     emit(EV_ABS, ABS_Y, LinuxY(previous.leftStickY), LinuxY(next.leftStickY));
@@ -110,7 +110,7 @@ void TranslateFrame(const controller::VirtualControllerFrameV1& previous,
         const std::uint64_t mask = ButtonMask(button.button);
         emit(EV_KEY, button.code, (previous.buttons & mask) ? 1 : 0, (next.buttons & mask) ? 1 : 0);
     }
-    if (!out.empty()) out.push_back({ EV_SYN, SYN_REPORT, 0 });
+    if (!out.empty()) out.push_back({EV_SYN, SYN_REPORT, 0});
 }
 
 UinputPad::~UinputPad()
@@ -133,16 +133,15 @@ bool UinputPad::Create(int padIndex, const std::string& devicePath, std::string&
     bool ok = ioctl(fd_, UI_SET_EVBIT, EV_KEY) == 0 && ioctl(fd_, UI_SET_EVBIT, EV_ABS) == 0;
     for (const ButtonCode& button : kButtons)
         ok = ok && ioctl(fd_, UI_SET_KEYBIT, button.code) == 0;
-    for (std::uint16_t code : { ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ, ABS_HAT0X, ABS_HAT0Y })
+    for (std::uint16_t code : {ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ, ABS_HAT0X, ABS_HAT0Y})
         ok = ok && ioctl(fd_, UI_SET_ABSBIT, code) == 0;
     ok = ok && SetupAbs(fd_, ABS_X, -32768, 32767) && SetupAbs(fd_, ABS_Y, -32768, 32767) &&
-        SetupAbs(fd_, ABS_RX, -32768, 32767) && SetupAbs(fd_, ABS_RY, -32768, 32767) &&
-        SetupAbs(fd_, ABS_Z, 0, 255) && SetupAbs(fd_, ABS_RZ, 0, 255) &&
-        SetupAbs(fd_, ABS_HAT0X, -1, 1) && SetupAbs(fd_, ABS_HAT0Y, -1, 1);
+        SetupAbs(fd_, ABS_RX, -32768, 32767) && SetupAbs(fd_, ABS_RY, -32768, 32767) && SetupAbs(fd_, ABS_Z, 0, 255) &&
+        SetupAbs(fd_, ABS_RZ, 0, 255) && SetupAbs(fd_, ABS_HAT0X, -1, 1) && SetupAbs(fd_, ABS_HAT0Y, -1, 1);
 
     uinput_setup setup{};
     setup.id.bustype = BUS_USB;
-    setup.id.vendor = 0x045e;  // Same identity as a wired Xbox 360 pad so
+    setup.id.vendor = 0x045e; // Same identity as a wired Xbox 360 pad so
     setup.id.product = 0x028e; // SDL/Steam/games apply their standard mapping.
     setup.id.version = 0x0110;
     std::snprintf(setup.name, sizeof(setup.name), "HallJoy Virtual X-Box 360 pad %d", padIndex + 1);

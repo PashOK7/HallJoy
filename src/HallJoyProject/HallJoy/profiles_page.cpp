@@ -513,7 +513,8 @@ void AddRunningApp(HWND h, Page* st, const RECT& anchorContent) {
 
 void BrowseExe(HWND h, Page* st) {
     std::wstring path(32768, L'\0');
-    OPENFILENAMEW of{ sizeof(of) };
+    OPENFILENAMEW of{};
+    of.lStructSize = sizeof(of);
     of.hwndOwner = h; of.lpstrFilter = L"Applications (*.exe)\0*.exe\0\0";
     of.lpstrFile = path.data(); of.nMaxFile = static_cast<DWORD>(path.size());
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -649,7 +650,8 @@ void ExportProfile(HWND h, Page* st) {
     std::wstring path(32768, L'\0');
     const auto suggested = st->selected + prof::kExportExtension;
     std::copy(suggested.begin(), suggested.end(), path.begin());
-    OPENFILENAMEW of{ sizeof(of) };
+    OPENFILENAMEW of{};
+    of.lStructSize = sizeof(of);
     of.hwndOwner = h; of.lpstrFilter = L"HallJoy profile (*.hjprofile)\0*.hjprofile\0\0";
     of.lpstrDefExt = L"hjprofile"; of.lpstrFile = path.data(); of.nMaxFile = static_cast<DWORD>(path.size());
     of.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -661,7 +663,8 @@ void ExportProfile(HWND h, Page* st) {
 
 void ImportProfile(HWND h, Page* st) {
     std::wstring path(32768, L'\0');
-    OPENFILENAMEW of{ sizeof(of) };
+    OPENFILENAMEW of{};
+    of.lStructSize = sizeof(of);
     of.hwndOwner = h; of.lpstrFilter = L"HallJoy profile (*.hjprofile)\0*.hjprofile\0All files\0*.*\0\0";
     of.lpstrFile = path.data(); of.nMaxFile = static_cast<DWORD>(path.size());
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;

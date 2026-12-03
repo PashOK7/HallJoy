@@ -14,7 +14,8 @@ void MappingEngine::Configure(const LinuxConfig& config)
     Bindings_Capture(snapshot);
 
     std::array<bool, keycode::kCount> isBound{};
-    const auto mark = [&](std::uint16_t hid) {
+    const auto mark = [&](std::uint16_t hid)
+    {
         if (keycode::IsSupported(hid)) isBound[hid] = true;
     };
     for (int pad = 0; pad < BINDINGS_MAX_GAMEPADS; ++pad)
@@ -24,20 +25,23 @@ void MappingEngine::Configure(const LinuxConfig& config)
         for (std::size_t axis = 0; axis < configured_xusb::kAxisCount; ++axis)
         {
             pc.axes[axis] = snapshot.axes[pad][axis];
-            for (std::uint16_t hid : pc.axes[axis].minusHids) mark(hid);
-            for (std::uint16_t hid : pc.axes[axis].plusHids) mark(hid);
+            for (std::uint16_t hid : pc.axes[axis].minusHids)
+                mark(hid);
+            for (std::uint16_t hid : pc.axes[axis].plusHids)
+                mark(hid);
         }
         for (std::size_t trigger = 0; trigger < configured_xusb::kTriggerCount; ++trigger)
         {
             pc.triggers[trigger] = snapshot.triggers[pad][trigger];
-            for (std::uint16_t hid : pc.triggers[trigger]) mark(hid);
+            for (std::uint16_t hid : pc.triggers[trigger])
+                mark(hid);
         }
         for (std::size_t button = 0; button < configured_xusb::kButtonCount; ++button)
         {
             pc.buttonMasks[button] = snapshot.buttons[pad][button];
             for (std::size_t chunk = 0; chunk < keycode::kMaskChunkCount; ++chunk)
                 for (std::size_t bit = 0; bit < 64; ++bit)
-                    if (pc.buttonMasks[button][chunk] & (std::uint64_t{ 1 } << bit))
+                    if (pc.buttonMasks[button][chunk] & (std::uint64_t{1} << bit))
                         mark(static_cast<std::uint16_t>(chunk * 64 + bit));
         }
         pc.snappyJoystick = config.snappyJoystick;
@@ -60,7 +64,8 @@ void MappingEngine::Configure(const LinuxConfig& config)
 void MappingEngine::Tick(const std::uint16_t* codes, const float* values, int count,
     std::array<controller::VirtualControllerFrameV1, BINDINGS_MAX_GAMEPADS>& frames) noexcept
 {
-    for (std::uint16_t hid : lastPressed_) raw_[hid] = 0.0f;
+    for (std::uint16_t hid : lastPressed_)
+        raw_[hid] = 0.0f;
     lastPressed_.clear();
     for (int i = 0; i < count; ++i)
     {
@@ -72,7 +77,8 @@ void MappingEngine::Tick(const std::uint16_t* codes, const float* values, int co
     }
     // Every bound key is re-evaluated each tick: inverted keys and
     // anti-deadzones produce output even when the key is not reported.
-    for (std::uint16_t hid : bound_) input_.filtered[hid] = curves_.Apply(hid, raw_[hid]);
+    for (std::uint16_t hid : bound_)
+        input_.filtered[hid] = curves_.Apply(hid, raw_[hid]);
 
     frames.fill({});
     for (int pad = 0; pad < padCount_; ++pad)

@@ -4672,7 +4672,8 @@ static INT_PTR CALLBACK Layout_SaveDialogProc(HWND dialog, UINT msg, WPARAM wPar
         AdjustWindowRectEx(&frame, (DWORD)GetWindowLongPtrW(dialog, GWL_STYLE), FALSE,
             (DWORD)GetWindowLongPtrW(dialog, GWL_EXSTYLE));
         RECT owner{}; GetWindowRect(GetParent(dialog), &owner);
-        MONITORINFO monitor{sizeof(monitor)};
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
         GetMonitorInfoW(MonitorFromWindow(GetParent(dialog), MONITOR_DEFAULTTONEAREST), &monitor);
         const int outerW = frame.right - frame.left, outerH = frame.bottom - frame.top;
         const int x = std::clamp((owner.left + owner.right - outerW) / 2,

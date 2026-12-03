@@ -167,7 +167,11 @@ struct State {
     }
     void Save(){
         wchar_t path[MAX_PATH]=L"HallJoy-gamepad-timing.csv";
-        OPENFILENAMEW dialog{sizeof(dialog)};dialog.hwndOwner=hwnd;dialog.lpstrFile=path;dialog.nMaxFile=MAX_PATH;
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = hwnd;
+        dialog.lpstrFile = path;
+        dialog.nMaxFile = MAX_PATH;
         dialog.lpstrFilter=L"CSV (*.csv)\0*.csv\0\0";dialog.lpstrDefExt=L"csv";
         dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
         if(GetSaveFileNameW(&dialog)){

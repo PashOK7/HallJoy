@@ -2,6 +2,13 @@
 #include "../HallJoy/irok_na87_protocol.h"
 #include <cassert>
 #include <iostream>
+#include <array>
+#include <cstdio>
+// Bounded C-string copy into a fixed identity field (replaces strcpy).
+template<std::size_t N> void SetText(std::array<char, N>& out, const char* text)
+{
+    std::snprintf(out.data(), N, "%s", text);
+}
 int main() {
     for (unsigned scenario=0;scenario<irok_hz94::kAdmissionCaseCount;++scenario) {
         const auto raw=irok_hz94::AdmissionCase(scenario);
@@ -45,7 +52,9 @@ int main() {
     irok_na87::MapReader incomplete(true,true);packet[4]=6;assert(!incomplete.Feed(packet));
     assert(!incomplete.Complete());
     irok_nd75::DeviceInfo identity{};
-    std::strcpy(identity.product.data(),"7187_AUSXHERGB");assert(irok_hz94::Matches(identity));
-    std::strcpy(identity.product.data(),"7186_AUSHERGB");assert(!irok_hz94::Matches(identity));
+    SetText(identity.product, "7187_AUSXHERGB");
+    assert(irok_hz94::Matches(identity));
+    SetText(identity.product, "7186_AUSHERGB");
+    assert(!irok_hz94::Matches(identity));
     std::cout<<"HZ94_ADMISSION_TEST=PASS log38=104_94_10 variants=8 counts=0..132 physical_channels=94 invalid_metadata=2 foreign_identity=1\n";
 }

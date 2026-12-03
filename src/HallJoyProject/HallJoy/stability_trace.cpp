@@ -153,6 +153,9 @@ void SanitizeText(wchar_t* value) noexcept
 #endif
 }
 
+// Memory-mapped trace only; diagnostic builds append to the file directly.
+#if !defined(HALLJOY_DRUNKDEER_DIAGNOSTIC) && \
+    !(defined(HALLJOY_AULA_MINI60_DIAGNOSTIC) || defined(HALLJOY_DEVICE_SUPPORT_LOG))
 bool RemapTraceLocked(std::uint64_t capacity) noexcept
 {
     if (g_traceFile == INVALID_HANDLE_VALUE || capacity == 0 ||
@@ -186,6 +189,7 @@ bool RemapTraceLocked(std::uint64_t capacity) noexcept
     g_traceCapacityBytes = capacity;
     return true;
 }
+#endif
 
 bool AppendBytesLocked(const char* bytes, std::size_t length) noexcept
 {

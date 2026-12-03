@@ -32,7 +32,7 @@ constexpr std::uint64_t VanguardLayoutToken(unsigned region) noexcept {
     default: return 0;
     }
 }
-static_assert(VanguardLayoutToken(1) && VanguardLayoutToken(2) && VanguardLayoutToken(4));
+static_assert(VanguardLayoutToken(1) != 0 && VanguardLayoutToken(2) != 0 && VanguardLayoutToken(4) != 0);
 std::atomic<bool> g_stop{false},g_running{false},g_present{false},g_connected{false},g_busy{false};
 std::atomic<std::uint64_t> g_good{0},g_bad{0},g_last{0},g_topology{0};
 std::atomic<unsigned> g_page{0},g_usage{0},g_inputBytes{0},g_outputBytes{0};

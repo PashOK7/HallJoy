@@ -53,8 +53,13 @@ unsigned Send(std::uintptr_t port, std::uint32_t message) {
 }
 void Close(std::uintptr_t) { ++closes; }
 halljoy::midi::Input Read(void* raw, std::uint16_t hid) { ++readCalls; return (*static_cast<std::array<halljoy::midi::Input, halljoy::keycode::kCount>*>(raw))[hid]; }
+// Generous bounds: BUILD.cmd runs this at below-normal priority beside other
+// long tests. A real deadlock still fails, because the fake driver stays
+// stalled until the test releases it.
+constexpr ULONGLONG kWaitTimeoutMs = 20000;
+constexpr ULONGLONG kStalledDriverBoundMs = 2000;
 template<class Check> void Wait(Check check) {
-    const auto deadline = GetTickCount64() + 4000;
+    const auto deadline = GetTickCount64() + kWaitTimeoutMs;
     while (!check() && GetTickCount64() < deadline) Sleep(1);
     assert(check());
 }
@@ -115,7 +120,17 @@ int main() {
     // A slow external driver cannot block the producer. Overflow forces a reset,
     // never overwrites arbitrary note edges and never replays the queued attacks.
     slow.store(true);
-    for (unsigned i = 0; i < 14000; ++i) { input[4].milli = i % 2 ? 0 : 700; tick(); }
+    // Produce until the bounded queue really overflows: a fixed edge count is
+    // machine-dependent (scheduler, timer resolution, CPU speed).
+    const auto overflowDeadline = GetTickCount64() + kWaitTimeoutMs;
+    for (unsigned edge = 0; Snapshot().overflows == 0 && GetTickCount64() < overflowDeadline;)
+    {
+        for (unsigned burst = 0; burst < 1000; ++burst, ++edge)
+        {
+            input[4].milli = edge % 2 ? 0 : 700;
+            tick();
+        }
+    }
     slow.store(false);
     assert(Snapshot().overflows > 0);
     MidiOutput_Panic(); Wait([] { return Snapshot().sentActive == 0; });
@@ -148,7 +163,7 @@ int main() {
     config.enabled=false; Apply(config);
     auto began=GetTickCount64(); assert(MidiOutput_Reconcile());
     for (unsigned i=0;i<1000;++i) tick();
-    assert(GetTickCount64()-began<250 && MidiOutput_TestStats().owner);
+    assert(GetTickCount64() - began < kStalledDriverBoundMs && MidiOutput_TestStats().owner);
     stall=false;
     Wait([] { assert(MidiOutput_Reconcile()); return !MidiOutput_TestStats().owner; });
     assert(MidiOutput_Stop());

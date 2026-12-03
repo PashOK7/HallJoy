@@ -1,0 +1,13 @@
+# HallJoy for Linux: let the logged-in user create virtual gamepads.
+# systemd-logind grants the active seat user access through the uaccess tag,
+# so no group membership or root is needed.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+# Analog keyboards are read through the Wooting Analog SDK plugins via hidraw.
+# Wooting keyboards (Wooting's own udev rule covers the same devices).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="31e3", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="ff01", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="ff02", TAG+="uaccess"
+# Other analog keyboards: add a line with your keyboard's USB vendor ID
+# (see `lsusb`) to /etc/udev/rules.d/71-halljoy-local.rules, for example
+# SUBSYSTEM=="hidraw", ATTRS{idVendor}=="xxxx", TAG+="uaccess"

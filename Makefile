@@ -13,7 +13,7 @@ PS     := powershell.exe -NoProfile -ExecutionPolicy Bypass -File
 help:
 	$(info HallJoy commands:)
 	$(info   make build        full build from scratch with all checks, same as BUILD.cmd)
-	$(info   .                 output: build/HallJoy.exe and build/HallJoy-setup.exe)
+	$(info   .                 then refreshes build/HallJoy.exe and build/HallJoy-setup.exe)
 	$(info   make build-fast   incremental build with the pinned runtime)
 	$(info   make check        verify the build environment only)
 	$(info   make start        run the portable HallJoy, same as Start.cmd)
@@ -31,6 +31,7 @@ help:
 # BUILD.cmd pauses at the end for double-click use; call its script directly.
 build:
 	$(PS) tools/build.ps1
+	$(PS) tools/publish_build_root.ps1
 
 build-fast:
 	$(PS) tools/build_release.ps1

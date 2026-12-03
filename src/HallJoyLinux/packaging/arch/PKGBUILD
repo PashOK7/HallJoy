@@ -1,0 +1,45 @@
+# Maintainer: HallJoy contributors
+#
+# Builds halljoy-linux from the HallJoy git repository.
+#   cd src/HallJoyLinux/packaging/arch && makepkg -si
+# To build your local checkout instead of GitHub, run:
+#   HALLJOY_SOURCE=/path/to/HallJoy makepkg -si
+
+pkgname=halljoy-linux-git
+pkgver=1.6.19.1
+pkgrel=1
+pkgdesc='Analog (Hall effect) keyboard to virtual Xbox 360 gamepad (HallJoy for Linux)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/PashOK7/HallJoy'
+license=('AGPL-3.0-only')
+depends=('glibc' 'gcc-libs')
+makedepends=('git' 'gcc' 'make')
+optdepends=('systemd: run HallJoy as a user service')
+provides=('halljoy-linux')
+conflicts=('halljoy-linux')
+install=halljoy-linux.install
+source=("halljoy::git+${HALLJOY_SOURCE:-$url.git}")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd halljoy
+  local base
+  base=$(sed -n 's/^#define HALLJOY_VERSION_STRING_FULL "\(.*\)"/\1/p' src/HallJoyProject/HallJoy/version.h)
+  printf '%s.r%s.%s' "$base" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd halljoy/src/HallJoyLinux
+  make
+}
+
+check() {
+  cd halljoy/src/HallJoyLinux
+  make check
+}
+
+package() {
+  cd halljoy/src/HallJoyLinux
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+  install -Dm644 ../../LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

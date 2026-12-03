@@ -1,0 +1,20 @@
+post_install() {
+  modprobe uinput 2>/dev/null || true
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger --subsystem-match=misc --subsystem-match=hidraw 2>/dev/null || true
+  cat <<'EOF'
+==> HallJoy for Linux reads analog keys through the Wooting Analog SDK.
+    Install libwooting_analog_sdk.so and an analog plugin first,
+    see /usr/share/doc/halljoy/README.md.
+==> Quick start:
+    mkdir -p ~/.config/halljoy
+    cp /usr/share/halljoy/halljoy.ini ~/.config/halljoy/
+    halljoy-linux --list-keys        # find key codes
+    systemctl --user enable --now halljoy.service
+EOF
+}
+
+post_upgrade() {
+  udevadm control --reload-rules 2>/dev/null || true
+  echo '==> Restart HallJoy: systemctl --user restart halljoy.service'
+}

@@ -81,6 +81,33 @@ int main()
     assert(!TokenListContains(";garbage;;", token0));
     assert(!TokenListContains(list, ""));
 
+    using halljoy::native_hid::RemoveClaimedInterfaces;
+    const std::vector<std::string> siblingOnly{token1};
+    auto attached = std::vector<std::string>{token0, token1};
+    RemoveClaimedInterfaces(attached, token0);
+    assert(attached == siblingOnly);
+    auto nativeUnplugged = siblingOnly;
+    RemoveClaimedInterfaces(nativeUnplugged, token0);
+    assert(nativeUnplugged == attached);
+    auto newPath = std::vector<std::string>{token0,
+        MakeInterfaceClaimToken(interface0 + L"#new_instance"), token1};
+    RemoveClaimedInterfaces(newPath, token0);
+    assert(newPath.size() == 2 && newPath != attached && newPath.back() == token1);
+    auto previouslyUnclaimed = std::vector<std::string>{token0, token1};
+    RemoveClaimedInterfaces(previouslyUnclaimed, "");
+    assert(previouslyUnclaimed.size() == 2);
+
+    const std::wstring replacementPath = interface0 + L"#new_instance";
+    assert(!registry.Replace(0x1ca6, 0x0529, interface0, replacementPath, Protocol::Hex80));
+    assert(!registry.Replace(0x1ca6, 0x0529, interface0, interface1, Protocol::Spark));
+    assert(!registry.Replace(0x1ca6, 0x0529, interface0, interface0_variant, Protocol::Spark));
+    assert(registry.IsClaimedBy(interface0, Protocol::Spark) && registry.IsClaimedBy(interface1, Protocol::Hex80));
+    assert(registry.Replace(0x1ca6, 0x0529, interface0, replacementPath, Protocol::Spark));
+    assert(!registry.IsClaimed(interface0) && registry.IsClaimedBy(replacementPath, Protocol::Spark));
+    assert(registry.IsClaimedBy(interface1, Protocol::Hex80) && registry.Claims().size() == 2);
+    assert(std::is_sorted(registry.Claims().begin(), registry.Claims().end(),
+        [](const auto& a, const auto& b) { return a.token < b.token; }));
+
     // Identical VID/PID composite interfaces must remain independently owned
     // through enumeration reorders and reconnect generations.
     std::vector<std::wstring> interfaces;

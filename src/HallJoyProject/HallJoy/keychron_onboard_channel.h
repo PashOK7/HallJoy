@@ -9,7 +9,11 @@
 #include <vector>
 namespace halljoy::k4_onboard {
 struct Device { std::wstring path,serial; std::uint16_t revision=0; };
-std::vector<Device> EnumerateDevices();
+std::vector<Device> EnumerateDevices(bool passiveUnclaimedOnly = false);
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+bool DepthRouteSelected() noexcept;
+bool DepthRoutePreparedFor(const wchar_t* path) noexcept;
+#endif
 // True while any USB device node of the K4 HE (3434:0E40) is present, including
 // while its HID interfaces are still being (re)created after a mode change.
 // Metadata only: no device handle is opened.
@@ -35,6 +39,7 @@ public:
     WindowsChannel(const WindowsChannel&)=delete;
     WindowsChannel& operator=(const WindowsChannel&)=delete;
     bool Connect();
+    bool FlushReadQueue();
     bool Exchange(const Packet&,Packet&) override;
     bool Read(Packet&) override;
     bool Reconnect(std::uint16_t revision) override;

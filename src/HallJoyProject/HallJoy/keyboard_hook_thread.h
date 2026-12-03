@@ -1,7 +1,28 @@
 #pragma once
 #include <windows.h>
+#include <cstdint>
 namespace halljoy::block_keys {
 // The hook's message pump must never share the UI's disk writes or rendering.
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" std::uint32_t halljoy_keyboard_hook_start_v1(void**, HOOKPROC, void (*)()) noexcept;
+extern "C" void halljoy_keyboard_hook_stop_v1(void*) noexcept;
+
+class KeyboardHookThread {
+    void* worker_ = nullptr;
+public:
+    KeyboardHookThread() = default;
+    KeyboardHookThread(const KeyboardHookThread&) = delete;
+    KeyboardHookThread& operator=(const KeyboardHookThread&) = delete;
+    ~KeyboardHookThread() { Stop(); }
+    DWORD Start(HOOKPROC callback, void (*initialize)()) {
+        return halljoy_keyboard_hook_start_v1(&worker_, callback, initialize);
+    }
+    void Stop() {
+        halljoy_keyboard_hook_stop_v1(worker_);
+        worker_ = nullptr;
+    }
+};
+#else
 // Start/Stop are UI-owned; callback and initialize run exclusively on this thread.
 class KeyboardHookThread {
     HANDLE thread_ = nullptr, ready_ = nullptr;
@@ -48,4 +69,5 @@ public:
         CloseHandle(thread_); thread_ = nullptr; id_ = 0;
     }
 };
+#endif
 }

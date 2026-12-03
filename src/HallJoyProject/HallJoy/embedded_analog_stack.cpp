@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -22,9 +23,8 @@ namespace
 constexpr wchar_t kLegacyInstallArgument[] = L"--halljoy-install-embedded-uap";
 constexpr wchar_t kPrivatePluginFileName[] = L"HallJoyUniversalAnalogHost.dll";
 
-std::wstring g_privatePluginPath;
-EmbeddedAnalogRuntimeLocation g_runtimeLocation = EmbeddedAnalogRuntimeLocation::None;
-DWORD g_lastError = ERROR_SUCCESS;
+std::mutex g_runtimeMutex;
+EmbeddedAnalogRuntimeInfo g_runtime;
 
 bool GetResourceBytes(HINSTANCE hInst, int resourceId, const void*& bytes, DWORD& size)
 {
@@ -193,8 +193,8 @@ bool EnsurePrivatePluginAt(HINSTANCE hInst, const std::wstring& pluginPath,
         DebugLog_Write(L"[embedded.uap] extracting private ABI1 host plugin path=%s", pluginPath.c_str());
         if (!ExtractResourceAtomic(hInst, IDR_UAP_ABIV1, pluginPath))
         {
-            DebugLog_Write(L"[embedded.uap] private extraction failed err=%lu", GetLastError());
-            g_lastError = GetLastError();
+            g_runtime.lastError = GetLastError();
+            DebugLog_Write(L"[embedded.uap] private extraction failed err=%lu", g_runtime.lastError);
             return false;
         }
     }
@@ -207,54 +207,43 @@ bool EnsurePrivatePluginAt(HINSTANCE hInst, const std::wstring& pluginPath,
         resourceOk ? size : 0, match ? 1 : 0);
     if (!match)
     {
-        g_lastError = resourceOk ? ERROR_CRC : GetLastError();
+        g_runtime.lastError = resourceOk ? ERROR_CRC : GetLastError();
         return false;
     }
-    g_privatePluginPath = pluginPath;
-    g_runtimeLocation = location;
-    g_lastError = ERROR_SUCCESS;
+    g_runtime.pluginPath = pluginPath;
+    g_runtime.location = location;
+    g_runtime.lastError = ERROR_SUCCESS;
     return match;
 }
 
 bool EnsurePrivatePlugin(HINSTANCE hInst)
 {
-    g_privatePluginPath.clear();
-    g_runtimeLocation = EmbeddedAnalogRuntimeLocation::None;
-    g_lastError = ERROR_SUCCESS;
+    g_runtime = {};
 
     // Private runtime always lives in AppData, including portable installations.
     const std::wstring perUserPath = BuildPerUserRuntimePath();
     if (perUserPath.empty())
     {
-        g_lastError = GetLastError();
+        g_runtime.lastError = GetLastError();
         return false;
     }
     return EnsurePrivatePluginAt(hInst, perUserPath, EmbeddedAnalogRuntimeLocation::PerUser);
 }
 } // namespace
 
-const std::wstring& EmbeddedAnalogStack_PrivatePluginPath()
+EmbeddedAnalogRuntimeInfo EmbeddedAnalogStack_GetRuntimeInfo()
 {
-    return g_privatePluginPath;
+    const std::lock_guard lock(g_runtimeMutex);
+    return g_runtime;
 }
 
-EmbeddedAnalogRuntimeLocation EmbeddedAnalogStack_RuntimeLocation()
+const wchar_t* EmbeddedAnalogStack_RuntimeLocationName(EmbeddedAnalogRuntimeLocation location) noexcept
 {
-    return g_runtimeLocation;
-}
-
-const wchar_t* EmbeddedAnalogStack_RuntimeLocationName()
-{
-    switch (g_runtimeLocation)
+    switch (location)
     {
     case EmbeddedAnalogRuntimeLocation::PerUser: return L"user";
     default: return L"none";
     }
-}
-
-DWORD EmbeddedAnalogStack_LastError()
-{
-    return g_lastError;
 }
 
 bool EmbeddedAnalogStack_OpenVerifiedPrivatePlugin(
@@ -275,23 +264,26 @@ bool EmbeddedAnalogStack_TryRunInstallerCommand(HINSTANCE hInst, int& exitCode)
     // not start the UI. V6 never writes to Program Files and never requests UAC.
     if (!wcsstr(GetCommandLineW(), kLegacyInstallArgument))
         return false;
+    const std::lock_guard lock(g_runtimeMutex);
     exitCode = EnsurePrivatePlugin(hInst) ? ERROR_SUCCESS : ERROR_WRITE_FAULT;
     return true;
 }
 
 bool EmbeddedAnalogStack_Prepare(HINSTANCE hInst)
 {
+    const std::lock_guard lock(g_runtimeMutex);
     if (!EnsurePrivatePlugin(hInst))
     {
         StabilityTrace_WriteCritical(L"ERROR", L"embedded-uap", L"prepare.failed",
-            L"error=%lu system_sdk_required=0", g_lastError);
+            L"error=%lu system_sdk_required=0", g_runtime.lastError);
         return false;
     }
 
+    const auto location = EmbeddedAnalogStack_RuntimeLocationName(g_runtime.location);
     DebugLog_Write(L"[embedded.stack] mode=direct_private_abi1 location=%s wooting_sdk_loaded=0 system_plugin_modified=0 uac_required=0",
-        EmbeddedAnalogStack_RuntimeLocationName());
+        location);
     StabilityTrace_Write(L"INFO", L"embedded-uap", L"prepare.ok",
         L"location=%s exact_resource_match=1 system_sdk_required=0",
-        EmbeddedAnalogStack_RuntimeLocationName());
+        location);
     return true;
 }

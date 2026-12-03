@@ -56,6 +56,9 @@
 #include "mouse_bind_codes.h"
 #include "backend_curve.h"
 #include "configured_xusb_builder.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "rust_mapping_runtime.h"
+#endif
 #include "provider_v2_controller_shadow.h"
 #include "provider_v2_qualification_model.h"
 #include "xusb_output_adapter.h"
@@ -2185,14 +2188,19 @@ static PadFramePair BuildReportFramesForPad(int padIndex, HidCache& cache,
         g_providerV2ShadowReportBuilderState[stateIndex] =
             g_qualifiedReportBuilderState[stateIndex];
     }
-    pair.qualified = halljoy::configured_xusb::BuildReport(configuration,
-        qualifiedInput, g_qualifiedReportBuilderState[stateIndex]);
+#if defined(HALLJOY_RUST_MAPPING)
+    constexpr auto buildFrame = halljoy::rust_mapping_runtime::BuildReport;
+#else
+    constexpr auto buildFrame = halljoy::configured_xusb::BuildReport;
+#endif
+    pair.qualified = buildFrame(configuration, qualifiedInput,
+        g_qualifiedReportBuilderState[stateIndex]);
 #if defined(HALLJOY_INPUT_PATH_DIAGNOSTIC)
     halljoy::input_path::Add(Settings_GetBlockBoundKeys(), halljoy::input_path::BuiltFrames);
     if (halljoy::provider_v2_shadow::CompareFrames(pair.qualified, {}))
         halljoy::input_path::Add(Settings_GetBlockBoundKeys(), halljoy::input_path::ActiveFrames);
 #endif
-    pair.shadow = halljoy::configured_xusb::BuildReport(configuration,
+    pair.shadow = buildFrame(configuration,
         shadowInput, g_providerV2ShadowReportBuilderState[stateIndex]);
     if (shadowTick.eligible)
     {
@@ -2852,8 +2860,10 @@ bool Backend_Init()
     return preUapReady;
 #endif
 
-    DebugLog_Write(L"[backend.init] wooting_analog_initialise begin");
+    const bool nativeOnly = AnalogHostClient_NativeOnly();
+    if (!nativeOnly)
     {
+        DebugLog_Write(L"[backend.init] wooting_analog_initialise begin");
         halljoy::perf::Scope uapInit("backend.uap_initialise");
         wootingInit = wooting_analog_initialise();
     }
@@ -2861,7 +2871,7 @@ bool Backend_Init()
     // The SDK/plugin now run in an isolated child process. Reinstalling the
     // handler here remains a cheap integrity check for the HallJoy process.
     DebugLog_InstallCrashHandler();
-    if (wootingInit >= 0)
+    if (!nativeOnly && wootingInit >= 0)
     {
         g_wootingReady.store(true, std::memory_order_release);
         SetKeycodeModeWithLog(WootingAnalog_KeycodeType_HID, L"init", 0);
@@ -2880,7 +2890,7 @@ bool Backend_Init()
             DebugLog_Write(L"[backend.init] device snapshot skipped by config");
         }
     }
-    if (wootingInit < 0)
+    if (!nativeOnly && wootingInit < 0)
     {
         switch ((WootingAnalogResult)wootingInit)
         {
@@ -2912,6 +2922,11 @@ bool Backend_Init()
             initIssues &= ~BackendInitIssue_Unknown;
     }
 
+    if (nativeOnly)
+    {
+        SupportLog_Event("backend.native_only", 1);
+        halljoy::perf::Mark("backend.native_only");
+    }
 #ifndef HALLJOY_DISABLE_MIDI
     MidiOutput_SetLifecycleWake(&RuntimeSupervisor_NotifyOptionalOutputs);
     halljoy::observation::wake.store(&RealtimeLoop_NotifyInputChanged,std::memory_order_release);
@@ -3285,6 +3300,9 @@ void Backend_Tick()
     // native SparkLink/Sayo/addressed backends. This also allows simultaneous rate
     // comparison instead of silently disabling Wooting/Madlions when IROK is present.
     cache.wootingReady = g_wootingReady.load(std::memory_order_acquire);
+#if defined(HALLJOY_RUST_MAPPING)
+    cache.wootingReady = cache.wootingReady && AnalogHostClient_IsInitialised();
+#endif
     cache.mode = (WootingAnalog_KeycodeType)g_keycodeMode.load(std::memory_order_relaxed);
     static uint32_t s_lastHandledKeyEventSeq = 0;
     static ULONGLONG s_lastFullAssistTickMs = 0;
@@ -3320,7 +3338,8 @@ void Backend_Tick()
     ProviderV2ShadowTick providerV2Shadow{};
     bool providerV2Projected = false;
     std::uint64_t providerV2SampleGeneration = 0;
-    auto providerV2Lease = AnalogHostClient_AcquireProviderV2Snapshot();
+    auto providerV2Lease = uapTickCaptured ? AnalogHostClient_AcquireProviderV2Snapshot() :
+        AnalogHostProviderV2ReadLease{};
     const bool providerV2LeaseMatchesDense = uapTickCaptured &&
         providerV2Lease &&
         halljoy::provider_v2_shadow::MatchesCapturedPublication(
@@ -4397,6 +4416,7 @@ void Backend_NotifyDeviceChange()
 {
     if (!g_runtimeAdmission.load(std::memory_order_acquire))
         return;
+    NativeAnalogBackends_RequestDiscovery();
     // The UAP child deliberately has no periodic discovery thread.  Forward
     // topology notifications to its supervisor, which filters UAP source changes before a
     // bounded replacement and never enumerates HID from the UI thread.
@@ -4407,6 +4427,11 @@ void Backend_NotifyDeviceChange()
     // the child is starting. Its owner already detects failures/timeouts and
     // retries with bounded backoff, including after a driver becomes available.
 
+}
+
+bool Backend_IsPhysicalKeyDown(uint16_t hid) noexcept
+{
+    return hid < g_physicalDown.size() && g_physicalDown[hid].load(std::memory_order_relaxed) != 0;
 }
 
 void Backend_NotifyKeyboardEvent(

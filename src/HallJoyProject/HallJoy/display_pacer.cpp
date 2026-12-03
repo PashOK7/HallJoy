@@ -2,14 +2,60 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <process.h>
-#include <dxgi.h>
-#include <dwmapi.h>
-
 #include "display_pacer.h"
 
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" {
+double halljoy_display_pacer_now_v1();
+void* halljoy_display_pacer_create_v1();
+void halljoy_display_pacer_destroy_v1(void* handle);
+void halljoy_display_pacer_start_v1(void* handle, HWND window, UINT message, HMONITOR monitor);
+void halljoy_display_pacer_stop_v1(void* handle);
+void halljoy_display_pacer_set_monitor_v1(void* handle, HMONITOR monitor);
+double halljoy_display_pacer_consume_v1(void* handle, WPARAM ticket);
+}
+
+namespace halljoy::display_pacer {
+
+double NowSeconds() { return halljoy_display_pacer_now_v1(); }
+
+Pacer::~Pacer() {
+    if (handle_) halljoy_display_pacer_destroy_v1(handle_);
+}
+
+bool Pacer::Start(HWND target, UINT message, HMONITOR monitor) {
+    if (!handle_) handle_ = halljoy_display_pacer_create_v1();
+    if (!handle_) return false;
+    halljoy_display_pacer_start_v1(handle_, target, message, monitor);
+    running_ = true;
+    return true;
+}
+
+void Pacer::Stop() {
+    if (!running_) return;
+    halljoy_display_pacer_stop_v1(handle_);
+    running_ = false;
+    frameTime_ = 0.0;
+}
+
+void Pacer::SetMonitor(HMONITOR monitor) {
+    if (running_) halljoy_display_pacer_set_monitor_v1(handle_, monitor);
+}
+
+bool Pacer::FrameConsumed(WPARAM ticket) {
+    if (!running_) return false;
+    const double frameTime = halljoy_display_pacer_consume_v1(handle_, ticket);
+    if (frameTime <= 0.0) return false;
+    frameTime_ = frameTime;
+    return true;
+}
+
+} // namespace halljoy::display_pacer
+#else
+#include <process.h>
+#include <dxgi.h>
+
 #pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "Dwmapi.lib")
 
 namespace halljoy::display_pacer {
 
@@ -24,9 +70,9 @@ namespace {
 IDXGIOutput* OutputFor(IDXGIFactory1* factory, HMONITOR monitor) {
     if (!factory || !monitor) return nullptr;
     IDXGIAdapter1* adapter = nullptr;
-    for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+    for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)); ++a) {
         IDXGIOutput* output = nullptr;
-        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+        for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)); ++o) {
             DXGI_OUTPUT_DESC desc{};
             if (SUCCEEDED(output->GetDesc(&desc)) && desc.Monitor == monitor) { adapter->Release(); return output; }
             output->Release();
@@ -36,6 +82,8 @@ IDXGIOutput* OutputFor(IDXGIFactory1* factory, HMONITOR monitor) {
     return nullptr;
 }
 }
+
+Pacer::~Pacer() { Stop(); }
 
 bool Pacer::Start(HWND target, UINT message, HMONITOR monitor) {
     if (shared_) { shared_->monitor.store(monitor); return true; }
@@ -83,7 +131,9 @@ unsigned __stdcall Pacer::Run(void* parameter) {
         } else if (waited) {
             instantReturns = 0;
         }
-        if (!waited && FAILED(DwmFlush())) Sleep(8);
+        // A static or remote desktop may never flush a composition. Keep
+        // fallback waits bounded so animations can supply the next frame.
+        if (!waited) Sleep(8);
         if (shared->stop.load()) break;
         shared->frameTime.store(NowSeconds());
         if (!shared->posted.exchange(true) && !PostMessageW(shared->target, shared->message, 0, 0))
@@ -95,3 +145,4 @@ unsigned __stdcall Pacer::Run(void* parameter) {
 }
 
 } // namespace halljoy::display_pacer
+#endif

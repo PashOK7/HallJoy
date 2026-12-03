@@ -284,8 +284,8 @@ void SupportLog(const wchar_t* fmt, ...)
 ScopedHandle OpenPath(const std::wstring& path, DWORD access, bool overlapped)
 {
     const DWORD flags = FILE_ATTRIBUTE_NORMAL | (overlapped ? FILE_FLAG_OVERLAPPED : 0);
-    return ScopedHandle(CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        nullptr, OPEN_EXISTING, flags, nullptr));
+    return ScopedHandle(halljoy::hid::OpenDevice(path.c_str(), access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, flags));
 }
 
 std::wstring ReadHidString(HANDLE handle, BOOLEAN (__stdcall *fn)(HANDLE, PVOID, ULONG))
@@ -1173,11 +1173,15 @@ std::uint16_t Normalise(std::uint8_t keyId, std::uint16_t raw)
     }
     if (raw > released && raw < 20000) { released = raw; releaseAtomic.store(raw, std::memory_order_relaxed); }
     if (raw < bottom && raw > 500) { bottom = raw; bottomAtomic.store(raw, std::memory_order_relaxed); }
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_addressed_milli(raw, released, bottom, false);
+#else
     if (released <= bottom + 256 || raw >= released) return 0;
     const std::uint32_t den = released - bottom;
     std::uint16_t milli = static_cast<std::uint16_t>(std::min<std::uint32_t>(1000,
         ((released - raw) * 1000u + den / 2u) / den));
     return milli < 8 ? 0 : milli;
+#endif
 }
 
 void PushTrace(const addressed::PollPlan& plan, std::uint64_t sendUs, std::uint64_t receiveUs,
@@ -1326,6 +1330,17 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
         return;
     }
 
+#if defined(HALLJOY_RUST_MAPPING)
+    static_assert(ipi::kBatchKeys == addressed::kMaxKeysPerPacket);
+    std::array<HallJoyAddressedSample, ipi::kBatchKeys> decoded{};
+    if (!halljoy_addressed_samples(packet, plan.keyIds.data(), plan.count,
+                                   g_ipiUuid.load(std::memory_order_acquire) != 0, decoded.data()))
+    {
+        std::lock_guard<std::mutex> statsLock(g_statsMutex);
+        ++g_stats.invalidResponses;
+        return;
+    }
+#else
     if (g_ipiUuid.load(std::memory_order_acquire))
     {
         ipi::Frame frame{};
@@ -1352,6 +1367,7 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
         }
         seen[keyId] = true;
     }
+#endif
 
     {
         std::lock_guard<std::mutex> lock(g_sessionMutex);
@@ -1373,11 +1389,18 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
     std::array<std::uint16_t, addressed::kMaxKeysPerPacket> milliValues{};
     bool analogueChanged = false;
 
+#if defined(HALLJOY_RUST_MAPPING)
+    for (std::size_t sampleIndex = 0; sampleIndex < plan.count; ++sampleIndex)
+    {
+        const std::uint8_t keyId = decoded[sampleIndex].key;
+        const std::uint16_t raw = decoded[sampleIndex].raw;
+#else
     for (std::uint16_t off = 0; off + 5 < payloadBytes; off += 6)
     {
         const std::uint8_t keyId = packet[8 + off];
         const std::uint16_t raw = static_cast<std::uint16_t>(
             (static_cast<std::uint16_t>(packet[9 + off] & 0x7Fu) << 8) | packet[10 + off]);
+#endif
         std::uint16_t hid = 0;
         {
             std::lock_guard<std::mutex> schedulerLock(g_schedulerMutex);

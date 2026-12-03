@@ -355,6 +355,7 @@ void Backend_GetMouseStickDebug(BackendMouseStickDebug* out);
 void Backend_NotifyDeviceChange();
 
 // Optional hint from low-level keyboard hook for adaptive diagnostics/autofix.
+bool Backend_IsPhysicalKeyDown(uint16_t hid) noexcept;
 void Backend_NotifyKeyboardEvent(
     uint16_t hidHint,
     uint16_t scanCode,

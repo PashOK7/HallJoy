@@ -34,6 +34,8 @@ std::vector<Sent> sentLog;
 std::atomic<unsigned> failNext{0}, openCalls{0}, closes{0};
 std::atomic<bool> missing{false}, slow{false}, rejectStart{false}, stall{false}, enteredSend{false};
 std::atomic<unsigned> lifecycleWakes{0}, readCalls{0};
+std::atomic<std::uint64_t> queueClock{0};
+std::uint64_t QueueClockMs() { return queueClock.load(); }
 halljoy::physical_analog::Publication historyBoard;
 void VisitHistory(void*,halljoy::observation::Sink sink) { historyBoard.Observations(sink); }
 void Wake() noexcept { ++lifecycleWakes; }
@@ -62,7 +64,7 @@ MidiTelemetry Snapshot() { MidiTelemetry out; MidiOutput_GetTelemetry(out); retu
 }
 int main() {
     using namespace halljoy::midi;
-    MidiOutput_TestApi({Open, Send, Close, RejectStart});
+    MidiOutput_TestApi({Open, Send, Close, RejectStart, QueueClockMs});
     MidiOutput_SetLifecycleWake(Wake);
     Profile config;
     assert(!config.enabled);
@@ -82,11 +84,13 @@ int main() {
         afterIdle.enumerations==beforeIdle.enumerations && readCalls==0 && openCalls==0 && lifecycleWakes==0);
     assert(MidiOutput_Stop());
     config.enabled = true; config.depthPressure = false; config.keys[4] = 61;
+    config.blockBoundKeys = true;
     Apply(config);
     std::array<Input, halljoy::keycode::kCount> input{}; input[4].available = true;
     auto tick = [&] { MidiOutput_Tick(Read, &input); };
     assert(MidiOutput_Start()); tick();
     Wait([] { return Snapshot().state == MidiOutputState::Monitor; });
+    assert(!MidiOutput_BlockingProfile());
     input[4].milli = 500; tick();
     assert(Snapshot().generatedActive == 1 && Snapshot().sentActive == 0 && openCalls == 0);
     assert(velocitySaveRequests.load()>0); // No manual Open log was called.
@@ -97,13 +101,22 @@ int main() {
     input[4].milli = 0; tick(); Sleep(1); input[4].milli = 500; tick();
     Wait([] { return Snapshot().sentActive == 1; });
     assert(Snapshot().lastGenerated && Snapshot().lastSent);
+    const auto blocking = MidiOutput_BlockingProfile();
+    assert(blocking && IsBound(*blocking, 4) && !IsBound(*blocking, 5));
+    const auto opensBeforeToggle = openCalls.load();
+    config.blockBoundKeys = false; Apply(config); tick();
+    assert(!MidiOutput_BlockingProfile() && Snapshot().sentActive == 1);
+    config.blockBoundKeys = true; Apply(config); tick();
+    assert(MidiOutput_BlockingProfile() && openCalls == opensBeforeToggle);
     // Panic releases the actual sent note even if the realtime consumer is idle.
     MidiOutput_Panic(); Wait([] { return Snapshot().sentActive == 0; });
     tick(); assert(Snapshot().generatedActive == 0);
     input[4].milli = 0; tick(); Sleep(1); input[4].milli = 800; tick();
     Wait([] { return Snapshot().sentActive == 1; });
     // Switching destination releases the old port and blocks a held-key replay.
-    config.port = L"second fixture"; Apply(config); tick();
+    config.port = L"second fixture"; Apply(config);
+    assert(!MidiOutput_BlockingProfile());
+    tick();
     Wait([] { return closes.load() > 0 && openCalls.load() >= 2; }); tick();
     assert(Snapshot().sentActive == 0);
     input[4].milli = 0; tick(); Sleep(1); input[4].milli = 600; tick();
@@ -112,6 +125,53 @@ int main() {
     Wait([] { return Snapshot().sendErrors != 0; });
     Wait([] { return Snapshot().state == MidiOutputState::Connected; }); tick();
     assert(!Snapshot().sentActive);
+    // A driver stall may finish an in-flight Note On, but no stale edges may follow.
+    input[4].milli=0; tick();
+    enteredSend=false; stall=true;
+    input[4].milli=700; tick();
+    Wait([] { return enteredSend.load(); });
+    input[4].milli=0; tick(); input[4].milli=900; tick();
+    const auto beforeExpiry=Snapshot();
+    queueClock+=80;
+    stall=false;
+    Wait([&] { return Snapshot().queueExpirations==beforeExpiry.queueExpirations+1 &&
+                     Snapshot().sentMessages>=beforeExpiry.sentMessages+3; });
+    const auto expired=Snapshot();
+    // In-flight Note On, cleanup Note Off and sustain-off, no queued reattack.
+    assert(expired.sentMessages==beforeExpiry.sentMessages+3 && !expired.sentActive &&
+        expired.maximumQueueAgeMs==80);
+    tick(); assert(!Snapshot().generatedActive); // Still held, so wait for release.
+    input[4].milli=0; tick(); input[4].milli=800; tick();
+    Wait([] { return Snapshot().sentActive==1; });
+    input[4].milli=0; tick();
+    Wait([] { return Snapshot().sentActive==0; });
+
+    // A blocked sink receives only the latest adjacent pressure before each edge.
+    assert(MidiOutput_Stop());
+    assert(!MidiOutput_BlockingProfile());
+    config.depthPressure=true; Apply(config); assert(MidiOutput_Start());
+    Wait([] { return Snapshot().state==MidiOutputState::Connected; });
+    tick();
+    const auto beforePressure=Snapshot();
+    enteredSend=false; stall=true;
+    input[4].milli=500; tick();
+    Wait([] { return enteredSend.load(); });
+    input[4].milli=700; tick(); input[4].milli=900; tick(); input[4].milli=0; tick();
+    input[4].milli=400; tick(); input[4].milli=800; tick(); input[4].milli=0; tick();
+    stall=false;
+    Wait([&] { return Snapshot().sentMessages>=beforePressure.sentMessages+6; });
+    assert(Snapshot().coalescedPressure==beforePressure.coalescedPressure+3);
+    {
+        std::lock_guard lock(logMutex);
+        const auto base=sentLog.size()-6;
+        assert((sentLog[base].message&0xf0)==0x90 && (sentLog[base+3].message&0xf0)==0x90);
+        assert(sentLog[base+1].message==Message(0xa0,60,114));
+        assert(sentLog[base+4].message==Message(0xa0,60,102));
+        assert(sentLog[base+2].message==Message(0x80,60,0) && sentLog[base+5].message==Message(0x80,60,0));
+    }
+    assert(MidiOutput_Stop());
+    config.depthPressure=false; Apply(config); assert(MidiOutput_Start());
+    Wait([] { return Snapshot().state==MidiOutputState::Connected; });
     // A slow external driver cannot block the producer. Overflow forces a reset,
     // never overwrites arbitrary note edges and never replays the queued attacks.
     slow.store(true);
@@ -251,9 +311,116 @@ int main() {
     {std::lock_guard lock(velocityLogMutex);exportedBytes=velocityLog.size();}
     velocityProvider.load()();
     {std::lock_guard lock(velocityLogMutex);assert(velocityLog.size()==exportedBytes);}
+    // Real output owner, digital sources interleaved with the analog journal.
+    // F1/F2 replace left Shift/Ctrl. Two sustain bindings share one CC64 owner.
+    config = {};
+    config.enabled=true;config.port=L"pedal fixture";config.depthPressure=false;config.paletteChannel=3;
+    VirtualPianoPreset(config);
+    config.keys[225]=config.keys[224]=0;
+    config.keys[58]=kShiftBinding;config.keys[59]=kControlBinding;
+    config.keys[60]=SustainBinding(3);
+    Apply(config);
+    historyBoard.Clear();
+    assert(historyBoard.Bind(1,13) && historyBoard.Bind(2,32));
+    historyBoard.Publish(1,0,50000);historyBoard.Publish(2,0,50000);
+    assert(MidiOutput_Start());
+    Wait([] {return Snapshot().state==MidiOutputState::Connected;});
+    auto consume = [&] { MidiOutput_Tick(Read,&input,VisitHistory); };
+    consume();
+    auto digitalTick=GetTickCount64();
+    auto key = [&](unsigned hid, bool down) { MidiOutput_ObserveDigitalKey(hid,down,++digitalTick); };
+    std::size_t sentBefore;
+    { std::lock_guard lock(logMutex); sentBefore=sentLog.size(); }
+    const auto messagesBefore=Snapshot().sentMessages;
+    key(44,true);key(60,true);key(44,false); // The second pedal still owns sustain.
+    key(59,true);key(228,true);key(228,false); // F2 still owns the Ctrl layer.
+    historyBoard.Publish(1,700,50001);
+    key(59,false);
+    MidiOutput_ObserveDigitalKey(59,true,digitalTick-1); // Delayed duplicate.
+    key(58,true);
+    historyBoard.Publish(1,950,50002); // Still C8 on this held voice.
+    historyBoard.Publish(2,800,50003); // Shift+3 is silent.
+    historyBoard.Publish(1,0,50004);
+    key(58,false);
+    historyBoard.Publish(2,0,50005);
+    key(224,true); // Old hard-wired Ctrl is now unbound.
+    historyBoard.Publish(1,700,50006);historyBoard.Publish(1,0,50007);
+    key(224,false);key(60,false);
+    consume();
+    Wait([&] { return Snapshot().sentMessages >= messagesBefore+6; });
+    {
+        std::lock_guard lock(logMutex);
+        constexpr unsigned top=3*128+108, normal=3*128+81;
+        assert(sentLog.size()==sentBefore+6);
+        assert(sentLog[sentBefore].message==SustainMessage(3,true));
+        assert((sentLog[sentBefore+1].message&0xf0)==0x90 && Address(sentLog[sentBefore+1].message)==top);
+        assert(sentLog[sentBefore+2].message==Message(0x80,top,0));
+        assert((sentLog[sentBefore+3].message&0xf0)==0x90 && Address(sentLog[sentBefore+3].message)==normal);
+        assert(sentLog[sentBefore+4].message==Message(0x80,normal,0));
+        assert(sentLog[sentBefore+5].message==SustainMessage(3,false));
+    }
+    // A pedal by itself is owned by the output, including Panic and unplug.
+    key(44,true);consume();
+    Wait([&] {return Snapshot().sentMessages==messagesBefore+7;});
+    MidiOutput_Panic();
+    Wait([&] {return Snapshot().sentMessages==messagesBefore+8;});
+    {
+        std::lock_guard lock(logMutex);
+        assert(sentLog.back().message==SustainMessage(3,false));
+    }
+    consume();key(44,true);consume(); // Held/repeated input after Panic cannot rearm.
+    key(44,false);key(44,true);consume();
+    Wait([&] {return Snapshot().sentMessages>=messagesBefore+9;});
+    assert(Snapshot().sentMessages==messagesBefore+9);
+    MidiOutput_ReleaseDigitalControls(++digitalTick);consume();
+    Wait([&] {return Snapshot().sentMessages==messagesBefore+10;});
+    {
+        std::lock_guard lock(logMutex);
+        assert(sentLog.back().message==SustainMessage(3,false));
+    }
+    // Close a failing destination with both a note and pedal still owned.
+    // A replacement port cannot receive a stale attack or sustain-on.
+    constexpr unsigned normal = 3*128+81;
+    key(44,false); key(44,true);
+    historyBoard.Publish(1,700,50100);
+    consume();
+    Wait([&] { return Snapshot().sentMessages==messagesBefore+12 && Snapshot().sentActive==1; });
+    std::uintptr_t oldPort;
+    {
+        std::lock_guard lock(logMutex);
+        oldPort=sentLog.back().port;
+        assert(sentLog[sentLog.size()-2].message==SustainMessage(3,true));
+    }
+    const auto closesBeforeLoss=closes.load();
+    const auto errorsBeforeLoss=Snapshot().sendErrors;
+    missing.store(true);
+    failNext.store(67);
+    historyBoard.Publish(1,0,50101); consume();
+    Wait([&] { return closes.load()>closesBeforeLoss && Snapshot().sendErrors==errorsBeforeLoss+1; });
+    {
+        std::lock_guard lock(logMutex);
+        const auto& noteOff=sentLog[sentLog.size()-2];
+        const auto& pedalOff=sentLog.back();
+        assert(noteOff.port==oldPort && noteOff.message==Message(0x80,normal,0));
+        assert(pedalOff.port==oldPort && pedalOff.message==SustainMessage(3,false));
+    }
+    historyBoard.Publish(1,700,50102); consume();
+    missing.store(false);
+    Wait([] { return Snapshot().state==MidiOutputState::Connected; });
+    consume();
+    assert(!Snapshot().sentActive && Snapshot().sentMessages==messagesBefore+14);
+    key(44,false);
+    historyBoard.Publish(1,0,50103); consume();
+    historyBoard.Publish(1,700,50104); consume();
+    Wait([&] { return Snapshot().sentActive==1; });
+    {
+        std::lock_guard lock(logMutex);
+        assert(sentLog.back().port!=oldPort && Address(sentLog.back().message)==normal);
+    }
+    assert(MidiOutput_Stop());
     bool attackSeen = false, releaseSeen = false;
     { std::lock_guard<std::mutex> lock(logMutex);
       for (const auto& sent : sentLog) { attackSeen |= (sent.message & 0xF0) == 0x90; releaseSeen |= (sent.message & 0xF0) == 0x80; } }
     assert(attackSeen && releaseSeen);
-    std::cout << "MIDI_OUTPUT_WINDOWS_TEST=PASS monitor sent panic port_switch error recovery queue_overflow stop_restart fake_driver_only opt_in_zero_work disable_cleanup stalled_driver output_independence toggle_race observed_edges history_loss_rearm\n";
+    std::cout << "MIDI_OUTPUT_WINDOWS_TEST=PASS monitor sent panic port_switch error recovery queue_overflow stop_restart fake_driver_only opt_in_zero_work disable_cleanup stalled_driver output_independence toggle_race observed_edges history_loss_rearm portable_controls sustain_cc64\n";
 }

@@ -12,8 +12,12 @@ constexpr UINT WM_APP_PROFILES_OPEN_TAB = WM_APP + 484;
 HWND ProfilesPage_Create(HWND parent, HINSTANCE instance);
 HWND ProfilesPage_Window();
 HWND ProfileSelector_Create(HWND parent, HINSTANCE instance);
-// Places the selector right of the last tab; hides it when there is no room.
-void ProfileSelector_Place(HWND selector, HWND tab);
+// Repositions the selector and invalidates the tab strip after a tab-set change.
+void ProfileSelector_Place(HWND selector, HWND tab, bool tabSetChanged = false);
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool ProfileSelector_TestReflow();
+#endif
 // Service state changed: refresh the selector and the page (deferred while hidden).
 void ProfilesUi_Refresh();
 

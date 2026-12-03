@@ -54,6 +54,10 @@ inline constexpr unsigned KeyboardLayoutChange_StatusOnly=1;
 std::shared_ptr<const KeyboardLayoutSnapshot> KeyboardLayout_GetSnapshot();
 // Worker-safe immutable view. Selection/catalog mutations remain on the UI thread.
 std::shared_ptr<const KeyboardLayoutSnapshot> KeyboardLayout_GetOverlaySnapshot();
+#if defined(HALLJOY_RUST_MAPPING)
+// Initialize only the in-memory catalog in the isolated overlay test process.
+bool KeyboardLayout_InitOverlayTestPresets();
+#endif
 int KeyboardLayout_GetOverlayPresetIndex(); // -1: follow the main preview
 void KeyboardLayout_SetOverlayPresetIndex(int idx);
 void KeyboardLayout_SetOverlayPresetName(const wchar_t* name);

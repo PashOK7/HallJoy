@@ -11,6 +11,7 @@ def read(name: str) -> str:
 
 embedded = read("embedded_analog_stack.cpp")
 host = read("analog_host_client.cpp")
+main = read("main.cpp")
 deps = read("app_deps.cpp")
 backend_h = read("backend.h")
 project = read("HallJoy.vcxproj")
@@ -29,9 +30,25 @@ checks = {
     "extracted runtime is compared to exact embedded bytes":
         embedded.count("ResourceEqualsFile") >= 3 and "exact_resource_match=1" in embedded,
     "verified absolute path is passed to child host":
-        "EmbeddedAnalogStack_PrivatePluginPath()" in host and
+        "EmbeddedAnalogStack_GetRuntimeInfo()" in host and
+        "QuoteArgument(g_client.privatePluginPath)" in host and
         "launch.privatePluginPath = argv[i + 10]" in host and
         "LoadHostApi(api, launch.privatePluginPath)" in host,
+    "application cannot start or prepare the retired plugin":
+        'Include="native_only_analog_host.cpp"' in project and
+        'Include="analog_host_client.cpp"' not in project and
+        'Include="embedded_analog_stack.cpp"' not in project and
+        "EmbeddedAnalogStack_Prepare" not in main,
+    "historical supervisor prepared the plugin only before a needed child launch":
+        host.index("if (g_client.deviceRefreshEvent && !WaitForPossibleUapSource())") <
+        host.index("if (!PreparePrivatePluginForLaunch())") <
+        host.index("const bool created = NativeAnalogRouting_CreateUapChild") and
+        "EmbeddedAnalogStack_Prepare(GetModuleHandleW(nullptr))" in host and
+        "std::lock_guard lock(g_runtimeMutex)" in embedded,
+    "rejected runtime is retried only after the child has been reaped":
+        host.index("if (finalProcessWait != WAIT_OBJECT_0)") <
+        host.index("if (processExitCode == kHostExitPluginLoadFailed)") and
+        "if (processExitCode == kHostExitPluginLoadFailed)\n                g_client.privatePluginPath.clear();" in host,
     "child rechecks the exact embedded image and holds it through load":
         "EmbeddedAnalogStack_OpenVerifiedPrivatePlugin(" in host and
         "HANDLE verifiedPluginLease = nullptr;" in host and

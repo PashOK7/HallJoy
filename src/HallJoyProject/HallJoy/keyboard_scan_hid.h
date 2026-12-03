@@ -11,13 +11,18 @@
 // or Ctrl+Shift+Numpad shortcuts would never match on the digital path.
 inline bool IsSyntheticNumpadShift(DWORD scanCode, bool extended)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy::system_input::halljoy_keyboard_synthetic_shift_v1(scanCode, extended);
+#else
     const DWORD scan = scanCode & 0xFFu;
     return extended && (scan == 0x2A || scan == 0x36);
+#endif
 }
 
 // Physical key identity shared by the low-level hook, Raw Input and the
 // shortcut UI: PC/AT set-1 scan code (+E0) -> USB HID keyboard usage.
-inline std::uint16_t HidFromKeyboardScanCode(DWORD scanCode, bool extended, DWORD vkCode)
+#if !defined(HALLJOY_RUST_MAPPING) || defined(HALLJOY_INPUT_PARITY_TEST)
+inline std::uint16_t HidFromKeyboardScanCodeReference(DWORD scanCode, bool extended, DWORD vkCode)
 {
     if (vkCode == VK_PAUSE) return 72;
     if (vkCode >= VK_F13 && vkCode <= VK_F24)
@@ -146,6 +151,17 @@ inline std::uint16_t HidFromKeyboardScanCode(DWORD scanCode, bool extended, DWOR
     default:
         return 0;
     }
+}
+
+#endif
+
+inline std::uint16_t HidFromKeyboardScanCode(DWORD scanCode, bool extended, DWORD vkCode)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy::system_input::halljoy_keyboard_scan_hid_v1(scanCode, extended, vkCode);
+#else
+    return HidFromKeyboardScanCodeReference(scanCode, extended, vkCode);
+#endif
 }
 
 // Legacy Block Bound Keys setting stored a virtual-key chord: vk | MOD_* << 8.

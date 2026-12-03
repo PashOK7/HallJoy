@@ -31,6 +31,14 @@ int main() {
     CHECK(Match(c, L"C:\\Windows\\explorer.exe", L"") == -1);
     CHECK(Match(c, L"", L"Minecraft") == -1);
     CHECK(AnyTitleRule(c));
+    Catalog tied;
+    tied.games = {{L"game.exe", L"", L"Plain"}, {L"game.exe", L"\u0418\u0433\u0440\u0430", L"Title"},
+        {L"C:/Emu/game.exe", L"", L"Full"}, {L"C:/Emu/game.exe", L"\u0418\u0433\u0440\u0430", L"First"},
+        {L"C:/Emu/game.exe", L"\u0418\u0433\u0440\u0430", L"Second"}};
+    CHECK(Match(tied, L"C:/EMU/GAME.EXE", L"[\u0418\u0433\u0440\u0430]") == 3);
+    CHECK(Match(tied, L"D:/Game.exe", L"[\u0418\u0433\u0440\u0430]") == 1);
+    CHECK(Match(tied, L"C:/EMU/GAME.EXE", L"\u0418\u0433") == 2);
+    CHECK(Match(tied, L"C:/Emu\\game.exe", L"\u0418\u0433") == 0); // Full paths remain literal.
 
     // Keep while running (default): alt-tab keeps the game's profile.
     Policy p;
@@ -83,6 +91,9 @@ int main() {
     CHECK(!hold.ResumeAfterManual(c,F(L"explorer.exe",L"Desktop",200)));
     CHECK(hold.ResumeAfterManual(c,gameFocus)); // leaving and returning resumes, even to the same game
     hold.ManualSelection(gameFocus);
+    CHECK(hold.ResumeAfterManual(c,F(L"javaw.exe",L"Minecraft",400)));
+    hold.ManualSelection(F(L"javaw.exe",L"Launcher",400));
+    CHECK(!hold.ResumeAfterManual(c,F(L"JAVAw.exe",L"Launcher (loading)",400)));
     CHECK(hold.ResumeAfterManual(c,F(L"javaw.exe",L"Minecraft",400)));
     c.automatic=false;CHECK(!hold.ResumeAfterManual(c,gameFocus));c.automatic=true;
     Policy editing;

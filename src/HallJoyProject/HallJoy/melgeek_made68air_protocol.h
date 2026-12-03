@@ -4,6 +4,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_melgeek.h"
+#endif
 
 #include "analog_key_codes.h"
 
@@ -265,17 +268,24 @@ inline constexpr std::uint8_t kMaxPosition = 46;      // fully pressed; observed
 inline constexpr std::size_t kEntryBytes = 4;
 inline constexpr std::size_t kMaxEntries = (kFrameBytes - kHeaderBytes) / kEntryBytes;   // 14
 
+#if defined(HALLJOY_RUST_MAPPING)
+using KeyReading = HallJoyMelgeekReading;
+#else
 struct KeyReading {
     std::uint8_t id = 0;
     std::uint8_t position = 0;   // 0 released .. kMaxPosition fully pressed
     std::uint16_t adc = 0;
 };
+#endif
 
 // Decodes one stream frame (module 08, op 09, CRC ok, whole entries only, ids < kKeyCount).
 // Returns the number of entries written to `out` (at most kMaxEntries), or -1 if the frame is not a
 // valid stream frame (such frames are ignored whole; a partial frame is never half-applied).
 inline int DecodeStreamFrame(const std::uint8_t* frame, std::size_t size, KeyReading* out) noexcept {
     if (!frame || !out) return -1;
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_melgeek_stream(frame, size, out);
+#else
     const Header header = ParseHeader(frame, size);
     if (header.module != kStreamModule || header.op != kStreamOp) return -1;
     if (header.state != CrcState::Ok) return -1;
@@ -292,6 +302,7 @@ inline int DecodeStreamFrame(const std::uint8_t* frame, std::size_t size, KeyRea
         out[i].adc = static_cast<std::uint16_t>(entry[2] | (entry[3] << 8));
     }
     return static_cast<int>(count);
+#endif
 }
 
 // Position (0..46) to HallJoy's 0..1000 depth.

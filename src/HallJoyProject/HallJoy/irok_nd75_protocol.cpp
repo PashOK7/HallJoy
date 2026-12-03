@@ -1,4 +1,7 @@
 #include "irok_nd75_protocol.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_aula.h"
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -162,6 +165,13 @@ bool DecodeLiveEvent(const std::uint8_t* r, std::size_t bytes,
     LiveEvent* out) noexcept
 {
     if (out) *out = {};
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<std::uint16_t, 3> event{};
+    if (!out || !r || bytes < kReportBytes || !halljoy_matrix_21_event(r, false, event.data())) return false;
+    *out = {static_cast<std::uint8_t>(event[0]), static_cast<std::uint8_t>(event[1]),
+            static_cast<std::uint8_t>(event[2])};
+    return true;
+#else
     if (!out || !IsResponse(r, bytes, kWireAnalogCommand) ||
         r[5] < 3u || r[6] != 0x01)
         return false;
@@ -172,6 +182,7 @@ bool DecodeLiveEvent(const std::uint8_t* r, std::size_t bytes,
     if (event.row >= kRows || event.column >= kColumns) return false;
     *out = event;
     return true;
+#endif
 }
 
 ReadFailureAction ClassifyReadFailure(bool stopping, bool timedOut,
@@ -192,9 +203,13 @@ bool TryTravelToMilli(std::uint8_t travel, std::uint16_t* out) noexcept
 
 std::uint16_t ToMilli(std::uint8_t travel) noexcept
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_aula_depth_milli(travel, kNominalTravelMaximum);
+#else
     return static_cast<std::uint16_t>(std::min<std::uint32_t>(1000u,
         (std::uint32_t(travel) * 1000u + kNominalTravelMaximum / 2u) /
             kNominalTravelMaximum));
+#endif
 }
 
 std::size_t MappedKeyCount(const PositionToHid& map) noexcept

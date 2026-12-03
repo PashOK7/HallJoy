@@ -21,6 +21,7 @@ struct Host {
     HWND tab = nullptr;                    // tab control; pages fill its page area
     int count = 0;                         // number of tabs
     HWND (*page)(int index) = nullptr;     // page window of a tab, nullptr if none
+    void (*prepare)(HWND page) = nullptr;  // apply deferred geometry before capture
     void (*commit)(int index) = nullptr;   // show exactly this page (end of a transition)
 };
 
@@ -39,6 +40,10 @@ void JumpTo(int index);
 // The tab page area moved or changed size (call after pages were resized).
 void OnLayout();
 bool Active();
+#if defined(HALLJOY_RUST_MAPPING)
+void EnableRustAnimation(bool enabled);
+bool TestRustAnimation();
+#endif
 // Camera position in tab units while a transition runs (for the tab
 // indicator), otherwise a negative value.
 float IndicatorPosition();

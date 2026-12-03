@@ -2,6 +2,9 @@
 #include <array>
 #include <algorithm>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_rongyuan.h"
+#endif
 #include "attackshark_pro_native_model.h"
 namespace halljoy::sharkdiag {
 using Report=std::array<std::uint8_t,65>;
@@ -20,20 +23,35 @@ inline Report Request(unsigned command,unsigned page=0){
  Report r{};
  if(command!=0x8f && command!=0x80 && command!=0xe5)return r;
  if(command==0xe5 && page>=4)return r;
+#if defined(HALLJOY_RUST_MAPPING)
+ halljoy_ry_request(static_cast<std::uint8_t>(command), command == 0xe5 ? 0xfe : 0,
+                    command == 0xe5 ? 1 : 0, command == 0xe5 ? static_cast<std::uint8_t>(page) : 0,
+                    false, false, r.data());
+ return r;
+#else
  r[1]=static_cast<std::uint8_t>(command);
  if(command==0xe5){r[2]=0xfe;r[3]=1;r[4]=static_cast<std::uint8_t>(page);}
  unsigned sum=0;for(unsigned i=1;i<8;++i)sum+=r[i];r[8]=static_cast<std::uint8_t>(255-sum);return r;
+#endif
 }
 inline unsigned Identity(const Report& r){
+#if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_ry_board(r.data());
+#else
  if(r[0]!=0 || r[1]!=0x8f)return 0;
  return unsigned(r[2])|(unsigned(r[3])<<8)|(unsigned(r[4])<<16)|(unsigned(r[5])<<24);
+#endif
 }
 inline bool Decode(const Report& r,std::array<unsigned,32>& out){
+#if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_shark_depth(r.data(), out.data());
+#else
  if(r[0]!=0)return false;
  // A pending/echoed command is not a raw sample page.
  if(r[1]==0xe5 && r[2]==0xfe && r[3]==1)return false;
  for(unsigned i=0;i<32;++i){out[i]=unsigned(r[1+i*2])|(unsigned(r[2+i*2])<<8);if(out[i]>4096)return false;}
  return true;
+#endif
 }
 struct Key {
  std::uint64_t count=0,positive=0,zero=0,changed=0,released=0,increase=0,decrease=0;

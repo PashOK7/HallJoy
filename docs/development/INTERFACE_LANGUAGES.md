@@ -161,9 +161,25 @@ It compares named-by-index interpolation fields and ordered printf arguments.
 It scans explicit localization calls, known native rendering and control
 arguments, and indirect producers for profile feedback, support banners, analog
 diagnostics, native keyboard status, overlay errors and resource/browser
-captions. The inventory command also detects stale allowlist entries. The
-strict command requires an empty inventory. The audit covers the listed sources
-and patterns, so connect new UI text producers to these checks.
+captions. MIDI settings, tester, output status and MIDI-enabled branches in
+the tab and Remap code also reject raw literals outside translation keys,
+including prose passed as a runtime substitution value. The guard checks
+representative regressions in these paths on each run.
+
+The audit checks placeholder keys and raw text passed as literal dropdown
+items, GDI+ drawing calls and layout/shortcut feedback. It also checks the
+retained Input Overlay item labels, curve-stat format strings and dependency
+dialog fields. Layout-picker action and category labels use AddUiString and
+retain their original catalog mapping. Manufacturer, model and user-supplied
+names use AddString. Input Overlay editor feedback stores a UiMessage and
+resolves it in the current locale. Transient shortcut and delete notices are
+dismissed when the language changes. Profile file filters localize the
+descriptive text while preserving the original file patterns.
+
+The strict command requires an empty inventory and runs in MSBuild before
+compilation, including before Cargo in the Rust working build. The inventory
+command reports stale allowlist entries. Add new indirect UI producers to
+the audit when they use presentation paths it does not yet check.
 
 Keep system-created profile identifiers (including Default), user-entered
 profile names, app names, executable paths, URLs, physical key legends and
@@ -176,3 +192,11 @@ the translation table.
 Owner and native-language review still cover readability, terminology and
 visual presentation. Automated geometry checks exercise all nine languages
 at multiple window widths.
+
+## December 2 localization follow-up
+
+The catalog and native locale tests passed across all nine languages with 762
+entries. The layout editor, optional MIDI and dependency source audits passed.
+The single Rust working EXE passed 38 image checks and was restarted.
+SHA-256: 2285554c94b450d69767ec58943767e757af24a77ddb7b33b693dea947970e54.
+The pre-change sources are in .local/backups/ui-localization-20261202-231247.

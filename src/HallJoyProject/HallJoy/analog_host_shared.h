@@ -28,6 +28,7 @@ namespace HallJoyAnalogHost
         Status_Ready = 2,
         Status_Error = 3,
         Status_Restarting = 4,
+        Status_Standby = 5, // Parent is monitoring HID arrivals with no child.
     };
 
     enum ProviderPlaneStatus : LONG

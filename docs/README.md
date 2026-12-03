@@ -14,16 +14,17 @@ for current records and preserved decisions. No application/device is started.
 | --- | --- | --- |
 | Workspace / Codex | [Agent workflow](development/AGENT_WORKFLOW.md), [project layout](current/PROJECT_LAYOUT.md) | `tools/project_context.py` |
 | Build / tests | [Build](development/BUILD_README.txt), [testing](development/TESTING.md) | `build_release.ps1`, `run_native_backend_checks.py` |
+| Rust migration | [Migration plan](development/RUST_MIGRATION_PLAN.md), [working build](current/RUST_MIGRATION_STAGE1_2026-12-02.md#рабочая-сборка-на-rust) | [build_rust_mapping.ps1](../tools/build_rust_mapping.ps1) |
 | Promote to Supported | [Agent commands and examples](development/SUPPORT_PROMOTION_TOOL.md) | [support_promotion.py](../tools/support_promotion.py), [read_support_sheet.js](../tools/read_support_sheet.js) |
 | Support / Sheet | [Support sync](development/SUPPORT_STATUS_SYNC.md), [Sheet rules](development/KEYBOARD_SHEET_RULES.md) | `supported_layouts.json`, `support_notice_catalog.py` |
 | Layout | [Pipeline](current/LAYOUT_PIPELINE.md), [catalog](KEYBOARD_LAYOUTS.md) | `layout_pipeline.py summary <Brand>` |
 | Protocol / firmware | [Behavior review](development/FIRMWARE_BEHAVIOR_REVIEW.md), [foundation](current/FIRMWARE_FOUNDATION.md), [corpus](current/FIRMWARE_CORPUS.md) | `native_analog_backends.def`, `firmware_inspect.py` |
 | Logs / tester issue | [Diagnostics contract](development/SUPPORT_DIAGNOSTICS_CONTRACT.md) | `analyze_support_log.py`, `support_log.cpp`, `input_trace.cpp` |
 | UI / scrolling | [UI architecture](development/CUSTOM_UI_ARCHITECTURE.md), [transitions](current/TAB_TRANSITIONS_2026-10-03.md) | `custom_page_surface.h`, `custom_page_controls.h` |
-| MIDI | [Final product contract and roadmap](development/MIDI_ROADMAP.md), [current runtime](current/MIDI_RUNTIME_2026-11-08.md), [M2 touch](current/MIDI_M2_TOUCH_2026-11-15.md), [MIDI settings UI](current/MIDI_SETTINGS_UI_2026-11-15.md) | `midi_touch.h`, `midi_output.cpp`, `midi_settings_page.cpp` |
+| MIDI | [Final product contract and roadmap](development/MIDI_ROADMAP.md), [Rust core and output delivery](current/MIDI_RUST_DELIVERY_2026-12-02.md), [runtime baseline](current/MIDI_RUNTIME_2026-11-08.md), [M2 touch](current/MIDI_M2_TOUCH_2026-11-15.md), [MIDI settings UI](current/MIDI_SETTINGS_UI_2026-11-15.md) | `midi_touch.h`, `midi_output.cpp`, `midi_settings_page.cpp` |
 | Interface languages | [Language settings and translation guide](development/INTERFACE_LANGUAGES.md) | `ui_language.h`, `ui_translations.inc`, `keyboard_subpages.cpp` |
 | Profiles / persistence | [Profiles v2](current/GAME_PROFILES_V2_2026-10-03.md), [recovery](current/STARTUP_PROFILE_RECOVERY_2026-09-11.md) | `global_profiles.cpp`, `profile_ini.cpp`, `settings_ini.cpp` |
-| K4 onboard / wireless | [Onboard](current/K4_ONBOARD_ONLY_2026-10-03.md), [wireless](current/K4_WIRELESS_GAMEPAD_2026-10-24.md) | `keychron_onboard_backend.cpp`, `firmware/` |
+| K4 input modes | [Rust and UAP](current/K4_UAP_MODE_2026-12-02.md), [onboard](current/K4_ONBOARD_ONLY_2026-10-03.md), [wireless](current/K4_WIRELESS_GAMEPAD_2026-10-24.md) | `keychron_depth_backend.cpp`, `keychron_onboard_backend.cpp`, `firmware/` |
 | Optional installer / portable helpers | [Packaging](development/WINDOWS_INSTALLER.md), [portable data](PORTABLE.md) | `build_windows_installer.ps1`; default BUILD remains EXE-only |
 | Publication / legal | [Policy](legal/PUBLICATION_POLICY.json), [distribution audit](legal/DISTRIBUTION_AUDIT_2026-09-27.md), [history cleanup](legal/HISTORY_CLEANUP_2026-09-27.md) | `release.py`, `check_publication_inputs.py` |
 

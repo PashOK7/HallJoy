@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <cwctype>
 #include <string>
@@ -83,9 +84,62 @@ inline bool ValidRule(const Rule& r) {
     return true;
 }
 
+#if defined(HALLJOY_RUST_MAPPING)
+namespace rust_profile {
+struct WideText { const void* data; std::size_t length; };
+struct RuleView { WideText exe, title; };
+using ReadRule = void (*)(const void*, std::size_t, RuleView*) noexcept;
+using FoldUnit = std::uint32_t (*)(std::uint32_t) noexcept;
+extern "C" int halljoy_game_profile_match(const RuleView* focus, unsigned unitWidth,
+    std::size_t count, const void* context, ReadRule read, FoldUnit fold) noexcept;
+
+inline RuleView View(std::wstring_view exe, std::wstring_view title) noexcept {
+    return {{exe.data(), exe.size()}, {title.data(), title.size()}};
+}
+
+enum class Event : std::uint8_t { Focus, GameExit, Reevaluate, ManualSelection, ResumeAfterManual, ForgetGame };
+struct State {
+    std::uint32_t gamePid = 0;
+    bool ownFocused = false;
+    bool leftManualContext = false;
+};
+struct FocusFacts {
+    std::uint32_t pid = 0;
+    int rule = -1;
+    bool hasExe = false;
+    bool ownWindow = false;
+};
+struct Input {
+    Event kind;
+    bool automatic = false;
+    bool manual = false;
+    bool keepGame = false;
+    FocusFacts focus;
+    bool sameManualProcess = false;
+    int anchorRule = -1;
+    std::uint32_t exitedPid = 0;
+};
+static_assert(sizeof(State) == 8 && sizeof(FocusFacts) == 12 && sizeof(Input) == 28);
+static_assert(offsetof(Input, focus) == 4 && offsetof(Input, anchorRule) == 20);
+extern "C" int halljoy_game_profile_step(State* state, const Input* event) noexcept;
+} // namespace rust_profile
+#endif
+
 // Index of the most specific matching rule, or -1. A full path beats a file
 // name and a title beats no title; ties keep the earlier rule.
 inline int Match(const Catalog& c, std::wstring_view exePath, std::wstring_view title) {
+#if defined(HALLJOY_RUST_MAPPING)
+    using namespace rust_profile;
+    const auto focus = View(exePath, title);
+    return halljoy_game_profile_match(&focus, sizeof(wchar_t), c.games.size(), &c,
+        +[](const void* context, std::size_t i, RuleView* out) noexcept {
+            const auto& rule = static_cast<const Catalog*>(context)->games[i];
+            *out = View(rule.exe, rule.title);
+        },
+        +[](std::uint32_t unit) noexcept {
+            return static_cast<std::uint32_t>(Fold(static_cast<wchar_t>(unit)));
+        });
+#else
     if (exePath.empty()) return -1;
     const auto name = FileName(exePath);
     int best = -1, bestScore = -1;
@@ -98,6 +152,7 @@ inline int Match(const Catalog& c, std::wstring_view exePath, std::wstring_view 
         if (score > bestScore) { best = static_cast<int>(i); bestScore = score; }
     }
     return best;
+#endif
 }
 
 inline bool AnyTitleRule(const Catalog& c) {
@@ -152,6 +207,68 @@ struct Focus {
 
 // Automatic switching state. The service reports focus changes and game exits
 // and applies the returned profile name (empty: keep the current profile).
+#if defined(HALLJOY_RUST_MAPPING)
+class Policy {
+public:
+    std::wstring OnFocus(const Catalog& c, const Focus& f, bool manual) {
+        if (!f.ownWindow && !f.exe.empty()) lastExternal_ = f;
+        return Decide(c, Prepare(rust_profile::Event::Focus, c, f, manual));
+    }
+
+    std::wstring OnGameExit(const Catalog& c, std::uint32_t pid, bool manual) {
+        auto event = Prepare(rust_profile::Event::GameExit, c, lastExternal_, manual);
+        event.exitedPid = pid;
+        return Decide(c, event);
+    }
+
+    std::wstring Reevaluate(const Catalog& c, bool manual) {
+        return Decide(c, Prepare(rust_profile::Event::Reevaluate, c, lastExternal_, manual));
+    }
+
+    void ManualSelection(const Focus& focus) {
+        manualAnchor_ = focus;
+        rust_profile::Input event{rust_profile::Event::ManualSelection};
+        event.focus.ownWindow = focus.ownWindow;
+        rust_profile::halljoy_game_profile_step(&state_, &event);
+    }
+
+    bool ResumeAfterManual(const Catalog& c, const Focus& focus) {
+        auto event = Prepare(rust_profile::Event::ResumeAfterManual, c, focus, false);
+        if (c.automatic && !focus.ownWindow && !focus.exe.empty()) {
+            event.sameManualProcess = focus.pid == manualAnchor_.pid && Same(focus.exe, manualAnchor_.exe);
+            if (event.sameManualProcess) event.anchorRule = Match(c, manualAnchor_.exe, manualAnchor_.title);
+        }
+        return rust_profile::halljoy_game_profile_step(&state_, &event) == 1;
+    }
+
+    std::uint32_t GamePid() const { return state_.gamePid; }
+    const Focus& LastExternal() const { return lastExternal_; }
+    void ForgetGame() {
+        const rust_profile::Input event{rust_profile::Event::ForgetGame};
+        rust_profile::halljoy_game_profile_step(&state_, &event);
+    }
+
+private:
+    static rust_profile::Input Prepare(rust_profile::Event kind, const Catalog& c, const Focus& f, bool manual) {
+        rust_profile::Input event{kind, c.automatic, manual, c.focusLoss == FocusLoss::KeepWhileRunning};
+        event.focus = {f.pid, -1, !f.exe.empty(), f.ownWindow};
+        if (event.automatic && !event.manual && event.focus.hasExe && !event.focus.ownWindow)
+            event.focus.rule = Match(c, f.exe, f.title);
+        return event;
+    }
+
+    std::wstring Decide(const Catalog& c, const rust_profile::Input& event) {
+        const auto result = rust_profile::halljoy_game_profile_step(&state_, &event);
+        if (result == -2) return kDefaultProfile;
+        if (result >= 0 && static_cast<std::size_t>(result) < c.games.size())
+            return c.games[static_cast<std::size_t>(result)].profile;
+        return {};
+    }
+
+    rust_profile::State state_;
+    Focus lastExternal_, manualAnchor_;
+};
+#else
 class Policy {
 public:
     std::wstring OnFocus(const Catalog& c, const Focus& f, bool manual) {
@@ -205,5 +322,6 @@ private:
     Focus lastExternal_,manualAnchor_;
     bool ownFocused_=false,leftManualContext_=false;
 };
+#endif
 
 } // namespace halljoy::profiles

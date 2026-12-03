@@ -1,6 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_vigem_output.h"
+#include <type_traits>
+#endif
 
 namespace halljoy::vigem_output
 {
@@ -35,6 +39,11 @@ constexpr ProducerLeaseState EvaluateProducerLease(
     const ProducerLeaseViewV1& lease,
     std::uint64_t readyTickMs) noexcept
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!std::is_constant_evaluated())
+        return static_cast<ProducerLeaseState>(rust_vigem::halljoy_vigem_lease_state_v1(
+            nowMs, expectedGeneration, lease.generation, lease.sequence, lease.tickMs, readyTickMs));
+#endif
     if (expectedGeneration == 0u ||
         (lease.generation != 0u && lease.generation != expectedGeneration))
     {
@@ -47,6 +56,17 @@ constexpr ProducerLeaseState EvaluateProducerLease(
     if (nowMs < anchorMs || nowMs - anchorMs <= kProducerLeaseDeadlineMs)
         return hasCurrentLease ? ProducerLeaseState::Fresh : ProducerLeaseState::Grace;
     return ProducerLeaseState::Stalled;
+}
+
+inline bool SnapshotLeaseMayApply(ProducerLeaseState state, std::uint64_t snapshot,
+    std::uint64_t current, std::uint64_t neutralized) noexcept
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    return rust_vigem::halljoy_vigem_snapshot_admitted_v1(
+        static_cast<std::uint8_t>(state), snapshot, current, neutralized);
+#else
+    return state == ProducerLeaseState::Fresh && snapshot > neutralized && snapshot <= current;
+#endif
 }
 
 } // namespace halljoy::vigem_output

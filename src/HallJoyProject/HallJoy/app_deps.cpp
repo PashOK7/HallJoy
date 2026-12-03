@@ -29,35 +29,36 @@ namespace
     {
         std::wstring text;
         if (issues & BackendInitIssue_VigemBusMissing)
-            text += L"- ViGEm Bus is missing.\n";
+            text += UiText(L"- ViGEm Bus is missing.\n");
         if (issues & BackendInitIssue_PrivateUapUnavailable)
-            text += L"- HallJoy's embedded private analog runtime could not be prepared or loaded.\n";
+            text += UiText(L"- HallJoy's embedded private analog runtime could not be prepared or loaded.\n");
         if (issues & BackendInitIssue_PrivateUapIncompatible)
-            text += L"- HallJoy's embedded private analog runtime has an incompatible ABI.\n";
+            text += UiText(L"- HallJoy's embedded private analog runtime has an incompatible ABI.\n");
         if (issues & BackendInitIssue_PrivateUapNoDevices)
-            text += L"- The private analog runtime found no supported analog device.\n";
+            text += UiText(L"- The private analog runtime found no supported analog device.\n");
         if (issues & BackendInitIssue_Unknown)
-            text += L"- Unknown backend initialization issue.\n";
+            text += UiText(L"- Unknown backend initialization issue.\n");
         if (text.empty())
-            text = L"- Unknown backend initialization issue.\n";
+            text = UiText(L"- Unknown backend initialization issue.\n");
         return text;
     }
 
     void ShowPrivateRuntimeGuidance(HWND hwnd, std::uint32_t issues)
     {
         std::wstring details = BuildIssuesText(issues);
-        details += L"\nHallJoy uses its own embedded private runtime. Installing a system-wide Wooting Analog SDK or global UAP cannot repair this path.\n\n";
-        if (!EmbeddedAnalogStack_PrivatePluginPath().empty())
+        details += UiText(L"\nHallJoy uses its own embedded private runtime. Installing a system-wide Wooting Analog SDK or global UAP cannot repair this path.\n\n");
+        const auto runtime = EmbeddedAnalogStack_GetRuntimeInfo();
+        if (!runtime.pluginPath.empty())
         {
-            details += L"Verified runtime path:\n";
-            details += EmbeddedAnalogStack_PrivatePluginPath();
+            details += UiText(L"Verified runtime path:\n");
+            details += runtime.pluginPath;
             details += L"\n\n";
         }
-        details += L"Reinstall the same HallJoy build if the embedded runtime remains unavailable. Native protocol backends can continue independently when supported hardware is present.";
+        details += UiText(L"Reinstall the same HallJoy build if the embedded runtime remains unavailable. Native protocol backends can continue independently when supported hardware is present.");
         MessageBoxW(hwnd, details.c_str(), UiText(L"HallJoy private analog runtime"), MB_OK | MB_ICONWARNING);
         DebugLog_Write(
             L"[deps] private UAP issue; system SDK install intentionally unavailable location=%s error=%lu",
-            EmbeddedAnalogStack_RuntimeLocationName(), EmbeddedAnalogStack_LastError());
+            EmbeddedAnalogStack_RuntimeLocationName(runtime.location), runtime.lastError);
     }
 
     enum class VigemUserAction
@@ -74,14 +75,14 @@ namespace
         constexpr int continueButton = 1003;
         const TASKDIALOG_BUTTON buttons[] = {
             { installButton,
-              L"Install ViGEmBus 1.22.0 (recommended)\n"
-              L"Run the verified installer embedded in HallJoy; Windows will ask for administrator approval." },
+              UiText(L"Install ViGEmBus 1.22.0 (recommended)\n"
+              L"Run the verified installer embedded in HallJoy. Windows will ask for administrator approval.") },
             { releasePageButton,
-              L"Open the official release page\n"
-              L"Use the browser if you prefer to download and install ViGEmBus yourself." },
+              UiText(L"Open the official release page\n"
+              L"Use the browser to download and install ViGEmBus yourself.") },
             { continueButton,
-              L"Continue without virtual gamepad output\n"
-              L"HallJoy will open, but it cannot create an Xbox controller." },
+              UiText(L"Continue without virtual gamepad output\n"
+              L"HallJoy will open without creating an Xbox controller.") },
         };
 
         TASKDIALOGCONFIG dialog{};
@@ -94,16 +95,16 @@ namespace
         dialog.pszWindowTitle = UiText(L"HallJoy dependency required");
         dialog.pszMainIcon = TD_SHIELD_ICON;
         dialog.pszMainInstruction =
-            L"ViGEmBus is required for the virtual Xbox controller";
+            UiText(L"ViGEmBus is required for the virtual Xbox controller");
         dialog.pszContent =
-            L"HallJoy includes the official ViGEmBus 1.22.0 installer. "
-            L"Its exact SHA-256 and Windows publisher signature are verified before it can run. "
-            L"No installer is downloaded at runtime.";
+            UiText(L"HallJoy includes the official ViGEmBus 1.22.0 installer. "
+            L"Its SHA-256 and Windows publisher signature are verified before launch. "
+            L"No download is required.");
         dialog.cButtons = static_cast<UINT>(std::size(buttons));
         dialog.pButtons = buttons;
         dialog.nDefaultButton = installButton;
         dialog.pszFooter =
-            L"Publisher: Nefarius Software Solutions e.U.";
+            UiText(L"Publisher: Nefarius Software Solutions e.U.");
 
         int selected = IDCANCEL;
         if (SUCCEEDED(TaskDialogIndirect(
@@ -143,9 +144,8 @@ namespace
             halljoy::deps::kPinnedVigemReleasePage);
         if (!ok)
         {
-            std::wstring text =
-                L"Windows could not open the official ViGEmBus page.\n\n";
-            text += halljoy::deps::kPinnedVigemReleasePage;
+            const auto text = UiCompose(L"Windows could not open the official ViGEmBus page.\n\n{0}",
+                {halljoy::deps::kPinnedVigemReleasePage});
             MessageBoxW(hwnd, text.c_str(), L"HallJoy", MB_OK | MB_ICONERROR);
         }
         return ok;
@@ -157,20 +157,20 @@ namespace
         std::wstring text;
         if (result.status == EmbeddedVigemInstallStatus::UserCancelled)
         {
-            text = L"Installation was cancelled. HallJoy will continue without virtual gamepad output.";
+            text = UiText(L"Installation was cancelled. HallJoy will continue without virtual gamepad output.");
         }
         else if (result.status == EmbeddedVigemInstallStatus::TimedOut)
         {
-            text = L"The installer is still running. Finish it, then restart HallJoy.";
+            text = UiText(L"The installer is still running. Finish it, then restart HallJoy.");
         }
         else if (result.status == EmbeddedVigemInstallStatus::ResourceInvalid ||
                  result.status == EmbeddedVigemInstallStatus::SignatureInvalid)
         {
-            text = L"HallJoy refused to run the embedded installer because its integrity or publisher signature could not be verified. Re-download the same HallJoy release.";
+            text = UiText(L"HallJoy refused to run the embedded installer because its integrity or publisher signature could not be verified. Re-download the same HallJoy release.");
         }
         else
         {
-            text = L"ViGEmBus installation did not complete successfully. You can retry by restarting HallJoy or use the official release page.";
+            text = UiText(L"ViGEmBus installation did not complete successfully. You can retry by restarting HallJoy or use the official release page.");
         }
         MessageBoxW(hwnd, text.c_str(), UiText(L"HallJoy ViGEmBus installation"),
             MB_OK | MB_ICONWARNING);

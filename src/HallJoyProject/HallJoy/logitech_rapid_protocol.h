@@ -2,6 +2,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_logitech.h"
+#endif
 #include <initializer_list>
 
 // Logitech G RAPID keyboards (magnetic analog switches) over HID++ 2.0.
@@ -178,6 +181,15 @@ public:
     enum class Result : std::uint8_t { None, Frame, Invalid };
     // `travel` bounds depths (+10%); Invalid = not this layout.
     Result Feed(std::uint8_t analogIndex, std::uint16_t travel, const std::uint8_t* r, std::size_t n) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+        const auto result = static_cast<Result>(halljoy_logitech_frame(analogIndex, travel, r, n,
+            pending_.ids.data(), pending_.depths.data(), &pending_.count));
+        if (result == Result::Frame) {
+            frame_ = pending_;
+            pending_.count = 0;
+        }
+        return result;
+#else
         if (!r || !analogIndex || n < kLongBytes || r[0] != kLongReport || r[1] != kDevice ||
             r[2] != analogIndex || r[3] != 0)
             return Result::None;
@@ -206,6 +218,7 @@ public:
         frame_ = pending_;
         pending_.count = 0;
         return Result::Frame;
+#endif
     }
     const V2Frame& frame() const noexcept { return frame_; }
 private:
@@ -306,6 +319,12 @@ struct DepthEvent { std::uint8_t keyId = 0; std::uint16_t depth = 0; bool extraP
 // Function-0 notification of the analog feature (software id 0).
 inline bool DecodeDepth(std::uint8_t analogIndex, bool wide, const std::uint8_t* r, std::size_t n,
                         DepthEvent* out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<std::uint16_t, 3> sample{};
+    if (!out || !halljoy_logitech_event(analogIndex, wide, r, n, sample.data())) return false;
+    *out = {static_cast<std::uint8_t>(sample[0]), sample[1], sample[2] != 0};
+    return true;
+#else
     if (!r || !out || !analogIndex || n < kShortBytes || r[1] != kDevice || r[2] != analogIndex || r[3] != 0)
         return false;
     if (r[0] != kShortReport && r[0] != kLongReport) return false;
@@ -317,6 +336,7 @@ inline bool DecodeDepth(std::uint8_t analogIndex, bool wide, const std::uint8_t*
     for (std::size_t i = wide ? 7 : 6; i < size; ++i) e.extraPayload |= r[i] != 0;
     *out = e;
     return true;
+#endif
 }
 // A depth beyond the full travel (+10%) means the format guess is wrong.
 inline bool DepthPlausible(std::uint16_t depth, std::uint16_t travel) noexcept {

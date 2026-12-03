@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_profile_storage.h"
+#endif
 
 namespace halljoy::ini {
 inline constexpr std::uint64_t kMaxFileBytes = 16u * 1024u * 1024u;
@@ -137,6 +140,10 @@ inline bool Read(const wchar_t* path, const wchar_t* section,
 }
 inline bool Unsigned(std::wstring_view text, std::uint32_t maximum,
     std::uint32_t& out) {
+#if defined(HALLJOY_RUST_MAPPING)
+    static_assert(sizeof(wchar_t) == sizeof(std::uint16_t));
+    return profile_storage::halljoy_profile_unsigned_v1(text.data(), text.size(), maximum, &out) != 0;
+#else
     while (!text.empty() && (text.front() == L' ' || text.front() == L'\t')) text.remove_prefix(1);
     while (!text.empty() && (text.back() == L' ' || text.back() == L'\t')) text.remove_suffix(1);
     unsigned base = 10;
@@ -153,6 +160,7 @@ inline bool Unsigned(std::wstring_view text, std::uint32_t maximum,
         value = value * base + d;
     }
     out = value; return true;
+#endif
 }
 inline bool Signed(std::wstring_view text, std::int32_t minimum,
     std::int32_t maximum, std::int32_t& out) {

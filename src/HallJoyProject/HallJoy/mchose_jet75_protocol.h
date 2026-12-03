@@ -23,6 +23,8 @@ using mix87::Report;
 using mix87::Checksum;
 using mix87::Reply;
 using mix87::Hid;
+using mix87::DepthFields;
+using mix87::DepthMilli;
 using Settings = std::array<std::uint8_t,256>;
 using Base = std::array<std::uint8_t,6>;
 constexpr std::uint16_t Vid=0x41e4, Pid=0x211a;
@@ -169,9 +171,9 @@ struct Sample {unsigned hid=0;std::uint16_t milli=0;};
 inline bool Decode(const Report& p,const std::array<bool,256>& allowed,Sample& s) noexcept {
     if(p[0]!=0xa0)return false;
     const auto hid=Hid(p[1],p[2],p[3]);
-    const unsigned depth=(p[6]<<8)|p[7], maximum=(p[14]<<8)|p[15];
+    const auto [depth, maximum] = DepthFields(p);
     if(!hid || !allowed[hid] || !KnownMaximum(maximum) || depth>maximum)return false;
-    s={hid,static_cast<std::uint16_t>((depth*1000u+maximum/2)/maximum)};return true;
+    s={hid,DepthMilli(depth, maximum)};return true;
 }
 enum class ChangeResult { Verified, Unchanged, StaleProfile, ReadFailed, ReservedData, Uncertain, Rebooting };
 // One guarded flag transaction; lifecycle policy is owned by the caller.

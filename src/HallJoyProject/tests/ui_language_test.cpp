@@ -36,9 +36,19 @@ int main() {
     const UiMessage existingError(
         L"Could not read profile '{0}'. The previous profile is still active.", L"Default {1}");
     const auto englishError = existingError.Resolve();
+    const UiMessage clipboardError(L"Clipboard is busy. Please try again.");
+    const auto englishClipboardError = clipboardError.Resolve();
+    constexpr const wchar_t* localizedLabels[] = {
+        L"Choose brand", L"Choose model", L"Same as main layout", L"+ Create New Layout...",
+        L"Save changes to this layout?", L"ViGEmBus is required for the virtual Xbox controller",
+        L"HallJoy - Paused", L"Saving the support log timed out. Please try again."
+    };
     for (unsigned n = 1; n < count; ++n) {
         Set(static_cast<Language>(n));
         assert(std::wstring_view(UiText(fallback)) != fallback);
+        for (const auto* label : localizedLabels)
+            assert(std::wstring_view(UiText(label)) != label);
+        assert(clipboardError.Resolve() != englishClipboardError);
         auto formatted = UiCompose(L"Window title contains “{0}”", {L"User title {1}"});
         assert(formatted.find(L"User title {1}") != std::wstring::npos);
         assert(formatted.find(L"{0}") == std::wstring::npos);

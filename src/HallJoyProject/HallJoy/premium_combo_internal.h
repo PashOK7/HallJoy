@@ -16,6 +16,11 @@
 
 // public enums/messages for item buttons + extra icon
 #include "premium_combo.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_combo_popup.h"
+void PremiumCombo_EnableRustPopup(bool enabled);
+bool PremiumCombo_TestRustPopup();
+#endif
 
 // Internal implementation details for PremiumCombo.
 // This header is NOT part of the public API.
@@ -207,6 +212,12 @@ namespace PremiumComboInternal
         DWORD popupAnimDurationMs = 0;
         BYTE  popupAlphaFrom = 0;
         BYTE  popupAlphaTo = 255;
+        float popupFromPosition = 0.0f;
+        float popupShownPosition = 0.0f;
+        int   popupShownAlpha = -1;
+        LONG  popupShownY = 0;
+        bool  popupHasShownY = false;
+        bool  animTimerArmed = false;
 
         // Arrow rotation animation (0 = down, 1 = up)
         bool  arrowAnimRunning = false;
@@ -279,6 +290,11 @@ namespace PremiumComboInternal
     // ---------------------------------------------------------------------
     // Geometry / list metrics
     // ---------------------------------------------------------------------
+#if defined(HALLJOY_RUST_MAPPING)
+    bool RustPopupEnabled();
+    HallJoyComboPopup BuildRustPopup(State* st, const RECT& client);
+    bool PlanRustPopupRow(State* st, const HallJoyComboPopup& popup, int index, HallJoyComboPopupRow& row);
+#endif
     int  GetItemHeightPx(HWND hwndCombo, State* st);
     int  GetVisibleRows(State* st);
     int  GetMaxScrollTop(State* st);
@@ -294,9 +310,22 @@ namespace PremiumComboInternal
     // ---------------------------------------------------------------------
     // Extra icon / item button geometry + hit-testing
     // ---------------------------------------------------------------------
-    RECT GetExtraIconRect(State* st); // combo client coords; empty if not shown
-    RECT GetRevertIconRect(State* st); // left of Save in SaveAndRevert mode
-    bool HitTestExtraIcon(State* st, POINT ptClient);
+#if defined(HALLJOY_RUST_MAPPING)
+    using FaceGeometry = HallJoyComboFaceGeometry;
+    using ScalarFrame = HallJoyComboScalarFrame;
+    using PopupFrame = HallJoyComboPopupFrame;
+    using SelectionFrame = HallJoyComboSelectionFrame;
+#else
+    struct FaceGeometry {
+        RECT arrow, arrow_inner, text, save, revert, save_draw, revert_draw;
+        int radius, chevron;
+    };
+    struct ScalarFrame { float value; uint32_t finished; };
+    struct PopupFrame { int y; uint32_t alpha; float position; uint32_t finished; };
+    struct SelectionFrame { float old_y, new_y; uint32_t old_alpha, new_alpha, finished; };
+#endif
+    FaceGeometry GetFaceGeometry(const RECT& bounds, UINT dpi, PremiumCombo::ExtraIconKind icon, float progress);
+    PremiumCombo::ExtraIconKind HitTestFaceIcons(const FaceGeometry& face, POINT pt);
     // Save, Revert or None for a point in combo client coordinates.
     PremiumCombo::ExtraIconKind HitTestExtraIconKind(State* st, POINT ptClient);
 
@@ -342,7 +371,7 @@ namespace PremiumComboInternal
     void CloseDropDown(State* st, bool keepFocusOnCombo);
 
     void DropdownMouseMove(State* st);
-    void DropdownClick(State* st);
+    void DropdownClick(State* st, POINT screen);
 
     void MoveHot(State* st, int delta);
     void PageHot(State* st, int pages);
@@ -360,7 +389,8 @@ namespace PremiumComboInternal
     void StopAnimTimerIfIdle(State* st);
 
     void PopupStartAnim(State* st, PopupAnimMode mode);
-    void TickPopupAndArrowAnim(State* st);
+    ScalarFrame SampleScalar(DWORD start, DWORD now, DWORD duration, float from, float to);
+    bool TickPopupAndArrowAnim(State* st, DWORD now);
 
     // hover animation starters
     void StartHoverAnim(State* st, float to, DWORD durMs);

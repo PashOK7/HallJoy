@@ -125,13 +125,13 @@ struct Travel {
     bool Consume(const Report& p, jet75::Sample& value) noexcept {
         if (p[0] != 0xa0) return false;
         const auto slot = PacketSlot(p);
-        const unsigned depth = (p[6] << 8) | p[7];
+        const unsigned depth = jet75::DepthFields(p)[0];
         if (slot == std::size(Slots) || depth > SwitchLimit[0]) {
             ++rejected;
             return false;
         }
         const unsigned maximum = limits[slot] ? limits[slot] : SwitchLimit[0];
-        const auto scaled = static_cast<std::uint16_t>((std::min(depth, maximum) * 1000 + maximum / 2) / maximum);
+        const auto scaled = jet75::DepthMilli(std::min(depth, maximum), maximum);
         value = {Slots[slot], scaled};
         ++samples;
         if (!seen[slot]) { seen[slot] = true; ++channels; }

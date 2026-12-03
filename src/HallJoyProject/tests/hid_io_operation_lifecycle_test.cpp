@@ -122,10 +122,29 @@ BOOL GetOverlappedResult(HANDLE, OVERLAPPED*, DWORD* bytes, BOOL wait)
     return FALSE;
 }
 
+#if defined(_WIN32)
+constexpr DWORD OPEN_EXISTING = 3;
+constexpr DWORD testAccess = 0x80000000u;
+constexpr DWORD testShare = 3;
+constexpr DWORD testFlags = 0x40000000u;
+const wchar_t devicePath[] = L"fake HID device";
+
+HANDLE CreateFileW(const wchar_t* path, DWORD access, DWORD share, void* security,
+    DWORD creation, DWORD flags, HANDLE templateFile)
+{
+    assert(path == devicePath && access == testAccess && share == testShare && flags == testFlags);
+    assert(creation == OPEN_EXISTING && security == nullptr && templateFile == nullptr);
+    return &fake_winapi::deviceStorage;
+}
+#endif
+
 #include "../HallJoy/hid_interrupt_read.h"
 
 int main()
 {
+#if defined(_WIN32)
+    assert(halljoy::hid::OpenDevice(devicePath, testAccess, testShare, testFlags) == &fake_winapi::deviceStorage);
+#endif
     std::uint8_t data[64]{};
 
     fake_winapi::Reset();

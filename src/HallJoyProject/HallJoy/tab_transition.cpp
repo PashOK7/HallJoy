@@ -16,6 +16,7 @@
 #include "custom_page_surface.h"
 #include "ui_theme.h"
 #include "perf_trace.h"
+#include "../../HallJoyRust/include/halljoy_tab_transition.h"
 
 #pragma comment(lib, "dxguid.lib")
 
@@ -39,6 +40,9 @@ Host g_host;
 HWND g_layer = nullptr;
 std::vector<Snapshot> g_snapshots;
 Motion g_motion;
+#if defined(HALLJOY_RUST_MAPPING)
+bool g_rustAnimation = false;
+#endif
 LARGE_INTEGER g_start{}, g_frequency{};
 bool g_active = false;
 int g_target = -1;
@@ -49,8 +53,6 @@ LARGE_INTEGER g_lastFrame{};
 // horizontally by the distance the camera travels while a frame is "exposed"
 // (half the measured frame time, a 180-degree shutter). Zero speed at both
 // ends of the motion means the first and last frames are sharp.
-constexpr double kShutter = 0.5;
-constexpr float kMaxBlurSigma = 48.0f;
 struct BlurPipeline {
     ID2D1RenderTarget* owner = nullptr;
     ID2D1DeviceContext* dc = nullptr;
@@ -92,6 +94,58 @@ int Gap(int width) {
     return std::min(MulDiv(24, dpi ? int(dpi) : 96, 96), std::max(0, width / 8));
 }
 
+HallJoyTabFrame LegacyFrame(const Motion& motion, double elapsed, double frameSeconds,
+    float width, float stride, int count) {
+    HallJoyTabFrame frame{};
+    frame.position = motion.Position(elapsed);
+    frame.complete = motion.Done(elapsed);
+    frameSeconds = std::clamp(frameSeconds, 1.0 / 240, 1.0 / 30);
+    const double exposure = std::abs(motion.Velocity(elapsed)) * stride * frameSeconds * 0.5;
+    frame.blur_sigma = std::min(48.f, float(exposure * 0.35));
+    const int floor = int(std::floor(frame.position)), ceil = int(std::ceil(frame.position));
+    const int last = std::max(0, count - 1);
+    frame.capture_first = std::clamp(floor, 0, last);
+    frame.capture_last = std::clamp(ceil, 0, last);
+    frame.prefetch_step = motion.x1 >= frame.position ? 1 : -1;
+    frame.prefetch_start = frame.prefetch_step > 0 ? ceil : floor;
+    for (int i = std::max(0, floor - 1); i <= std::min(count - 1, ceil + 1); ++i) {
+        const float x = float((i - frame.position) * stride);
+        if (x >= width || x + width <= 0) continue;
+        if (frame.draw_count == _countof(frame.pages)) break;
+        frame.pages[frame.draw_count++] = {i, x};
+    }
+    return frame;
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+HallJoyTabMotion RustMotion(const Motion& motion) {
+    return {motion.x0, motion.v0, motion.x1, motion.duration};
+}
+
+Motion DoRustRetarget(const Motion& motion, double elapsed, double target) {
+    const auto current = RustMotion(motion);
+    HallJoyTabMotion next{};
+    halljoy_tab_motion_retarget_v1(&current, elapsed, target, &next);
+    return {next.start, next.initial_speed, next.target, next.duration};
+}
+
+HallJoyTabFrame RustFrame(const Motion& motion, double elapsed, double frameSeconds,
+    float width, float stride, int count) {
+    const auto current = RustMotion(motion);
+    HallJoyTabFrame frame{};
+    halljoy_tab_motion_frame_v1(&current, elapsed, frameSeconds, width, stride, count, &frame);
+    return frame;
+}
+#endif
+
+HallJoyTabFrame FrameAt(double elapsed, double frameSeconds, int width) {
+    const float stride = float(width + Gap(width));
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustAnimation) return RustFrame(g_motion, elapsed, frameSeconds, float(width), stride, g_host.count);
+#endif
+    return LegacyFrame(g_motion, elapsed, frameSeconds, float(width), stride, g_host.count);
+}
+
 void ReleaseAll() {
     for (auto& s : g_snapshots) { s.ReleaseGpu(); s.pixels.clear(); s.pixels.shrink_to_fit(); s.width = s.height = 0; s.fresh = false; }
 }
@@ -123,6 +177,7 @@ void Capture(int index, Mode mode, bool showForCapture) {
     snap.width = width; snap.height = height;
     snap.pixels.assign(static_cast<std::size_t>(width) * height, 0);
     HWND page = g_host.page ? g_host.page(index) : nullptr;
+    if (page && g_host.prepare) g_host.prepare(page);
     HDC screen = GetDC(g_host.parent);
     HDC dc = CreateCompatibleDC(screen);
     BITMAPINFO bi{};
@@ -151,19 +206,18 @@ void Capture(int index, Mode mode, bool showForCapture) {
 }
 
 // Pages the camera shows at `pos` (one or two).
-void EnsureVisible(double pos) {
-    const int a = std::clamp(int(std::floor(pos)), 0, g_host.count - 1);
-    const int b = std::clamp(int(std::ceil(pos)), 0, g_host.count - 1);
-    Capture(a, a == g_target ? Mode::Fresh : Mode::Cached, a == g_target);
-    if (b != a) Capture(b, b == g_target ? Mode::Fresh : Mode::Cached, b == g_target);
+void EnsureVisible(const HallJoyTabFrame& frame) {
+    const int first = frame.capture_first, last = frame.capture_last;
+    Capture(first, first == g_target ? Mode::Fresh : Mode::Cached, first == g_target);
+    if (last != first) Capture(last, last == g_target ? Mode::Fresh : Mode::Cached, last == g_target);
 }
 
 // After a frame: render at most one missing page ahead of the camera, so it
 // is ready before it enters the view (one page per frame, nearest first).
-void Prefetch(double pos) {
-    const double target = g_motion.x1;
-    const int step = target >= pos ? 1 : -1;
-    for (int i = step > 0 ? int(std::ceil(pos)) : int(std::floor(pos)); step > 0 ? i <= int(target) : i >= int(target); i += step) {
+void Prefetch(const HallJoyTabFrame& frame) {
+    const int target = static_cast<int>(g_motion.x1);
+    const int step = frame.prefetch_step;
+    for (int i = frame.prefetch_start; step > 0 ? i <= target : i >= target; i += step) {
         if (i < 0 || i >= g_host.count) continue;
         const Snapshot& snap = g_snapshots[static_cast<std::size_t>(i)];
         if (snap.pixels.empty()) { Capture(i, i == g_target ? Mode::Fresh : Mode::Cached, i == g_target); return; }
@@ -195,14 +249,13 @@ void Finish() {
     InvalidateRect(g_host.tab, &strip, FALSE);
 }
 
-void DrawStrip(ID2D1RenderTarget* target, ID2D1RenderTarget* owner, double pos, float width, float stride) {
+void DrawStrip(ID2D1RenderTarget* target, ID2D1RenderTarget* owner, const HallJoyTabFrame& frame) {
     const COLORREF bg = UiTheme::Color_PanelBg();
     target->Clear(D2D1::ColorF(GetRValue(bg) / 255.0f, GetGValue(bg) / 255.0f, GetBValue(bg) / 255.0f));
-    const int lo = std::max(0, int(std::floor(pos)) - 1), hi = std::min(g_host.count - 1, int(std::ceil(pos)) + 1);
-    for (int i = lo; i <= hi; ++i) {
-        const float x = float((i - pos) * stride);
-        if (x >= width || x + width <= 0) continue;
-        Snapshot& snap = g_snapshots[static_cast<std::size_t>(i)];
+    for (std::uint32_t i = 0; i < frame.draw_count; ++i) {
+        const auto& page = frame.pages[i];
+        const float x = page.x;
+        Snapshot& snap = g_snapshots[static_cast<std::size_t>(page.index)];
         // Bitmaps belong to the window target; its compatible off-screen
         // target shares the device, so they draw in either.
         if (ID2D1Bitmap* bitmap = Bitmap(snap, owner)) {
@@ -244,26 +297,21 @@ bool Paint(HWND layer, ID2D1RenderTarget* rt, void*) {
         return false;
     }
     const double t = Seconds();
-    const double pos = g_motion.Position(t);
-    g_indicator = static_cast<float>(pos);
     RECT client{}; GetClientRect(layer, &client);
-    const float width = float(client.right);
-    const float stride = width + float(Gap(client.right));
 
     // Measured frame time (first frame: one 60 Hz period), within sane bounds.
     LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
-    double frame = g_lastFrame.QuadPart ? double(now.QuadPart - g_lastFrame.QuadPart) / double(g_frequency.QuadPart) : 1.0 / 60;
+    const double frameSeconds = g_lastFrame.QuadPart ? double(now.QuadPart - g_lastFrame.QuadPart) / double(g_frequency.QuadPart) : 1.0 / 60;
     g_lastFrame = now;
-    frame = std::clamp(frame, 1.0 / 240, 1.0 / 30);
-    const double blurLength = std::abs(g_motion.Velocity(t)) * stride * frame * kShutter; // pixels
-    // A Gaussian of sigma ~0.35 L looks like a box streak of length L.
-    const float sigma = std::min(kMaxBlurSigma, float(blurLength * 0.35));
+    const auto frame = FrameAt(t, frameSeconds, client.right);
+    g_indicator = static_cast<float>(frame.position);
+    const float sigma = frame.blur_sigma;
 
-    EnsureVisible(pos); // normally prefetched already
+    EnsureVisible(frame); // normally prefetched already
     bool drawn = false;
     if (sigma >= 0.5f && EnsureBlur(rt, UINT32(std::max<LONG>(1, client.right)), UINT32(std::max<LONG>(1, client.bottom)))) {
         g_blur.offscreen->BeginDraw();
-        DrawStrip(g_blur.offscreen, rt, pos, width, stride);
+        DrawStrip(g_blur.offscreen, rt, frame);
         ID2D1Bitmap* strip = nullptr;
         if (SUCCEEDED(g_blur.offscreen->EndDraw()) && SUCCEEDED(g_blur.offscreen->GetBitmap(&strip))) {
             g_blur.blur->SetInput(0, strip);
@@ -274,15 +322,15 @@ bool Paint(HWND layer, ID2D1RenderTarget* rt, void*) {
             drawn = true;
         }
     }
-    if (!drawn) DrawStrip(rt, rt, pos, width, stride);
-    Prefetch(pos);
+    if (!drawn) DrawStrip(rt, rt, frame);
+    Prefetch(frame);
 
     // The tab indicator follows the camera on the same frame.
     RECT strip{}; GetClientRect(g_host.tab, &strip);
     RECT pageRc = strip; TabCtrl_AdjustRect(g_host.tab, FALSE, &pageRc);
     strip.bottom = pageRc.top;
     RedrawWindow(g_host.tab, &strip, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
-    if (g_motion.Done(t)) {
+    if (frame.complete) {
         // Draw this last frame exactly at rest, then hand over to the page.
         PostMessageW(layer, kFinishMessage, 0, 0);
         return false;
@@ -291,7 +339,11 @@ bool Paint(HWND layer, ID2D1RenderTarget* rt, void*) {
 }
 
 LRESULT CALLBACK LayerSubclass(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
-    if (msg == kFinishMessage) { if (g_active) Finish(); return 0; }
+    if (msg == kFinishMessage) {
+        // A queued finish can belong to the motion before a click retargeted it.
+        if (g_active && g_motion.Done(Seconds())) Finish();
+        return 0;
+    }
     // The page under the moving picture must not receive blind clicks; the
     // tab strip (outside the layer) stays live for quick switching.
     if (msg == WM_NCHITTEST && g_active) return HTCLIENT;
@@ -332,7 +384,7 @@ bool SwitchTo(int shown, int target) {
     if (g_active && target == g_target) return true;
     const auto started = halljoy::perf::Now();
     Motion rest;
-    rest.x0 = rest.x1 = g_active ? g_motion.Position(t) : double(shown);
+    rest.x0 = rest.x1 = double(shown);
     rest.duration = 0;
     const Motion from = g_active ? g_motion : rest;
     const double fromTime = g_active ? t : 0.0;
@@ -343,7 +395,11 @@ bool SwitchTo(int shown, int target) {
         // The previous target was kept shown under the layer; it is no longer needed.
         if (HWND old = g_host.page ? g_host.page(g_target) : nullptr) ShowWindow(old, SW_HIDE);
     }
-    g_motion = Retarget(from, fromTime, double(target));
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustAnimation) g_motion = DoRustRetarget(from, fromTime, double(target));
+    else
+#endif
+        g_motion = Retarget(from, fromTime, double(target));
     QueryPerformanceCounter(&g_start);
     g_target = target;
     g_active = true;
@@ -362,7 +418,7 @@ bool SwitchTo(int shown, int target) {
     // shows now, and the next page in the direction of travel. Pages further
     // along are prefetched one per frame while the camera accelerates.
     Capture(target, Mode::Fresh, true);
-    EnsureVisible(g_motion.x0);
+    EnsureVisible(FrameAt(0.0, 1.0 / 60, 0));
     const int next = g_motion.x1 > g_motion.x0 ? int(std::floor(g_motion.x0)) + 1 : int(std::ceil(g_motion.x0)) - 1;
     if (next != target) Capture(next, Mode::Cached, false);
     // Only the target page stays shown (behind the layer) until the handover.
@@ -397,9 +453,44 @@ void OnLayout() {
     // rest of the path is prefetched by the frames).
     ReleaseAll();
     Capture(g_target, Mode::Fresh, true);
-    EnsureVisible(g_motion.Position(Seconds()));
+    EnsureVisible(FrameAt(Seconds(), 1.0 / 60, area.right - area.left));
     keyboard_canvas::RequestFrame(g_layer);
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+void EnableRustAnimation(bool enabled) { g_rustAnimation = enabled; }
+
+bool TestRustAnimation() {
+    const Motion rest{0.0, 0.0, 0.0, 0.0};
+    const Motion heading = Retarget(rest, 0.0, 5.0);
+    for (const double elapsed : {0.0, 0.02, 0.08, 0.1, 0.19, 0.2}) {
+        for (const double target : {0.0, 1.0, 2.7, 5.0}) {
+            const Motion legacy = Retarget(heading, elapsed, target);
+            const Motion rust = DoRustRetarget(heading, elapsed, target);
+            if (std::abs(legacy.x0 - rust.x0) > 1e-12 || std::abs(legacy.v0 - rust.v0) > 1e-10 ||
+                legacy.x1 != rust.x1 || legacy.duration != rust.duration) return false;
+            for (const float width : {0.f, 196.f, 715.f, 1360.f}) {
+                const float stride = width + std::min(24.f, width / 8.f);
+                for (int i = 0; i <= 100; ++i) {
+                    const double time = kDuration * i / 100;
+                    const double dt = i % 2 == 0 ? 1.0 / 144 : 1.0 / 60;
+                    const auto a = LegacyFrame(legacy, time, dt, width, stride, 6);
+                    const auto b = RustFrame(rust, time, dt, width, stride, 6);
+                    if (std::abs(a.position - b.position) > 1e-12 || std::abs(a.blur_sigma - b.blur_sigma) > 1e-5f ||
+                        a.complete != b.complete || a.capture_first != b.capture_first ||
+                        a.capture_last != b.capture_last || a.prefetch_start != b.prefetch_start ||
+                        a.prefetch_step != b.prefetch_step || a.draw_count != b.draw_count) return false;
+                    for (std::uint32_t page = 0; page < a.draw_count; ++page) {
+                        if (a.pages[page].index != b.pages[page].index ||
+                            std::abs(a.pages[page].x - b.pages[page].x) > 1e-5f) return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+#endif
 
 bool Active() { return g_active; }
 float IndicatorPosition() { return g_active ? g_indicator : -1.0f; }

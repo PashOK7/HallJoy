@@ -50,7 +50,10 @@ assert 'g.DrawLine(&guide, r.GetRight(), canvas.Y, r.GetRight(), canvas.GetBotto
 assert 'g.DrawLine(&guide, canvas.X, r.GetBottom(), canvas.GetRight(), r.GetBottom())' in ui
 assert 'SetItemButtonKind(st->cmbLayout' not in ui
 assert 'BeginInlineEditSelected(st->cmbLayout' not in ui
-assert 'groups.push_back({L"+ Create New Layout...",{Create}})' in picker
+assert 'groups.push_back({{}, {Create}})' in picker and 'presets.push_back(Create)' in picker
+assert 'PremiumCombo::AddUiString(model, L"+ Create New Layout...")' in picker
+assert 'PremiumCombo::AddUiString(brand, L"Same as main layout")' in picker
+assert 'PremiumCombo::AddString(brand, name.c_str())' in picker
 assert 'KeyboardLayout_CreatePreset(name, &created, st->editingPresetIdx, false, st->layoutPicker.CreationBrand())' in ui
 assert 'LayoutEditor_DeletePreset(preset, true)' in ui
 assert 'source == st->cmbPreset ? st->layoutPicker.PresetAt(index) : st->layoutPicker.VariantAt(index)' in ui

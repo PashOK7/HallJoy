@@ -39,9 +39,8 @@ Backup: `.local/backups/root-structure-1790061701.zip`.
 
 ## Build and replacement workflow (2026-09-19)
 
-Use `tools/build_release.ps1` for an incremental ordinary build with the existing
-pinned runtime. `BUILD.cmd` / `tools/build.ps1` retain the full dependency and
-release-check workflow. Both stage the EXE under `build/obj/ReleaseCandidate/x64`
+Use `tools/build_release.ps1` for an incremental ordinary build.
+`BUILD.cmd` / `tools/build.ps1` run the full release checks. Both stage the EXE under `build/obj/ReleaseCandidate/x64`
 and use the same final atomic replacement helper.
 
 **Ordinary delivery: `build/bin/Release/x64/HallJoy.exe`.**
@@ -68,13 +67,11 @@ Interactive/device tests still require their explicit environment contract.
 | build/obj/replacement-backups/ | Previous EXEs retained by atomic replacement |
 | build/bin/<variant>/<configuration>/<platform>/ | Isolated diagnostic/simulator targets |
 | build/obj/<variant>/<configuration>/<platform>/ | Compiler objects and MSBuild data |
-| build/bin/UAP/<native or standard>/ | Rebuilt plugin ABI variants |
-| build/runtime/ | Pinned DLL inputs embedded into the EXE |
+| build/bin/RustMapping/Release/x64/ | Working Rust EXE for development and interactive use |
 
 All paths are checkout-relative. Packaging does not remove user profiles or
-unknown files. ABI1 runtime DLL remains required, with matching link-map/hash
-provenance for incremental builds. Legacy ABI0 common archives and the unused
-Wooting SDK import library are no longer production inputs (2026-09-27).
+unknown files. Working and release builds use native HID input.
+The former UAP DLL, link map, and closure record have been archived in local backups.
 See [replacement lifecycle evidence](BUILD_REPLACEMENT_LIFECYCLE_2026-09-19.md).
 
 ## Документация

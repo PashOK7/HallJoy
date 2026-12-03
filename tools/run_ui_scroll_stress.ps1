@@ -271,7 +271,7 @@ $gdiMax = 0
 $userMax = 0
 
 try {
-    $process = Start-Process -FilePath $ExePath -PassThru
+    $process = Start-Process -FilePath $ExePath -ArgumentList "--legacy-ui" -PassThru
     $deadline = (Get-Date).AddSeconds(15)
     $main = [IntPtr]::Zero
     do {

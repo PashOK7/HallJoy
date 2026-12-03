@@ -457,12 +457,19 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
     const bool profileOnly = (!loadWindow && !loadLayout && !loadActiveProfileKey);
     // Optional application preference, never part of a gameplay profile schema.
     std::uint32_t diagnosticLogging = 0, blockAllowAltTab = 1, blockHotkey = 0;
+    std::uint32_t midiAllowAltTab = 1, midiBlockHotkey = 0;
     if (!profileOnly) {
         std::wstring text;
         if (!halljoy::ini::Read(path, L"Main", L"DiagnosticLogging", text) ||
             (!text.empty() && !halljoy::ini::Unsigned(text, 1, diagnosticLogging))) return false;
         if (!halljoy::ini::Read(path, L"Main", L"BlockKeysAllowAltTab", text) ||
             (!text.empty() && !halljoy::ini::Unsigned(text, 1, blockAllowAltTab))) return false;
+        midiAllowAltTab = blockAllowAltTab;
+        if (!halljoy::ini::Read(path, L"Window", L"MidiBlockKeysAllowAltTab", text) ||
+            (!text.empty() && !halljoy::ini::Unsigned(text, 1, midiAllowAltTab))) return false;
+        if (!halljoy::ini::Read(path, L"Window", L"MidiBlockKeysShortcut", text) ||
+            (!text.empty() && !halljoy::ini::Unsigned(text, 4095, midiBlockHotkey)) ||
+            !halljoy::shortcuts::Valid(midiBlockHotkey)) return false;
         // Current format: HID key + modifiers. The legacy virtual-key chord is
         // converted once so an existing shortcut keeps working after update.
         if (!halljoy::ini::Read(path, L"Main", L"BlockKeysShortcut", text)) return false;
@@ -714,6 +721,8 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         Settings_SetDiagnosticLogging(diagnosticLogging != 0);
         Settings_SetBlockKeysAllowAltTab(blockAllowAltTab != 0);
         Settings_SetBlockKeysHotkey(blockHotkey);
+        halljoy::midi::blockKeysAllowAltTab.store(midiAllowAltTab != 0, std::memory_order_release);
+        halljoy::midi::blockKeysShortcut.store(midiBlockHotkey, std::memory_order_release);
         OverlayServer_SetUseRawDepth(overlayUseRawDepth != 0);
         OverlayServer_SetConfiguredPort((uint16_t)std::clamp<UINT>(overlayPort, 1u, 65535u));
         OverlayServer_SetFillDirection(overlayFillDirection == (UINT)OverlayFillDirection::TopDown
@@ -796,6 +805,8 @@ static bool SettingsIni_WriteWindow(const wchar_t* tmpPath)
     ok &= IniWriteI32(L"Window", L"PauseShortcutPause", static_cast<int>(Settings_GetPauseShortcut(1)), tmpPath);
     ok &= IniWriteI32(L"Window", L"PauseShortcutResume", static_cast<int>(Settings_GetPauseShortcut(2)), tmpPath);
     ok &= IniWriteI32(L"Window", L"PauseSeparate", Settings_GetPauseSeparate() ? 1 : 0, tmpPath);
+    ok &= IniWriteI32(L"Window", L"MidiBlockKeysAllowAltTab", halljoy::midi::blockKeysAllowAltTab.load(), tmpPath);
+    ok &= IniWriteI32(L"Window", L"MidiBlockKeysShortcut", static_cast<int>(halljoy::midi::blockKeysShortcut.load()), tmpPath);
     // The legacy single-key value is superseded; drop it so it cannot shadow.
     ok &= halljoy::ini::WriteBatch::Put(L"Window", L"PauseHotkeys", nullptr, tmpPath) != FALSE;
     ok &= IniWriteI32(L"Window", L"Width", Settings_GetMainWindowWidthPx(), tmpPath);
@@ -967,13 +978,16 @@ namespace
         auto* context = static_cast<SettingsTransactionContext*>(rawContext);
         if (context->kind == SettingsTransactionKind::WindowUpdate) {
             const wchar_t* names[] = {L"Width", L"Height", L"PosX", L"PosY", L"PlacementVersion", L"Dpi", L"Maximized", L"MinimizeToTray", L"CloseToTray",
-                L"PauseShortcutToggle", L"PauseShortcutPause", L"PauseShortcutResume", L"PauseSeparate"};
+                L"PauseShortcutToggle", L"PauseShortcutPause", L"PauseShortcutResume", L"PauseSeparate",
+                L"MidiBlockKeysAllowAltTab", L"MidiBlockKeysShortcut"};
             const int values[] = {Settings_GetMainWindowWidthPx(), Settings_GetMainWindowHeightPx(),
                 Settings_GetMainWindowPosXPx(), Settings_GetMainWindowPosYPx(), Settings_GetMainWindowPlacementVersion(),
                 Settings_GetMainWindowDpi(), Settings_GetMainWindowMaximized() ? 1 : 0,
                 Settings_GetMinimizeToTray() ? 1 : 0, Settings_GetCloseToTray() ? 1 : 0,
                 static_cast<int>(Settings_GetPauseShortcut(0)), static_cast<int>(Settings_GetPauseShortcut(1)),
-                static_cast<int>(Settings_GetPauseShortcut(2)), Settings_GetPauseSeparate() ? 1 : 0};
+                static_cast<int>(Settings_GetPauseShortcut(2)), Settings_GetPauseSeparate() ? 1 : 0,
+                halljoy::midi::blockKeysAllowAltTab.load() ? 1 : 0,
+                static_cast<int>(halljoy::midi::blockKeysShortcut.load())};
             bool valid = ReadExpectedIniValue(temporaryPath, L"Window", L"Language", halljoy::ui_language::Code());
             for (size_t i = 0; i < _countof(names); ++i) {
                 wchar_t expected[32]{};

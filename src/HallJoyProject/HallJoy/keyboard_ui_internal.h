@@ -6,6 +6,11 @@
 // Internal helpers for splitting keyboard_ui.cpp into smaller modules.
 
 uint16_t KeyboardUI_Internal_GetSelectedHid();
+bool KeyboardPageMain_HasSharedPreview();
+bool KeyboardPageMain_UsesHitModel(HWND page);
+bool KeyboardPageMain_FindModelKey(HWND page, POINT screen, int snapPx, bool paletteDrop,
+    uint16_t& hid, RECT& screenBounds);
+bool KeyboardPageMain_GetModelKeyBounds(HWND page, uint16_t hid, RECT& screenBounds);
 bool KeyboardUI_SaveBindingsAfterUserChange(HWND sourceWindow);
 
 static constexpr UINT WM_APP_KEYBOARD_LAYOUT_CHANGED = WM_APP + 260;

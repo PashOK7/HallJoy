@@ -46,6 +46,7 @@ HWND g_kspComboProfile = nullptr;
 
 static std::vector<KeyboardProfiles::ProfileInfo> g_profileList;
 static bool g_kspCustomControls = false;
+static int g_kspFacePress = 0;
 static constexpr UINT WM_APP_CONFIG_MARK_SURFACE_DIRTY = WM_APP + 123;
 
 KspCurveMorphState g_kspMorph;
@@ -698,8 +699,16 @@ void KeySettingsPanel_UpdateCustomControlsLayout(HWND parent)
     (void)parent;
 }
 
+void KeySettingsPanel_CancelComboFacePress()
+{
+    if (!g_kspFacePress) return;
+    g_kspFacePress = 0;
+    if (GetCapture() == g_kspParent) ReleaseCapture();
+}
+
 void KeySettingsPanel_CloseCustomPopups()
 {
+    KeySettingsPanel_CancelComboFacePress();
     KeySettingsPanel_CancelButtonThresholdDrag();
     HWND combos[] = { g_kspComboMode, g_kspComboProfile };
     for (HWND combo : combos)
@@ -770,8 +779,8 @@ static void DrawButtonThreshold(HWND parent, HDC hdc, Gdiplus::Graphics& g) {
     if(!KeySettingsPanel_ShowButtonThreshold())return;
     wchar_t label[180]{};
     const bool enabled = ButtonOverride();
-    swprintf_s(label, L"Gamepad button threshold: %.1f%%%s",
-        KeySettingsPanel_ButtonThreshold()*100.0f,enabled ? L"" : L" (global)");
+    swprintf_s(label, UiText(enabled ? L"Gamepad button threshold: %.1f%%" : L"Global gamepad button threshold: %.1f%%"),
+        KeySettingsPanel_ButtonThreshold()*100.0f);
     RECT text = ButtonRow(parent,310,22); text.right -= S(parent,90);
     CustomPage_DrawText(hdc,label,Ksp_ToViewRect(parent,text),UiTheme::Color_Text(),DT_SINGLELINE|DT_VCENTER);
     RECT reset = ButtonRow(parent,310,24); reset.left = reset.right-S(parent,82);
@@ -781,15 +790,16 @@ static void DrawButtonThreshold(HWND parent, HDC hdc, Gdiplus::Graphics& g) {
         (int)std::lround(KeySettingsPanel_ButtonThreshold()*1000.0f));
     if (g_kspSelectedHid)
         Ksp_DrawToggleRow(parent,hdc,g,Ksp_ToViewRect(parent,ButtonRow(parent,374,24)),nullptr,
-            L"Override button threshold for this key",enabled,true);
+            UiText(L"Override button threshold for this key"),enabled,true);
     const bool oldK4 = KeychronOnboard_OwnsOutput() &&
         halljoy::k4_onboard::K4FirmwareButtonThresholds().load() == 0;
     const auto curve = Ksp_GetActiveSettings();
     const float maxOutput = std::max({curve.antiDeadzone,curve.outputCap,curve.cp1_y,curve.cp2_y});
-    const wchar_t* hint = oldK4 ? L"K4 firmware update required for thresholds other than 10%." :
-        (KeySettingsPanel_ButtonThreshold() > maxOutput ? L"This threshold is above the curve output: buttons cannot activate." :
-        g_kspSelectedHid && !enabled ? L"Drag to set this key's threshold. Curve Override is independent." :
-        L"After the curve. Digital buttons and D-pad only; sticks and triggers stay analog.");
+    const auto hint = oldK4 ? UiCompose(L"K4 firmware update required for thresholds other than {0}.", {L"10%"}) :
+        std::wstring(UiText(KeySettingsPanel_ButtonThreshold() > maxOutput
+            ? L"This threshold is above the curve output: buttons cannot activate."
+            : g_kspSelectedHid && !enabled ? L"Drag to set this key's threshold. Curve Override is independent."
+            : L"After the curve. Digital buttons and D-pad only; sticks and triggers stay analog."));
     CustomPage_DrawText(hdc,hint,Ksp_ToViewRect(parent,ButtonRow(parent,410,25)),
         UiTheme::Color_TextMuted(),DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
 }
@@ -851,7 +861,7 @@ static RECT CurveActionRect(HWND parent,unsigned row) {
 static void DrawCurveActions(HWND parent,HDC hdc,Gdiplus::Graphics& g) {
     if(ShowSeparateCurveToggle())
         Ksp_DrawToggleRow(parent,hdc,g,Ksp_ToViewRect(parent,SeparateCurveToggleRect(parent)),nullptr,
-            L"Separate curve for each gamepad action",KeySettings_Get(g_kspSelectedHid).separateBindingCurves,true);
+            UiText(L"Separate curve for each gamepad action"),KeySettings_Get(g_kspSelectedHid).separateBindingCurves,true);
     if(BindingFirmwareNotice()) {
         const auto toggle=SeparateCurveToggleRect(parent);
         RECT notice{S(parent,12),toggle.top+S(parent,30),S(parent,532),toggle.top+S(parent,56)};
@@ -1164,6 +1174,48 @@ bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wP
         ? PremiumCombo::HitTestRetainedExtraIcon(g_kspComboProfile, Ksp_ProfileComboRect(parent), pt)
         : PremiumCombo::ExtraIconKind::None;
 
+    enum Face { NoFace, ModeFace, PresetFace, SaveIcon, RevertIcon };
+    const Face face = overMode ? ModeFace : profileIcon == PremiumCombo::ExtraIconKind::Save ? SaveIcon
+        : profileIcon == PremiumCombo::ExtraIconKind::Revert ? RevertIcon : overProfile ? PresetFace : NoFace;
+    const HWND combo = overMode ? g_kspComboMode : overProfile ? g_kspComboProfile : nullptr;
+    if (msg == WM_LBUTTONDOWN && combo)
+    {
+        const auto action = PremiumCombo::HandleRetainedFacePress(g_kspFacePress, face, true,
+            PremiumCombo::GetDroppedState(combo));
+        if (action == PremiumCombo::FaceAction::Close)
+            KeySettingsPanel_CloseCustomPopups();
+        else
+        {
+            SetFocus(parent);
+            SetCapture(parent);
+        }
+        return true;
+    }
+    if (msg == WM_LBUTTONUP && (combo || g_kspFacePress))
+    {
+        const bool armed = g_kspFacePress != 0;
+        const auto action = PremiumCombo::HandleRetainedFacePress(g_kspFacePress, face, false,
+            combo && PremiumCombo::GetDroppedState(combo));
+        if (armed && GetCapture() == parent) ReleaseCapture();
+        if (action != PremiumCombo::FaceAction::Activate) return true;
+
+        if (profileIcon != PremiumCombo::ExtraIconKind::None)
+        {
+            PostMessageW(parent, PremiumCombo::MsgExtraIcon(),
+                MAKEWPARAM((UINT)profileIcon, (UINT)KSP_ID_PROFILE), (LPARAM)g_kspComboProfile);
+            return true;
+        }
+
+        KeySettingsPanel_CloseCustomPopups();
+        const RECT view = Ksp_ToViewRect(parent, overMode ? Ksp_ModeComboRect(parent) : Ksp_ProfileComboRect(parent));
+        SetWindowPos(combo, HWND_TOP, view.left, view.top,
+            std::max(1L, view.right - view.left), std::max(1L, view.bottom - view.top),
+            SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetFocus(combo);
+        PremiumCombo::ShowDropDown(combo, true);
+        return true;
+    }
+
     if (msg == WM_MOUSELEAVE || msg == WM_MOUSEMOVE)
     {
         if (profileIcon != g_kspProfileIconHot)
@@ -1199,6 +1251,7 @@ bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wP
 
     if (msg == WM_LBUTTONDOWN && overReset)
     {
+        KeySettingsPanel_CloseCustomPopups();
         SetFocus(parent);
         g_kspResetPressed = resetEnabled;
         Ksp_InvalidateCustomControls();
@@ -1237,8 +1290,9 @@ bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wP
 
     if (msg == WM_LBUTTONDOWN)
     {
-        if (overUnique || overInvert || overMode || overProfile)
+        if (overUnique || overInvert)
         {
+            KeySettingsPanel_CloseCustomPopups();
             SetFocus(parent);
             return true;
         }
@@ -1247,29 +1301,10 @@ bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wP
 
     if (msg == WM_LBUTTONUP)
     {
-        if (profileIcon != PremiumCombo::ExtraIconKind::None)
-        {
-            // Same notification a visible combo sends for its extra icons.
-            PostMessageW(parent, PremiumCombo::MsgExtraIcon(),
-                MAKEWPARAM((UINT)profileIcon, (UINT)KSP_ID_PROFILE), (LPARAM)g_kspComboProfile);
-            return true;
-        }
         if (overUnique)
             return KeySettingsPanel_HandleCommand(parent, MAKEWPARAM(KSP_ID_UNIQUE, BN_CLICKED), 0);
         if (overInvert)
             return KeySettingsPanel_HandleCommand(parent, MAKEWPARAM(KSP_ID_INVERT, BN_CLICKED), 0);
-        HWND combo = overMode ? g_kspComboMode : (overProfile ? g_kspComboProfile : nullptr);
-        if (combo)
-        {
-            KeySettingsPanel_CloseCustomPopups();
-            RECT view = Ksp_ToViewRect(parent, overMode ? Ksp_ModeComboRect(parent) : Ksp_ProfileComboRect(parent));
-            SetWindowPos(combo, HWND_TOP, view.left, view.top,
-                std::max(1L, view.right - view.left), std::max(1L, view.bottom - view.top),
-                SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            SetFocus(combo);
-            PremiumCombo::ShowDropDown(combo, true);
-            return true;
-        }
         return false;
     }
 
@@ -1553,6 +1588,13 @@ static RECT Ksp_ProfileComboRect(HWND parent)
     const int w = std::max(S(parent, 120), (int)reset.left - S(parent, 8) - x);
     return Ksp_Rect(x, (S(parent, 252) - KeySettingsPanel_HeaderOffsetPx(parent) + KeySettingsPanel_GraphExtraHeightPx(parent)), w, S(parent, 28));
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+RECT KeySettingsPanel_TestComboFaceRect(HWND parent, bool preset)
+{
+    return preset ? Ksp_ProfileComboRect(parent) : Ksp_ModeComboRect(parent);
+}
+#endif
 
 static RECT Ksp_ResetCurveRect(HWND parent)
 {

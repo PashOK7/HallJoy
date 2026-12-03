@@ -13,175 +13,148 @@ using namespace PremiumComboInternal;
 // ----------------------------------------------------------------------------
 // Internal helpers (not in header)
 // ----------------------------------------------------------------------------
-static void PopupApplyAlpha(HWND hPopup, BYTE a)
+static float AnimationFraction(DWORD start, DWORD now, DWORD duration)
 {
-    if (!hPopup) return;
-    SetLayeredWindowAttributes(hPopup, 0, a, LWA_ALPHA);
+    return Clamp01((float)(now - start) / std::max<DWORD>(1, duration));
 }
 
-static void PopupApplyAnimatedPos(State* st, float t01)
+ScalarFrame PremiumComboInternal::SampleScalar(DWORD start, DWORD now, DWORD duration, float from, float to)
 {
-    if (!st || !st->hwndPopup) return;
-
-    t01 = Clamp01(t01);
-
-    RECT a = st->popupStartRect;
-    RECT b = st->popupTargetRect;
-
-    int w = b.right - b.left;
-    int h = b.bottom - b.top;
-
-    // "Premium" motion: slide only in Y, X stays fixed (no jitter).
-    float y = (float)a.top + ((float)b.top - (float)a.top) * t01;
-
-    int xi = b.left;
-    int yi = (int)std::lroundf(y);
-
-    SetWindowPos(st->hwndPopup, HWND_TOPMOST, xi, yi, w, h,
-        SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW);
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        ScalarFrame frame{};
+        halljoy_combo_scalar_frame_v1(start, now, duration, from, to, &frame);
+        return frame;
+    }
+#endif
+    const float t = AnimationFraction(start, now, duration);
+    const bool finished = t >= 1.0f - 1e-4f;
+    return {finished ? to : from + (to - from) * EaseOutCubic(t), finished};
 }
 
-static void StartArrowAnim(State* st, float to, DWORD durMs)
+static PopupFrame SamplePopup(State* st, DWORD now)
 {
-    if (!st) return;
+    const bool closing = st->popupAnim == PopupAnimMode::Closing;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        PopupFrame frame{};
+        halljoy_combo_popup_frame_v1(st->popupAnimStartTick, now, st->popupAnimDurationMs,
+            st->popupStartRect.top, st->popupTargetRect.top, st->popupFromPosition,
+            st->popupAlphaFrom, closing, &frame);
+        return frame;
+    }
+#endif
+    const float t = AnimationFraction(st->popupAnimStartTick, now, st->popupAnimDurationMs);
+    const float eased = EaseOutCubic(t);
+    const float position = closing ? 1.0f - eased : eased;
+    const float y = (float)st->popupStartRect.top + ((float)st->popupTargetRect.top - (float)st->popupStartRect.top) * position;
+    const float alpha = (float)st->popupAlphaFrom + ((float)st->popupAlphaTo - (float)st->popupAlphaFrom) * eased;
+    return {(int)std::lroundf(y), (uint32_t)std::lroundf(alpha), position, t >= 1.0f - 1e-4f};
+}
 
+static void ApplyPopupFrame(State* st, const PopupFrame& frame)
+{
+    if (st->popupShownAlpha != (int)frame.alpha &&
+        SetLayeredWindowAttributes(st->hwndPopup, 0, (BYTE)frame.alpha, LWA_ALPHA))
+        st->popupShownAlpha = (int)frame.alpha;
+
+    if (!st->popupHasShownY || st->popupShownY != frame.y)
+    {
+        const RECT& target = st->popupTargetRect;
+        if (!SetWindowPos(st->hwndPopup, HWND_TOPMOST, target.left, frame.y,
+            target.right - target.left, target.bottom - target.top,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW))
+            return;
+        st->popupHasShownY = true;
+        st->popupShownY = frame.y;
+    }
+    st->popupShownPosition = frame.position;
+}
+
+static void StartArrowAnim(State* st, float to, DWORD durMs, DWORD now)
+{
     st->arrowAnimRunning = true;
-    st->arrowAnimStartTick = GetTickCount();
+    st->arrowAnimStartTick = now;
     st->arrowAnimDurationMs = std::max<DWORD>(1, durMs);
-
-    st->arrowFrom = std::clamp(st->arrowT, 0.0f, 1.0f);
-    st->arrowTo = std::clamp(to, 0.0f, 1.0f);
-
+    st->arrowFrom = Clamp01(st->arrowT);
+    st->arrowTo = Clamp01(to);
     EnsureAnimTimer(st);
-
-    if (st->hwnd)
-        InvalidateRect(st->hwnd, nullptr, FALSE);
+    if (st->hwnd) InvalidateRect(st->hwnd, nullptr, FALSE);
 }
 
-// ----------------------------------------------------------------------------
-// Timer control
-// ----------------------------------------------------------------------------
 void PremiumComboInternal::EnsureAnimTimer(State* st)
 {
-    if (!st || !st->hwnd) return;
-    SetTimer(st->hwnd, PC_TIMER_ANIM, PC_ANIM_TICK_MS, nullptr);
+    if (!st || !st->hwnd || st->animTimerArmed) return;
+    st->animTimerArmed = SetTimer(st->hwnd, PC_TIMER_ANIM, PC_ANIM_TICK_MS, nullptr) != 0;
 }
 
 void PremiumComboInternal::StopAnimTimerIfIdle(State* st)
 {
-    if (!st || !st->hwnd) return;
-    if (st->popupAnim == PopupAnimMode::None && !st->arrowAnimRunning)
-        KillTimer(st->hwnd, PC_TIMER_ANIM);
+    if (!st->animTimerArmed || st->popupAnim != PopupAnimMode::None || st->arrowAnimRunning ||
+        st->extraIconAnimRunning || st->selAnimRunning)
+        return;
+    KillTimer(st->hwnd, PC_TIMER_ANIM);
+    st->animTimerArmed = false;
 }
 
-// ----------------------------------------------------------------------------
-// Popup animation start
-// ----------------------------------------------------------------------------
 void PremiumComboInternal::PopupStartAnim(State* st, PopupAnimMode mode)
 {
-    if (!st || !st->hwndPopup) return;
+    if (!st || !st->hwndPopup || mode == PopupAnimMode::None) return;
 
+    const bool opening = mode == PopupAnimMode::Opening;
+    bool useShownFrame = false;
+#if defined(HALLJOY_RUST_MAPPING)
+    useShownFrame = RustPopupEnabled() && !opening && st->popupAnim != PopupAnimMode::None;
+#endif
+    if (opening)
+    {
+        st->popupShownAlpha = -1;
+        st->popupHasShownY = false;
+    }
+    const DWORD now = GetTickCount();
     st->popupAnim = mode;
-    st->popupAnimStartTick = GetTickCount();
-
-    if (mode == PopupAnimMode::Opening)
+    st->popupAnimStartTick = now;
+    st->popupAnimDurationMs = opening ? PC_POPUP_OPEN_MS : PC_POPUP_CLOSE_MS;
+    st->popupAlphaTo = opening ? PC_POPUP_ALPHA_MAX : PC_POPUP_ALPHA_MIN;
+    st->popupAlphaFrom = opening ? PC_POPUP_ALPHA_MIN : PC_POPUP_ALPHA_MAX;
+    st->popupFromPosition = opening ? 0.0f : 1.0f;
+    if (useShownFrame)
     {
-        st->popupAnimDurationMs = PC_POPUP_OPEN_MS;
-        st->popupAlphaFrom = PC_POPUP_ALPHA_MIN;
-        st->popupAlphaTo = PC_POPUP_ALPHA_MAX;
-
-        PopupApplyAlpha(st->hwndPopup, st->popupAlphaFrom);
-        PopupApplyAnimatedPos(st, 0.0f);
-
-        StartArrowAnim(st, 1.0f, PC_POPUP_OPEN_MS);
+        if (st->popupShownAlpha >= 0) st->popupAlphaFrom = (BYTE)st->popupShownAlpha;
+        if (st->popupHasShownY) st->popupFromPosition = st->popupShownPosition;
     }
-    else if (mode == PopupAnimMode::Closing)
-    {
-        st->popupAnimDurationMs = PC_POPUP_CLOSE_MS;
-        st->popupAlphaFrom = PC_POPUP_ALPHA_MAX;
-        st->popupAlphaTo = PC_POPUP_ALPHA_MIN;
-
-        PopupApplyAlpha(st->hwndPopup, st->popupAlphaFrom);
-        PopupApplyAnimatedPos(st, 1.0f);
-
-        StartArrowAnim(st, 0.0f, PC_POPUP_CLOSE_MS);
-    }
-    else
-    {
-        st->popupAnim = PopupAnimMode::None;
-        return;
-    }
-
-    EnsureAnimTimer(st);
+    ApplyPopupFrame(st, SamplePopup(st, now));
+    StartArrowAnim(st, opening ? 1.0f : 0.0f, st->popupAnimDurationMs, now);
 }
 
-// ----------------------------------------------------------------------------
-// Popup + arrow animation tick
-// ----------------------------------------------------------------------------
-void PremiumComboInternal::TickPopupAndArrowAnim(State* st)
+bool PremiumComboInternal::TickPopupAndArrowAnim(State* st, DWORD now)
 {
-    if (!st) return;
-
-    // ---- Arrow animation tick ----
-    if (st->arrowAnimRunning)
+    const bool redrawFace = st->arrowAnimRunning;
+    if (redrawFace)
     {
-        DWORD now = GetTickCount();
-        DWORD dt = now - st->arrowAnimStartTick;
-        DWORD dur = (st->arrowAnimDurationMs > 0) ? st->arrowAnimDurationMs : 1;
-
-        float t = Clamp01((float)dt / (float)dur);
-        float e = EaseOutCubic(t);
-
-        st->arrowT = st->arrowFrom + (st->arrowTo - st->arrowFrom) * e;
-
-        if (t >= 1.0f - 1e-4f)
-        {
-            st->arrowT = st->arrowTo;
-            st->arrowAnimRunning = false;
-        }
-
-        if (st->hwnd)
-            InvalidateRect(st->hwnd, nullptr, FALSE);
+        const auto frame = SampleScalar(st->arrowAnimStartTick, now, st->arrowAnimDurationMs, st->arrowFrom, st->arrowTo);
+        st->arrowT = frame.value;
+        st->arrowAnimRunning = !frame.finished;
     }
-
-    // ---- Popup animation tick ----
     if (st->popupAnim != PopupAnimMode::None && st->hwndPopup)
     {
-        DWORD now = GetTickCount();
-        DWORD dt = now - st->popupAnimStartTick;
-        DWORD dur = (st->popupAnimDurationMs > 0) ? st->popupAnimDurationMs : 1;
-
-        float t = Clamp01((float)dt / (float)dur);
-        float e = EaseOutCubic(t);
-
-        int a = (int)std::lroundf(
-            (float)st->popupAlphaFrom + ((float)st->popupAlphaTo - (float)st->popupAlphaFrom) * e);
-        a = std::clamp(a, (int)PC_POPUP_ALPHA_MIN, (int)PC_POPUP_ALPHA_MAX);
-        PopupApplyAlpha(st->hwndPopup, (BYTE)a);
-
-        // For Closing we slide back to "start" (slightly offset), for Opening we slide to target.
-        float posT = (st->popupAnim == PopupAnimMode::Closing) ? (1.0f - e) : e;
-        PopupApplyAnimatedPos(st, posT);
-
-        if (t >= 1.0f - 1e-4f)
+        const auto frame = SamplePopup(st, now);
+        ApplyPopupFrame(st, frame);
+        if (frame.finished)
         {
-            if (st->popupAnim == PopupAnimMode::Closing)
+            const bool closing = st->popupAnim == PopupAnimMode::Closing;
+            st->popupAnim = PopupAnimMode::None;
+            if (closing)
             {
-                HWND pop = st->hwndPopup;
+                const HWND popup = st->hwndPopup;
                 st->hwndPopup = nullptr;
-                st->popupAnim = PopupAnimMode::None;
-                DestroyWindow(pop);
-            }
-            else
-            {
-                st->popupAnim = PopupAnimMode::None;
-                PopupApplyAlpha(st->hwndPopup, PC_POPUP_ALPHA_MAX);
-                PopupApplyAnimatedPos(st, 1.0f);
+                DestroyWindow(popup);
             }
         }
     }
-
-    StopAnimTimerIfIdle(st);
+    return redrawFace;
 }
 
 // ----------------------------------------------------------------------------
@@ -325,13 +298,12 @@ void PremiumComboInternal::CloseDropDown(State* st, bool keepFocusOnCombo)
     if (st->hwndPopup)
     {
         // Animate closing, destroy in TickPopupAndArrowAnim
-        st->popupAnim = PopupAnimMode::None;
         PopupStartAnim(st, PopupAnimMode::Closing);
     }
     else
     {
         // No popup window => ensure arrow ends down
-        StartArrowAnim(st, 0.0f, PC_POPUP_CLOSE_MS);
+        StartArrowAnim(st, 0.0f, PC_POPUP_CLOSE_MS, GetTickCount());
     }
 
     if (st->hwnd)

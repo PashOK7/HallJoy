@@ -45,7 +45,8 @@ print("PASS: prepare/write/flush/validate/replace order is explicit")
 
 require(transaction, "adapter.Cleanup();", "every failed stage cleans its temporary file")
 require(ini, "CREATE_NEW", "temporary file creation rejects collisions")
-require(ini, 'temporary_ = destination_ + suffix;', "temporary file stays beside destination")
+require(ini, "auto candidate = destination_ + suffix;", "temporary candidate stays beside destination")
+require(ini, "temporary_.swap(candidate);", "transaction takes ownership of the created candidate")
 require(ini, 'L".halljoy-new-', "temporary file name is process/thread/sequence unique")
 require(ini, "FlushFileBuffers(file)", "durability uses checked physical flush")
 require(ini, "MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH", "commit is an atomic write-through replace")
@@ -89,7 +90,7 @@ require(layout, "PresetStore candidate = g_presets[presetIdx];", "layout editor 
 require(layout, "g_presets[presetIdx] = std::move(candidate);", "layout editor memory commits only after file save")
 require(layout, 'L"Keychron K4 HE ANSI - Imported", g_imported_k4', "Reviewed K4 HE replaces the retired layout")
 
-layout_init = layout.find("static void EnsureInit()")
+layout_init = layout.index("static void EnsureInit(")
 layout_init_order = [
     layout.find("AddBuiltinDefaults();", layout_init),
     layout.find("LoadPresetsFromDir();", layout_init),

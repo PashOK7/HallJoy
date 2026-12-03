@@ -6,8 +6,33 @@
 
 #include "premium_combo.h"
 #include "premium_combo_internal.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include "test_thread_desktop.h"
+#endif
 
 using namespace PremiumComboInternal;
+
+PremiumCombo::FaceAction PremiumCombo::HandleRetainedFacePress(int& pending, int hit, bool down, bool dropped)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+        return static_cast<FaceAction>(halljoy_combo_face_click_v1(&pending, hit, down, dropped));
+#endif
+    const int pressed = pending;
+    pending = 0;
+    if (!hit) return FaceAction::None;
+    if (down)
+    {
+        if (dropped) return FaceAction::Close;
+        pending = hit;
+    }
+    else if (pressed == hit && !dropped)
+        return FaceAction::Activate;
+    return FaceAction::None;
+}
 
 // ============================================================================
 // Internal: GWLP_USERDATA helpers
@@ -89,22 +114,15 @@ static void StartExtraIconAnim(State* st, float to, DWORD durMs)
     InvalidateRect(st->hwnd, nullptr, FALSE);
 }
 
-static void TickExtraIconAnim(State* st)
+static bool TickExtraIconAnim(State* st, DWORD now)
 {
-    if (!st || !st->extraIconAnimRunning) return;
+    if (!st->extraIconAnimRunning) return false;
 
-    DWORD now = GetTickCount();
-    DWORD dt = now - st->extraIconAnimStartTick;
-    DWORD dur = (st->extraIconAnimDurationMs > 0) ? st->extraIconAnimDurationMs : 1;
-
-    float t = Clamp01((float)dt / (float)dur);
-    float e = EaseOutCubic(t);
-
-    st->extraIconT = st->extraIconFrom + (st->extraIconTo - st->extraIconFrom) * e;
-
-    if (t >= 1.0f - 1e-4f)
+    const auto frame = SampleScalar(st->extraIconAnimStartTick, now, st->extraIconAnimDurationMs,
+        st->extraIconFrom, st->extraIconTo);
+    st->extraIconT = frame.value;
+    if (frame.finished)
     {
-        st->extraIconT = st->extraIconTo;
         st->extraIconAnimRunning = false;
 
         // if fully hidden, stop drawing icon
@@ -114,8 +132,7 @@ static void TickExtraIconAnim(State* st)
             st->extraIconDraw = st->extraIcon;
     }
 
-    if (st->hwnd)
-        InvalidateRect(st->hwnd, nullptr, FALSE);
+    return true;
 }
 
 // ============================================================================
@@ -166,49 +183,14 @@ static void StartSelAnim(State* st, int fromSel, int toSel)
     InvalidateRect(st->hwnd, nullptr, FALSE);
 }
 
-static void TickSelAnim(State* st)
+static bool TickSelAnim(State* st, DWORD now)
 {
-    if (!st || !st->selAnimRunning || !st->hwnd) return;
-
-    DWORD now = GetTickCount();
-    DWORD dt = now - st->selAnimStartTick;
-    DWORD dur = (st->selAnimDurationMs > 0) ? st->selAnimDurationMs : 1;
-
-    if (dt >= dur)
-    {
+    if (!st->selAnimRunning) return false;
+    if (now - st->selAnimStartTick >= std::max<DWORD>(1, st->selAnimDurationMs))
         st->selAnimRunning = false;
-        InvalidateRect(st->hwnd, nullptr, FALSE);
-        return;
-    }
-
-    // keep animating
-    InvalidateRect(st->hwnd, nullptr, FALSE);
+    return true;
 }
 
-static void StopAnimTimerIfIdle_Local(State* st)
-{
-    if (!st || !st->hwnd) return;
-
-    bool idle = true;
-
-    if (st->popupAnim != PopupAnimMode::None) idle = false;
-    if (st->arrowAnimRunning) idle = false;
-    if (st->hwndPopup) idle = false;
-
-    if (st->extraIconAnimRunning) idle = false;
-
-    if (st->hoverAnimRunning) idle = false;
-    if (st->arrowHotAnimRunning) idle = false;
-
-    if (st->selAnimRunning) idle = false;
-
-    if (idle)
-        KillTimer(st->hwnd, PC_TIMER_ANIM);
-}
-
-// ============================================================================
-// Popup window proc
-// ============================================================================
 LRESULT CALLBACK PremiumComboInternal::PopupProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     State* st = (State*)GetWindowLongPtrW(hWnd, GWLP_USERDATA);
@@ -329,17 +311,13 @@ LRESULT CALLBACK PremiumComboInternal::ComboProc(HWND hWnd, UINT msg, WPARAM wPa
     case WM_TIMER:
         if (st && wParam == PC_TIMER_ANIM)
         {
-            // tick popup/arrow if needed
-            if (st->popupAnim != PopupAnimMode::None || st->arrowAnimRunning || st->hwndPopup)
-                PremiumComboInternal::TickPopupAndArrowAnim(st);
-
-            // tick extra icon animation
-            TickExtraIconAnim(st);
-
-            // tick selection scroll animation (closed state)
-            TickSelAnim(st);
-
-            StopAnimTimerIfIdle_Local(st);
+            const DWORD now = GetTickCount();
+            const bool redrawArrow = TickPopupAndArrowAnim(st, now);
+            const bool redrawIcon = TickExtraIconAnim(st, now);
+            const bool redrawSelection = TickSelAnim(st, now);
+            if (redrawArrow || redrawIcon || redrawSelection)
+                InvalidateRect(hWnd, nullptr, FALSE);
+            StopAnimTimerIfIdle(st);
             return 0;
         }
         break;
@@ -444,7 +422,13 @@ LRESULT CALLBACK PremiumComboInternal::ComboProc(HWND hWnd, UINT msg, WPARAM wPa
 
         if (st->dropped)
         {
-            PremiumComboInternal::DropdownClick(st);
+            POINT point{(short)LOWORD(lParam), (short)HIWORD(lParam)};
+            RECT face{};
+            GetClientRect(hWnd, &face);
+            if (PtInRect(&face, point) && !PremiumComboInternal::IsInlineEditing(st))
+                PremiumComboInternal::CloseDropDown(st, true);
+            else if (ClientToScreen(hWnd, &point))
+                PremiumComboInternal::DropdownClick(st, point);
             return 0;
         }
 
@@ -999,3 +983,173 @@ namespace PremiumCombo
         return n;
     }
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool PremiumCombo_TestRustPopup()
+{
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyCombo", [] {
+        struct RestoreMode {
+            bool previous = RustPopupEnabled();
+            ~RestoreMode() { PremiumCombo_EnableRustPopup(previous); }
+        } restoreMode;
+        constexpr int width = 228, height = 98;
+        HINSTANCE module = GetModuleHandleW(nullptr);
+        const HWND parent = CreateWindowW(L"STATIC", L"", WS_POPUP | WS_VISIBLE,
+            0, 0, 300, 240, nullptr, nullptr, module, nullptr);
+        if (!parent) return false;
+        const HWND combo = PremiumCombo::Create(parent, module, 10, 10, width, 24, 132);
+        if (!combo) { DestroyWindow(parent); return false; }
+        auto* st = Get(combo);
+        if (!st) { DestroyWindow(parent); return false; }
+
+        HDC dc = CreateCompatibleDC(nullptr);
+        BITMAPINFO dib{};
+        dib.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+        void* bits = nullptr;
+        HBITMAP image = CreateDIBSection(dc, &dib, DIB_RGB_COLORS, &bits, nullptr, 0);
+        const HGDIOBJ original = image && dc ? SelectObject(dc, image) : nullptr;
+        std::array<uint32_t, width * height> reference{};
+        bool ok = dc && bits && original && original != HGDI_ERROR;
+
+        PremiumCombo::SetDropMaxVisible(combo, 4);
+        PremiumCombo::SetItemHeightPx(combo, 24);
+        for (int i = 0; i < 17; ++i)
+        {
+            const auto name = L"Test option " + std::to_wstring(i);
+            PremiumCombo::AddString(combo, name.c_str());
+        }
+        PremiumCombo::SetItemButtonKind(combo, 0, PremiumCombo::ItemButtonKind::Rename);
+        PremiumCombo::SetItemButtonKind(combo, 0, PremiumCombo::ItemButtonKind::Delete);
+        PremiumCombo::SetItemButtonKind(combo, 1, PremiumCombo::ItemButtonKind::Delete);
+
+        int legacyWheelTop = 0;
+        RECT legacyEdit{};
+        for (const bool rust : {false, true})
+        {
+            if (!ok) break;
+            PremiumCombo_EnableRustPopup(rust);
+            PremiumCombo::SetCurSel(combo, 1, false);
+            SendMessageW(combo, WM_KEYDOWN, VK_F4, 0);
+            if (!st->dropped || !st->hwndPopup) { ok = false; break; }
+            SetWindowPos(st->hwndPopup, nullptr, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+            PremiumCombo::SetDeleteConfirmation(combo, 1);
+            // A stable popup frame with ordinary actions, a confirmation row and a scrollbar.
+            PaintPopup(st->hwndPopup, st, dc);
+            GdiFlush();
+            if (rust) ok &= std::memcmp(reference.data(), bits, sizeof(reference)) == 0;
+            else std::memcpy(reference.data(), bits, sizeof(reference));
+            ok &= static_cast<const uint32_t*>(bits)[0] != static_cast<const uint32_t*>(bits)[20 * width + 15];
+            const RECT edit = GetPopupItemTextRect(st, 0);
+            ok &= !IsRectEmpty(&edit);
+            if (rust) ok &= EqualRect(&edit, &legacyEdit) != FALSE;
+            else legacyEdit = edit;
+            if (!ok) std::printf("COMBO_POPUP_FRAME=FAIL rust=%d\n", rust);
+
+            const auto screen = [&](POINT p) { ClientToScreen(st->hwndPopup, &p); return p; };
+            for (const auto kind : {PremiumCombo::ItemButtonKind::Rename, PremiumCombo::ItemButtonKind::Delete,
+                PremiumCombo::ItemButtonKind::ConfirmDelete, PremiumCombo::ItemButtonKind::CancelDelete})
+            {
+                const int index = (kind == PremiumCombo::ItemButtonKind::Delete ||
+                    kind == PremiumCombo::ItemButtonKind::Rename) ? 0 : 1;
+                const RECT rect = GetPopupItemButtonRect(st, index, kind);
+                const POINT center = screen({(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2});
+                int hitIndex = -1;
+                PremiumCombo::ItemButtonKind hitKind{};
+                bool inside = false;
+                ok &= rect.right > rect.left && rect.bottom > rect.top &&
+                    HitTestPopupItemButtonFromScreen(st, center, hitIndex, hitKind, inside) &&
+                    inside && hitKind == kind && hitIndex == index;
+            }
+            if (rust)
+            {
+                bool inside = false;
+                ok &= HitTestPopupIndexFromScreen(st, screen({20, height - 1}), inside) == -1 && inside;
+            }
+
+            // Input must travel through the actual top-level popup message route.
+            for (const int delta : {-26, -45, -49, -240})
+                SendMessageW(st->hwndPopup, WM_MOUSEWHEEL, MAKEWPARAM(0, delta), 0);
+            ok &= st->curSel == 1 && st->hotIndex == 1 && st->wheelRemainder == 0;
+            if (rust) ok &= st->scrollTop == legacyWheelTop;
+            else legacyWheelTop = st->scrollTop;
+
+            ScrollGeometry scroll{};
+            ok &= GetScrollGeometry(st, scroll);
+            ok &= ScrollMouseDown(st, screen({scroll.thumb.left, scroll.thumb.top + 1})) && st->scrollDragging;
+            ScrollMouseMove(st, screen({0, height + 200}));
+            ok &= st->scrollTop == GetMaxScrollTop(st) && st->curSel == 1;
+            ScrollMouseMove(st, screen({0, -200}));
+            ok &= st->scrollTop == 0;
+            SendMessageW(st->hwndPopup, WM_LBUTTONUP, 0, 0);
+            ok &= !st->scrollDragging && st->dropped;
+            ok &= ScrollMouseDown(st, screen({scroll.track.left, height - 2})) && st->scrollTop == 4;
+
+            SendMessageW(combo, WM_KEYDOWN, VK_END, 0);
+            ok &= st->curSel == 1 && st->hotIndex == 16 && st->scrollTop == 13;
+            SendMessageW(combo, WM_KEYDOWN, VK_HOME, 0);
+            SendMessageW(combo, WM_KEYDOWN, VK_NEXT, 0);
+            ok &= st->curSel == 1 && st->hotIndex == 4 && st->scrollTop == 1;
+            SendMessageW(combo, WM_KEYDOWN, VK_ESCAPE, 0);
+            ok &= !st->dropped && st->curSel == 1;
+
+            SendMessageW(combo, WM_KEYDOWN, VK_F4, 0);
+            SendMessageW(combo, WM_KEYDOWN, VK_DOWN, 0);
+            SendMessageW(combo, WM_KEYDOWN, VK_RETURN, 0);
+            ok &= !st->dropped && PremiumCombo::GetCurSel(combo) == 2;
+            PremiumCombo::SetDropMaxVisible(combo, 40);
+            SendMessageW(combo, WM_KEYDOWN, VK_F4, 0);
+            if (!st->dropped || !st->hwndPopup) { ok = false; break; }
+            SendMessageW(st->hwndPopup, WM_MOUSEWHEEL, MAKEWPARAM(0, -240), 0);
+            ok &= st->scrollTop == 0 && st->curSel == 2 && st->hotIndex == 2;
+            SendMessageW(combo, WM_CANCELMODE, 0, 0);
+            ok &= !st->dropped && GetCapture() != combo;
+            PremiumCombo::SetDropMaxVisible(combo, 4);
+        }
+
+        if (ok)
+        {
+            SendMessageW(combo, WM_KEYDOWN, VK_F4, 0);
+            const HWND popup = st->hwndPopup;
+            RECT shown{}, afterClose{};
+            BYTE shownAlpha = 0, afterAlpha = 0;
+            DWORD flags = 0;
+            if (popup)
+            {
+                TickPopupAndArrowAnim(st, st->popupAnimStartTick + 26);
+                ok &= GetWindowRect(popup, &shown) != FALSE;
+                ok &= GetLayeredWindowAttributes(popup, nullptr, &shownAlpha, &flags) != FALSE &&
+                    (flags & LWA_ALPHA) && shownAlpha > 0 && shownAlpha < 255;
+                const float arrow = st->arrowT;
+                SendMessageW(combo, WM_KEYDOWN, VK_ESCAPE, 0);
+                ok &= !st->dropped && st->popupAnim == PopupAnimMode::Closing && st->hwndPopup == popup;
+                ok &= GetWindowRect(popup, &afterClose) != FALSE && afterClose.top == shown.top;
+                ok &= GetLayeredWindowAttributes(popup, nullptr, &afterAlpha, &flags) != FALSE &&
+                    afterAlpha == shownAlpha && st->arrowT == arrow;
+                TickPopupAndArrowAnim(st, st->popupAnimStartTick + PC_POPUP_CLOSE_MS);
+                ok &= !st->hwndPopup && !IsWindow(popup) && st->popupAnim == PopupAnimMode::None;
+            }
+            else ok = false;
+
+            // When the popup is stable, no animation timer should remain.
+            SendMessageW(combo, WM_KEYDOWN, VK_F4, 0);
+            if (st->hwndPopup)
+            {
+                st->popupAnimStartTick -= PC_POPUP_OPEN_MS;
+                st->arrowAnimStartTick -= PC_POPUP_OPEN_MS;
+                st->selAnimStartTick -= st->selAnimDurationMs;
+                SendMessageW(combo, WM_TIMER, PC_TIMER_ANIM, 0);
+                ok &= st->dropped && st->popupAnim == PopupAnimMode::None && !st->animTimerArmed;
+            }
+            else ok = false;
+            SendMessageW(combo, WM_CANCELMODE, 0, 0);
+        }
+
+        if (original && original != HGDI_ERROR) SelectObject(dc, original);
+        if (image) DeleteObject(image);
+        if (dc) DeleteDC(dc);
+        DestroyWindow(parent);
+        std::printf("COMBO_POPUP=%s\n", ok ? "PASS" : "FAIL");
+        return ok;
+    });
+}
+#endif

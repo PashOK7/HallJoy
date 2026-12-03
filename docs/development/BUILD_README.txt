@@ -1,13 +1,13 @@
 HALLJOY - WINDOWS X64 BUILD
 ==========================
-Current workflow: 2026-10-31. Source version: src/HallJoyProject/HallJoy/version.h.
+Current workflow: 2026-12-02. Source version: src/HallJoyProject/HallJoy/version.h.
 Run from HallJoy-main, not from the outer session folder.
 Windows x64 is the supported target.
 
 Requirements
 ------------
 Visual Studio 2022 C++ x64 tools / MSBuild, LLVM clang++ for portable checks,
-Git, PowerShell 5.1 or later and Python. Local Python 3.10.9 is the verified
+Rust with Cargo and the x86_64-pc-windows-msvc target, Git, PowerShell 5.1 or later and Python. Local Python 3.10.9 is the verified
 existing environment; hosted Windows CI selects Python 3.12. Firmware research
 has separate environment locks. Do not replace a working runtime or install
 global packages merely to match an old guide.
@@ -17,6 +17,14 @@ Read-only entry: python tools/project_context.py --check
 Ordinary source change - each once, with the test cache enabled:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_release.ps1 -RunNativeChecks
 Never HALLJOY_NO_TEST_CACHE=1; do not repeat PASS without a relevant change.
+
+Rust working build:
+  powershell -NoProfile -File tools/build_rust_mapping.ps1
+The working image is build/bin/RustMapping/Release/x64/HallJoy.exe.
+The working, ordinary, and package entry points require native HID input.
+Image checks verify the absence of the UAP DLL and the presence of the
+ViGEm installer, embedded licenses and license viewer.
+See RUST_MIGRATION_PLAN.md.
 research_reference_checks.py --record only follows a changed pinned source.
 
 Optional Windows setup package (separate from normal portable builds):
@@ -26,7 +34,7 @@ Only optional packaging requires NSIS3. It reads the existing verified ordinary
 EXE and creates a new build/packages directory; it does not replace or launch it.
 See WINDOWS_INSTALLER.md. BUILD.cmd remains application-only.
 Incremental builds discover Python3.10+ x64 without making Clang mandatory for
-an existing MSVC + supported portable compiler / cached-runtime environment.
+an existing MSVC + supported portable compiler environment.
 The Python native/diagnostic gates also discover x64 Clang through Visual Studio's
 vswhere, including Community and custom installation paths, when CXX and PATH
 provide no compiler. Explicit CXX and PATH compilers retain priority.
@@ -36,13 +44,11 @@ The MSBuild source-encoding target uses the discovered python on PATH; a separat
 py.exe launcher is not required for installed uv-managed Python interpreters.
 Discovery regression: python -m unittest discover -s tools/tests -p test_compiler_discovery.py
 Full BUILD.cmd initializes that same environment before its first Python command.
-It uses the discovered x64 Clang for the dependency build and, unless CXX
-is explicitly set, for native checks. This keeps the full build's test
+It uses the discovered x64 Clang for native checks unless CXX is explicitly set. This keeps the full build's test
 executables on the same Windows toolchain as CI. The normal double-click build
 does not require changing Windows App execution aliases or the permanent PATH.
 Read-only Python/Clang discovery: BUILD.cmd -CheckOnly
-This command ends after FULL_BUILD_ENVIRONMENT=PASS. It does not compile the
-plugin, check running HallJoy processes, update an EXE or pause for a keypress.
+This command ends after FULL_BUILD_ENVIRONMENT=PASS. It performs environment discovery only.
 Explicit interpreter: BUILD.cmd -PythonPath "C:\path with spaces\python.exe"
 Full-entry regression: powershell -NoProfile -File tools/test_full_build_environment.ps1
 
@@ -52,16 +58,9 @@ Equivalent:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1
 The full entry already runs unified checks. Do not run both workflows just
 to repeat validation.
-The full dependency build's physical-UAP runtime check requires HallJoy to be
-closed, including its worker processes. At that stage the builder temporarily
-closes verified copies from this checkout and the current Windows session,
-runs the isolated check and restores previously running apps even on failure.
-Apps remain open during dependency compilation and resume before later stages.
-Copies in other checkouts/sessions or unverifiable identities stop the build
-without automatic closure. Close those manually through the tray menu -> Exit.
-The existing global process guards in the builder and ABI checker remain active.
-For ordinary source changes with the pinned runtime already built, use
-tools/build_release.ps1; its candidate compilation keeps the current app open.
+The full and incremental entries compile native Rust input and stage the EXE
+before replacing the ordinary delivery. Profile tests use their existing
+isolated simulator target.
 
 Output and replacement
 ----------------------
@@ -85,7 +84,7 @@ profile/layout/startup recovery tests before replacement. Independent full-catal
 and Supported-layout gates are mandatory. These checks are not hardware tests,
 driver installation or visual acceptance.
 ViGEmBus 1.22.0 is embedded and verified; installation requires user action.
-Private analog runtime is embedded; no global SDK install is needed.
+Native HID backends read analog depth directly.
 Debug|x64 retains debugging with the compatible static release CRT.
 The full build also updates package/license/checksum sidecars. Incremental EXE
 replacement alone does not prove old sidecar hashes were refreshed.
@@ -114,7 +113,7 @@ Windows CPU budget (2026-11-16)
 ------------------------------
 Independent compiler trees share a serialized build slot; each tree uses a Windows job with a90% CPU
 hard cap and BelowNormal priority. Entry points: BUILD.cmd/full build, ordinary
-build_release.ps1, profile simulator, UAP build and run_native_backend_checks.py.
+build_release.ps1, profile simulator, Rust working build and run_native_backend_checks.py.
 The wrapper joins before starting a compiler; children inherit the same job, so
 nested entries do not multiply caps. Independent entries wait for the slot,
 because Windows cannot nest one job beneath two unrelated launcher jobs.

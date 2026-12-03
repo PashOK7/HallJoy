@@ -80,9 +80,9 @@ enumerate = app.find('static bool EngineRuntimeEnumerateFresh')
 prove = app.find('static bool EngineRuntimeProveCapabilities')
 start_fresh = app.find('static bool EngineRuntimeStartFreshGeneration')
 require(wm_create_start >= 0 and wm_create_end > wm_create_start and
-        wm_create.find('RegisterRawInputDevices(rid, 2') >= 0 and
+        wm_create.find('RegisterRawInputDevices(devices, _countof(devices)') >= 0 and
         wm_create.find('EngineRuntimeOwner_RequestResume()') >
-        wm_create.find('RegisterRawInputDevices(rid, 2') and
+        wm_create.find('RegisterRawInputDevices(devices, _countof(devices)') and
         enumerate >= 0 and prove > enumerate and start_fresh > prove and
         'NativeAnalogBackends_PrepareRouting()' in app[enumerate:prove] and
         'Backend_Init()' in app[prove:start_fresh] and
@@ -104,12 +104,8 @@ require('HallJoy native analogue pre-open exclusion' in uap_soup_patch and
         'HALLJOY_UAP_NATIVE_HID_IDS' not in uap_soup_patch and
         '$hidSourceText.Insert($braceStart + 1, $preOpenBlock)' in uap_soup_patch,
         'dedicated UAP does not apply validated native routing before Soup CreateFileW')
-require('universal native continuation enabled; UAP unavailable for this run' in main and
-        '#if defined(HALLJOY_MAD68PR_NATIVE)' in main and
-        'Failed to prepare the private crash-isolated Universal Analog Plugin.' in main,
-        'universal target must continue to native capability classification while ordinary builds remain fatal on UAP preparation failure')
-require('if (Mad68ProR_IsProtocolDevicePresent())' not in main,
-        'UAP preparation fallback is still hard-wired to one MAD68 model instead of the universal native route set')
+require('EmbeddedAnalogStack_Prepare' not in main and 'native_only_analog_host.cpp' in project,
+        'startup must use native capability classification without plugin setup')
 require('NativeAnalogBackends_StartPhase(NativeAnalogStartPhase::BeforeUap)' in backend_main and
         'NativeAnalogBackends_AnyProtocolDevicePresent()' in backend_main,
         'universal startup must use the protocol catalog rather than one MAD68-specific readiness branch')
@@ -213,8 +209,7 @@ require('HALLJOY_MAD68PR_NATIVE' in app, 'native-build app guard missing')
 require('HallJoyMad68ProRNative' in project, 'native-build MSBuild property missing')
 require('mad68pr_protocol.cpp' in project and 'mad68pr_backend.cpp' in project,
         'production sources missing from vcxproj')
-require('EmbeddedAnalogStack_Prepare' in main, 'embedded UAP preparation was disabled')
-require('universal_analog_abiv1.dll' in resource, 'embedded UAP resource was removed')
+require('universal_analog_abiv1.dll' not in resource, 'embedded UAP resource returned')
 require('wootingInit = wooting_analog_initialise();' in backend_main, 'UAP/Wooting initialise path disabled')
 require('UAP_EXCLUDE_HALLJOY_NATIVE' in uap_main and
         'halljoy_uap_native_hid_excluded' in uap_main and
@@ -226,8 +221,8 @@ require(uap_native_sun.count('UAP_EXCLUDE_HALLJOY_NATIVE=1') == 2,
         'dedicated native UAP targets do not carry the routing gate')
 require('[switch]$ExcludeMad68ProRNative' in uap_build and
         'abiv1-pluswooting-mad68native' in uap_build and
-        '-ExcludeMad68ProRNative' in native_build,
-        'native build does not explicitly select the dedicated UAP targets')
+        '--halljoy-require-no-uap' in native_build and '-ExcludeMad68ProRNative' not in native_build,
+        'legacy build provenance must not override native production')
 require(backend_main.count('wooting_analog_uninitialise();') >= 2, 'UAP/Wooting cleanup path disabled')
 require('NativeAnalogBackends_ReadMilli(hidKeycode)' in backend_main and
         'Mad68ProR_GetNativeBackendDescriptor' in catalog,

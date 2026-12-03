@@ -34,7 +34,7 @@ if ($root -match '[\$"\r\n]' -or $destination -match '[\$"\r\n]') { throw 'NSIS 
 
 # Use the same exact embedded-runtime/license gate as package_release.ps1.
 # This reads PE resources without launching HallJoy or probing a keyboard.
-& python (Join-Path $root 'tools/verify_embedded_licenses.py') $exe
+& python (Join-Path $root 'tools/verify_embedded_licenses.py') $exe --without-uap
 if ($LASTEXITCODE -ne 0) { throw 'Executable resources do not match this checkout; rebuild first.' }
 $payload = Join-Path $root ('build/obj/windows-installer/' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $payload -Force | Out-Null

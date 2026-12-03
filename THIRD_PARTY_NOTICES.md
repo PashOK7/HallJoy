@@ -5,7 +5,7 @@ licenses apply to those components independently of HallJoy's own license.
 
 ## Universal Analog Plugin
 
-- Bundled under `third_party/UniversalAnalogPluginFixed/`.
+- Historical reference sources and shared protocol definitions are under `third_party/UniversalAnalogPluginFixed/`. HallJoy reads keyboards through native HID handlers.
 - Copyright (c) 2023-2025 Calamity, Inc.
 - License: MIT.
 - License text: `third_party/UniversalAnalogPluginFixed/LICENCE`.
@@ -19,9 +19,8 @@ licenses apply to those components independently of HallJoy's own license.
 - Sun build tool: `calamity-inc/Sun`, pinned by `tools/dependency-lock.json` to
   `83c195bd61314bdbfdccc161653dbb652e3b6678`.
 - Sun Copyright (c) 2022-2025 Calamity, Inc.; license: MIT.
-- HallJoy modifies seven locked Soup HID/plugin integration files. Every overlay
-  hash is recorded in the dependency lock; neither repository tracks a moving
-  branch during an official build.
+- The lock and overlays document the historical plugin build. The current
+  application uses retained shared definitions with their original attribution.
 
 The MIT license for Universal Analog Plugin, Soup and Sun grants permission to
 use, copy, modify, merge, publish, distribute, sublicense and/or sell copies,
@@ -62,8 +61,8 @@ HallJoy's AGPL-3.0 license is supplied as the separate LICENSE release asset.
 ## Wooting Analog SDK/common library
 
 - MPL-covered SDK headers and protocol definitions are used for compatibility.
-- Current HallJoy builds use ABI1 with C++ ownership. Legacy ABI0 Rust common
-  archives and the unused Wooting SDK import library are not distribution inputs.
+- The application uses native HID input. The retained SDK declarations remain
+  covered by the MPL.
 - License: Mozilla Public License 2.0 (MPL-2.0).
 - Upstream source: https://github.com/WootingKb/wooting-analog-sdk
 - License text: https://www.mozilla.org/MPL/2.0/

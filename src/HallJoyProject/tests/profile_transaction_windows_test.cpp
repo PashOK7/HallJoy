@@ -300,13 +300,26 @@ bool HallJoy_RunProfileTransactionTests() {
         Check(!Settings_GetBlockKeysAllowAltTab() && Settings_GetBlockKeysHotkey() == shortcut,
             "gameplay profile overwrote global block preferences");
         Check(SettingsIni_Save(blockSettings.c_str()), "block preferences save failed");
+        const UINT midiShortcut = (MOD_CONTROL << 8) | 66u; // Ctrl+F9 (HID usage)
+        halljoy::midi::blockKeysAllowAltTab.store(false);
+        halljoy::midi::blockKeysShortcut.store(midiShortcut);
+        Check(SettingsIni_SaveWindow(blockSettings.c_str()), "MIDI block preferences window save failed");
+        halljoy::midi::blockKeysAllowAltTab.store(true);
+        halljoy::midi::blockKeysShortcut.store(0);
         Settings_SetBlockKeysAllowAltTab(true); Settings_SetBlockKeysHotkey(0);
         Check(SettingsIni_Load(blockSettings.c_str()) && !Settings_GetBlockKeysAllowAltTab() &&
             Settings_GetBlockKeysHotkey() == shortcut, "block preferences failed roundtrip");
+        Check(!halljoy::midi::blockKeysAllowAltTab.load() &&
+              halljoy::midi::blockKeysShortcut.load() == midiShortcut, "MIDI preferences failed roundtrip");
+        Check(WritePrivateProfileStringW(L"Window", L"MidiBlockKeysAllowAltTab", nullptr, blockSettings.c_str()) != 0 &&
+              WritePrivateProfileStringW(L"Window", L"MidiBlockKeysShortcut", nullptr, blockSettings.c_str()) != 0,
+              "remove MIDI preferences failed");
         Check(WritePrivateProfileStringW(L"Main", L"BlockKeysAllowAltTab", nullptr, blockSettings.c_str()) != 0, "remove Alt preference failed");
         Check(WritePrivateProfileStringW(L"Main", L"BlockKeysShortcut", nullptr, blockSettings.c_str()) != 0, "remove shortcut preference failed");
         Check(SettingsIni_Load(blockSettings.c_str()) && Settings_GetBlockKeysAllowAltTab() &&
             !Settings_GetBlockKeysHotkey(), "legacy block defaults failed");
+        Check(halljoy::midi::blockKeysAllowAltTab.load() && !halljoy::midi::blockKeysShortcut.load(),
+            "legacy MIDI block preferences did not get defaults");
         // Pre-update settings stored a virtual-key chord; it migrates to the
         // same physical key (VK_F8 -> HID F8) with the same modifiers.
         Check(WritePrivateProfileStringW(L"Main", L"BlockKeysHotkey",
@@ -630,8 +643,13 @@ bool HallJoy_RunProfileTransactionTests() {
         if (!heroPassed) result << "hero84_failure_line=" << heroFailure << "\n";
         Check(heroPassed, "HERO84 production publication regression");
         result << "hero84_publication_alias_release_freshness=PASS\n";
-        Check(AnalogHostClient_TestTelemetryCoherence(), "production telemetry reader lost coherent inventory");
-        result << "production_telemetry_coherence_contention=PASS attempts=1000\n";
+        AnalogHostTelemetry retiredTelemetry{};
+        retiredTelemetry.available = true;
+        retiredTelemetry.deviceCount = 1;
+        Check(AnalogHostClient_NativeOnly() && !AnalogHostClient_GetTelemetry(&retiredTelemetry) &&
+            !retiredTelemetry.available && retiredTelemetry.deviceCount == 0,
+            "retired provider must clear stale telemetry without initializing a backend");
+        result << "retired_provider_telemetry_absent=PASS\n";
         Check(KeyboardLayout_TestAutomatic(), "automatic layout transitions/remapping/persistence failed");
         Check(KeyboardLayout_TestCatalogInventory(), "built-in catalog has unresolved model names");
         result << "automatic_layout_transitions_remapping_persistence=PASS\n";
@@ -652,6 +670,8 @@ bool HallJoy_RunProfileTransactionTests() {
         Check(Profile_LoadIni(midiProfile.c_str()), "prior MIDI profile failed to load");
         Check(!halljoy::midi::NeedsAnalog() && !Bindings_IsHidBound(4) &&
               Bindings_GetAxis(Axis::LX).plusHid() == 26, "MIDI leaked into active bindings");
+        Check(!halljoy::midi::Get()->blockBoundKeys, "legacy MIDI profile opted into blocking");
+        halljoy::midi::Edit([](auto& midi) { midi.blockBoundKeys = true; });
         Bindings_ClearHid(4);
         Check(RemapPanel_TestGamepadOnly(), "gamepad-only Remap hit testing failed");
         BindingsSnapshot saved;
@@ -661,7 +681,7 @@ bool HallJoy_RunProfileTransactionTests() {
         BindingsSnapshot reopened;
         Check(Profile_WriteBindingsSnapshot(savedProfile.c_str(), saved) &&
               Profile_PrepareIni(savedProfile.c_str(), reopened), "compatibility round trip failed");
-        Check(reopened.midi->enabled && reopened.midi->keys[4] == 61 &&
+        Check(reopened.midi->enabled && reopened.midi->blockBoundKeys && reopened.midi->keys[4] == 61 &&
               reopened.midi->port == L"X", "dormant MIDI profile data was lost");
         Bindings_Apply(beforeMidiTest);
         result << "gamepad_only_remap_and_dormant_profile_roundtrip=PASS\n";

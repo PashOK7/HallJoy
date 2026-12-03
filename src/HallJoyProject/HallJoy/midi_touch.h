@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstddef>
 
 namespace halljoy::midi {
 enum class TouchQuality : unsigned { None, CapturedMotion, SnapshotMotion, SparseInterval, UnresolvedTiming };
@@ -72,6 +73,29 @@ struct AttackSink {
         if(put) put(context,key,trace,config,where);
     }
 };
+#if defined(HALLJOY_RUST_MAPPING)
+struct RustTouchConfig {
+    unsigned version;
+    int attack, release, noise;
+    unsigned fullSpeed;
+    std::array<unsigned,5> speed;
+    std::array<int,5> level;
+};
+static_assert(sizeof(RustTouchConfig)==60 && sizeof(Input)==8);
+static_assert(sizeof(AttackState)==96 && offsetof(AttackState,last)==56);
+static_assert(sizeof(MotionTrace)==352 && offsetof(MotionTrace,onsetUs)==328);
+extern "C" std::uint8_t halljoy_midi_velocity(unsigned speed, const RustTouchConfig* config) noexcept;
+extern "C" bool halljoy_midi_observe(AttackState* key, const RustTouchConfig* config,
+    std::uint64_t timeUs, const Input* input, std::uint64_t* sparse, MotionTrace* trace) noexcept;
+inline RustTouchConfig ToRustTouchConfig(const Profile& config) noexcept {
+    return {config.touchVersion,config.attackMilli,config.releaseMilli,config.noiseMilli,
+        FullVelocitySpeed(config),config.velocitySpeed,config.velocityCurve};
+}
+inline std::uint8_t VelocityForSpeed(unsigned speedMilli, const Profile& config) noexcept {
+    const auto value=ToRustTouchConfig(config);
+    return halljoy_midi_velocity(speedMilli,&value);
+}
+#else
 inline std::uint8_t VelocityForSpeed(unsigned speedMilli, const Profile& config) noexcept {
     if(config.touchVersion==1)
         return static_cast<std::uint8_t>(1+(LegacyCurveMilli(speedMilli,config)*126+500)/1000);
@@ -87,13 +111,22 @@ inline std::uint8_t VelocityForSpeed(unsigned speedMilli, const Profile& config)
         static_cast<unsigned>((std::uint64_t(rise)*offset+width/2)/width);
     return static_cast<std::uint8_t>((level*127+500)/1000);
 }
+#endif
 inline void SeedReleased(AttackState& key, const Profile& config, int depth) noexcept {
     if (depth <= config.releaseMilli) {
         key.blocked = false;
         key.previous = key.anchor = depth;
     }
 }
-// Version 1 uses observed motion timestamps. Nothing here sleeps or reads a clock.
+#if defined(HALLJOY_RUST_MAPPING)
+inline bool ObserveAttack(AttackState& key, const Profile& config, std::uint64_t nowUs,
+                          Input input, std::uint64_t& sparseAttacks, MotionTrace* trace = nullptr) noexcept {
+    input.available=input.available && ValidTouch(config);
+    const auto value=ToRustTouchConfig(config);
+    return halljoy_midi_observe(&key,&value,nowUs,&input,&sparseAttacks,trace);
+}
+#else
+// The portable C++ reference also retains the original acquisition semantics.
 inline bool ObserveAttack(AttackState& key, const Profile& config, std::uint64_t nowUs,
                           Input input, std::uint64_t& sparseAttacks, MotionTrace* trace = nullptr) noexcept {
     if (!input.available || !ValidTouch(config)) { key = {}; if(trace)*trace={}; return false; }
@@ -223,6 +256,7 @@ inline bool ObserveAttack(AttackState& key, const Profile& config, std::uint64_t
     }
     return true;
 }
+#endif
 inline void RecordTouch(TouchReport& total, const AttackState& key) noexcept {
     const auto attacks = total.attacks + 1;
     const auto sparse = total.sparse + (key.last.quality >= TouchQuality::SparseInterval);

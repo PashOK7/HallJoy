@@ -5,9 +5,10 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace halljoy::observation {
-enum class Kind : std::uint8_t { Sample, Disconnect, Baseline, RetainSnapshot };
+enum class Kind : std::uint8_t { Sample, Disconnect, Baseline, RetainSnapshot, DigitalControl, ReleaseControls };
 enum class Timing : std::uint8_t { HostPublication, HostSnapshot };
 enum class KeySpace : std::uint8_t { Position, BindableCode };
 struct Event {
@@ -75,17 +76,39 @@ inline void SetCapture(bool value) noexcept {
     if(auto notify=captureChanged.load(std::memory_order_acquire)) notify(value);
 }
 inline std::atomic<std::uint64_t> nextSource{1};
-inline void Record(Event event) noexcept {
-    if(!enabled.load(std::memory_order_relaxed)) return;
-    const auto journal=current.load(std::memory_order_acquire);
-    if(!journal) return;
+inline void Record(Journal& journal, Event event) noexcept {
     if(event.kind==Kind::Sample && (event.milli>1000 || !event.hid || !event.physical)) {
-        ++journal->malformed;return;
+        ++journal.malformed;return;
     }
     if(!event.timeUs) event.timeUs=NowUs();
-    journal->Push(event);
+    journal.Push(event);
     if(auto notify=wake.load(std::memory_order_acquire)) notify();
 }
+inline void Record(Event event) noexcept {
+    if(!enabled.load(std::memory_order_relaxed)) return;
+    if(const auto journal=current.load(std::memory_order_acquire)) Record(*journal,event);
+}
+
+// One receipt timestamp per complete acquired frame. The prior receipt belongs
+// to this device session and the same journal. Delta readers cannot use it.
+struct FrameTiming {
+    std::shared_ptr<Journal> journal;
+    std::uint64_t observedUs = 0, priorUs = 0;
+};
+class FullFrameClock {
+    std::weak_ptr<Journal> previous_;
+    std::uint64_t observedUs_ = 0;
+public:
+    FrameTiming Sample(std::uint64_t (*clock)() noexcept = NowUs) noexcept {
+        auto journal = enabled.load(std::memory_order_relaxed)
+            ? current.load(std::memory_order_acquire) : nullptr;
+        const auto now = journal ? clock() : 0;
+        const auto prior = journal && previous_.lock() == journal ? observedUs_ : 0;
+        previous_ = journal;
+        observedUs_ = now;
+        return {std::move(journal),now,prior};
+    }
+};
 class Source {
     const std::uint64_t id_=nextSource.fetch_add(1,std::memory_order_relaxed);
     std::atomic<std::uint64_t> connection_{1};
@@ -102,8 +125,12 @@ public:
     }
     void Publish(std::uint16_t physical,std::uint16_t hid,unsigned milli,unsigned previous,
                  bool previousValid=true,std::uint64_t timeUs=0,Timing timing=Timing::HostPublication,bool available=true,
-                 std::uint64_t previousObservedUs=0) const noexcept {
+                 std::uint64_t previousObservedUs=0, Journal* frameJournal=nullptr) const noexcept {
         if(!enabled.load(std::memory_order_relaxed) || (milli==previous && previousValid==available)) return;
+        const auto record = [frameJournal](Event event) noexcept {
+            if (frameJournal) Record(*frameJournal,event);
+            else Record(event);
+        };
         Event e{};e.source=id_;e.connection=Connection();e.physical=physical;e.hid=hid;
         if(milli>1000 || previous>1000) {e.milli=1001;} else {e.milli=static_cast<std::uint16_t>(milli);e.previous=static_cast<std::uint16_t>(previous);}
         e.previousValid=previousValid;e.available=available;e.timeUs=timeUs;e.timing=timing;e.keySpace=keySpace_;
@@ -112,9 +139,9 @@ public:
         // original timestamp. No extra journal traffic occurs for unchanged frames.
         if(previousValid && available && previous<=1000 && previousObservedUs && previousObservedUs<timeUs) {
             auto prior=e;prior.milli=static_cast<std::uint16_t>(previous);
-            prior.timeUs=previousObservedUs;Record(prior);
+            prior.timeUs=previousObservedUs;record(prior);
         }
-        Record(e);
+        record(e);
     }
     template<class T,class V> void Store(std::atomic<T>& cell,std::uint16_t hid,V value,
                                  std::memory_order order=std::memory_order_seq_cst) const noexcept {

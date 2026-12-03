@@ -41,9 +41,9 @@ static void Global_OnShortcutCaptured(HWND hWnd,GlobalSettingsPageState* st,unsi
     if(result && result!=halljoy::shortcuts::kCaptureCancelled) {
         const DWORD error=App_ValidatePauseShortcut(slot,result);
         if(error==ERROR_ALREADY_ASSIGNED)
-            GlobalToast_ShowNearCursor(hWnd,st,L"This shortcut is already used by another command.");
+            GlobalToast_ShowNearCursor(hWnd,st,UiText(L"This shortcut is already used by another command."));
         else if(error)
-            GlobalToast_ShowNearCursor(hWnd,st,L"This key cannot be used as a shortcut.");
+            GlobalToast_ShowNearCursor(hWnd,st,UiText(L"This key cannot be used as a shortcut."));
         else Global_SavePauseShortcut(hWnd,slot,result);
     }
     CustomPageSurface_MarkDirty(hWnd,&st->surface);

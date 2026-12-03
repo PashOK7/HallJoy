@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <initializer_list>
 #include <string_view>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_aula.h"
+#endif
 namespace halljoy::mg75pro {
 constexpr std::uint16_t kVendorId = 0x1ca5, kProductId = 0x0807,
                         kUsagePage = 0xffa0, kUsage = 1;
@@ -129,6 +132,9 @@ struct Frame {
   bool Complete() const noexcept { return !failed && size && received == size; }
 };
 inline bool ParseTravel(const Frame &f, Values &out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return f.Complete() && f.size == 132 && halljoy_mg75_depth(f.bytes.data(), out.data());
+#else
   if (!f.Complete() || f.size != 132 || f.bytes[2] != 0x92 || f.bytes[5] != 2)
     return false;
   Values next{};
@@ -140,6 +146,7 @@ inline bool ParseTravel(const Frame &f, Values &out) noexcept {
   }
   out = next;
   return true;
+#endif
 }
 inline bool ParseLayout(const Frame &f, const Keys &keys,
                         Assignments &out) noexcept {

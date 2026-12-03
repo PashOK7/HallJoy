@@ -22,11 +22,13 @@
 #pragma comment(lib, "Comctl32.lib")
 
 #include "remap_panel.h"
+#include "app.h"
 #include "key_settings.h"
 #include "profile_runtime_gate.h"
 #ifndef HALLJOY_DISABLE_MIDI
 #include "midi_output.h"
 #include "midi_settings_page.h"
+#include "ui_popup_menu.h"
 #endif
 #include "premium_combo.h"
 #include "remap_hint_motion.h"
@@ -65,14 +67,18 @@ static constexpr int ICON_COLS = 13;
 // on (display_pacer), not SetTimer, which ticks at ~64-100 Hz.
 static constexpr UINT WM_APP_REMAP_ANIM_FRAME = WM_APP + 0x3A2;
 static constexpr int REMAP_ID_ADD_GAMEPAD = 1901;
-constexpr wchar_t kRemapHelp[] =
+static constexpr int REMAP_ID_BLOCK_KEYS_LINK = 1905;
+static const wchar_t* RemapHelp() {
 #ifdef HALLJOY_DISABLE_MIDI
-    L"Drag a gamepad control onto a keyboard key to bind.\n"
+    return UiText(L"Drag a gamepad control onto a keyboard key to bind.\n"
+        L"Shift-drop a control from the gamepad to keep existing bindings.\n"
+        L"Right click a key on the keyboard to unbind.");
 #else
-    L"Drag a gamepad control or MIDI note onto a keyboard key to bind.\n"
+    return UiText(L"Drag a gamepad control or MIDI note onto a keyboard key to bind.\n"
+        L"Shift-drop a control from the gamepad to keep existing bindings.\n"
+        L"Right click a key on the keyboard to unbind.");
 #endif
-    L"Shift-drop a control from the gamepad to keep existing bindings.\n"
-    L"Right click a key on the keyboard to unbind.";
+}
 #ifndef HALLJOY_DISABLE_MIDI
 static constexpr int REMAP_ID_ADD_MIDI = 1902;
 static constexpr int REMAP_ID_REMOVE_MIDI = 1903;
@@ -81,11 +87,11 @@ static constexpr int REMAP_ID_MIDI_OCTAVE = 1911;
 static constexpr int REMAP_ID_MIDI_CHANNEL = 1912;
 static constexpr int REMAP_ID_MIDI_PORT = 1913;
 static constexpr int REMAP_ID_MIDI_REFRESH = 1917;
-static constexpr int REMAP_ID_MIDI_PANIC = 1918;
 static constexpr int REMAP_ID_MIDI_SETTINGS = 1926;
 static constexpr int kMidiPaletteTop = 128;
 static constexpr int REMAP_MIDI_ICON_BASE = 4000;
 static constexpr int REMAP_MIDI_ICONS = 25;
+static constexpr int kMidiPaletteRows = 3;
 #endif
 static constexpr int REMAP_ID_REMOVE_GAMEPAD_BASE = 3000;
 static constexpr int REMAP_ICON_ID_BASE = 2100;
@@ -118,6 +124,13 @@ static LRESULT CALLBACK IconSubclassProc(HWND hBtn, UINT msg, WPARAM wParam, LPA
     UINT_PTR, DWORD_PTR dwRefData);
 
 static int S(HWND hwnd, int px) { return WinUtil_ScalePx(hwnd, px); }
+
+static RECT Remap_BlockKeysLinkRect(HWND window)
+{
+    RECT client{};
+    GetClientRect(window, &client);
+    return {S(window, 12), S(window, 99), std::min(client.right - S(window, 24), LONG(S(window, 350))), S(window, 122)};
+}
 static Gdiplus::Color Gp(COLORREF c, BYTE a = 255)
 {
     return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
@@ -1334,6 +1347,8 @@ static bool FindNearestKey(RemapPanelState* st, POINT ptScreen, int thresholdPx,
     outRc = RECT{};
 
     if (!st || !st->hKeyboardHost) return false;
+    if (KeyboardPageMain_UsesHitModel(st->hKeyboardHost))
+        return KeyboardPageMain_FindModelKey(st->hKeyboardHost, ptScreen, thresholdPx, true, outHid, outRc);
     if (st->keyBtns.empty()) BuildKeyCache(st);
 
     int best = INT_MAX;
@@ -1374,6 +1389,8 @@ static bool TryGetKeyUnderCursor(RemapPanelState* st, POINT ptScreen, uint16_t& 
     outRc = RECT{};
 
     if (!st || !st->hKeyboardHost) return false;
+    if (KeyboardPageMain_UsesHitModel(st->hKeyboardHost))
+        return KeyboardPageMain_FindModelKey(st->hKeyboardHost, ptScreen, -1, true, outHid, outRc);
 
     HWND w = WindowFromPoint(ptScreen);
     if (!w) return false;
@@ -1648,7 +1665,7 @@ static int Remap_RecalcContentHeight(HWND hWnd, RemapPanelState* st)
     int contentBottom = startY + packs * packStrideY;
 #ifndef HALLJOY_DISABLE_MIDI
     if (halljoy::midi::Get()->enabled)
-        contentBottom += S(hWnd, kMidiPaletteTop) + rowsPerPack * btnH + gapY + S(hWnd, 38);
+        contentBottom += S(hWnd, kMidiPaletteTop + 38) + kMidiPaletteRows * btnH + (kMidiPaletteRows - 1) * gapY;
 #endif
     contentBottom = std::max(contentBottom, S(hWnd, 124));
 
@@ -1847,20 +1864,23 @@ static RECT Remap_MidiRect(HWND hWnd, RemapPanelState* st, int id)
     const int top = Remap_MidiTop(hWnd, st);
     if (id == REMAP_ID_REMOVE_MIDI) return RECT{S(hWnd, 122), top, S(hWnd, 144), top + S(hWnd, 22)};
     if (id == REMAP_ID_MIDI_PRESET) return RECT{S(hWnd, 154), top, S(hWnd, 292), top + S(hWnd, 24)};
-    if (id == REMAP_ID_MIDI_PANIC) return RECT{S(hWnd, 302), top, S(hWnd, 382), top + S(hWnd, 24)};
     if (id == REMAP_ID_MIDI_PORT) return RECT{S(hWnd, 74), top + S(hWnd, 52), S(hWnd, 430), top + S(hWnd, 80)};
     if (id == REMAP_ID_MIDI_REFRESH) return RECT{S(hWnd, 440), top + S(hWnd, 52), S(hWnd, 550), top + S(hWnd, 80)};
     if (id == REMAP_ID_MIDI_CHANNEL) return RECT{S(hWnd, 74), top + S(hWnd, 86), S(hWnd, 204), top + S(hWnd, 114)};
     if (id == REMAP_ID_MIDI_OCTAVE) return RECT{S(hWnd, 266), top + S(hWnd, 86), S(hWnd, 430), top + S(hWnd, 114)};
-    if (id == REMAP_ID_MIDI_SETTINGS) return RECT{S(hWnd, 392), top, S(hWnd, 550), top + S(hWnd, 24)};
+    if (id == REMAP_ID_MIDI_SETTINGS) return RECT{S(hWnd, 302), top, S(hWnd, 460), top + S(hWnd, 24)};
     return {};
 }
 
 static RECT Remap_MidiIconRect(HWND hWnd, RemapPanelState* st, int local)
 {
     const int size = S(hWnd, (int)Settings_GetRemapButtonSizePx());
-    const int x = S(hWnd, 12) + (local % ICON_COLS) * (size + S(hWnd, ICON_GAP_X));
-    const int y = Remap_MidiTop(hWnd, st) + S(hWnd, kMidiPaletteTop) + (local / ICON_COLS) * (size + S(hWnd, ICON_GAP_Y));
+    const int noteCount = static_cast<int>(st->midiIcons.size()) - 3;
+    const bool control = local >= noteCount;
+    const int column = control ? local - noteCount : local % ICON_COLS;
+    const int row = control ? kMidiPaletteRows - 1 : local / ICON_COLS;
+    const int x = S(hWnd, 12) + column * (size + S(hWnd, ICON_GAP_X));
+    const int y = Remap_MidiTop(hWnd, st) + S(hWnd, kMidiPaletteTop) + row * (size + S(hWnd, ICON_GAP_Y));
     return RECT{x, y, x + size, y + size};
 }
 
@@ -1882,24 +1902,30 @@ static void Remap_CloseMidiCombos(RemapPanelState* st)
     }
 }
 
-static void Remap_RefreshMidiPorts(RemapPanelState* st)
+static void Remap_FillMidiPorts(RemapPanelState* st)
 {
-    st->midiPorts = MidiOutput_Ports();
     PremiumCombo::Clear(st->midiPort);
-    PremiumCombo::AddString(st->midiPort, L"Monitor only - no output port");
+    PremiumCombo::AddUiString(st->midiPort, L"Monitor only (no output)");
     const auto config = halljoy::midi::Get();
     int selection = 0;
     for (std::size_t i = 0; i < st->midiPorts.size(); ++i) {
-        const auto label = st->midiPorts[i].name + (st->midiPorts[i].ambiguous ? L" (ambiguous)" : L"");
+        const auto& port = st->midiPorts[i];
+        const auto label = port.ambiguous ? UiCompose(L"{0} (ambiguous)", {port.name}) : port.name;
         PremiumCombo::AddString(st->midiPort, label.c_str());
         if (config->port == st->midiPorts[i].name) selection = static_cast<int>(i + 1);
     }
     if (!config->port.empty() && !selection) {
-        st->midiPorts.push_back({config->port, false});
-        PremiumCombo::AddString(st->midiPort, (config->port + L" (unavailable)").c_str());
-        selection = static_cast<int>(st->midiPorts.size());
+        const auto label = UiCompose(L"{0} (unavailable)", {config->port});
+        PremiumCombo::AddString(st->midiPort, label.c_str());
+        selection = static_cast<int>(st->midiPorts.size()) + 1;
     }
     PremiumCombo::SetCurSel(st->midiPort, selection, false);
+}
+
+static void Remap_RefreshMidiPorts(RemapPanelState* st)
+{
+    st->midiPorts = MidiOutput_Ports();
+    Remap_FillMidiPorts(st);
 }
 
 static void Remap_SyncMidi(HWND hWnd, RemapPanelState* st)
@@ -1911,16 +1937,24 @@ static void Remap_SyncMidi(HWND hWnd, RemapPanelState* st)
     if (rebuild) {
         for (HWND icon : st->midiIcons) if (icon) DestroyWindow(icon);
         st->midiIcons.clear();
-        if (config->enabled) for (int local = 0; local < REMAP_MIDI_ICONS; ++local) {
-            const unsigned note = (config->paletteOctave + 1) * 12 + local;
-            if (note >= 128) break;
-            const unsigned address = config->paletteChannel * 128 + note;
-            HWND button = CreateWindowW(L"BUTTON", L"", WS_CHILD | BS_OWNERDRAW, 0, 0, 1, 1,
-                hWnd, (HMENU)(INT_PTR)(REMAP_MIDI_ICON_BASE + local),
-                (HINSTANCE)GetWindowLongPtrW(hWnd, GWLP_HINSTANCE), nullptr);
-            SetWindowLongPtrW(button, GWLP_USERDATA, RemapIcons_Count() + address);
-            SetWindowSubclass(button, IconSubclassProc, 1, (DWORD_PTR)BindingAction_Midi(address));
-            st->midiIcons.push_back(button);
+        if (config->enabled) {
+            using namespace halljoy::midi;
+            auto appendIcon = [&](unsigned address) {
+                HWND button = CreateWindowW(L"BUTTON", L"", WS_CHILD | BS_OWNERDRAW, 0, 0, 1, 1,
+                    hWnd, (HMENU)(INT_PTR)(REMAP_MIDI_ICON_BASE + st->midiIcons.size()),
+                    (HINSTANCE)GetWindowLongPtrW(hWnd, GWLP_HINSTANCE), nullptr);
+                SetWindowLongPtrW(button, GWLP_USERDATA, RemapIcons_Count() + address);
+                SetWindowSubclass(button, IconSubclassProc, 1, (DWORD_PTR)BindingAction_Midi(address));
+                st->midiIcons.push_back(button);
+            };
+            for (int local = 0; local < REMAP_MIDI_ICONS; ++local) {
+                const unsigned note = (config->paletteOctave + 1) * 12 + local;
+                if (note >= kNoteCount) break;
+                appendIcon(config->paletteChannel * kNoteCount + note);
+            }
+            appendIcon(kShiftBinding - 1);
+            appendIcon(kControlBinding - 1);
+            appendIcon(SustainBinding(config->paletteChannel) - 1);
         }
     }
     if (config->enabled && (!st->displayedMidi || !st->displayedMidi->enabled ||
@@ -1928,6 +1962,20 @@ static void Remap_SyncMidi(HWND hWnd, RemapPanelState* st)
     PremiumCombo::SetCurSel(st->midiChannel, config->paletteChannel, false);
     PremiumCombo::SetCurSel(st->midiOctave, config->paletteOctave + 1, false);
     st->displayedMidi = config;
+}
+
+static void Remap_FillMidiPalette(RemapPanelState* st)
+{
+    PremiumCombo::Clear(st->midiChannel);
+    PremiumCombo::Clear(st->midiOctave);
+    for (int i = 0; i < 16; ++i) {
+        const auto text = UiCompose(L"Channel {0}", {std::to_wstring(i + 1)});
+        PremiumCombo::AddString(st->midiChannel, text.c_str());
+    }
+    for (int i = -1; i <= 9; ++i) {
+        const auto text = UiCompose(L"{0} and above", {halljoy::midi::NoteName((i + 1) * 12)});
+        PremiumCombo::AddString(st->midiOctave, text.c_str());
+    }
 }
 
 static void Remap_InitMidiCombos(HWND hWnd, RemapPanelState* st)
@@ -1943,14 +1991,7 @@ static void Remap_InitMidiCombos(HWND hWnd, RemapPanelState* st)
     st->midiChannel = create(REMAP_ID_MIDI_CHANNEL);
     st->midiOctave = create(REMAP_ID_MIDI_OCTAVE);
     st->midiPort = create(REMAP_ID_MIDI_PORT);
-    for (int i = 0; i < 16; ++i) {
-        const auto text = L"Channel " + std::to_wstring(i + 1);
-        PremiumCombo::AddString(st->midiChannel, text.c_str());
-    }
-    for (int i = -1; i <= 9; ++i) {
-        const auto text = halljoy::midi::NoteName((i + 1) * 12) + L" and above";
-        PremiumCombo::AddString(st->midiOctave, text.c_str());
-    }
+    Remap_FillMidiPalette(st);
     Remap_SyncMidi(hWnd, st);
 }
 
@@ -1962,7 +2003,7 @@ static void Remap_RenderMidi(HWND hWnd, HDC hdc, const RECT& full, RemapPanelSta
     const int size = S(hWnd, (int)Settings_GetRemapButtonSizePx());
     const int top = Remap_MidiTop(hWnd, st);
     RECT card{S(hWnd, 8), top - S(hWnd, 2), full.right - S(hWnd, 22),
-        top + S(hWnd, kMidiPaletteTop) + 2 * size + S(hWnd, ICON_GAP_Y) + S(hWnd, 30)};
+        top + S(hWnd, kMidiPaletteTop + 30) + kMidiPaletteRows * size + (kMidiPaletteRows - 1) * S(hWnd, ICON_GAP_Y)};
     CustomPage_DrawRoundRect(g, card, LerpColor(UiTheme::Color_PanelBg(), RGB(178, 150, 240), 0.10f),
         LerpColor(UiTheme::Color_Border(), RGB(178, 150, 240), 0.36f), (float)S(hWnd, 10), 232);
     RECT title{S(hWnd, 12), top, S(hWnd, 118), top + S(hWnd, 22)};
@@ -1979,11 +2020,9 @@ static void Remap_RenderMidi(HWND hWnd, HDC hdc, const RECT& full, RemapPanelSta
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     RECT portLabel{S(hWnd, 12), top + S(hWnd, 52), S(hWnd, 72), top + S(hWnd, 80)};
     CustomPage_DrawText(hdc, UiText(L"Output"), portLabel, UiTheme::Color_Text(), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    for (int id : {REMAP_ID_MIDI_REFRESH, REMAP_ID_MIDI_PANIC}) {
-        const RECT rect = Remap_MidiRect(hWnd, st, id);
-        CustomPage_DrawButton(g, hdc, rect, id == REMAP_ID_MIDI_REFRESH ? UiText(L"Refresh ports") : UiText(L"Panic"),
-            st->hotItem == id, st->pressedItem == id, true);
-    }
+    const RECT refresh = Remap_MidiRect(hWnd, st, REMAP_ID_MIDI_REFRESH);
+    CustomPage_DrawButton(g, hdc, refresh, UiText(L"Refresh ports"),
+        st->hotItem == REMAP_ID_MIDI_REFRESH, st->pressedItem == REMAP_ID_MIDI_REFRESH, true);
     const RECT settings = Remap_MidiRect(hWnd, st, REMAP_ID_MIDI_SETTINGS);
     CustomPage_DrawButton(g, hdc, settings, UiText(L"Touch settings..."),
         st->hotItem == REMAP_ID_MIDI_SETTINGS, st->pressedItem == REMAP_ID_MIDI_SETTINGS, true);
@@ -2011,8 +2050,12 @@ static void Remap_RenderMidi(HWND hWnd, HDC hdc, const RECT& full, RemapPanelSta
         }
     }
     RECT footer{S(hWnd, 12), card.bottom - S(hWnd, 25), full.right - S(hWnd, 30), card.bottom - S(hWnd, 3)};
-    CustomPage_DrawText(hdc, UiText(L"Drag notes onto keyboard keys. Open Touch settings for the live response graph."),
-        footer, UiTheme::Color_TextMuted(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    const int control = st->hotItem - REMAP_MIDI_ICON_BASE - static_cast<int>(st->midiIcons.size()) + 3;
+    const wchar_t* hint = UiText(L"Drag MIDI actions onto the keyboard.");
+    if (control == 0) hint = UiText(L"Shift layer: black keys");
+    if (control == 1) hint = UiText(L"Ctrl layer: low and high notes");
+    if (control == 2) hint = UiText(L"Sustain pedal (CC64)");
+    CustomPage_DrawText(hdc, hint, footer, UiTheme::Color_TextMuted(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
 #endif
@@ -2238,7 +2281,7 @@ static void Remap_RenderCacheContent(HWND hWnd, HDC hdc, const RECT& full, void*
 
     RECT help{ S(hWnd, 12), S(hWnd, 10), full.right - S(hWnd, 24), S(hWnd, 66) };
     CustomPage_DrawText(hdc,
-        UiText(kRemapHelp),
+        RemapHelp(),
         help, UiTheme::Color_Text(), DT_LEFT | DT_TOP | DT_WORDBREAK);
 
     RECT add{ S(hWnd, 12), S(hWnd, 70), S(hWnd, 222), S(hWnd, 98) };
@@ -2249,6 +2292,9 @@ static void Remap_RenderCacheContent(HWND hWnd, HDC hdc, const RECT& full, void*
         swprintf_s(addText, UiText(L"Max Gamepads (%d/%d)"), st->gamepadPacks, REMAP_MAX_GAMEPADS);
     CustomPage_DrawButton(g, hdc, add, addText, st->hotItem == REMAP_ID_ADD_GAMEPAD,
         st->pressedItem == REMAP_ID_ADD_GAMEPAD, st->gamepadPacks < REMAP_MAX_GAMEPADS);
+    CustomPage_DrawText(hdc, UiText(L"Block Bound Keys"), Remap_BlockKeysLinkRect(hWnd),
+        st->hotItem == REMAP_ID_BLOCK_KEYS_LINK ? UiTheme::Color_Text() : UiTheme::Color_Accent(),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
 #ifndef HALLJOY_DISABLE_MIDI
     RECT addMidi{ S(hWnd, 232), S(hWnd, 70), S(hWnd, 442), S(hWnd, 98) };
@@ -2318,6 +2364,8 @@ static int Remap_HitTestContent(HWND hWnd, RemapPanelState* st, POINT clientPoin
 {
     if (!st) return 0;
     POINT pt = CustomPageSurface_ClientToContent(&st->surface, clientPoint);
+    const RECT blockLink = Remap_BlockKeysLinkRect(hWnd);
+    if (PtInRect(&blockLink, pt)) return REMAP_ID_BLOCK_KEYS_LINK;
     RECT add{ S(hWnd, 12), S(hWnd, 70), S(hWnd, 222), S(hWnd, 98) };
     if (PtInRect(&add, pt) && st->gamepadPacks < REMAP_MAX_GAMEPADS)
         return REMAP_ID_ADD_GAMEPAD;
@@ -2325,7 +2373,7 @@ static int Remap_HitTestContent(HWND hWnd, RemapPanelState* st, POINT clientPoin
     RECT addMidi{ S(hWnd, 232), S(hWnd, 70), S(hWnd, 442), S(hWnd, 98) };
     if (PtInRect(&addMidi, pt) && !halljoy::midi::Get()->enabled) return REMAP_ID_ADD_MIDI;
     if (halljoy::midi::Get()->enabled) {
-        for (int id : {REMAP_ID_REMOVE_MIDI, REMAP_ID_MIDI_PRESET, REMAP_ID_MIDI_SETTINGS, REMAP_ID_MIDI_CHANNEL, REMAP_ID_MIDI_OCTAVE, REMAP_ID_MIDI_PORT, REMAP_ID_MIDI_REFRESH, REMAP_ID_MIDI_PANIC}) {
+        for (int id : {REMAP_ID_REMOVE_MIDI, REMAP_ID_MIDI_PRESET, REMAP_ID_MIDI_SETTINGS, REMAP_ID_MIDI_CHANNEL, REMAP_ID_MIDI_OCTAVE, REMAP_ID_MIDI_PORT, REMAP_ID_MIDI_REFRESH}) {
             RECT rect = Remap_MidiRect(hWnd, st, id);
             if (PtInRect(&rect, pt)) return id;
         }
@@ -2520,7 +2568,8 @@ static void Remap_TickBindingHint(HWND panel, RemapPanelState* st)
     if (!st || !st->hintActive) return;
     RECT keyRect{}, panelRect{};
     GetWindowRect(panel, &panelRect);
-    GetWindowRect(st->hintKey, &keyRect);
+    if (!KeyboardPageMain_GetModelKeyBounds(st->hKeyboardHost, 0x1A, keyRect))
+        GetWindowRect(st->hintKey, &keyRect);
     const ULONGLONG elapsed = (ULONGLONG)AnimNowMs() - st->hintStarted;
     const auto frame = halljoy::remap_hint::FrameAt(elapsed);
     const HWND capture = GetCapture();
@@ -2572,7 +2621,8 @@ void RemapPanel_ShowBindingHint(HWND panel)
             source.left < viewport.left || source.right > viewport.right - S(panel, 22)) continue;
         st->hintSource = POINT{ (source.left + source.right) / 2, (source.top + source.bottom) / 2 };
         ClientToScreen(panel, &st->hintSource);
-        GetWindowRect(key, &st->hintKeyRect);
+        if (!KeyboardPageMain_GetModelKeyBounds(st->hKeyboardHost, 0x1A, st->hintKeyRect))
+            GetWindowRect(key, &st->hintKeyRect);
         GetWindowRect(panel, &st->hintPanelRect);
         st->hintTarget = POINT{ (st->hintKeyRect.left + st->hintKeyRect.right) / 2,
             (st->hintKeyRect.top + st->hintKeyRect.bottom) / 2 };
@@ -2674,6 +2724,14 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
         Remap_StopBindingHint(hWnd, st);
 
 #ifndef HALLJOY_DISABLE_MIDI
+    if (msg == UiLanguageChangedMessage() && st) {
+        Remap_CloseMidiCombos(st);
+        Remap_FillMidiPalette(st);
+        if (halljoy::midi::NeedsAnalog()) Remap_FillMidiPorts(st);
+        Remap_SyncMidi(hWnd, st);
+        CustomPageSurface_MarkDirty(hWnd, &st->surface);
+        return 0;
+    }
     if (msg == WM_MOUSEWHEEL || msg == WM_VSCROLL || msg == WM_CANCELMODE ||
         msg == WM_SIZE || (msg == WM_SHOWWINDOW && !wParam)) Remap_CloseMidiCombos(st);
     if (msg == PremiumCombo::MsgDropStateChanged()) {
@@ -2859,7 +2917,7 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
         if (st)
         {
             CustomPageSurface_HandleScrollMessage(hWnd, &st->surface,
-                &st->scroll, msg, wParam, lParam, S(hWnd, 54));
+                &st->scroll, msg, wParam, lParam, S(hWnd, 54), {&st->scrollY});
             st->scrollY = st->surface.scrollY;
             return 0;
         }
@@ -2907,7 +2965,7 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
         HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 
         st->txtHelp = CreateWindowW(L"STATIC",
-            UiText(kRemapHelp),
+            RemapHelp(),
             WS_CHILD | WS_VISIBLE,
             S(hWnd, 12), S(hWnd, 10), S(hWnd, 860), S(hWnd, 56),
             hWnd, nullptr, cs->hInstance, nullptr);
@@ -2938,6 +2996,18 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
         return 0;
     }
 
+    case WM_SETCURSOR:
+        if (st && LOWORD(lParam) == HTCLIENT) {
+            POINT pointer{};
+            GetCursorPos(&pointer);
+            ScreenToClient(hWnd, &pointer);
+            if (Remap_HitTestContent(hWnd, st, pointer) == REMAP_ID_BLOCK_KEYS_LINK) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+        }
+        break;
+
     case WM_GETDLGCODE:
         return DLGC_WANTALLKEYS;
 
@@ -2962,25 +3032,45 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
         if (st && HIWORD(wParam) == BN_CLICKED)
         {
             int id = (int)LOWORD(wParam);
+            if (id == REMAP_ID_BLOCK_KEYS_LINK) {
+                if (st->hKeyboardHost) PostMessageW(st->hKeyboardHost, WM_APP_REVEAL_BLOCK_KEYS, 0, 0);
+                return 0;
+            }
 #ifndef HALLJOY_DISABLE_MIDI
             if (id == REMAP_ID_MIDI_SETTINGS) {
                 if (st->hKeyboardHost) PostMessageW(st->hKeyboardHost, WM_APP_OPEN_MIDI_SETTINGS, 0, 0);
                 return 0;
             }
-            if (id == REMAP_ID_MIDI_PANIC || id == REMAP_ID_MIDI_REFRESH) {
-                if (id == REMAP_ID_MIDI_PANIC) MidiOutput_Panic();
-                else { Remap_RefreshMidiPorts(st); MidiOutput_Retry(); }
+            if (id == REMAP_ID_MIDI_REFRESH) {
+                Remap_RefreshMidiPorts(st);
+                MidiOutput_Retry();
                 CustomPageSurface_MarkDirty(hWnd, &st->surface);
                 return 0;
             }
             if (id == REMAP_ID_ADD_MIDI || id == REMAP_ID_REMOVE_MIDI || id == REMAP_ID_MIDI_PRESET) {
                 StopAllPanelAnim_Immediate(hWnd, st);
-                if (id == REMAP_ID_MIDI_PRESET && MessageBoxW(hWnd,
-                    UiText(L"Replace this MIDI device's note bindings with the QWERTY piano preset?\n"
-                    L"The selected channel and range will be used. Gamepad bindings are kept."),
-                    UiText(L"Piano preset"), MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 0;
+                enum : UINT { Chromatic = 1, VirtualPiano };
+                UINT preset = 0;
+                if (id == REMAP_ID_MIDI_PRESET) {
+                    const RECT button = Remap_MidiRect(hWnd, st, id);
+                    POINT anchor{button.left, button.bottom};
+                    ClientToScreen(hWnd, &anchor);
+                    preset = halljoy::ui_menu::Track(hWnd, {
+                        {Chromatic, UiText(L"Chromatic piano")},
+                        {VirtualPiano, UiText(L"Virtual Piano (88 notes)")},
+                    }, anchor);
+                    if (!preset) return 0;
+                    const auto prompt = preset == VirtualPiano
+                        ? UiText(L"Replace the MIDI note bindings with Virtual Piano on the selected channel?\n"
+                            L"Shift plays black keys. Ctrl reaches the lowest and highest notes. Ctrl+J plays C8.")
+                        : UiText(L"Replace this MIDI device's note bindings with the QWERTY piano preset?\n"
+                            L"The selected channel and range will be used. Gamepad bindings are kept.");
+                    if (MessageBoxW(hWnd, prompt, UiText(L"Piano preset"),
+                                    MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return 0;
+                }
                 halljoy::midi::Edit([&](halljoy::midi::Profile& value) {
-                    if (id == REMAP_ID_MIDI_PRESET) halljoy::midi::PianoPreset(value);
+                    if (preset == VirtualPiano) halljoy::midi::VirtualPianoPreset(value);
+                    else if (preset == Chromatic) halljoy::midi::PianoPreset(value);
                     else value.enabled = id == REMAP_ID_ADD_MIDI;
                 });
                 KeyboardUI_SaveBindingsAfterUserChange(hWnd);
@@ -3027,9 +3117,7 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
     case WM_APP_REMAP_ANIM_FRAME:
         if (st)
         {
-            st->anim.pacer.FrameConsumed();
-            // A frame message can arrive once after the pacer stopped.
-            if (st->anim.pacer.Running() && HallJoyUiVisible(hWnd))
+            if (st->anim.pacer.FrameConsumed(wParam) && HallJoyUiVisible(hWnd))
             {
                 if (st->hintActive)
                 {

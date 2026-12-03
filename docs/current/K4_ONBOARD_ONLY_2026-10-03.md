@@ -1,5 +1,7 @@
 # K4 HE with HallJoy firmware: onboard route only, no UAP fallback (2026-10-03)
 
+2026-12-02 update. The working Rust build defaults to [direct passive HID input](K4_UAP_MODE_2026-12-02.md). The onboard USB route is available as an explicit choice in that build. The notes below document the onboard implementation.
+
 ## Owner request
 
 - Make the K4 connection stable.

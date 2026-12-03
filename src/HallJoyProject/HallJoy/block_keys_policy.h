@@ -3,9 +3,17 @@
 #include <cstdint>
 #include "analog_key_codes.h"
 #include "sayo_layout_state.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_system_input.h"
+#include <type_traits>
+#endif
 namespace halljoy::block_keys {
 constexpr bool ShouldBlock(bool paused, bool enabled, bool ownForeground,
     bool rescue, bool reserved, bool bound) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!std::is_constant_evaluated()) return system_input::halljoy_block_should_block_v1(
+        paused, enabled, ownForeground, rescue, reserved, bound);
+#endif
     return !paused && enabled && !ownForeground && !rescue && !reserved && bound;
 }
 // Windows cannot distinguish two switches that emit the same Space usage.
@@ -30,6 +38,20 @@ constexpr bool ValidShortcut(unsigned chord) noexcept {
 }
 // The first down decides the whole press, including repeats and its release.
 // Changing settings/focus mid-press must never swallow an already delivered up.
+#if defined(HALLJOY_RUST_MAPPING)
+static_assert(halljoy::keycode::kCount == system_input::PressRouteCount);
+class PressRoutes {
+public:
+    bool HasHeld() const noexcept { return state_.held != 0; }
+    void Reset() noexcept { state_ = {}; }
+    void SeedPassed(unsigned hid) noexcept { (void)Filter(hid, true, false); }
+    bool Filter(unsigned hid, bool down, bool block) noexcept {
+        return system_input::halljoy_block_filter_v1(&state_, hid, down, block);
+    }
+private:
+    system_input::PressRoutes state_{};
+};
+#else
 class PressRoutes {
     std::array<std::uint8_t, halljoy::keycode::kCount> routes_{};
     unsigned held_ = 0;
@@ -48,4 +70,5 @@ public:
         return swallow;
     }
 };
+#endif
 }

@@ -100,12 +100,15 @@ template <typename Operations>
         // routing claim, or a partial provider. Every failed Resume therefore
         // runs the same confirmed-release callback; only a failed release is a
         // retained-resource fault.
-        if (operations.ReleaseFailedResume(nativeError))
+        const auto resumeError = nativeError;
+        std::uint32_t cleanupError = 0;
+        if (operations.ReleaseFailedResume(cleanupError) && controller.AbortResume(resumeError))
         {
-            (void)controller.AbortResume(nativeError);
+            nativeError = resumeError;
             operations.StateChanged(controller.Snapshot());
             return TransactionResult::RetryableResumeFailure;
         }
+        nativeError = cleanupError ? cleanupError : resumeError;
         controller.Fault(nativeError);
         operations.StateChanged(controller.Snapshot());
         return TransactionResult::Faulted;
@@ -122,8 +125,8 @@ template <typename Operations>
     operations.StateChanged(controller.Snapshot());
     if (!operations.PublishNeutralGeneration(nativeError) ||
         !operations.RestoreUiInput(nativeError) ||
-        !controller.AdvanceResume() ||
         !operations.OpenAdmission(nativeError) ||
+        !controller.AdvanceResume() ||
         !controller.ConfirmAdmissionOpen())
         return abortOrFault();
     operations.StateChanged(controller.Snapshot());

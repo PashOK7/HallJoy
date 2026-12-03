@@ -4,6 +4,9 @@
 #include <cstdint>
 #include <cstddef>
 #include <vector>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_corsair.h"
+#endif
 #include "generated/corsair_vanguard_data.h"
 
 namespace halljoy::corsair_vanguard {
@@ -126,12 +129,29 @@ inline bool BuildProfile(const Layout& layout,bool saved,
 }
 inline std::uint16_t Normalize(std::uint16_t raw,const Calibration& c) noexcept {
     if(raw>=c.rest || !c.scale || c.curve>=18)return 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_corsair_curve(static_cast<std::uint16_t>(c.rest - raw), c.scale, 10, kCurves[c.curve]);
+#else
     const unsigned difference=c.rest-raw;
     for(unsigned n=40;n;--n)
         if(difference>unsigned(kCurves[c.curve][n])*c.scale/10)return static_cast<std::uint16_t>(n*25);
     return 0;
+#endif
 }
 inline bool Snapshot(const Frame& reply,const Profile& profile,std::array<std::uint16_t,100>& values,Reject* why=nullptr) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!profile.layout) return Rejected(why, Reject::SnapshotTail);
+    std::array<std::uint16_t, 100> raw{};
+    switch (halljoy_corsair_vanguard_words(reply.data(), profile.layout->count, profile.layout->hid, raw.data())) {
+    case 0: break;
+    case 2: return Rejected(why, Reject::SnapshotZero);
+    case 3: return Rejected(why, Reject::SnapshotSentinel);
+    default: return Rejected(why, Reject::SnapshotTail);
+    }
+    std::array<std::uint16_t, 100> candidate{};
+    for (unsigned i = 0; i < profile.layout->count; ++i)
+        if (profile.layout->hid[i]) candidate[i] = Normalize(raw[i], profile.calibration[i]);
+#else
     if(!profile.layout || !ZeroTail(reply,5+profile.layout->count*2))return Rejected(why,Reject::SnapshotTail);
     std::array<std::uint16_t,100> candidate{};
     for(unsigned i=0;i<profile.layout->count;++i)if(profile.layout->hid[i]) {
@@ -142,6 +162,7 @@ inline bool Snapshot(const Frame& reply,const Profile& profile,std::array<std::u
         if(raw>=0x3fff)return Rejected(why,Reject::SnapshotSentinel);
         candidate[i]=Normalize(raw,profile.calibration[i]);
     }
+#endif
     values=candidate;return true;
 }
 }

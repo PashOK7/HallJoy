@@ -21,7 +21,8 @@ TOKEN = re.compile(
 # OverlaySetLastError stores an English message key for on-demand translation.
 TRANSLATED = {"UiText": (0,), "UiCompose": (0,), "UiMessage": (0,), "OverlaySetLastError": (0,), "UiLabel": (1,),
               "UiCreateWindow": (1,), "UiCreateWindowEx": (2,), "AddUiString": (1,),
-              "makeLayoutCaption": (1,)}
+              "makeLayoutCaption": (1,), "SetPlaceholderText": (1,), "OverlayCustom_AddItem": (4,),
+              "OverlayCustom_AddStrengthRow": (5,)}
 SINKS = {
     "CreateWindowW": (1,), "CreateWindowExW": (2,), "SetWindowTextW": (1,),
     "SetDlgItemTextW": (2,), "MessageBoxW": (1, 2), "DrawTextW": (1,), "DrawTextExW": (1,),
@@ -29,6 +30,8 @@ SINKS = {
     "OverlayCustom_DrawText": (1,), "CustomPage_DrawChip": (3,), "ShowError": (1,),
     "AppendMenuW": (3,), "InsertMenuW": (4,), "TextOutW": (3,),
     "Layout_SetWindowTextIfChanged": (1,), "SetProfileStatus": (1,),
+    "AddString": (1,), "DrawString": (0,), "Layout_StopBindCapture": (2,),
+    "Toast_ShowNearCursor": (2,), "GlobalToast_ShowNearCursor": (2,),
 }
 # Product identity is an application name, not prose. Symbols such as X never match
 # the prose filter below. User values flowing as variables are deliberately retained.
@@ -205,6 +208,122 @@ def dynamic_text(file, src):
         yield from literals(tokens(src[start:stop]), skip_translated=True)
 
 
+def midi_enabled_branches(source):
+    """Select the MIDI-enabled arms in shared UI modules, including nested code."""
+    stack = []
+    active = []
+    for line in source.splitlines():
+        directive = re.match(r"\s*#\s*(if|ifdef|ifndef|else|elif|endif)\b(.*)", line)
+        if directive:
+            command, condition = directive[1], directive[2].strip()
+            if command in ("if", "ifdef", "ifndef"):
+                if condition == "HALLJOY_DISABLE_MIDI":
+                    stack.append(command == "ifndef")
+                elif condition in ("!defined(HALLJOY_DISABLE_MIDI)", "defined(HALLJOY_DISABLE_MIDI)"):
+                    stack.append(condition.startswith("!"))
+                else:
+                    stack.append(None)
+            elif command == "else" and stack[-1] is not None:
+                stack[-1] = not stack[-1]
+            elif command == "endif":
+                stack.pop()
+            continue
+        if True in stack and False not in stack:
+            active.append(line)
+    return "\n".join(active)
+
+
+def raw_ui_literals(source, exceptions=(), technical_calls=()):
+    # Ignore only translation keys. UiCompose values can themselves contain
+    # raw prose and must still be inspected, including inside nested calls.
+    code = tokens(source)
+    raw = code.copy()
+    for i, token in enumerate(code[:-1]):
+        if (token not in TRANSLATED and token not in technical_calls) or code[i + 1] != "(":
+            continue
+        offset = i + 2
+        for index, arg in enumerate(arguments(code, i + 1)):
+            if token in technical_calls or index in TRANSLATED[token]:
+                for pos in range(offset, offset + len(arg)):
+                    if string_value(code[pos]) is not None:
+                        raw[pos] = "0"
+            offset += len(arg) + 1
+    return {value for value in literals(raw, skip_translated=False)
+            if value not in exceptions and looks_like_text(value)}
+
+
+def midi_raw_text(source, exceptions=()):
+    return {f"Raw MIDI UI text: {value}" for value in raw_ui_literals(source, exceptions)}
+
+
+def indirect_ui_gaps(file, src):
+    if file == "layout_picker.h":
+        return raw_ui_literals(src, ("All", "Other", "Custom", "ANSI", "ISO", "JIS", "ABNT2"))
+    if file == "app_deps.cpp":
+        return raw_ui_literals(src, ("open", "--halljoy-verify-embedded-vigem-installer"), ("DebugLog_Write",))
+    if file == "keyboard_keysettings_panel.cpp":
+        start = src.index("static void DrawButtonThreshold(")
+        end = src.index("static bool HandleButtonThresholdMouse(", start)
+        return raw_ui_literals(src[start:end])
+    if file in ("keyboard_keysettings_panel_graph.cpp", "keyboard_keysettings_panel_logic.cpp"):
+        # Numeric formatting is a presentation path even when a label receives only a buffer.
+        code = tokens(src)
+        return {value
+                for i, t in enumerate(code[:-1])
+                if t == "swprintf_s" and code[i + 1] == "("
+                for arg in arguments(code, i + 1)
+                for value in raw_ui_literals(" ".join(arg))}
+    if file == "keyboard_subpages.cpp":
+        labels = set()
+        for expr in re.findall(r"->(?:editFeedback|blockShortcutError)\s*=\s*([^;]+);", src):
+            labels.update(raw_ui_literals(expr))
+        start = src.index("static INT_PTR CALLBACK Layout_SaveDialogProc(")
+        end = src.index("case WM_CTLCOLORDLG:", start)
+        labels.update(raw_ui_literals(src[start:end], ("STATIC", "BUTTON")))
+        return labels
+    return set()
+
+
+def midi_ui_gaps(file, src):
+    if file == "midi_settings_page.cpp":
+        return midi_raw_text(production_source(src), ("EDIT", "HallJoyMidiSettingsPage"))
+    if file == "midi_tester.h":
+        return midi_raw_text(src)
+    if file == "midi_output.cpp":
+        start = src.index("std::wstring MidiOutput_Status()")
+        return midi_raw_text(src[start:])
+    if file in ("remap_panel.cpp", "keyboard_page_main.cpp"):
+        return midi_raw_text(midi_enabled_branches(src), ("BUTTON",))
+    return set()
+
+
+def check_midi_guard():
+    fixtures = {
+        "midi_settings_page.cpp": 'auto feedback = L"Enter a value"; Text(dc, r, feedback);',
+        "midi_tester.h": 'line(UiCompose(L"Note: {0}", {sent ? L"Playing" : L"Pending"}));',
+        "midi_output.cpp": 'std::wstring MidiOutput_Status() { return L"Port missing"; }',
+        "keyboard_page_main.cpp": '#ifndef HALLJOY_DISABLE_MIDI\ncaption = L"MIDI settings";\n#endif',
+        "remap_panel.cpp": '#ifdef HALLJOY_DISABLE_MIDI\n#else\nlabel = L"No output port";\n#endif',
+    }
+    for file, code in fixtures.items():
+        if not midi_ui_gaps(file, code):
+            raise ValueError(f"MIDI localization regression not detected in {file}")
+    if midi_ui_gaps("midi_tester.h", 'line(UiCompose(L"Note: {0}", {UiText(L"Pending")}));'):
+        raise ValueError("MIDI localization guard rejected a translated dynamic value")
+
+
+def check_indirect_ui_guard():
+    cases = (
+        ("layout_picker.h", 'groups.push_back({L"Create a layout", {Create}});', "Create a layout"),
+        ("app_deps.cpp", 'dialog.pszContent = L"Install the driver";', "Install the driver"),
+    )
+    for file, src, expected in cases:
+        if expected not in indirect_ui_gaps(file, src):
+            raise ValueError(f"Untranslated display text went undetected in {file}")
+    if raw_ui_literals('UiCompose(L"Note {0}", {deviceName})'):
+        raise ValueError("A technical name passed as data was treated as translatable prose")
+
+
 def scan():
     keys = {}
     for line in (HALL / "ui_translations.inc").read_text(encoding="utf-8-sig").splitlines():
@@ -227,7 +346,9 @@ def scan():
         gaps = set()
         # Explicit message calls and recognizable direct UI output arguments.
         if file.suffix != ".rc":
+            gaps.update(midi_ui_gaps(file.name, src))
             src = production_source(src)
+            gaps.update(f"Raw indirect UI text: {v}" for v in indirect_ui_gaps(file.name, src))
             code = tokens(src)
             for i, token in enumerate(code[:-1]):
                 if code[i + 1] != "(" or token not in TRANSLATED | SINKS:
@@ -275,6 +396,8 @@ def main():
     parser.add_argument("--inventory", action="store_true", help="print the current inventory for review")
     parser.add_argument("--require-complete", action="store_true", help="fail if inventoried text remains")
     args = parser.parse_args()
+    check_midi_guard()
+    check_indirect_ui_guard()
     keys, current = scan()
     if args.inventory:
         print(json.dumps(current, indent=2, ensure_ascii=False))

@@ -114,7 +114,6 @@ struct LayoutPicker
             if (found==groups.end()) groups.push_back({entry.label,{entry.preset}});
             else found->members.push_back(entry.preset);
         }
-        if (editable) groups.push_back({L"+ Create New Layout...",{Create}});
         for (auto& group : groups) {
             std::stable_sort(group.members.begin(),group.members.end(),[](int a,int b) {
                 return a>=0 && b>=0 && VariantName(a)<VariantName(b);
@@ -123,6 +122,11 @@ struct LayoutPicker
             presets.push_back(group.members.front());
             if (editable && catalogCount>1 && group.members.front()>=0 && group.members.size()==1)
                 PremiumCombo::SetItemButtonKind(model, row, PremiumCombo::ItemButtonKind::Delete);
+        }
+        if (editable) {
+            groups.push_back({{}, {Create}});
+            presets.push_back(Create);
+            PremiumCombo::AddUiString(model, L"+ Create New Layout...");
         }
         PremiumCombo::SetPlaceholderText(model, L"Choose model");
         PremiumCombo::SetCurSel(model, Row(active), false);
@@ -144,7 +148,13 @@ struct LayoutPicker
         if (follow) brands.insert(brands.begin(), L"");
         brands.push_back(L"Other"); brands.push_back(L"Custom");
         PremiumCombo::Clear(brand);
-        for (const auto& name : brands) PremiumCombo::AddString(brand, name.empty() && follow ? L"Same as main layout" : name.c_str());
+        for (const auto& name : brands) {
+            if (name.empty() && follow) PremiumCombo::AddUiString(brand, L"Same as main layout");
+            else if (name == L"All") PremiumCombo::AddUiString(brand, L"All brands");
+            else if (name == L"Other") PremiumCombo::AddUiString(brand, L"Other brands");
+            else if (name == L"Custom") PremiumCombo::AddUiString(brand, L"Custom layouts");
+            else PremiumCombo::AddString(brand, name.c_str());
+        }
         PremiumCombo::SetPlaceholderText(brand, L"Choose brand");
         const auto it = std::find(brands.begin(), brands.end(), browsing);
         PremiumCombo::SetCurSel(brand, it == brands.end() ? -1 : (int)(it - brands.begin()), false);

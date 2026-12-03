@@ -101,10 +101,8 @@ require(client, 'Resolve(api.module, "halljoy_get_dual_snapshot_v2", api.getDual
         "child requires the exact dual-view private export")
 require(client, "shared->providerV2PlaneDualCoherent == 1",
         "parent rejects separately captured or failed dual views")
-require(main, "--halljoy-test-uap-provider-v2-dual-capture",
-        "exact production image exposes the hardware-required IPC gate")
-require(main, "providerLease.DeviceCount() > 0 &&",
-        "exact-image broker gate cannot pass on an empty provider")
+require(main, "--halljoy-require-no-uap",
+        "exact production image checks that the retired runtime is absent")
 require(exact_exe_smoke, "UAP_PROVIDER_V2_EXACT_EXE_DUAL_CAPTURE=PASS",
         "bounded runner verifies exact-image exit, reap and immutable hash")
 require(parent_snapshot, "ValidateSnapshot(",
@@ -125,8 +123,8 @@ require(projection_test, "negotiated_12_devices=1",
         "portable behavioral gate accepts an exact twelve-device generation")
 require(runner, "uap_provider_v2_projection_test.cpp",
         "unified native runner executes the production projection gate")
-require(build, "halljoy_uap_provider_v2_projection.h",
-        "official build requires the projection source")
+require(build, "--halljoy-require-no-uap",
+        "official build verifies the absence of the retired provider runtime")
 require(build, "uap_provider_v2_projection_test.cpp",
         "official build requires the behavioral projection gate")
 require(abi_runtime, "halljoy_get_provider_snapshot_v2",

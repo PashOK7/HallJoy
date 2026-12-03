@@ -14,6 +14,46 @@
 
 using namespace PremiumComboInternal;
 
+#if defined(HALLJOY_RUST_MAPPING)
+static bool g_rustComboPopup = true;
+
+static_assert(sizeof(HallJoyComboPopup) == 40);
+static_assert(sizeof(HallJoyComboPopupRow) == 80);
+static_assert(sizeof(HallJoyComboScrollbar) == 52);
+
+void PremiumCombo_EnableRustPopup(bool enabled) { g_rustComboPopup = enabled; }
+
+bool PremiumComboInternal::RustPopupEnabled() { return g_rustComboPopup; }
+
+HallJoyComboPopup PremiumComboInternal::BuildRustPopup(State* st, const RECT& client)
+{
+    return {client, (int)st->items.size(), GetVisibleRows(st), st->scrollTop,
+        GetItemHeightPx(st->hwnd, st), WinUtil_GetDpiForWindowCompat(st->hwnd),
+        WinUtil_GetDpiForWindowCompat(st->hwndPopup)};
+}
+
+bool PremiumComboInternal::PlanRustPopupRow(State* st, const HallJoyComboPopup& popup,
+    int index, HallJoyComboPopupRow& row)
+{
+    static_assert(BTN_DELETE == HallJoyComboDelete && BTN_RENAME == HallJoyComboRename);
+    uint32_t flags = 0;
+    if (index >= 0 && index < (int)st->itemBtnMask.size())
+        flags = st->itemBtnMask[index] | HallJoyComboHasActions;
+    if (index == st->deleteConfirmation) flags |= HallJoyComboConfirming;
+    return halljoy_combo_popup_row_v1(&popup, index, flags, &row);
+}
+
+static HallJoyComboPopupRow RustPopupRow(State* st, int index)
+{
+    RECT client{};
+    GetClientRect(st->hwndPopup, &client);
+    HallJoyComboPopupRow row{};
+    PlanRustPopupRow(st, BuildRustPopup(st, client), index, row);
+    return row;
+}
+#endif
+
+
 // ============================================================================
 // Inline edit (premium rename/create) - DARK/PREMIUM STYLING
 // ============================================================================
@@ -76,6 +116,9 @@ RECT PremiumComboInternal::GetPopupItemTextRect(State* st, int idx)
     RECT empty{};
     if (!st || !st->hwndPopup || !st->hwnd) return empty;
     if (idx < 0 || idx >= (int)st->items.size()) return empty;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled()) return RustPopupRow(st, idx).edit;
+#endif
 
     RECT rc{};
     GetClientRect(st->hwndPopup, &rc);
@@ -510,6 +553,9 @@ int PremiumComboInternal::GetVisibleRows(State* st)
 {
     if (!st) return 1;
     int n = (int)st->items.size();
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled()) return halljoy_combo_visible_rows_v1(n, st->dropMaxVisible);
+#endif
     int maxVis = std::clamp(st->dropMaxVisible, 1, 40);
 
     if (n <= 0) return 1;
@@ -540,6 +586,14 @@ void PremiumComboInternal::EnsureIndexVisible(State* st, int idx)
     if (idx < 0) return;
 
     int rows = GetVisibleRows(st);
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        st->scrollTop = halljoy_combo_reveal_v1(st->scrollTop, idx, rows, GetMaxScrollTop(st));
+        if (IsInlineEditing(st)) UpdateInlineEditRect(st);
+        return;
+    }
+#endif
     int top = st->scrollTop;
     int bot = top + rows - 1;
 
@@ -577,64 +631,76 @@ void PremiumComboInternal::ClampPopupToMonitor(RECT& r)
 // ============================================================================
 // Extra icon / item button geometry + hit-testing
 // ============================================================================
-RECT PremiumComboInternal::GetExtraIconRect(State* st)
+static RECT ScaleFaceIcon(const RECT& rect, float progress)
 {
-    RECT empty{};
-    if (!st || !st->hwnd) return empty;
-    if (st->extraIcon == PremiumCombo::ExtraIconKind::None) return empty;
-
-    RECT rc{};
-    GetClientRect(st->hwnd, &rc);
-
-    int w = rc.right - rc.left;
-    int h = rc.bottom - rc.top;
-    if (w <= 4 || h <= 4) return empty;
-
-    int arrowW = std::clamp(S(st->hwnd, 26), 18, 34);
-    int arrowLeft = rc.right - arrowW;
-
-    int size = S(st->hwnd, PC_EXTRAICON_SIZE);
-    size = std::clamp(size, 10, std::max(10, h - 6));
-
-    int padX = S(st->hwnd, PC_EXTRAICON_PAD_X);
-
-    int right = arrowLeft - padX;
-    int left = right - size;
-    int top = rc.top + (h - size) / 2;
-    int bottom = top + size;
-
-    if (left < rc.left + 2) return empty;
-
-    RECT r{ left, top, right, bottom };
-    return r;
+    const int cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+    const int width = std::max(1, (int)std::lroundf((rect.right - rect.left) * Clamp01(progress)));
+    const int height = std::max(1, (int)std::lroundf((rect.bottom - rect.top) * Clamp01(progress)));
+    const int left = cx - width / 2, top = cy - height / 2;
+    return {left, top, left + width, top + height};
 }
 
-RECT PremiumComboInternal::GetRevertIconRect(State* st)
+FaceGeometry PremiumComboInternal::GetFaceGeometry(const RECT& bounds, UINT dpi,
+    PremiumCombo::ExtraIconKind icon, float progress)
 {
-    RECT empty{};
-    if (!st || st->extraIcon != PremiumCombo::ExtraIconKind::SaveAndRevert) return empty;
-    const RECT save = GetExtraIconRect(st);
-    if (save.right <= save.left) return empty;
-    const int size = save.right - save.left;
-    const int right = save.left - S(st->hwnd, PC_EXTRAICON_GAP);
-    if (right - size < 2) return empty;
-    return RECT{ right - size, save.top, right, save.bottom };
+    FaceGeometry face{};
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        static_assert(sizeof(FaceGeometry) == 120);
+        static_assert((uint32_t)PremiumCombo::ExtraIconKind::SaveAndRevert == 2);
+        halljoy_combo_face_geometry_v1(&bounds, dpi, (uint32_t)icon, progress, &face);
+        return face;
+    }
+#endif
+    const auto scale = [dpi](int px) { return MulDiv(px, (int)dpi, 96); };
+    const int arrowW = std::clamp(scale(26), 18, 34);
+    face.arrow = bounds;
+    face.arrow.left = bounds.right - arrowW;
+    face.arrow_inner = face.arrow;
+    InflateRect(&face.arrow_inner, -1, -1);
+    face.text = {bounds.left + scale(10), bounds.top, face.arrow.left, bounds.bottom};
+    face.radius = std::clamp(scale(8), 4, 12);
+    face.chevron = std::clamp(scale(5), 3, 8);
+
+    const int height = bounds.bottom - bounds.top;
+    if (icon == PremiumCombo::ExtraIconKind::None || progress <= 0.001f ||
+        bounds.right - bounds.left <= 4 || height <= 4)
+        return face;
+
+    const int size = std::clamp(scale(PC_EXTRAICON_SIZE), 10, std::max(10, height - 6));
+    const int right = face.arrow.left - scale(PC_EXTRAICON_PAD_X);
+    const int left = right - size;
+    const int top = bounds.top + (height - size) / 2;
+    if (left < bounds.left + 2) return face;
+    const int gap = scale(PC_EXTRAICON_GAP);
+    face.save = {left, top, right, top + size};
+    face.save_draw = ScaleFaceIcon(face.save, progress);
+    face.text.right = left - gap;
+    const int revertRight = left - gap;
+    if (icon == PremiumCombo::ExtraIconKind::SaveAndRevert && revertRight - size >= bounds.left + 2)
+    {
+        face.revert = {revertRight - size, top, revertRight, top + size};
+        face.revert_draw = ScaleFaceIcon(face.revert, progress);
+        face.text.right = face.revert.left - gap;
+    }
+    return face;
+}
+
+PremiumCombo::ExtraIconKind PremiumComboInternal::HitTestFaceIcons(const FaceGeometry& face, POINT pt)
+{
+    if (PtInRect(&face.save, pt)) return PremiumCombo::ExtraIconKind::Save;
+    if (PtInRect(&face.revert, pt)) return PremiumCombo::ExtraIconKind::Revert;
+    return PremiumCombo::ExtraIconKind::None;
 }
 
 PremiumCombo::ExtraIconKind PremiumComboInternal::HitTestExtraIconKind(State* st, POINT ptClient)
 {
-    auto inside = [&](const RECT& r) {
-        return r.right > r.left && ptClient.x >= r.left && ptClient.x < r.right &&
-            ptClient.y >= r.top && ptClient.y < r.bottom;
-    };
-    if (inside(GetExtraIconRect(st))) return PremiumCombo::ExtraIconKind::Save;
-    if (inside(GetRevertIconRect(st))) return PremiumCombo::ExtraIconKind::Revert;
-    return PremiumCombo::ExtraIconKind::None;
-}
-
-bool PremiumComboInternal::HitTestExtraIcon(State* st, POINT ptClient)
-{
-    return HitTestExtraIconKind(st, ptClient) != PremiumCombo::ExtraIconKind::None;
+    if (!st || !st->hwnd || st->extraIcon == PremiumCombo::ExtraIconKind::None)
+        return PremiumCombo::ExtraIconKind::None;
+    RECT bounds{};
+    GetClientRect(st->hwnd, &bounds);
+    return HitTestFaceIcons(GetFaceGeometry(bounds, WinUtil_GetDpiForWindowCompat(st->hwnd), st->extraIcon, 1.0f), ptClient);
 }
 
 RECT PremiumComboInternal::GetPopupItemButtonRect(State* st, int idx, PremiumCombo::ItemButtonKind kind)
@@ -650,6 +716,14 @@ RECT PremiumComboInternal::GetPopupItemButtonRect(State* st, int idx, PremiumCom
     const bool confirming = idx == st->deleteConfirmation;
     const bool confirmationAction = kind == PremiumCombo::ItemButtonKind::ConfirmDelete || kind == PremiumCombo::ItemButtonKind::CancelDelete;
     if (confirming ? !confirmationAction : !MaskHas(mask, kind)) return empty;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        const auto row = RustPopupRow(st, idx);
+        using Kind = PremiumCombo::ItemButtonKind;
+        return kind == Kind::Delete || kind == Kind::ConfirmDelete ? row.primary : row.secondary;
+    }
+#endif
 
     RECT rc{};
     GetClientRect(st->hwndPopup, &rc);
@@ -720,6 +794,23 @@ bool PremiumComboInternal::HitTestPopupItemButtonFromScreen(State* st, POINT ptS
     POINT pt = ptScreen;
     ScreenToClient(st->hwndPopup, &pt);
 
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        const auto row = RustPopupRow(st, idx);
+        const bool confirming = idx == st->deleteConfirmation;
+        using Kind = PremiumCombo::ItemButtonKind;
+        if (PtInRect(&row.primary, pt))
+            outKind = confirming ? Kind::ConfirmDelete : Kind::Delete;
+        else if (PtInRect(&row.secondary, pt))
+            outKind = confirming ? Kind::CancelDelete : Kind::Rename;
+        else
+            return false;
+        outIdx = idx;
+        return true;
+    }
+
+#endif
     if (idx == st->deleteConfirmation) {
         for (auto kind : {PremiumCombo::ItemButtonKind::ConfirmDelete, PremiumCombo::ItemButtonKind::CancelDelete}) {
             const RECT button = GetPopupItemButtonRect(st, idx, kind);
@@ -892,6 +983,17 @@ bool PremiumComboInternal::GetScrollGeometry(State* st, ScrollGeometry& g)
     g = {};
     if (!st || !st->hwndPopup || GetMaxScrollTop(st) <= 0) return false;
     RECT rc{}; GetClientRect(st->hwndPopup, &rc);
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        HallJoyComboScrollbar scrollbar{};
+        if (!halljoy_combo_scrollbar_v1(&rc, WinUtil_GetDpiForWindowCompat(st->hwndPopup),
+                (int)st->items.size(), GetVisibleRows(st), st->scrollTop, &scrollbar))
+            return false;
+        g = {scrollbar.lane, scrollbar.track, scrollbar.thumb, scrollbar.travel};
+        return true;
+    }
+#endif
     const int width = std::clamp(S(st->hwndPopup, 6), 4, 10);
     g.track = {std::max(0L, rc.right-width-2), 2, rc.right-2, rc.bottom-2};
     const int height = g.track.bottom-g.track.top;
@@ -933,8 +1035,17 @@ void PremiumComboInternal::ScrollMouseMove(State* st, POINT screen)
     ScrollGeometry g;
     if (!st->scrollDragging || !GetScrollGeometry(st, g) || g.travel <= 0) return;
     ScreenToClient(st->hwndPopup, &screen);
-    const int offset = std::clamp<int>(screen.y-st->scrollGrabOffset-g.track.top, 0, g.travel);
-    const int top = (int)std::lround((double)offset*GetMaxScrollTop(st)/g.travel);
+    int top;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+        top = halljoy_combo_drag_v1(st->scrollTop, GetMaxScrollTop(st), screen.y,
+            st->scrollGrabOffset, g.track.top, g.travel);
+    else
+#endif
+    {
+        const int offset = std::clamp<int>(screen.y-st->scrollGrabOffset-g.track.top, 0, g.travel);
+        top = (int)std::lround((double)offset*GetMaxScrollTop(st)/g.travel);
+    }
     if (top != st->scrollTop) {
         st->scrollTop = top;
         InvalidateRect(st->hwndPopup, nullptr, FALSE);
@@ -964,6 +1075,10 @@ int PremiumComboInternal::HitTestPopupIndexFromScreen(State* st, POINT ptScreen,
     int ih = GetItemHeightPx(st->hwnd, st);
     if (ih <= 0) return -1;
 
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+        return halljoy_combo_row_at_v1((int)st->items.size(), st->scrollTop, GetVisibleRows(st), ih, pt.y);
+#endif
     int rel = pt.y / ih;
     if (rel < 0) return -1;
 
@@ -1015,12 +1130,9 @@ void PremiumComboInternal::DropdownMouseMove(State* st)
         InvalidateRect(st->hwndPopup, nullptr, FALSE);
 }
 
-void PremiumComboInternal::DropdownClick(State* st)
+void PremiumComboInternal::DropdownClick(State* st, POINT pt)
 {
     if (!st || !st->dropped) return;
-
-    POINT pt{};
-    GetCursorPos(&pt);
 
     if (!IsInlineEditing(st) && ScrollMouseDown(st, pt)) return;
 
@@ -1089,11 +1201,18 @@ void PremiumComboInternal::MoveHot(State* st, int delta)
     int n = (int)st->items.size();
     if (n <= 0) return;
 
-    int cur = st->hotIndex;
-    if (cur < 0) cur = st->curSel;
-    if (cur < 0) cur = 0;
-
-    int nxt = std::clamp(cur + delta, 0, n - 1);
+    int nxt;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+        nxt = halljoy_combo_move_hot_v1(st->hotIndex, st->curSel, n, delta);
+    else
+#endif
+    {
+        int cur = st->hotIndex;
+        if (cur < 0) cur = st->curSel;
+        if (cur < 0) cur = 0;
+        nxt = std::clamp(cur + delta, 0, n - 1);
+    }
     if (nxt == st->hotIndex) return;
 
     st->hotIndex = nxt;
@@ -1144,21 +1263,12 @@ void PremiumComboInternal::UpdateHoverState(HWND hWnd, State* st, LPARAM lParam)
 
     POINT pt{ (short)LOWORD(lParam), (short)HIWORD(lParam) };
 
-    bool inside = (pt.x >= 0 && pt.x < (rc.right - rc.left) &&
-        pt.y >= 0 && pt.y < (rc.bottom - rc.top));
-
-    bool newHovered = inside;
-
-    int arrowW = std::clamp(S(hWnd, 26), 18, 34);
-    bool newArrowHot = inside && (pt.x >= (rc.right - arrowW));
-
-    bool newExtraHot = false, newRevertHot = false;
-    if (inside && st->extraIcon != PremiumCombo::ExtraIconKind::None)
-    {
-        const auto kind = HitTestExtraIconKind(st, pt);
-        newExtraHot = kind == PremiumCombo::ExtraIconKind::Save;
-        newRevertHot = kind == PremiumCombo::ExtraIconKind::Revert;
-    }
+    const bool newHovered = PtInRect(&rc, pt) != FALSE;
+    const auto face = GetFaceGeometry(rc, WinUtil_GetDpiForWindowCompat(hWnd), st->extraIcon, 1.0f);
+    const bool newArrowHot = newHovered && PtInRect(&face.arrow, pt);
+    const auto iconHot = newHovered ? HitTestFaceIcons(face, pt) : PremiumCombo::ExtraIconKind::None;
+    const bool newExtraHot = iconHot == PremiumCombo::ExtraIconKind::Save;
+    const bool newRevertHot = iconHot == PremiumCombo::ExtraIconKind::Revert;
 
     bool changed =
         (newHovered != st->hovered) ||
@@ -1194,7 +1304,6 @@ bool PremiumComboInternal::ScrollPopupWheel(State* st, int wheelDelta)
         return false;
     }
 
-    st->wheelRemainder += wheelDelta;
     UINT wheelLines = 3;
     SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &wheelLines, 0);
     if (wheelLines == 0)
@@ -1203,18 +1312,25 @@ bool PremiumComboInternal::ScrollPopupWheel(State* st, int wheelDelta)
         return true;
     }
     const int rows = GetVisibleRows(st);
-    const int step = wheelLines == WHEEL_PAGESCROLL
-        ? std::max(1, rows - 1)
-        : std::max(1, (int)wheelLines);
-
     int nextTop = st->scrollTop;
-    while (std::abs(st->wheelRemainder) >= WHEEL_DELTA)
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+        nextTop = halljoy_combo_wheel_v1(nextTop, rows, maxTop, wheelDelta, wheelLines, &st->wheelRemainder);
+    else
+#endif
     {
-        const int direction = st->wheelRemainder > 0 ? 1 : -1;
-        st->wheelRemainder -= direction * WHEEL_DELTA;
-        nextTop -= direction * step;
+        const int step = wheelLines == WHEEL_PAGESCROLL
+            ? std::max(1, rows - 1)
+            : std::max(1, (int)wheelLines);
+        st->wheelRemainder += wheelDelta;
+        while (std::abs(st->wheelRemainder) >= WHEEL_DELTA)
+        {
+            const int direction = st->wheelRemainder > 0 ? 1 : -1;
+            st->wheelRemainder -= direction * WHEEL_DELTA;
+            nextTop -= direction * step;
+        }
+        nextTop = std::clamp(nextTop, 0, maxTop);
     }
-    nextTop = std::clamp(nextTop, 0, maxTop);
     if (nextTop == st->scrollTop)
         return true;
 

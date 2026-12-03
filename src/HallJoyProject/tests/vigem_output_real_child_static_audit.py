@@ -23,6 +23,7 @@ client_h = read(HALL / "vigem_output_process_client.h")
 client_cpp = read(HALL / "vigem_output_process_client.cpp")
 transport_h = read(HALL / "vigem_child_transport.h")
 transport_cpp = read(HALL / "vigem_child_transport.cpp")
+rust_transport = read(REPO / "src" / "HallJoyRust" / "src" / "vigem_transport.rs")
 host = read(HALL / "vigem_output_process_host.cpp")
 protocol = read(HALL / "vigem_output_process_protocol.h")
 self_test = read(HALL / "vigem_output_self_host_test.cpp")
@@ -84,6 +85,16 @@ require("for (std::uint32_t index = 0; index < targetCount_; ++index)" in cleanu
         "result.neutralApplied = false" in cleanup and
         "result.targetsRemoved = false" in cleanup,
         "cleanup continues every target while retaining the first exact failure")
+
+rust_cleanup = rust_transport.split("fn cleanup(", 1)[1].split("#[unsafe(no_mangle)]", 1)[0]
+require(all(symbol in transport_cpp for symbol in (
+    "halljoy_vigem_start_v1", "halljoy_vigem_apply_v1", "halljoy_vigem_stop_v1", "halljoy_vigem_drop_v1",
+)) and
+    rust_cleanup.index("api.target_update") < rust_cleanup.index("api.target_remove") <
+    rust_cleanup.index("api.target_free") < rust_cleanup.index("api.client_disconnect") <
+    rust_cleanup.index("api.client_free") and
+    "Phase::NeutralUpdate" in rust_cleanup and "Phase::TargetRemove" in rust_cleanup,
+    "Rust production transport preserves neutral/remove/free order and separate failure phases")
 
 require("RunRealHost" in host and "VigemChildTransport transport(RealVigemApi())" in host and
         "transport.Start(configuration.padCount)" in host and

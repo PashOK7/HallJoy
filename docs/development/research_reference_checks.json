@@ -1404,12 +1404,12 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/rongyuan_receiver_client.h",
-        "sha256": "e0eb205ad5a04a381ce99adf615dac55c6e1121fdcf47dbb427cb52dc3ab59ac",
+        "sha256": "4e1ba718ee4c9917b8bbea5a451cb37d25e4e27555caa25dad2afa7d84fb8e02",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
-        "sha256": "b098aecb7ea48a454674c384a537c65f057a58a8f8d7664fee83c34115bae8b0",
+        "sha256": "18d5c68527a898d1a08be01024d1dd9d453a876202ffb460c489739dd319b93d",
         "private": false
       },
       {
@@ -1444,7 +1444,7 @@
       },
       {
         "path": "tools/layout_catalog.json",
-        "sha256": "df3956a692996052944348ef59ab9466b06ff30e1f68a447a1e4fbb00bbc740d",
+        "sha256": "5744b4129df06cf687333f17e0446ad7b573c71d15f9b4a722852e962a86ffc4",
         "private": false
       },
       {
@@ -2014,7 +2014,7 @@
       },
       {
         "path": "tools/layout_catalog.json",
-        "sha256": "df3956a692996052944348ef59ab9466b06ff30e1f68a447a1e4fbb00bbc740d",
+        "sha256": "5744b4129df06cf687333f17e0446ad7b573c71d15f9b4a722852e962a86ffc4",
         "private": false
       },
       {
@@ -2163,22 +2163,22 @@
       },
       {
         "path": "docs/research/neo-k617-layouts/neo65_sonic_he_ansi.json",
-        "sha256": "5e2a915c68b79f79b8be67d9c02628068ce2d8c6169c8c5cc0261c222f0b5bc2",
+        "sha256": "2ed76f1cdf77c05ea35a897ccc3416bfded251f25ac478cb4210ec3110ffb4b7",
         "private": false
       },
       {
         "path": "docs/research/neo-k617-layouts/redragon_k617_he_ansi.json",
-        "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
+        "sha256": "a78d0aa71f545ac7187cf2004e021d11376f3cd08541b983f75a911ddfd5dfad",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp",
-        "sha256": "001800fd404d5c65ecd2d4864af58a171bdfdaf3fcc855f41ac93205e11824f2",
+        "sha256": "b1eea29053b81f96bb07dfb3c49e6b4c54213e6028c753eebbee687ad1659536",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/neo65_protocol.h",
-        "sha256": "5721f891426e542bc00e4118f9b4577f07474631006b7c215c1bbea15669666b",
+        "sha256": "4cd970cc1cf68b53ff7da89a09ca4aa5bd42e18f97d0796b1a04d26a35e17652",
         "private": false
       },
       {
@@ -2662,7 +2662,7 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/logitech_rapid_protocol.h",
-        "sha256": "75f8d1a386136a517b0dfc0cc277bbdbb33c5126101a78d43126fdc2cda3a674",
+        "sha256": "b2fe6cd9ad698e597d1e4959f1827be17a45004d85a4b4424a430906f767bf05",
         "private": false
       },
       {
@@ -2684,7 +2684,7 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/melgeek_made68air_protocol.h",
-        "sha256": "dea7b23cbbaca05a0c3c15bba1628371d1c88fc24aa06961d38962da55766f9b",
+        "sha256": "8283ded319b5ff836262ef999654fcebd4e195cfe7579946418a00e0644dd57a",
         "private": false
       },
       {
@@ -3620,17 +3620,17 @@
       },
       {
         "path": "docs/exports/layout-pipeline/aula_win60_max_ansi-review.json",
-        "sha256": "9220330c71535e3393fe07e35e424b49dbd6747178d93413c223d1805e38770c",
+        "sha256": "3a0e7cd9ee222665a20475d3f94ccd38226fe0fcf44ca46f2aa5d8ea7aa3c38b",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/aula_win60_standard_ansi-review.json",
-        "sha256": "de0aee290813c0ebbdd134c62d4cb1c374b606e665197aea82a2043d35534def",
+        "sha256": "2c59602e0bd41744e8924516fa0f25b79947f0637cd21b9aff5cc7babe9be215",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/aula_win68_standard_ansi-review.json",
-        "sha256": "79863f5cf4b65832c6060267c15f52087f80bd46393af61f6046c4038f0bb697",
+        "sha256": "95ab7a423f6264afb1d538f4aef4043b59595060a1618439c74dd49ad1c838f8",
         "private": false
       },
       {
@@ -4405,7 +4405,7 @@
       },
       {
         "path": "docs/exports/layout-pipeline/neo65_sonic_he_ansi-review.json",
-        "sha256": "5e2a915c68b79f79b8be67d9c02628068ce2d8c6169c8c5cc0261c222f0b5bc2",
+        "sha256": "2ed76f1cdf77c05ea35a897ccc3416bfded251f25ac478cb4210ec3110ffb4b7",
         "private": false
       },
       {
@@ -4605,52 +4605,52 @@
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k552m_br_abnt2-review.json",
-        "sha256": "386e98ec35b958f10d1ab6aa8267c45eba6e3317ad52998777e60ffa86e5916b",
+        "sha256": "4777da21f994de153ae4e985edd03d3feb5fae790475c84e45f2bcb7f3dadfdf",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k552m_uk_iso-review.json",
-        "sha256": "4109938d2ce7bf76a07a2ab3ecee983b127fc055a68cefef8b34227d1a879875",
+        "sha256": "3d32d40bba876018057c31239a94c7829f1bbdc90a23188c00153a520b85f3d6",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k552m_us_ansi-review.json",
-        "sha256": "282df949035a090565ea0e8ece3f1fa3152ee2dd0f0435cba50128df77b75300",
+        "sha256": "7f6859ff72bc3e5b7d428031b598cf47111579b0bd26c06deb4aa80c942570a8",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k617_he_ansi-review.json",
-        "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
+        "sha256": "a78d0aa71f545ac7187cf2004e021d11376f3cd08541b983f75a911ddfd5dfad",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k673_br_abnt2-review.json",
-        "sha256": "c1ddc53949f8f3fbc39e6b077dc4e94898897333f4bdc31c36c6abb7c36d4334",
+        "sha256": "6f73cafe7c66161b5f68a37efeec9c25bfc965233dcf9f652ec8e5f820450b40",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k673_uk_iso-review.json",
-        "sha256": "f25ceddaeafda355e0b67fb85e78f2bda2304f007c5f02e4efbf9dabdcd40297",
+        "sha256": "ae5fffb5eeda0b8df656c49b6081a552e6caecc0276b1960d13e35d7f76f490b",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k673_us_ansi-review.json",
-        "sha256": "e01669ed43133fb7d2ff17aaee7069925e659aa105ae46a1ac4769e86f10d88c",
+        "sha256": "6fc0479107c7d1cbd79d730d56d0e5dc73120e07a1768b12c33a84282e419218",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k686_uk_iso-review.json",
-        "sha256": "08d7b20b285d0574a5d48eae2211a6f44b8878c587ba1f23c3e567024d416ec1",
+        "sha256": "50beb381f4958073f4ed1c99e5461143ee0ec3b50f658db22e3080c8d01f0dd7",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k686bg_br_iso-review.json",
-        "sha256": "18750a518500ca4baa1882f63303fda12fa14f19fe5ffd2d95f4d4143faebabc",
+        "sha256": "4827e40883aea1bd8a13103c29b19dc3a432e8031c5250d6013d787a5cf99d53",
         "private": false
       },
       {
         "path": "docs/exports/layout-pipeline/redragon_k686bg_us_ansi-review.json",
-        "sha256": "9c7576bd7270cfdbea3e705ad2d930ac9c5114de7f4a2d52dd65475d40ca637c",
+        "sha256": "62d854a0a73dfcba8ce0ea198ba1d31448ba05c3b2c2e14eaaa4829d4d3340e1",
         "private": false
       },
       {
@@ -6815,12 +6815,12 @@
       },
       {
         "path": "docs/research/neo-k617-layouts/neo65_sonic_he_ansi.json",
-        "sha256": "5e2a915c68b79f79b8be67d9c02628068ce2d8c6169c8c5cc0261c222f0b5bc2",
+        "sha256": "2ed76f1cdf77c05ea35a897ccc3416bfded251f25ac478cb4210ec3110ffb4b7",
         "private": false
       },
       {
         "path": "docs/research/neo-k617-layouts/redragon_k617_he_ansi.json",
-        "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
+        "sha256": "a78d0aa71f545ac7187cf2004e021d11376f3cd08541b983f75a911ddfd5dfad",
         "private": false
       },
       {
@@ -7810,12 +7810,12 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp",
-        "sha256": "001800fd404d5c65ecd2d4864af58a171bdfdaf3fcc855f41ac93205e11824f2",
+        "sha256": "b1eea29053b81f96bb07dfb3c49e6b4c54213e6028c753eebbee687ad1659536",
         "private": false
       },
       {
         "path": "src/HallJoyProject/HallJoy/aula_win60he_protocol.cpp",
-        "sha256": "ae697709d68bff5a606aeae1c38539e29ee92a635e3f24ad3776ad32f0e027c0",
+        "sha256": "cc68431d9946e3dba44c97e77c41c79c4f57ec332096af1b2a413202b995ad4b",
         "private": false
       },
       {
@@ -7854,6 +7854,11 @@
         "private": false
       },
       {
+        "path": "src/HallJoyProject/HallJoy/keychron_far_maps.h",
+        "sha256": "71065200e09b72cf0440baf54f814e2adffb3f709d152edd67ff6501a49b2480",
+        "private": false
+      },
+      {
         "path": "src/HallJoyProject/HallJoy/keychron_layout_identities.h",
         "sha256": "30563f80f9508ee61161f7f4d74168157e08355b15d7d4db6ad6b4c8703213e4",
         "private": false
@@ -7870,7 +7875,7 @@
       },
       {
         "path": "src/HallJoyProject/HallJoy/neo65_protocol.h",
-        "sha256": "5721f891426e542bc00e4118f9b4577f07474631006b7c215c1bbea15669666b",
+        "sha256": "4cd970cc1cf68b53ff7da89a09ca4aa5bd42e18f97d0796b1a04d26a35e17652",
         "private": false
       },
       {
@@ -7884,8 +7889,18 @@
         "private": false
       },
       {
+        "path": "third_party/UniversalAnalogPluginFixed/main.cpp",
+        "sha256": "7309cdde5a0bd3b8e3d49568f43cedace94b31e30c8fb500245ffc1a727c5cc1",
+        "private": false
+      },
+      {
         "path": "third_party/UniversalAnalogPluginFixed/overlay/Soup/soup/AnalogueKeyboard.cpp",
         "sha256": "20bca415d7513fc2cd032342f272a4e26e36d452a309bdde28cb0f7bf2ad792c",
+        "private": false
+      },
+      {
+        "path": "third_party/UniversalAnalogPluginFixed/overlay/Soup/soup/HidScancode.hpp",
+        "sha256": "533fb93168b4b6e65232c74a9d8e6bafdbc0652da090b472a01ca8240033afe7",
         "private": false
       },
       {
@@ -7895,7 +7910,7 @@
       },
       {
         "path": "tools/build_keychron_layouts.py",
-        "sha256": "1cd23e41c89810e164dc4a6b48fada49af7acd2b8d3b9e1a12a5e3c3e9c89403",
+        "sha256": "d69e7afedf62e931e8a5319b29b266de14c188d3adace7c8a684742d8a23cd57",
         "private": false
       },
       {
@@ -7925,7 +7940,7 @@
       },
       {
         "path": "tools/layout_catalog.json",
-        "sha256": "df3956a692996052944348ef59ab9466b06ff30e1f68a447a1e4fbb00bbc740d",
+        "sha256": "5744b4129df06cf687333f17e0446ad7b573c71d15f9b4a722852e962a86ffc4",
         "private": false
       },
       {

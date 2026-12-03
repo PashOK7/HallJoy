@@ -8,6 +8,14 @@
 #include "perf_trace.h"
 #include "keyboard_canvas.h"
 #include "keyboard_ui.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_ui_compositor.h"
+#include "profiles_page.h"
+#include "tab_transition.h"
+#include "keyboard_layout.h"
+#include "overlay_server.h"
+extern "C" int halljoy_rust_ui_run_v1(uint32_t verifyOnly);
+#endif
 #include "support_log.h"
 #include "irok_na87_diagnostic.h"
 #include "aula_mini60_diagnostic.h"
@@ -27,6 +35,7 @@
 #include "steelseries_apex_backend.h"
 #include "backend.h"
 #include "keyboard_tester_session_cases.h"
+#include <algorithm>
 #include <objidl.h>
 #include <gdiplus.h>
 #include <strsafe.h>
@@ -47,13 +56,365 @@
 #include "debug_log.h"
 #include "stability_trace.h"
 #include "analog_host_client.h"
+#include "keychron_onboard_backend.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "alumix104_protocol.h"
+#include "aula_win60he_protocol.h"
+#include "corsair_k70_tkl_protocol.h"
+#include "corsair_vanguard_protocol.h"
+#include "drunkdeer_rust_backend.h"
+#include "halljoy_keychron_depth.h"
+#include "hex80_protocol.h"
+#include "irok_nd75_protocol.h"
+#include "keychron_far_backend.h"
+#include "keychron_onboard_compact.h"
+#include "keychron_onboard_sparse.h"
+#include "logitech_rapid_protocol.h"
+#include "mad68_dual_trial_protocol.h"
+#include "mad68pr_protocol.h"
+#include "madlions_rust_backend.h"
+#include "melgeek_made68air_protocol.h"
+#include "mg75_pro_protocol.h"
+#include "neo65_protocol.h"
+#include "nuphy_rust_backend.h"
+#include "razer_rust_backend.h"
+#include "sayo_o3c_protocol.h"
+#include "tartarus_protocol.h"
+#include "wooting_rust_backend.h"
+#endif
 #include "app_deps.h"
 #include "provider_v2_controller_shadow.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "rust_mapping_runtime.h"
+#if !defined(HALLJOY_DISABLE_MIDI)
+#include "midi_output.h"
+#include "midi_observation_engine.h"
+#include "midi_performance.h"
+#include "midi_settings_page.h"
+#include "profile_ini.h"
+#include "bindings.h"
+#include "remap_icons.h"
+#include "ui_language.h"
+#endif
+#endif
 #include "provider_v2_qualification_report.h"
 
 #pragma comment(lib, "gdiplus.lib")
 
 static constexpr int kDebugLogSchemaVersion = 17;
+
+#if defined(HALLJOY_RUST_MAPPING)
+#if !defined(HALLJOY_DISABLE_MIDI)
+static int TestMidiRust()
+{
+    using namespace halljoy::midi;
+    Profile config;
+    config.enabled=true;
+    config.keys[4]=61;
+    Engine engine;
+    std::array<std::uint32_t,3> messages{};
+    unsigned count=0;
+    for (unsigned i=0; i<4; ++i) {
+        constexpr int depths[]={0,100,200,0};
+        engine.Tick(config,1000+i*5000,
+            [&](std::uint16_t) { return Input{depths[i],true}; },
+            [&](std::uint32_t message) { if (count<messages.size()) messages[count]=message; ++count; });
+    }
+    if (count!=3 || engine.Touch().speedMilli!=20000 ||
+        messages!=std::array<std::uint32_t,3>{Message(0x90,60,36),Message(0xA0,60,25),Message(0x80,60,0)})
+        return ERROR_INVALID_DATA;
+    // Use a private test INI: exercise the same snapshot writer/loader as exports.
+    wchar_t temporaryDirectory[MAX_PATH]{}, temporaryFile[MAX_PATH]{};
+    const DWORD directoryLength=GetTempPathW(MAX_PATH, temporaryDirectory);
+    if (!directoryLength || directoryLength >= MAX_PATH ||
+        !GetTempFileNameW(temporaryDirectory, L"hjm", 0, temporaryFile)) return ERROR_OPEN_FAILED;
+    const bool headerWritten=
+        WritePrivateProfileStringW(L"HallJoyPersistence", L"SchemaVersion", L"1", temporaryFile) &&
+        WritePrivateProfileStringW(L"HallJoyPersistence", L"Kind", L"ProfileSettings", temporaryFile);
+    BindingsSnapshot saved, restored;
+    auto piano=std::make_shared<Profile>(config);
+    piano->paletteChannel=6;
+    VirtualPianoPreset(*piano);
+    const bool defaultsOk = piano->keys[44]==SustainBinding(6) && piano->keys[225]==kShiftBinding &&
+        piano->keys[224]==kControlBinding;
+    const auto previous = Get();
+    Apply(*piano);
+    const auto pedal = BindingAction_Midi(SustainBinding(6)-1);
+    BindingActions_RemoveFromPad(0,pedal,44);
+    BindingActions_ApplyForPad(0,pedal,58);
+    const bool movable = !Binding(44) && Binding(58)==SustainBinding(6) &&
+        RemapIcons_Get(RemapIcons_Count()+Binding(58)-1).action==pedal;
+    *piano = *Get();
+    Publish(previous);
+    saved.midi=piano;
+    const bool roundTrip=defaultsOk && movable && headerWritten && Profile_WriteBindingsSnapshot(temporaryFile,saved) &&
+        Profile_PrepareIni(temporaryFile,restored) && SamePerformance(*saved.midi,*restored.midi) &&
+        NoteForModifiers(*restored.midi,13,Control)==6*128+109 &&
+        !restored.midi->keys[44] && restored.midi->keys[58]==SustainBinding(6);
+    BindingsSnapshot legacy;
+    const bool migration=roundTrip &&
+        WritePrivateProfileStringW(L"Midi", L"ControlBindings", nullptr, temporaryFile) &&
+        Profile_PrepareIni(temporaryFile,legacy) &&
+        legacy.midi->keys[44]==SustainBinding(6) && legacy.midi->keys[225]==kShiftBinding &&
+        legacy.midi->keys[224]==kControlBinding && !legacy.midi->keys[58];
+    DeleteFileW(temporaryFile);
+    if (!migration) return ERROR_INVALID_DATA;
+
+    ControlState controls;
+    const auto on = controls.Apply(44, SustainBinding(6), true, 1);
+    controls.Apply(225, kShiftBinding, true, 2);
+    const auto layered = controls.Apply(224, kControlBinding, true, 3);
+    const auto pedalChannels = controls.Release(4);
+    OutputLedger ledger;
+    CleanupMessages cleanup{};
+    if (on.message != SustainMessage(6, true) || layered.modifiers != (Shift | Control) ||
+        pedalChannels != (1u << 6) || !ledger.Prepare(on.message) ||
+        ledger.Clear(cleanup) != 1 || cleanup[0] != SustainMessage(6, false))
+        return ERROR_INVALID_DATA;
+
+    ObservationEngine observed;
+    config.depthPressure=true;
+    using halljoy::observation::Kind;
+    halljoy::observation::Event first{};
+    first.source=1;first.connection=1;first.physical=1;first.hid=4;
+    first.kind=Kind::Baseline;
+    auto second=first;second.source=2;
+    unsigned edges=0;
+    std::uint32_t lastEdge=0;
+    auto send=[&](std::uint32_t value) {++edges;lastEdge=value;};
+    observed.BeginFrame(config);
+    observed.Route(first,config,send);
+    observed.Route(second,config,send);
+    observed.EndFrame(config,send);
+    observed.BeginFrame(config);
+    observed.Route(first,config,send);
+    observed.Route(second,config,send);
+    first.kind=second.kind=Kind::Sample;
+    first.timeUs=second.timeUs=1000;
+    first.milli=850;second.milli=700;
+    observed.Replay(first,config,send);
+    observed.Replay(second,config,send);
+    first.kind=Kind::Disconnect;
+    observed.Replay(first,config,send);
+    const bool sustained=edges==3 && observed.Notes()[60].velocity!=0 &&
+        lastEdge==Message(0xa0,60,89);
+    second.kind=Kind::Disconnect;
+    observed.Replay(second,config,send);
+    observed.EndFrame(config,send);
+    if (!sustained || edges!=4 || lastEdge!=Message(0x80,60,0)) return ERROR_INVALID_DATA;
+
+    using namespace halljoy::ui_language;
+    const auto englishStatus = MidiOutput_Status();
+    bool localized = true;
+    for (unsigned i=1; i<halljoy::ui_language::count; ++i) {
+        Set(static_cast<Language>(i));
+        localized &= MidiOutput_Status()!=englishStatus &&
+            std::wstring_view(UiText(L"MIDI settings"))!=L"MIDI settings" &&
+            !std::wstring_view(UiText(L"Chromatic piano")).empty() &&
+            !std::wstring_view(UiText(L"Virtual Piano (88 notes)")).empty() &&
+            UiCompose(L"{0} (unavailable)", {L"Device-123"}).find(L"Device-123")!=std::wstring::npos;
+    }
+    Set(Language::English);
+    if (!localized) return ERROR_INVALID_DATA;
+    return MidiSettingsPage_TestLayout() ? ERROR_SUCCESS : ERROR_BAD_LENGTH;
+}
+#endif
+static int TestSayoRust()
+{
+    using namespace halljoy::sayo::o3c;
+    constexpr std::array<std::uint8_t, 8> expectedRequest{0x22, 0x13, 0x36, 0x15, 4, 0, 0x10, 2};
+    const auto request = Read(0x10, 2);
+    if (!std::equal(expectedRequest.begin(), expectedRequest.end(), request.begin())) return 1;
+
+    Frame frame{};
+    // Two independently held switches, followed by release of the first.
+    constexpr std::array<std::uint8_t, 14> held{0x22, 0x12, 0xa1, 0x1c, 10, 0, 0x15, 1, 0xd0, 7, 0x90, 1, 0, 0};
+    auto packet = held;
+    auto updateChecksum = [](auto& bytes) {
+        std::uint16_t sum = 0;
+        for (std::size_t offset = 0; offset < bytes.size(); offset += 2)
+            if (offset != 2) sum = static_cast<std::uint16_t>(sum + U16(bytes.data() + offset));
+        bytes[2] = static_cast<std::uint8_t>(sum);
+        bytes[3] = static_cast<std::uint8_t>(sum >> 8);
+    };
+    std::array<std::uint16_t, 3> raw{};
+    if (!Parse(packet.data(), packet.size(), frame) || !Depth(frame, raw)) return 2;
+    if (Normalize(raw[0]) != 500 || Normalize(raw[1]) != 100 || Normalize(raw[2]) != 0) return 3;
+    packet[8] = packet[9] = 0;
+    updateChecksum(packet);
+    if (!Parse(packet.data(), packet.size(), frame) || !Depth(frame, raw)) return 4;
+    if (Normalize(raw[0]) != 0 || Normalize(raw[1]) != 100) return 5;
+    packet[2] ^= 1;
+    return Parse(packet.data(), packet.size(), frame) ? 6 : 0;
+}
+
+static int TestRustMatrixFrames()
+{
+    namespace win = aula_win60he;
+    std::array<std::uint8_t, 132> frame{0x5c, 128, 0x92, 0xa3, 0, 2, 0xd0, 7};
+    frame[130] = 0xff;
+    win::FrameView reply{};
+    win::TravelHalf half{};
+    if (!win::ParseResponseFrame(frame.data(), frame.size(), win::kCommandMatrix6x21, &reply) ||
+        !win::DecodeTravelHalf(reply, &half)) return 1;
+    if (win::NormalizeTravelToMilli(half[0][0], 4000) != 500 || half[2][20] != 255) return 2;
+    frame[6] = frame[7] = 0;
+    if (!win::DecodeTravelHalf(reply, &half) || half[0][0] != 0 || half[2][20] != 255) return 3;
+    if (win::ParseResponseFrame(frame.data(), frame.size() - 1, win::kCommandMatrix6x21, &reply)) return 4;
+
+    irok_nd75::Report irok{1, 0x21, 0, 0, 0, 3, 1, 5, 21, 20, 0xff};
+    irok_nd75::LiveEvent event{};
+    if (!irok_nd75::DecodeLiveEvent(irok.data(), irok.size(), &event) ||
+        event.row != 5 || event.column != 21 || irok_nd75::ToMilli(event.travel) != 500) return 5;
+    irok[8] = 22;
+    if (irok_nd75::DecodeLiveEvent(irok.data(), irok.size(), &event)) return 6;
+
+    std::array<std::uint8_t, 22> tartarus{6, 128};
+    tartarus[20] = 255;
+    tartarus[21] = 0xff;
+    halljoy::tartarus::Values samples{};
+    if (!halljoy::tartarus::Parse(tartarus.data(), tartarus.size(), samples) ||
+        samples[0] != 502 || samples[1] != 0 || samples[19] != 1000) return 7;
+    tartarus[0] = 5;
+    if (halljoy::tartarus::Parse(tartarus.data(), tartarus.size(), samples) || samples[0] != 502) return 8;
+    return 0;
+}
+
+static int TestRustTravelReports()
+{
+    const std::array<std::uint8_t, 19> hex{0, 2, 0x96, 0x1c, 0, 0, 0, 12, 2, 1, 0, 0x06, 0x79, 3, 2, 0, 0, 0, 4};
+    std::array<hex80::TravelEntry, hex80::kChunkSize> samples{};
+    std::size_t count = 0;
+    if (!hex80::DecodeTravelChunk(hex.data(), hex.size(), 12, 2, 3300, samples, count) ||
+        count != 2 || samples[0].milli != 501 || samples[1].milli != 0) return 1;
+    if (hex80::DecodeTravelChunk(hex.data(), hex.size() - 1, 12, 2, 3300, samples, count) || count) return 2;
+
+    namespace neo = halljoy::neo65;
+    neo::Report neoReport{0, 0xd0, 0xaa, 77, 3, 1, 0x0f, 0xcd, 0, 0, 0, 200, 1, 0x2c};
+    neo::Ranges ranges{};
+    if (!neo::ParseRanges(neoReport, 77, 3, 9, ranges) ||
+        neo::Normalize(1950, ranges[77]) != 500 || ranges[78].high != 0) return 3;
+    neoReport = {0, 0xd0, 0xa6, 79, 1, 7, 0xd0};
+    neo::Matrix depth{};
+    if (!neo::ParseDepth(neoReport, 79, 1, depth) || depth[79] != 2000) return 4;
+    neoReport[5] = 0xff;
+    if (neo::ParseDepth(neoReport, 79, 1, depth) || depth[79] != 2000) return 5;
+
+    namespace logi = halljoy::logitech_rapid;
+    std::array<std::uint8_t, 20> v2{0x11, 0xff, 5, 0, 0, 7, 0, 100, 8, 0, 200,
+                                    0xff, 0, 0, 0xff, 0, 0, 0xff, 0, 0};
+    logi::V2FrameAssembler assembler;
+    using Result = logi::V2FrameAssembler::Result;
+    if (assembler.Feed(5, 400, v2.data(), v2.size()) != Result::Frame || assembler.frame().count != 2)
+        return 6;
+    logi::V2KeyState state;
+    auto ignoreChange = [](auto, auto) {};
+    state.Apply(assembler.frame(), ignoreChange);
+    v2[5] = v2[8] = 0xff;
+    v2[7] = v2[10] = 0;
+    for (unsigned retry = 0; retry < 2; ++retry) {
+        if (assembler.Feed(5, 400, v2.data(), v2.size()) != Result::Frame || assembler.frame().count != 0)
+            return 7;
+        state.Apply(assembler.frame(), ignoreChange);
+    }
+    return state.depth[7] || state.depth[8] ? 8 : 0;
+}
+
+static int TestRustStreamReports()
+{
+    namespace mg = halljoy::mg75pro;
+    mg::Frame mgReport{};
+    mgReport.received = mgReport.size = 132;
+    mgReport.bytes[2] = 0x92;
+    mgReport.bytes[5] = 2;
+    mgReport.bytes[6] = 0xd0;
+    mgReport.bytes[7] = 7;
+    mg::Values depths{};
+    if (!mg::ParseTravel(mgReport, depths) || depths[0] != 2000 || depths[1] != 0) return 1;
+    mgReport.bytes[7] = 0xff;
+    if (mg::ParseTravel(mgReport, depths) || depths[0] != 2000) return 2;
+
+    std::array<std::uint8_t, 20> mad{0xa0, 0x10, 0, 0x14, 3, 0x20};
+    mad68pr::KeySample sample{};
+    if (!mad68pr::DecodeKeySample(mad.data(), mad.size(), sample) ||
+        sample.hid != 0x14 || sample.milli != 500) return 3;
+    mad[4] = mad[5] = 0;
+    if (!mad68pr::DecodeKeySample(mad.data(), mad.size(), sample) || sample.milli != 0) return 4;
+    halljoy::mad68_dual_trial::Decoder decoder;
+    const std::uint8_t partial[]{7, 4, 0x40};
+    std::uint8_t key = 0;
+    std::uint16_t raw = 1;
+    if (decoder.Push(partial, 3, 10, key, raw) || !decoder.Push(partial, 3, 11, key, raw) ||
+        key != 4 || raw != 0) return 5;
+
+    namespace mel = halljoy::melgeek_made68air;
+    std::array<std::uint8_t, 16> packet{8, 9, 8, 0, 0, 0, 0, 0, 5, 23, 10, 0, 6, 0, 20, 0};
+    const auto crc = mel::Crc16(packet.data() + 8, 8);
+    packet[6] = static_cast<std::uint8_t>(crc);
+    packet[7] = static_cast<std::uint8_t>(crc >> 8);
+    mel::KeyReading readings[mel::kMaxEntries]{};
+    if (mel::DecodeStreamFrame(packet.data(), packet.size(), readings) != 2 ||
+        readings[0].position != 23 || readings[1].position != 0) return 6;
+    packet[6] ^= 1;
+    if (mel::DecodeStreamFrame(packet.data(), packet.size(), readings) != -1) return 7;
+    if (!halljoy::alumix104::SelfTest()) return 8;
+
+    namespace k70 = halljoy::corsair_k70;
+    k70::Frame snapshot{};
+    snapshot[k70::kDataOffset] = 1;
+    snapshot[k70::kDataOffset + 1] = 8;
+    k70::Samples words{};
+    const auto& layout = k70::kLayouts[0];
+    if (!k70::ReadWords(snapshot, layout, words) || words[0] != 2049) return 9;
+    auto invalid = snapshot;
+    invalid.back() = 1;
+    if (k70::ReadWords(invalid, layout, words)) return 10;
+
+    namespace vanguard = halljoy::corsair_vanguard;
+    const vanguard::Calibration calibration{2500, 500, 20, 0};
+    if (vanguard::Normalize(2500, calibration) != 0 || !vanguard::Normalize(1800, calibration)) return 11;
+    return 0;
+}
+
+static int TestRustKeychronOnboardFrames()
+{
+    constexpr std::uint32_t session = 7;
+    std::array<std::uint16_t, HJK4_SLOTS> values{};
+    std::array<std::uint8_t, HJK4_COMPACT_BYTES> compact{};
+    std::array<std::uint8_t, HJK4_SLOTS> travel{};
+    travel[0] = 120;
+    travel.back() = 240;
+    hjk4_compact_encode(compact.data(), session, 10, 100, HJK4_CALIBRATED, travel.data());
+    std::uint32_t sequence = 0, missing = 0;
+    std::uint8_t haveSequence = 0;
+    const auto decode = [&](const auto& frame) {
+        return halljoy_k4_onboard_frame_v1(frame.data(), frame.size(), session,
+            &sequence, &missing, &haveSequence, values.data()) != 0;
+    };
+    if (!decode(compact) || !haveSequence || sequence != 10 ||
+        values[0] != 32767 || values.back() != 65535) return 1;
+    if (decode(compact)) return 2;
+
+    std::array<std::uint8_t, HJK4_FRAME_BYTES> dense{};
+    std::array<std::uint16_t, HJK4_SLOTS> independent{};
+    independent.back() = 6000;
+    if (!hjk4_encode(dense.data(), dense.size(), HJK4_DEPTH_FRAME, session, 12, 0,
+            100, HJK4_CALIBRATED, independent.data()) ||
+        !decode(dense) || missing != 1 || sequence != 12 || values != independent) return 3;
+    dense[25] ^= 1;
+    if (decode(dense) || values != independent || sequence != 12) return 4;
+
+    HallJoyK4SparseV1 sparse{};
+    std::array<std::uint8_t, HALLJOY_K4_DEPTH_PACKET_BYTES> packet{};
+    independent[1] = 1234;
+    unsigned cursor = 0;
+    hjk4_sparse_encode(packet.data(), independent.data(), &cursor, 0, session, 33, 1);
+    if (halljoy_k4_sparse_append_v1(&sparse, packet.data()) != 1 ||
+        sparse.session != session || sparse.sequence != 33 || sparse.depth[1] != 1234 ||
+        sparse.depth[0] != 0 || sparse.depth[HJK4_SLOTS - 1] != 6000) return 5;
+    return halljoy_k4_sparse_append_v1(&sparse, packet.data()) < 0 ? 0 : 6;
+}
+#endif
 
 static void InitDpiAwareness()
 {
@@ -99,85 +460,6 @@ static bool ShutdownDebugLogSafely()
     return false;
 }
 
-static int RunUapProviderV2DualCaptureSelfTest()
-{
-    constexpr int kInitFailure = 61;
-    constexpr int kCaptureFailure = 62;
-    constexpr int kStopFailure = 63;
-
-    const int initialised = AnalogHostClient_Initialise();
-    bool captured = false;
-    if (initialised >= 0)
-    {
-        const ULONGLONG deadline = GetTickCount64() + 5000;
-        do
-        {
-            halljoy::uap_parent_snapshot::SnapshotV1 snapshot{};
-            halljoy::analog_provider_v2::AnalogSnapshotHeaderV2
-                providerPlaneHeader{};
-            halljoy::provider_v2_shadow::RawInputMapV1 providerRaw{};
-            AnalogHostTelemetry telemetry{};
-            const bool denseCaptured =
-                AnalogHostClient_CaptureTickSnapshot(&snapshot);
-            auto providerLease =
-                AnalogHostClient_AcquireProviderV2Snapshot();
-            const bool brokerCaptured = denseCaptured && providerLease &&
-                halljoy::provider_v2_shadow::MatchesCapturedPublication(
-                    providerLease.Metadata(), snapshot) &&
-                halljoy::provider_v2_shadow::ProjectCapturedSnapshot(
-                    providerLease.Header(), providerLease.Devices(),
-                    providerLease.DeviceCount(), providerLease.Samples(),
-                    providerLease.SampleCount(), &providerRaw) ==
-                    halljoy::provider_v2_shadow::ProjectionError::None;
-            captured = brokerCaptured &&
-                AnalogHostClient_CaptureProviderV2PlaneHeader(
-                    &providerPlaneHeader) &&
-                AnalogHostClient_GetTelemetry(&telemetry) &&
-                telemetry.ready &&
-                telemetry.providerV2PlaneAvailable &&
-                telemetry.providerV2PlaneDualCoherent &&
-                telemetry.providerV2PlaneParentReadOnly &&
-                telemetry.providerV2PlaneGeneration != 0 &&
-                telemetry.providerV2PlaneMappingBytes != 0 &&
-                telemetry.providerV2PlaneTransactionToken != 0 &&
-                telemetry.providerV2PlaneRequiredDeviceCount > 0 &&
-                telemetry.providerV2PlaneRequiredSampleCount > 0 &&
-                telemetry.providerV2PlaneDeviceCapacity >=
-                    telemetry.providerV2PlaneRequiredDeviceCount &&
-                telemetry.providerV2PlaneSampleCapacity >=
-                    telemetry.providerV2PlaneRequiredSampleCount &&
-                telemetry.restartCount >= 1 &&
-                snapshot.providerV2PlaneDualCoherent &&
-                snapshot.providerV2PlaneGeneration ==
-                    providerLease.Metadata().planeGeneration &&
-                snapshot.providerV2PlaneTransactionToken ==
-                    providerLease.Metadata().transactionToken &&
-                halljoy::analog_provider_v2::IsAuthoritative(
-                    providerLease.Header()) &&
-                halljoy::analog_provider_v2::IsAuthoritative(
-                    providerPlaneHeader) &&
-                providerLease.Header().sampleGeneration ==
-                    providerPlaneHeader.sampleGeneration &&
-                providerLease.DeviceCount() > 0 &&
-                providerLease.SampleCount() > 0 &&
-                providerRaw.mappedSampleCount + providerRaw.ignoredSampleCount ==
-                    providerLease.SampleCount() &&
-                providerPlaneHeader.deviceCount > 0 &&
-                providerPlaneHeader.sampleCount > 0;
-            if (captured)
-                break;
-            Sleep(5);
-        } while (GetTickCount64() < deadline);
-    }
-
-    const WootingAnalogResult stopped = AnalogHostClient_Uninitialise();
-    if (stopped != WootingAnalogResult_Ok)
-        return kStopFailure;
-    if (initialised < 0)
-        return kInitFailure;
-    return captured ? 0 : kCaptureFailure;
-}
-
 int WINAPI wWinMain(
     _In_ HINSTANCE hInst,
     _In_opt_ HINSTANCE,
@@ -221,6 +503,10 @@ int WINAPI wWinMain(
     const bool supportTest=supportArgv && supportArgc==2 && wcscmp(supportArgv[1], L"--halljoy-support-self-test")==0;
     const bool k4CatalogTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-require-k4-onboard")==0;
+    const bool midiRustTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-midi-rust") == 0;
+    const bool requireNoUap = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-require-no-uap") == 0;
     const bool fullCatalogTest=supportArgv && supportArgc==2 &&
         wcscmp(supportArgv[1],L"--halljoy-require-full-catalog")==0;
     const bool hatorTest=supportArgv && supportArgc==2 &&
@@ -260,7 +546,150 @@ int WINAPI wWinMain(
         wcscmp(supportArgv[1],L"--halljoy-apex-gen3-usb-self-test")==0;
     const bool windowsStartup = supportArgv && supportArgc == 2 &&
         wcscmp(supportArgv[1], halljoy::windows_startup::Argument) == 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    const bool rustMappingTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-rust-mapping-self-test") == 0;
+    const bool keychronFarTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-keychron-far") == 0;
+    const bool wootingRustTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-wooting-rust") == 0;
+    const bool drunkDeerRustTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-drunkdeer-rust") == 0;
+    const bool razerRustTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-razer-rust") == 0;
+    const bool nuphyRustTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-nuphy-rust") == 0;
+    const bool madlionsRustTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-madlions-rust") == 0;
+    const bool sayoRustTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-sayo-rust") == 0;
+    const bool rustMatrixFramesTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-rust-matrix-frames") == 0;
+    const bool rustTravelReportsTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-rust-travel-reports") == 0;
+    const bool rustStreamReportsTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-rust-stream-reports") == 0;
+    const bool keychronOnboardFramesTest = supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-keychron-onboard-frames") == 0;
+#endif
+#if defined(HALLJOY_RUST_MAPPING)
+    extern bool CustomPageSurface_TestRetainedCache();
+    extern bool KeyboardPageMain_TestRustResize();
+    if (supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-rust-resize") == 0) {
+        LocalFree(supportArgv);
+        return KeyboardPageMain_TestRustResize() ? ERROR_SUCCESS : ERROR_INVALID_DATA;
+    }
+    if (supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-rust-page-cache") == 0) {
+        LocalFree(supportArgv);
+        return CustomPageSurface_TestRetainedCache() ? ERROR_SUCCESS : ERROR_INVALID_DATA;
+    }
+    if (supportArgv && supportArgc == 2 &&
+        wcscmp(supportArgv[1], L"--halljoy-test-rust-ui") == 0) {
+        LocalFree(supportArgv);
+        extern bool KeyboardPageMain_TestRustTabStrip();
+        extern bool CustomPageSurface_TestRustScroll();
+        extern bool CustomPage_TestRustControls();
+        extern bool PremiumCombo_TestRustPopup();
+        extern bool PremiumCombo_TestRustFace();
+        extern bool KeyboardSubpages_TestConfigComboFace();
+        extern bool KeySettingsPanel_TestRustGraph();
+        extern bool OverlayCustom_TestRustPalette();
+        extern bool KeyboardRender_TestLivePreviewResize();
+        extern bool OverlayCustom_TestViewportCache();
+        extern bool App_TestRawMouseSubscription();
+        if (!App_TestRawMouseSubscription() || !halljoy_ui_compositor_verify_v1() || !ProfileSelector_TestReflow() ||
+            !KeyboardPageMain_TestRustTabStrip() || !halljoy::tab_transition::TestRustAnimation() ||
+            !CustomPageSurface_TestRustScroll() || !CustomPageSurface_TestRetainedCache() || !CustomPage_TestRustControls() ||
+            !PremiumCombo_TestRustPopup() || !PremiumCombo_TestRustFace() || !KeyboardSubpages_TestConfigComboFace() ||
+            !KeySettingsPanel_TestRustGraph() || !KeyboardPageMain_TestRustResize() || !OverlayCustom_TestRustPalette() ||
+            !halljoy::keyboard_canvas::TestFramePacer() ||
+            !KeyboardRender_TestLivePreviewResize() || !OverlayCustom_TestViewportCache())
+            return ERROR_INVALID_DATA;
+        return halljoy_rust_ui_run_v1(1u);
+    }
+#if defined(HALLJOY_RUST_UI_DEFAULT)
+    const bool legacyUi = supportArgv && supportArgc > 1 &&
+        std::any_of(supportArgv + 1, supportArgv + supportArgc,
+            [](const wchar_t* arg) { return wcscmp(arg, L"--legacy-ui") == 0; });
+    halljoy_ui_compositor_set_enabled_v1(legacyUi ? 0u : 1u);
+    halljoy::tab_transition::EnableRustAnimation(!legacyUi);
+    extern void CustomPageSurface_EnableRustScroll(bool enabled);
+    CustomPageSurface_EnableRustScroll(!legacyUi);
+    extern void CustomPageSurface_EnableRustCache(bool enabled);
+    CustomPageSurface_EnableRustCache(!legacyUi);
+    extern void KeyboardPageMain_EnableRustLayout(bool enabled);
+    KeyboardPageMain_EnableRustLayout(!legacyUi);
+    extern void KeyboardRender_EnableRustPaint(bool enabled);
+    KeyboardRender_EnableRustPaint(!legacyUi);
+    extern void CustomPage_EnableRustControls(bool enable);
+    CustomPage_EnableRustControls(!legacyUi);
+    extern void KeySettingsPanel_EnableRustGraph(bool enabled);
+    KeySettingsPanel_EnableRustGraph(!legacyUi);
+    extern void PremiumCombo_EnableRustPopup(bool enabled);
+    PremiumCombo_EnableRustPopup(!legacyUi);
+    const auto perfOption = [&](const wchar_t* name) {
+        return halljoy::perf::Enabled() && supportArgv && supportArgc > 1 &&
+            std::any_of(supportArgv + 1, supportArgv + supportArgc,
+                [name](const wchar_t* arg) { return wcscmp(arg, name) == 0; });
+    };
+    halljoy::keyboard_canvas::EnableRustPacing(!legacyUi && !perfOption(L"--halljoy-perf-legacy-canvas-pacer"));
+    extern void OverlayCustom_EnableRustPalette(bool enabled);
+    OverlayCustom_EnableRustPalette(!legacyUi && !perfOption(L"--halljoy-perf-legacy-overlay-palette"));
+    extern void OverlayCustom_EnableViewportCache(bool enabled);
+    OverlayCustom_EnableViewportCache(!legacyUi && !perfOption(L"--halljoy-perf-full-overlay-cache"));
+    extern void App_EnableResizeVisibilityDeduplication(bool enabled);
+    App_EnableResizeVisibilityDeduplication(!legacyUi && !perfOption(L"--halljoy-perf-legacy-resize-visibility"));
+#endif
+    if (supportArgv && supportArgc == 3 && wcscmp(supportArgv[1], L"--halljoy-test-rust-overlay-server") == 0) {
+        wchar_t* end = nullptr;
+        const auto port = wcstoul(supportArgv[2], &end, 10);
+        const bool valid = end != supportArgv[2] && !*end && port && port <= UINT16_MAX;
+        LocalFree(supportArgv);
+        const auto control = GetStdHandle(STD_INPUT_HANDLE);
+        if (!valid || GetFileType(control) != FILE_TYPE_PIPE) return ERROR_INVALID_PARAMETER;
+        if (!KeyboardLayout_InitOverlayTestPresets()) return ERROR_INVALID_DATA;
+        if (!OverlayServer_Start(static_cast<uint16_t>(port))) return ERROR_OPEN_FAILED;
+        char received{};
+        DWORD bytes = 0;
+        ReadFile(control, &received, 1, &bytes, nullptr);
+        return OverlayServer_Stop().RestartSafe() ? ERROR_SUCCESS : ERROR_TIMEOUT;
+    }
+#endif
     if(supportArgv)LocalFree(supportArgv);
+    if (midiRustTest) {
+#if defined(HALLJOY_RUST_MAPPING) && !defined(HALLJOY_DISABLE_MIDI)
+        return TestMidiRust();
+#else
+        return ERROR_NOT_SUPPORTED;
+#endif
+    }
+    if (requireNoUap)
+    {
+        if (!AnalogHostClient_NativeOnly() ||
+            FindResourceW(hInst, MAKEINTRESOURCEW(IDR_UAP_ABIV1), RT_RCDATA))
+            return ERROR_INVALID_DATA;
+        return FindResourceW(hInst, MAKEINTRESOURCEW(IDR_VIGEMBUS_INSTALLER), RT_RCDATA)
+            ? ERROR_SUCCESS : ERROR_RESOURCE_NAME_NOT_FOUND;
+    }
+#if defined(HALLJOY_RUST_MAPPING)
+    if (rustMappingTest) return halljoy::rust_mapping_runtime::SelfTest();
+    if (keychronFarTest) return halljoy::keychron_far::SelfTest();
+    if (wootingRustTest) return halljoy::wooting_rust::SelfTest();
+    if (drunkDeerRustTest) return halljoy::drunkdeer_rust::SelfTest();
+    if (razerRustTest) return halljoy::razer_rust::SelfTest();
+    if (nuphyRustTest) {
+        if (const auto result = halljoy::nuphy_rust::SelfTest()) return result;
+        return KeyboardUI_TestNativeSupportNotices() ? 0 : 11;
+    }
+    if (madlionsRustTest) return halljoy::madlions_rust::SelfTest();
+    if (sayoRustTest) return TestSayoRust();
+    if (rustMatrixFramesTest) return TestRustMatrixFrames();
+    if (rustTravelReportsTest) return TestRustTravelReports();
+    if (rustStreamReportsTest) return TestRustStreamReports();
+    if (keychronOnboardFramesTest) return TestRustKeychronOnboardFrames();
+#endif
     if(apexGen3Test)return SteelSeriesApex_TestGen3();
     if(apexMiniTest)return SteelSeriesApex_TestMini();
     if(apexMiniRadioTest)return SteelSeriesApex_TestMiniRadio();
@@ -286,6 +715,17 @@ int WINAPI wWinMain(
         if(!NativeAnalogBackends_CatalogIsValid())return 92;
         // Independent release expectation, not generated from the compiled catalog.
         constexpr NativeAnalogProtocol required[]={
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+            NativeAnalogProtocol::KeychronDepth,
+#endif
+#if defined(HALLJOY_RUST_MAPPING)
+            NativeAnalogProtocol::KeychronTravel,
+            NativeAnalogProtocol::WootingStream,
+            NativeAnalogProtocol::DrunkDeerMatrixB6,
+            NativeAnalogProtocol::RazerHuntsmanStream,
+            NativeAnalogProtocol::NuPhyStream,
+            NativeAnalogProtocol::MadlionsTravel,
+#endif
             NativeAnalogProtocol::Mad68A0, NativeAnalogProtocol::Hex80,
             NativeAnalogProtocol::Addressed09402, NativeAnalogProtocol::SparkLink,
             NativeAnalogProtocol::SayoDepth, NativeAnalogProtocol::AulaWin60He,
@@ -436,55 +876,6 @@ int WINAPI wWinMain(
 #endif
 
     halljoy::perf::Mark("main.logs_ready");
-    const auto embeddedPrepareStart = halljoy::perf::Now();
-    const bool embeddedAnalogReady = EmbeddedAnalogStack_Prepare(hInst);
-    halljoy::perf::Span("main.embedded_uap_prepare", 0, embeddedPrepareStart);
-    StabilityTrace_Write(embeddedAnalogReady ? L"INFO" : L"WARN", L"main", L"embedded_stack.prepare",
-        L"ready=%d location=%s error=%lu system_sdk_required=0",
-        embeddedAnalogReady ? 1 : 0, EmbeddedAnalogStack_RuntimeLocationName(),
-        EmbeddedAnalogStack_LastError());
-    if (!embeddedAnalogReady)
-    {
-        DebugLog_Write(L"[main] embedded analog stack preparation failed");
-#if defined(HALLJOY_MAD68PR_NATIVE)
-        // The universal native target can still discover and run independent HID
-        // protocol backends (MAD68 A0, Hex80 0x96, Addressed 09/94/02, SparkLink
-        // and Sayo) even when the optional crash-isolated UAP could not be prepared.
-        // Capability classification in App_Run/Backend_Init remains authoritative;
-        // unsupported devices are not claimed and no blind vendor probing is added.
-        DebugLog_Write(L"[main] universal native continuation enabled; UAP unavailable for this run; capability classification will determine available native routes");
-#else
-        MessageBoxW(nullptr,
-            UiText(L"Failed to prepare the private crash-isolated Universal Analog Plugin."),
-            L"HallJoy",
-            MB_ICONERROR | MB_OK);
-        if (!ShutdownDebugLogSafely())
-            return 3;
-        StabilityTrace_Shutdown(1);
-        return 1;
-#endif
-    }
-    else
-    {
-        DebugLog_Write(L"[main] private ABI1 plugin ready; all plugin/Soup execution is isolated in child process");
-        DebugLog_Write(L"[main] isolation=enabled sdk_layer=bypassed direct_abi1=enabled host=self --halljoy-analog-host external_debug_capture=enabled auto_restart=enabled");
-    }
-
-    // Local release gate: exercise the exact production image, real child
-    // boundary and parent seqlock capture without starting UI or ViGEm output.
-    // It intentionally requires a real UAP device and is therefore not a
-    // universal build-machine gate.
-    if (wcsstr(GetCommandLineW(), L"--halljoy-test-uap-provider-v2-dual-capture"))
-    {
-        const int selfTestResult = embeddedAnalogReady
-            ? RunUapProviderV2DualCaptureSelfTest() : 60;
-        if (!ShutdownDebugLogSafely())
-            return 3;
-        StabilityTrace_Shutdown(selfTestResult);
-        App_DisarmShutdownWatchdog();
-        return selfTestResult;
-    }
-
     InitDpiAwareness();
     DebugLog_Write(L"[main] dpi awareness configured");
 
@@ -547,6 +938,9 @@ int WINAPI wWinMain(
     // is safe to release only after every explicit shutdown stage completed.
     App_DisarmShutdownWatchdog();
     halljoy::keyboard_canvas::JoinWarmUp();
+#if defined(HALLJOY_RUST_MAPPING)
+    halljoy::rust_mapping_runtime::RecordPerfSummary();
+#endif
     halljoy::perf::Mark("main.exit");
     halljoy::perf::Flush();
 

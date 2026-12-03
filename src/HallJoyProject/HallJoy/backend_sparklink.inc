@@ -4,6 +4,9 @@
 #include "sparklink_row_freshness.h"
 #include "sparklink_key_codes.h"
 #include "sparklink_test_transport.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_sparklink.h"
+#endif
 static halljoy::observation::Source g_sparkObservation;
 static constexpr size_t kSparkKeyCount = halljoy::sparklink::kKeyCount;
 
@@ -747,6 +750,10 @@ static bool SparkReadFileOverlapped(HANDLE h, uint8_t* data, DWORD len, DWORD ti
 
 static const uint8_t* SparkFindPacket(const uint8_t* bytes, size_t len, int b0, int b1, int b2 = -1, int b3 = -1)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto offset = halljoy_spark_find(bytes, len, b0, b1, b2, b3);
+    return offset < 0 ? nullptr : bytes + offset;
+#else
     if (!bytes || len < kSparkPayloadSize)
         return nullptr;
 
@@ -763,6 +770,20 @@ static const uint8_t* SparkFindPacket(const uint8_t* bytes, size_t len, int b0, 
         return p;
     }
     return nullptr;
+#endif
+}
+
+static void SparkDecodeRow(const uint8_t* payload, std::array<uint16_t, kSparkColsPerRow>& values)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    halljoy_spark_row(payload, values.data());
+#else
+    for (size_t col = 0; col < values.size(); ++col)
+    {
+        const size_t offset = 4 + col * 2;
+        values[col] = uint16_t(payload[offset] | (uint16_t(payload[offset + 1]) << 8));
+    }
+#endif
 }
 
 static bool SparkWritePacket(const uint8_t payload[kSparkPayloadSize])
@@ -900,11 +921,7 @@ static bool SparkQueryLayoutRow(uint8_t row, std::array<uint16_t, kSparkColsPerR
     if (!SparkTransact(req, rsp, 250, 0x03, 0x01, 0x00, row))
         return false;
 
-    for (int col = 0; col < kSparkColsPerRow; ++col)
-    {
-        size_t off = 4u + (size_t)col * 2u;
-        outCodes[(size_t)col] = (uint16_t)((uint16_t)rsp[off] | ((uint16_t)rsp[off + 1] << 8));
-    }
+    SparkDecodeRow(rsp, outCodes);
     return true;
 }
 
@@ -917,11 +934,7 @@ static bool SparkQueryRouteRow(uint8_t row, std::array<uint16_t, kSparkColsPerRo
     if (!SparkTransact(req, rsp, kSparkRouteTransactionTimeoutMs, 0x04, 0x03, 0x01, row))
         return false;
 
-    for (int col = 0; col < kSparkColsPerRow; ++col)
-    {
-        size_t off = 4u + (size_t)col * 2u;
-        outValues[(size_t)col] = (uint16_t)((uint16_t)rsp[off] | ((uint16_t)rsp[off + 1] << 8));
-    }
+    SparkDecodeRow(rsp, outValues);
     return true;
 }
 
@@ -1000,11 +1013,7 @@ static int SparkQueryRouteRowsBurst(
         if (rowIndex < 0 || row >= kSparkMaxRows || outOk[(size_t)row] != 0)
             continue;
 
-        for (int col = 0; col < kSparkColsPerRow; ++col)
-        {
-            size_t off = 4u + (size_t)col * 2u;
-            outValues[(size_t)row][(size_t)col] = (uint16_t)((uint16_t)p[off] | ((uint16_t)p[off + 1] << 8));
-        }
+        SparkDecodeRow(p, outValues[(size_t)row]);
         outOk[(size_t)row] = 1;
         ++got;
     }
@@ -1018,6 +1027,13 @@ static uint16_t SparkNormalizeRouteToMilli(uint16_t hid, uint16_t routeRaw)
         return 0;
 
     uint16_t observed = g_sparkObservedRouteRaw[hid].load(std::memory_order_relaxed);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto previous = observed;
+    const auto value = halljoy_spark_normalize(routeRaw, &observed);
+    if (observed != previous)
+        g_sparkObservedRouteRaw[hid].store(observed, std::memory_order_relaxed);
+    return value;
+#else
     observed = std::clamp<uint16_t>(observed, 3000, 5000);
     if (routeRaw > observed && routeRaw <= 5000)
     {
@@ -1027,6 +1043,7 @@ static uint16_t SparkNormalizeRouteToMilli(uint16_t hid, uint16_t routeRaw)
 
     float v01 = (float)routeRaw / (float)std::max<uint16_t>(observed, 1);
     return (uint16_t)std::clamp((int)std::lround(Clamp01(v01) * 1000.0f), 0, 1000);
+#endif
 }
 
 static void SparkDiscoverLayout()

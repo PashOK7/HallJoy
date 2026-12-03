@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <algorithm>
 #include <atomic>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_addressed.h"
+#endif
 
 // IPI BY MagneticSwitch frames include report ID09. Payload starts at byte7.
 // Only documented reads are constructed here; no calibration writes.
@@ -23,9 +26,13 @@ inline void Finish(Frame& f) noexcept {
     f[63] = static_cast<std::uint8_t>(0xFFu - sum);
 }
 inline bool Header(const Frame& f, std::uint8_t cmd, std::uint8_t sub, std::size_t length) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_addressed_header(f.data(), cmd, sub, length);
+#else
     unsigned sum = 0; for (auto b : f) sum += b;
     return (sum & 255) == 255 && f[0] == 9 && f[1] == cmd && f[2] == sub &&
         f[3] == 0 && f[4] == 1 && f[5] == 0 && f[6] == length && length <= 54;
+#endif
 }
 inline Frame UuidRequest() noexcept {
     Frame f{}; f[0] = 9; f[1] = 0x82; f[2] = 1; f[4] = 1; f[6] = 6; Finish(f); return f;
@@ -95,6 +102,13 @@ inline bool Calibrations(const Frame& f, const std::uint8_t* ids, std::size_t co
 }
 inline bool Samples(const Frame& f, const std::uint8_t* ids, std::size_t count,
                     std::array<Sample, kBatchKeys>& out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<HallJoyAddressedSample, kBatchKeys> decoded{};
+    if (!halljoy_addressed_samples(f.data(), ids, count, true, decoded.data())) return false;
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = {decoded[i].key, decoded[i].raw, decoded[i].secondary, decoded[i].pressed != 0};
+    return true;
+#else
     if (!Records(f, 0x94, 2, ids, count)) return false;
     auto next = out;
     for (std::size_t i = 0; i < count; ++i) {
@@ -104,13 +118,18 @@ inline bool Samples(const Frame& f, const std::uint8_t* ids, std::size_t count,
         next[i] = {std::uint8_t(BE16(p)), raw, BE16(p + 4), (value & 0x8000) != 0};
     }
     out = next; return true;
+#endif
 }
 inline std::uint16_t Normalise(std::uint16_t raw, Calibration c) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_addressed_milli(raw, c.released, c.bottom, true);
+#else
     if (!raw || !Valid(c) || raw >= c.released) return 0;
     if (raw <= c.bottom) return 1000;
     const unsigned span = c.released - c.bottom;
     const auto value = std::uint16_t(((c.released - raw) * 1000u + span / 2u) / span);
     return value < 8 ? 0 : value;
+#endif
 }
 using Publication = halljoy::physical_analog::Publication;
 } // namespace ipi

@@ -58,20 +58,18 @@ if "const_cast<volatile std::uint64_t*>(&view.commit->sequence)" in capture:
         "FAIL: parent uses a write-requiring RMW operation on its read-only payload view")
 require(shared, "ProviderPlane_ResizeRequested", "bounded control plane labels demand")
 require(shared, "providerV2PlaneTransactionToken", "commits are token-bound")
-require(main, "telemetry.providerV2PlaneParentReadOnly",
-        "exact production-image gate requires least-right ownership")
-require(main, "telemetry.restartCount >= 1",
-        "exact hardware gate proves zero-capacity negotiation restart")
-require(project, "provider_v2_data_plane_windows.cpp",
-        "Windows owner is production compiled")
+require(main, "--halljoy-require-no-uap",
+        "application has an exact-image absence check")
+if 'Include="provider_v2_data_plane_windows.cpp"' in project:
+    raise SystemExit("FAIL: retired UAP Windows mapping is compiled into the application")
 require(build, "provider_v2_data_plane_windows_static_audit.py",
         "official build requires the B2i-b ownership audit")
 require(build, "provider_v2_data_plane_windows_test.cpp",
         "official source manifest requires the Windows process regression")
 require(runner, '"provider_v2_data_plane_windows"',
         "native runner executes the real Windows process regression")
-require(build, "Official build's physical-UAP runtime gate requires every HallJoy instance to be closed",
-        "official runtime gate refuses concurrent physical-UAP owners")
+if "Invoke-HallJoyUapIsolation" in build:
+    raise SystemExit("FAIL: production build still invokes the retired hardware gate")
 require(exact_smoke, "Physical-UAP self-test requires every other HallJoy instance to be closed",
         "exact hardware smoke refuses concurrent physical-UAP owners")
 require(production_smoke, "Physical-UAP production smoke requires every HallJoy instance to be closed",

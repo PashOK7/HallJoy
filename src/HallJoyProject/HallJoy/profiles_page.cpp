@@ -25,6 +25,12 @@
 #include "app.h"
 #include "keyboard_scan_hid.h"
 #include "ui_popup_menu.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_profile_strip.h"
+#endif
+#if defined(HALLJOY_RUST_MAPPING) || defined(HALLJOY_ANALOG_SIMULATOR)
+#include "test_thread_desktop.h"
+#endif
 
 #pragma comment(lib, "Comdlg32.lib")
 #pragma comment(lib, "Shell32.lib")
@@ -511,10 +517,22 @@ void AddRunningApp(HWND h, Page* st, const RECT& anchorContent) {
     if (id && id <= apps.size()) AssignExe(h, st, apps[id - 1].path);
 }
 
+std::wstring FileDialogFilters(std::initializer_list<std::pair<const wchar_t*, const wchar_t*>> filters) {
+    std::wstring result;
+    for (const auto& [label, pattern] : filters) {
+        result.append(label);
+        result.push_back(L'\0');
+        result.append(pattern);
+        result.push_back(L'\0');
+    }
+    return result;
+}
+
 void BrowseExe(HWND h, Page* st) {
     std::wstring path(32768, L'\0');
     OPENFILENAMEW of{ sizeof(of) };
-    of.hwndOwner = h; of.lpstrFilter = L"Applications (*.exe)\0*.exe\0\0";
+    const auto filters = FileDialogFilters({{UiText(L"Applications (*.exe)"), L"*.exe"}});
+    of.hwndOwner = h; of.lpstrFilter = filters.c_str();
     of.lpstrFile = path.data(); of.nMaxFile = static_cast<DWORD>(path.size());
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     of.lpstrTitle = UiText(L"Choose the game's executable (not its launcher)");
@@ -650,7 +668,8 @@ void ExportProfile(HWND h, Page* st) {
     const auto suggested = st->selected + prof::kExportExtension;
     std::copy(suggested.begin(), suggested.end(), path.begin());
     OPENFILENAMEW of{ sizeof(of) };
-    of.hwndOwner = h; of.lpstrFilter = L"HallJoy profile (*.hjprofile)\0*.hjprofile\0\0";
+    const auto filters = FileDialogFilters({{UiText(L"HallJoy profile (*.hjprofile)"), L"*.hjprofile"}});
+    of.hwndOwner = h; of.lpstrFilter = filters.c_str();
     of.lpstrDefExt = L"hjprofile"; of.lpstrFile = path.data(); of.nMaxFile = static_cast<DWORD>(path.size());
     of.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     of.lpstrTitle = UiText(L"Export profile");
@@ -662,7 +681,9 @@ void ExportProfile(HWND h, Page* st) {
 void ImportProfile(HWND h, Page* st) {
     std::wstring path(32768, L'\0');
     OPENFILENAMEW of{ sizeof(of) };
-    of.hwndOwner = h; of.lpstrFilter = L"HallJoy profile (*.hjprofile)\0*.hjprofile\0All files\0*.*\0\0";
+    const auto filters = FileDialogFilters({
+        {UiText(L"HallJoy profile (*.hjprofile)"), L"*.hjprofile"}, {UiText(L"All files"), L"*.*"}});
+    of.hwndOwner = h; of.lpstrFilter = filters.c_str();
     of.lpstrFile = path.data(); of.nMaxFile = static_cast<DWORD>(path.size());
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     of.lpstrTitle = UiText(L"Import profile");
@@ -854,7 +875,7 @@ LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (st) {
             if (st->edit) EndEdit(h, st, true);
             if (st->combo) { PremiumCombo::ShowDropDown(st->combo, false); ShowWindow(st->combo, SW_HIDE); }
-            CustomPageSurface_HandleScrollMessage(h, &st->surface, &st->scroll, m, w, l, S(h, 54));
+            CustomPageSurface_HandleScrollMessage(h, &st->surface, &st->scroll, m, w, l, S(h, 54), {&st->scrollY});
             st->scrollY = st->surface.scrollY;
             return 0;
         }
@@ -899,7 +920,7 @@ LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 // The mode button always works the same: Auto -> automatic switching off,
 // Off -> on, Auto edit -> follow the current game now.
 constexpr int kSelectorCombo = 7811;
-enum class SelectorMode { Full, Compact, Icon };
+enum class SelectorMode : unsigned { Full = 0, Compact = 1, Icon = 2 };
 // hot: 0 none, 1 mode button, 2 profile button (icon mode)
 struct Selector { HWND combo = nullptr; RECT chip{}; RECT button{}; int hot = 0; SelectorMode mode = SelectorMode::Full; };
 
@@ -950,7 +971,8 @@ void SelectorLayout(HWND h, Selector* s) {
             static_cast<int>(TextSize(h, UiText(ChipText(s->mode == SelectorMode::Compact).c_str())).cx)+S(h,20));
         s->chip = RECT{ rc.right - chipW - inset, rc.top + inset, rc.right - inset, rc.bottom - inset };
         SetWindowPos(s->combo, nullptr, inset, inset, std::max<int>(10, s->chip.left - S(h, 6) - inset), rc.bottom - 2*inset,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS);
+        InvalidateRect(s->combo, nullptr, FALSE);
     }
     InvalidateRect(h, nullptr, FALSE);
 }
@@ -1097,13 +1119,27 @@ HWND ProfileSelector_Create(HWND parent, HINSTANCE instance) {
     return g_selector;
 }
 
-void ProfileSelector_Place(HWND selector, HWND tab) {
+void ProfileSelector_Place(HWND selector, HWND tab, bool tabSetChanged) {
     if (!selector || !tab) return;
     auto* s = reinterpret_cast<Selector*>(GetWindowLongPtrW(selector, GWLP_USERDATA));
+    RECT previous{};
+    const bool wasVisible = (GetWindowLongW(selector, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (wasVisible && GetWindowRect(selector, &previous))
+        MapWindowPoints(nullptr, tab, reinterpret_cast<POINT*>(&previous), 2);
     const int count = TabCtrl_GetItemCount(tab);
     RECT last{}, tabRc{};
-    if (count <= 0 || !TabCtrl_GetItemRect(tab, count - 1, &last)) { ShowWindow(selector, SW_HIDE); return; }
+    if (count <= 0 || !TabCtrl_GetItemRect(tab, count - 1, &last)) {
+        ShowWindow(selector, SW_HIDE);
+        InvalidateRect(tab, &previous, FALSE);
+        return;
+    }
     GetClientRect(tab, &tabRc);
+#if defined(HALLJOY_RUST_MAPPING)
+    HallJoyProfileSelectorPlacement placement{};
+    halljoy_profile_selector_place_v1(tabRc.right, &last, WinUtil_GetDpiForWindowCompat(tab), &placement);
+    const RECT next = placement.bounds;
+    const auto mode = static_cast<SelectorMode>(placement.mode);
+#else
     const int height = std::max<int>(WinUtil_ScalePx(tab, 22), last.bottom - last.top - WinUtil_ScalePx(tab, 2));
     const int room = static_cast<int>(tabRc.right - last.right) - WinUtil_ScalePx(tab, 10);
     // Never hidden: shrink to the room that is left, down to one square button.
@@ -1111,11 +1147,41 @@ void ProfileSelector_Place(HWND selector, HWND tab) {
     int width = std::min(WinUtil_ScalePx(tab, 300), room);
     if (width < WinUtil_ScalePx(tab, 200)) { mode = SelectorMode::Compact; width = std::min(WinUtil_ScalePx(tab, 180), room); }
     if (width < WinUtil_ScalePx(tab, 130)) { mode = SelectorMode::Icon; width = height * 2 + WinUtil_ScalePx(tab, 4); }
-    if (s) s->mode = mode;
-    POINT origin{ tabRc.right - width - WinUtil_ScalePx(tab, 2), last.top + (last.bottom - last.top - height) / 2 };
+    const LONG right = tabRc.right - WinUtil_ScalePx(tab, 2);
+    const LONG top = last.top + (last.bottom - last.top - height) / 2;
+    const RECT next{right - width, top, right, top + height};
+#endif
+    const bool boundsChanged = !wasVisible || !EqualRect(&previous, &next);
+    if (!boundsChanged && !tabSetChanged && s && s->mode == mode) return;
+
+    if (s) {
+        if (PremiumCombo::GetDroppedState(s->combo)) PremiumCombo::ShowDropDown(s->combo, false);
+        s->mode = mode;
+    }
+    POINT origin{next.left, next.top};
     MapWindowPoints(tab, GetParent(selector), &origin, 1);
-    SetWindowPos(selector, HWND_TOP, origin.x, origin.y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (s) SelectorLayout(selector, s); // the mode may change without a size change
+    if (boundsChanged) {
+        SetWindowPos(selector, HWND_TOP, origin.x, origin.y, next.right - next.left, next.bottom - next.top,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS);
+    }
+    const bool sizeChanged = next.right - next.left != previous.right - previous.left ||
+        next.bottom - next.top != previous.bottom - previous.top;
+    if (s && (!boundsChanged || !sizeChanged)) SelectorLayout(selector, s);
+
+    // Repaint the exposed strip and the new face from their own painters.
+    // In particular, the native tab update can leave the old combo's arrow in
+    // the strip when the optional MIDI tab shifts the selector to the right.
+    RECT damage{};
+    UnionRect(&damage, &previous, &next);
+    if (tabSetChanged) {
+        RECT page = tabRc;
+        TabCtrl_AdjustRect(tab, FALSE, &page);
+        const RECT header{tabRc.left, tabRc.top, tabRc.right, page.top};
+        UnionRect(&damage, &damage, &header);
+    }
+    InvalidateRect(tab, &damage, FALSE);
+    InvalidateRect(selector, nullptr, FALSE);
+    if (s) InvalidateRect(s->combo, nullptr, FALSE);
 }
 
 void ProfilesUi_Refresh() {
@@ -1128,8 +1194,81 @@ void ProfilesUi_Refresh() {
     }
 }
 
+#if defined(HALLJOY_RUST_MAPPING)
+bool ProfileSelector_TestReflow() {
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyProfileReflow", [] {
+        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TAB_CLASSES};
+        if (!InitCommonControlsEx(&controls)) return false;
+        const HINSTANCE instance = GetModuleHandleW(nullptr);
+        const HWND root = CreateWindowW(L"STATIC", L"", WS_POPUP | WS_CLIPCHILDREN,
+            0, 0, 1100, 400, nullptr, nullptr, instance, nullptr);
+        if (!root) return false;
+        const HWND tab = CreateWindowW(WC_TABCONTROLW, L"",
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_FIXEDWIDTH,
+            0, 0, 850, 200, root, nullptr, instance, nullptr);
+        const HWND selector = ProfileSelector_Create(root, instance);
+        if (!tab || !selector) {
+            DestroyWindow(root);
+            return false;
+        }
+        ShowWindow(root, SW_SHOWNOACTIVATE);
+        auto* state = reinterpret_cast<Selector*>(GetWindowLongPtrW(selector, GWLP_USERDATA));
+        TabCtrl_SetItemSize(tab, S(tab, 100), S(tab, 24));
+        TCITEMW item{TCIF_TEXT};
+        item.pszText = const_cast<LPWSTR>(L"Profiles");
+        TabCtrl_InsertItem(tab, 0, &item);
+        RECT firstTab{};
+        TabCtrl_GetItemRect(tab, 0, &firstTab);
+
+        auto clearUpdates = [&] {
+            ValidateRect(tab, nullptr);
+            ValidateRect(selector, nullptr);
+            ValidateRect(state->combo, nullptr);
+        };
+        auto boundsInTab = [&] {
+            RECT bounds{};
+            GetWindowRect(selector, &bounds);
+            MapWindowPoints(nullptr, tab, reinterpret_cast<POINT*>(&bounds), 2);
+            return bounds;
+        };
+        bool ok = state && state->combo;
+        if (ok) {
+            for (const int room : {225, 260}) {
+                SetWindowPos(tab, nullptr, 0, 0, firstTab.right + S(tab, room), S(tab, 180), SWP_NOZORDER);
+                ProfileSelector_Place(selector, tab);
+                const RECT before = boundsInTab();
+                const int selected = PremiumCombo::GetCurSel(state->combo);
+                ok &= state->mode == SelectorMode::Full && IsWindowVisible(state->combo);
+                item.pszText = const_cast<LPWSTR>(L"MIDI settings");
+                for (int repeat = 0; repeat < 3; ++repeat) {
+                    const bool icon = room == 225;
+                    ok &= TabCtrl_InsertItem(tab, 1, &item) == 1;
+                    clearUpdates();
+                    ProfileSelector_Place(selector, tab, true);
+                    const RECT after = boundsInTab();
+                    const POINT exposed{before.left + 1, before.top + 1};
+                    RECT update{};
+                    ok &= state->mode == (icon ? SelectorMode::Icon : SelectorMode::Compact) &&
+                        after.left > before.left && IsWindowVisible(state->combo) == !icon &&
+                        GetUpdateRect(tab, &update, FALSE) && PtInRect(&update, exposed) &&
+                        GetUpdateRect(selector, nullptr, FALSE);
+                    ok &= TabCtrl_DeleteItem(tab, 1) != FALSE;
+                    clearUpdates();
+                    ProfileSelector_Place(selector, tab, true);
+                    const RECT restored = boundsInTab();
+                    ok &= state->mode == SelectorMode::Full && EqualRect(&before, &restored) &&
+                        IsWindowVisible(state->combo) && GetUpdateRect(state->combo, nullptr, FALSE) &&
+                        PremiumCombo::GetCurSel(state->combo) == selected;
+                }
+            }
+        }
+        DestroyWindow(root);
+        return ok;
+    });
+}
+#endif
+
 #if defined(HALLJOY_ANALOG_SIMULATOR)
-#include "test_thread_desktop.h"
 bool ProfilesPage_Test() {
     return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyProfilesTest", []() -> bool {
         extern bool PremiumCombo_TestLocalizedSearch();

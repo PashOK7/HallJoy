@@ -21,6 +21,7 @@ def require(condition: bool, message: str) -> None:
 
 shared = read(HALL / "vigem_output_shared.h")
 lease = read(HALL / "vigem_output_producer_lease.h")
+delivery = read(REPO / "src" / "HallJoyRust" / "src" / "vigem_delivery.rs")
 channel_h = read(HALL / "vigem_output_channel.h")
 channel_cpp = read(HALL / "vigem_output_channel.cpp")
 runtime_h = read(HALL / "vigem_output_runtime.h")
@@ -51,7 +52,11 @@ require("PublishProducerProgress" in runtime_h and
         "publishDue" in backend,
         "every calculated enabled backend tick refreshes progress independently of dedup")
 require("SnapshotMayApply" in host and
-        "snapshot.producerLeaseSequence > lastNeutralizedLeaseSequence" in host and
+        "SnapshotLeaseMayApply(state, snapshot.producerLeaseSequence" in host and
+        "halljoy_vigem_snapshot_admitted_v1" in lease and
+        "snapshot > neutralized && snapshot <= current" in delivery and
+        "LEASE_TIMEOUT_MS: u64 = 200" in delivery and
+        "snapshot > neutralized && snapshot <= current" in lease and
         "MakeNeutralSnapshot" in host and
         "ChildPublishProducerStalled" in host,
         "child neutralizes once and cannot replay a pre-neutral nonzero snapshot")

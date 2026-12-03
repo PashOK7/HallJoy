@@ -9,11 +9,15 @@
 #endif
 
 #include "instance_guard.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_windows_host.h"
+#endif
 
 namespace halljoy::instance_guard
 {
 namespace
 {
+#if !defined(HALLJOY_RUST_MAPPING)
 constexpr wchar_t kInstancePrefix[] = L"Global\\HallJoy.InstanceGuard.v1.";
 
 bool BuildCurrentUserName(wchar_t (&name)[256], DWORD& error) noexcept
@@ -55,6 +59,7 @@ bool BuildCurrentUserName(wchar_t (&name)[256], DWORD& error) noexcept
     error = ERROR_SUCCESS;
     return true;
 }
+#endif
 } // namespace
 
 Guard::~Guard() noexcept
@@ -65,6 +70,15 @@ Guard::~Guard() noexcept
 AcquireResult Guard::AcquireNamed(const wchar_t* name) noexcept
 {
     Release();
+#if defined(HALLJOY_RUST_MAPPING)
+    std::uint32_t error = ERROR_SUCCESS;
+    static_assert(static_cast<unsigned>(AcquireResult::Acquired) == 0 &&
+        static_cast<unsigned>(AcquireResult::Conflicted) == 1 &&
+        static_cast<unsigned>(AcquireResult::Failed) == 2);
+    const auto result = windows_host::halljoy_instance_acquire_v1(name, &mutex_, &error);
+    lastError_ = error;
+    return static_cast<AcquireResult>(result);
+#else
     SetLastError(ERROR_SUCCESS);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, name);
     if (!mutex)
@@ -82,13 +96,19 @@ AcquireResult Guard::AcquireNamed(const wchar_t* name) noexcept
     mutex_ = mutex;
     lastError_ = ERROR_SUCCESS;
     return AcquireResult::Acquired;
+#endif
 }
 
 AcquireResult Guard::AcquireForCurrentUser() noexcept
 {
     wchar_t name[256]{};
+#if defined(HALLJOY_RUST_MAPPING)
+    const DWORD error = windows_host::halljoy_instance_name_v1(&name);
+    if (error != ERROR_SUCCESS)
+#else
     DWORD error = ERROR_SUCCESS;
     if (!BuildCurrentUserName(name, error))
+#endif
     {
         lastError_ = error;
         return AcquireResult::Failed;
@@ -136,7 +156,11 @@ void Guard::Release() noexcept
 {
     if (mutex_)
     {
+#if defined(HALLJOY_RUST_MAPPING)
+        windows_host::halljoy_instance_release_v1(mutex_);
+#else
         CloseHandle(mutex_);
+#endif
         mutex_ = nullptr;
     }
 }

@@ -3,6 +3,9 @@
 #include "midi_engine.h"
 #include <bitset>
 
+#if defined(HALLJOY_RUST_MAPPING)
+#include "midi_observation_rust.h"
+#else
 namespace halljoy::midi {
 // Physical contributions remain independent even when two devices/positions have
 // the same HID or note. Only final note aliases are deliberately combined.
@@ -10,7 +13,7 @@ class ObservationEngine {
     static constexpr unsigned kSlots=2048,kNone=kSlots;
     struct Voice {
         std::uint64_t source=0,connection=0,seen=0,lastUs=0;
-        std::uint16_t physical=0,hid=0,code=0,next=kNone;
+        std::uint16_t physical=0,hid=0,baseCode=0,code=0,next=kNone;
         AttackState attack{};
         int depth=0;
         bool seeded=false;
@@ -31,6 +34,12 @@ class ObservationEngine {
         auto& v=voices_[index];if(!v.code) return;
         auto* link=&heads_[v.code-1];
         while(*link!=kNone) {if(*link==index){*link=v.next;break;}link=&voices_[*link].next;}
+        v.code=0;v.next=kNone;
+    }
+    void Link(unsigned index, std::uint16_t code) noexcept {
+        if (!code) return;
+        auto& v=voices_[index];
+        v.code=code;v.next=heads_[code-1];heads_[code-1]=static_cast<std::uint16_t>(index);
     }
     static unsigned Hash(std::uint64_t source,std::uint64_t connection,unsigned physical) noexcept {
         const auto value=(source*0x9E3779B97F4A7C15ull) ^ (connection*0xBF58476D1CE4E5B9ull) ^ (std::uint64_t(physical)*0x94D049BB133111EBull);
@@ -70,33 +79,37 @@ class ObservationEngine {
             desired.velocity=std::max(desired.velocity,v.attack.velocity);
             desired.pressure=std::max(desired.pressure,static_cast<std::uint8_t>((v.depth*127+500)/1000));
         }
-        const auto old=notes_[a];
-        if(old.velocity && !desired.velocity) emit(Message(0x80,a,0));
-        if(desired.velocity && !old.velocity) emit(Message(0x90,a,desired.velocity));
-        if(old.velocity && desired.velocity) desired.velocity=old.velocity;
-        if(config.depthPressure && desired.velocity && (!old.velocity || old.pressure!=desired.pressure)) emit(Message(0xA0,a,desired.pressure));
+        const auto update=RenderNote(a,notes_[a],desired,config.depthPressure);
+        if(update.edge) emit(update.edge);
+        if(update.pressure) emit(update.pressure);
         notes_[a]=desired;
     }
     template<class Emit> void Apply(Voice& v,const observation::Event& e,const Profile& config,Emit&& emit,
-                                    AttackSink diagnostics) {
+                                    AttackSink diagnostics, std::uint8_t modifiers) {
+        const auto index=static_cast<unsigned>(&v-voices_.data());
         if(e.milli>1000 || (e.timeUs && v.lastUs>e.timeUs)) {
             ++invalid_;v.attack={};v.seeded=true;
-            if(traces_)(*traces_)[static_cast<unsigned>(&v-voices_.data())]={};
+            if(traces_)(*traces_)[index]={};
             // A timestamp failure must be rearmed by a received release, not
             // by a later route snapshot or an unknown previous-sample time.
-            Render(v.code,config,emit);return;
+            Render(v.code,config,emit);Unlink(index);return;
         }
-        auto* trace=traces_?&(*traces_)[static_cast<unsigned>(&v-voices_.data())]:nullptr;
+        auto* trace=traces_?&(*traces_)[index]:nullptr;
         v.depth=e.milli;
         const bool wasDown = v.attack.down;
         ObserveAttack(v.attack, config, e.timeUs,
             {int(e.milli), e.available, e.timing == observation::Timing::HostSnapshot, true,
                 e.previousValid && e.milli==e.previous && e.timeUs!=0}, sparse_,trace);
         if (!wasDown && v.attack.down) {
+            // Keep the address of this attack for pressure and release.
+            Link(index, NoteForModifiers(config,e.hid,modifiers));
+        }
+        if (!wasDown && v.attack.down && v.code) {
             RecordTouch(touch_, v.attack);
             if(trace)diagnostics(v.attack,*trace,config,{e.source,e.connection,e.sequence,e.physical,e.hid,v.code});
         }
         v.lastUs=e.timeUs;Render(v.code,config,emit);
+        if (!v.attack.down) Unlink(index);
     }
 public:
     ObservationEngine() {heads_.fill(kNone);lookup_.fill(kNone);}
@@ -113,6 +126,7 @@ public:
         if(traces_)traces_->fill({});
     }
     void BeginFrame() {++frame_;covered_.reset();snapshotRoutingDeferred_=false;}
+    void BeginFrame(const Profile&) { BeginFrame(); }
     template<class Emit> void Route(const observation::Event& e,const Profile& config,Emit&& emit) {
         if(e.kind==observation::Kind::RetainSnapshot) {
             snapshotRoutingDeferred_=true;
@@ -128,22 +142,22 @@ public:
             if(i==kNone) {if(used_==kSlots) {++capacityLoss_;return;} i=used_++;}
             if(traces_)(*traces_)[i]={};
             auto& v=voices_[i];v.source=e.source;v.connection=e.connection;
-            v.physical=e.physical;v.hid=e.hid;v.code=code;v.next=heads_[code-1];heads_[code-1]=static_cast<std::uint16_t>(i);Index(i);
+            v.physical=e.physical;v.hid=e.hid;v.baseCode=code;Index(i);
         }
         auto& v=voices_[i];
-        if(v.hid!=e.hid || v.code!=code) {
+        if(v.hid!=e.hid || v.baseCode!=code) {
             // Dynamic assignment change must not reinterpret a sounding voice.
             v.attack={};v.seeded=false;Render(v.code,config,emit);Unlink(i);
             if(traces_)(*traces_)[i]={};
-            v.hid=e.hid;v.code=code;v.lastUs=0;v.next=heads_[code-1];heads_[code-1]=static_cast<std::uint16_t>(i);
+            v.hid=e.hid;v.baseCode=code;v.lastUs=0;
         }
         v.seen=frame_;v.baseline=e;
     }
     template<class Emit> void Replay(const observation::Event& e,const Profile& config,Emit&& emit,
-                                     AttackSink diagnostics = {}) {
+                                     AttackSink diagnostics = {}, std::uint8_t modifiers = 0) {
         if(e.kind==observation::Kind::Disconnect) {
             for(unsigned i=0;i<used_;++i)if(voices_[i].source==e.source && voices_[i].connection==e.connection) {
-                voices_[i].attack={};voices_[i].seeded=false;Render(voices_[i].code,config,emit);
+                voices_[i].attack={};voices_[i].seeded=false;Render(voices_[i].code,config,emit);Unlink(i);
                 if(traces_)(*traces_)[i]={};
             }
             return;
@@ -163,7 +177,7 @@ public:
             if(e.previousValid) SeedReleased(v.attack, config, e.previous);
             v.seeded=true;
         }
-        Apply(v,e,config,emit,diagnostics);
+        Apply(v,e,config,emit,diagnostics,modifiers);
     }
     template<class Emit> void EndFrame(const Profile& config,Emit&& emit) {
         for(unsigned i=0;i<used_;++i) {
@@ -171,7 +185,7 @@ public:
             if(v.seen!=frame_) {
                 v.attack={};Render(v.code,config,emit);Unlink(i);RemoveIndex(i);v={};
             } else if(!v.baseline.available) {
-                v.attack={};v.seeded=false;Render(v.code,config,emit);
+                v.attack={};v.seeded=false;Render(v.code,config,emit);Unlink(i);
                 if(traces_)(*traces_)[i]={};
             } else if(!v.seeded) {
                 // Baselines are state only. A held key never creates an attack.
@@ -182,3 +196,4 @@ public:
     }
 };
 }
+#endif

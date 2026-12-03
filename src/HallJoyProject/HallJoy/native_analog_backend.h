@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <string>
 
 #include "native_analog_routing.h"
 #include "native_analog_snapshot_adapter.h"
@@ -12,7 +14,7 @@
 // A new protocol implementation owns its USB/HID transport and publishes only
 // normalized [0..1000] values. The common backend owns curves, bindings, SOCD,
 // UI snapshots and ViGEm scheduling.
-static constexpr std::uint32_t kNativeAnalogBackendAbiVersion = 5;
+static constexpr std::uint32_t kNativeAnalogBackendAbiVersion = 7;
 static constexpr std::size_t kNativeAnalogBackendStatusChars = 160;
 
 enum class NativeAnalogStartPhase : std::uint8_t
@@ -103,6 +105,9 @@ struct NativeAnalogBackendDescriptor
     bool (*getSnapshotV2)(halljoy::native_analog_snapshot::OutputV1 output) = nullptr;
     // Opt-in MIDI route: explicit physical source/baseline, no legacy cross-device max.
     void (*getObservations)(halljoy::observation::Sink sink) = nullptr;
+    // Optional bounded read-only probe for an already started backend. Called
+    // after the old UAP child exited and before the replacement can open HID.
+    void (*reprobeBeforeUapRestart)(std::span<const std::string> presentHidPaths) = nullptr;
 };
 
 inline bool NativeAnalogBackendDescriptor_IsValid(const NativeAnalogBackendDescriptor& d)
@@ -122,7 +127,11 @@ inline bool NativeAnalogBackendDescriptor_IsValid(const NativeAnalogBackendDescr
         static_cast<std::uint8_t>(d.protocol) != 0 && validPhase &&
         (d.flags & ~knownFlags) == 0 &&
         d.start && d.stop && d.isProtocolDevicePresent && d.isConnected &&
-        d.ownsHid && d.getMilli && d.getTelemetry;
+        d.ownsHid && d.getMilli && d.getTelemetry &&
+        (!d.reprobeBeforeUapRestart ||
+            (d.startPhase == NativeAnalogStartPhase::BeforeUap &&
+                (d.flags & NativeAnalogBackendFlag_ReadOnlyProbe) &&
+                !(d.flags & NativeAnalogBackendFlag_ReversibleControlProbe)));
 }
 
 inline halljoy::lifecycle::StopResult NativeAnalogBackendStopJoined(

@@ -131,8 +131,9 @@ uint16_t Bindings_GetButton(GameButton b);
 // across ALL virtual gamepads.
 void Bindings_ClearHid(uint16_t hid);
 
-// Returns true if HID is used by any gamepad binding (axis/trigger/button).
-// across ALL virtual gamepads.
+// Checks axis, trigger and button bindings across all virtual gamepads.
+bool Bindings_IsGamepadHidBound(uint16_t hid);
+// Also includes active MIDI assignments for analog acquisition and shortcuts.
 bool Bindings_IsHidBound(uint16_t hid);
 
 

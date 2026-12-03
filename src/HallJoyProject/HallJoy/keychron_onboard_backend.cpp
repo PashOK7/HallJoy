@@ -18,6 +18,7 @@
 #include "midi_profile.h"
 #include "profile_runtime_gate.h"
 #include "support_log.h"
+#include "win_util.h"
 #include "worker_exception_barrier.h"
 #include <atomic>
 #include <mutex>
@@ -71,6 +72,15 @@ bool Prepare() {
     std::lock_guard<std::mutex> lock(service);
     if(thread) return reserved.load();
     reserved.store(false);present.store(false);chosen={};
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+    if (DepthRouteSelected()) return false;
+#else
+    if (KeychronOnboard_UapRouteSelected()) {
+        SupportLog_Event("k4.uap_route_selected", 1);
+        halljoy::perf::Mark("k4.uap_route_selected", 1);
+        return false;
+    }
+#endif
     // Routing is decided once per engine generation, before UAP starts. After
     // a previous session the K4 re-enumerates (native mode off) and its vendor
     // interface can be briefly missing or still held. While the K4 is plugged
@@ -94,9 +104,8 @@ bool Prepare() {
         if(K4UsbDevicePresent() || stage!=PrepareStage::NoDevice)
             SupportLog_Event("k4.onboard_prepare_failed",static_cast<unsigned>(stage),SupportLog_Data(attempts));
         if(stage==PrepareStage::Open) SupportLog_Event("k4.onboard_open_failed",attempts,SupportLog_Win32(openError));
-        // HJO1 firmware is served by the onboard protocol only, never by the
-        // UAP fallback: reserve its vendor collection so the analog host skips
-        // it. The application retries the onboard route when it can
+        // The default onboard route reserves the HJO1 vendor collection so
+        // the analog host skips it. The application retries when it can
         // (App: K4 late takeover).
         unsigned held=0;
         for(const auto& path:K4HjoVendorInterfaces())
@@ -196,8 +205,7 @@ unsigned Body() {
         const auto sessionStart=GetTickCount64();
         auto nextProfile=uint64_t{0};
         auto appliedRevision=uint64_t{0};
-        std::weak_ptr<halljoy::observation::Journal> previousCapture;
-        std::uint64_t previousObservedUs=0;
+        halljoy::observation::FullFrameClock frameClock;
         while(!stopping.load() && healthy) {
             const auto now=GetTickCount64();
             const bool enabled=admitted.load() && Settings_GetVirtualGamepadsEnabled();
@@ -251,14 +259,10 @@ unsigned Body() {
                 if(!healthy) failedStep=StepDepth;
                 if(healthy) {
                     const auto stamp=GetTickCount64();
-                    const auto capture=halljoy::observation::enabled.load(std::memory_order_relaxed)
-                        ?halljoy::observation::current.load(std::memory_order_acquire):nullptr;
-                    const auto observedUs=capture?halljoy::observation::NowUs():0;
-                    const auto priorUs=capture && previousCapture.lock()==capture?previousObservedUs:0;
+                    const auto frame = frameClock.Sample();
                     for(unsigned i=0;i<HJO_SLOTS;++i) if(kSlotHid[i])
                         values.Publish(static_cast<uint8_t>(i+1),static_cast<uint16_t>((uint32_t(depth[i])*1000+32767)/65535),
-                            stamp,false,observedUs,priorUs);
-                    previousCapture=capture;previousObservedUs=observedUs;
+                            stamp,frame);
                     lastFrame.store(stamp);updates.fetch_add(1);RealtimeLoop_NotifyInputChanged();
                 }
             }
@@ -373,8 +377,27 @@ bool KeychronOnboard_CopyPad(std::uint8_t* destination,std::size_t size) noexcep
 }
 std::uint64_t KeychronOnboard_MonitorGeneration() noexcept {return updates.load();}
 bool KeychronOnboard_OwnsOutput() noexcept {return reserved.load();}
+bool KeychronOnboard_UapRouteSelected() noexcept {
+    static const bool selected = []() noexcept {
+        try {
+            const auto directory = WinUtil_GetExeDir();
+            if (directory.empty()) return false;
+            const DWORD attributes = GetFileAttributesW((directory + L"HallJoy.k4-uap").c_str());
+            return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+        } catch (...) {
+            return false;
+        }
+    }();
+    return selected;
+}
 bool KeychronOnboard_NeedsTakeover() noexcept {
-    try { return !reserved.load() && !K4HjoVendorInterfaces().empty(); } catch (...) { return false; }
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+    if (DepthRouteSelected()) return false;
+#else
+    if (KeychronOnboard_UapRouteSelected()) return false;
+#endif
+    try { return !reserved.load() && !K4HjoVendorInterfaces().empty(); }
+    catch (...) { return false; }
 }
 void KeychronOnboard_SetAdmission(bool on) noexcept {admitted.store(on);}
 void KeychronOnboard_SetParkOnStop(bool park) noexcept {parkOnStop.store(park);}

@@ -8,6 +8,7 @@
 #include <devpkey.h>
 #include "keychron_onboard_channel.h"
 #include "hid_io_operation.h"
+#include "native_analog_routing.h"
 #include <array>
 #include <cwchar>
 #include <cwctype>
@@ -19,7 +20,7 @@ struct Handle {
     ~Handle() { if (value!=INVALID_HANDLE_VALUE && value) CloseHandle(value); }
 };
 }
-std::vector<Device> EnumerateDevices() {
+std::vector<Device> EnumerateDevices(bool passiveUnclaimedOnly) {
     GUID guid{}; HidD_GetHidGuid(&guid);
     const auto set=SetupDiGetClassDevsW(&guid,nullptr,nullptr,DIGCF_PRESENT|DIGCF_DEVICEINTERFACE);
     if (set==INVALID_HANDLE_VALUE) return {};
@@ -42,12 +43,14 @@ std::vector<Device> EnumerateDevices() {
         std::wstring path=detail->DevicePath;
         for (auto& c:path) c=static_cast<wchar_t>(towlower(c));
         if (path.find(L"vid_3434&pid_0e40")==std::wstring::npos) continue;
-        Handle h{CreateFileW(detail->DevicePath,0,FILE_SHARE_READ|FILE_SHARE_WRITE,
-            nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
+        if (passiveUnclaimedOnly && NativeAnalogRouting_IsClaimed(detail->DevicePath)) continue;
+        Handle h{halljoy::hid::OpenDevice(detail->DevicePath, 0,
+            FILE_SHARE_READ|FILE_SHARE_WRITE, FILE_ATTRIBUTE_NORMAL)};
         if (h.value==INVALID_HANDLE_VALUE) continue;
         HIDD_ATTRIBUTES attributes{}; attributes.Size=sizeof(attributes);
         if (!HidD_GetAttributes(h.value,&attributes) || attributes.VendorID!=0x3434 ||
             attributes.ProductID!=0x0e40 || (attributes.VersionNumber!=0x1212 && attributes.VersionNumber!=0x1213)) continue;
+        if (passiveUnclaimedOnly && attributes.VersionNumber!=0x1212) continue;
         PHIDP_PREPARSED_DATA prepared=nullptr; HIDP_CAPS caps{};
         if (!HidD_GetPreparsedData(h.value,&prepared)) continue;
         const auto status=HidP_GetCaps(prepared,&caps); HidD_FreePreparsedData(prepared);
@@ -145,10 +148,13 @@ bool WindowsChannel::Connect() {
     // keyboard to them for the whole session. Ownership is the firmware's HJO1
     // session token (a foreign session is never taken over); replies are matched
     // by tag, command and token, and foreign reports on the RAW endpoint are skipped.
-    handle_=CreateFileW(device_.path.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
-        OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OVERLAPPED,nullptr);
+    handle_=halljoy::hid::OpenDevice(device_.path.c_str(), GENERIC_READ|GENERIC_WRITE,
+            FILE_SHARE_READ|FILE_SHARE_WRITE, FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OVERLAPPED);
     openError_=handle_==INVALID_HANDLE_VALUE?GetLastError():0;
     return handle_!=INVALID_HANDLE_VALUE;
+}
+bool WindowsChannel::FlushReadQueue() {
+    return handle_!=INVALID_HANDLE_VALUE && !Cancelled() && HidD_FlushQueue(handle_);
 }
 bool WindowsChannel::Transfer(bool write,void* data,DWORD bytes) {
     if (handle_==INVALID_HANDLE_VALUE || Cancelled()) return false;

@@ -5,16 +5,35 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
 namespace halljoy::midi {
 constexpr unsigned kNoteCount = 128, kChannelCount = 16;
 constexpr unsigned kAddressCount = kNoteCount * kChannelCount;
+// Bindings are encoded as one-based actions. Notes retain their old values.
+constexpr std::uint16_t kShiftBinding = kAddressCount + 1, kControlBinding = kShiftBinding + 1;
+constexpr std::uint16_t kSustainFirst = kControlBinding + 1, kLastBinding = kSustainFirst + kChannelCount - 1;
+constexpr bool IsControlBinding(unsigned code) noexcept { return code >= kShiftBinding && code <= kLastBinding; }
+constexpr bool IsNoteBinding(unsigned code) noexcept { return code && code <= kAddressCount; }
+constexpr std::uint16_t SustainBinding(unsigned channel) noexcept {
+    return static_cast<std::uint16_t>(kSustainFirst + channel);
+}
 constexpr unsigned kDefaultVelocityAxisMaximum = 70000;
+// The 36 QWERTY positions occupy consecutive HID usages (A–Z, 1–0).
+constexpr std::uint16_t kQwertyFirst = 4, kQwertyCount = 36;
+constexpr std::uint16_t kSilentLayer = kAddressCount + 1;
+enum Modifier : std::uint8_t { Shift = 1, Control = 2 };
+struct QwertyLayers {
+    // Zero inherits the base assignment; kSilentLayer deliberately plays nothing.
+    std::array<std::uint16_t, kQwertyCount> shift{}, control{};
+    bool operator==(const QwertyLayers&) const = default;
+};
 // Zero is unbound; 1..2048 encode (channel * 128 + note) + 1.
 struct Profile {
     bool enabled = false;
+    bool blockBoundKeys = false;
     int paletteOctave = 4;
     int paletteChannel = 0;
     std::wstring port; // Exact Windows port name, empty means monitor only.
@@ -32,7 +51,11 @@ struct Profile {
     std::array<int, 5> velocityCurve{0, 250, 500, 750, 1000};
     unsigned velocityAxisMaximum = kDefaultVelocityAxisMaximum; // View only, in permille travel/second.
     std::array<std::uint16_t, keycode::kCount> keys{};
+    std::optional<QwertyLayers> qwerty;
 };
+// Application preferences shared by MIDI profiles, as with gamepad blocking.
+inline std::atomic<bool> blockKeysAllowAltTab{true};
+inline std::atomic<unsigned> blockKeysShortcut{0};
 inline const std::shared_ptr<const Profile> defaults = std::make_shared<const Profile>();
 inline std::atomic<std::shared_ptr<const Profile>> profile{defaults};
 inline std::shared_ptr<const Profile> Get() noexcept { return profile.load(std::memory_order_acquire); }
@@ -125,7 +148,7 @@ inline bool SamePerformance(const Profile& a, const Profile& b) noexcept {
     const bool curve=a.touchVersion==b.touchVersion && a.velocityCurve==b.velocityCurve &&
         (a.touchVersion==1 ? a.touch==b.touch && a.fullSpeedMilli==b.fullSpeedMilli
                           : a.velocitySpeed==b.velocitySpeed);
-    return curve && a.enabled==b.enabled && a.port==b.port && a.keys==b.keys &&
+    return curve && a.enabled==b.enabled && a.port==b.port && a.keys==b.keys && a.qwerty==b.qwerty &&
         a.attackMilli==b.attackMilli && a.depthPressure==b.depthPressure &&
         a.releaseMilli==b.releaseMilli && a.noiseMilli==b.noiseMilli;
 }
@@ -147,13 +170,37 @@ inline std::uint16_t Binding(std::uint16_t hid) noexcept {
     const auto value = Get();
     return keycode::IsSupported(hid) ? value->keys[hid] : 0;
 }
-inline bool IsBound(std::uint16_t hid) noexcept {
-    const auto value = Get();
-    return value->enabled && keycode::IsSupported(hid) && value->keys[hid] != 0;
+inline bool IsBound(const Profile& value, std::uint16_t hid) noexcept {
+    return value.enabled && keycode::IsSupported(hid) && value.keys[hid] != 0;
+}
+inline bool IsBound(std::uint16_t hid) noexcept { return IsBound(*Get(), hid); }
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" std::uint16_t halljoy_midi_resolve_note(std::uint16_t base, std::uint16_t shift,
+    std::uint16_t control, std::uint8_t modifiers) noexcept;
+#endif
+inline std::uint16_t NoteForModifiers(const Profile& value, std::uint16_t hid, std::uint8_t modifiers) noexcept {
+    if (!keycode::IsSupported(hid)) return 0;
+    const auto base = value.keys[hid];
+    if (!IsNoteBinding(base)) return 0;
+    if (!modifiers || !value.qwerty || hid < kQwertyFirst || hid >= kQwertyFirst + kQwertyCount) return base;
+    const auto slot = hid - kQwertyFirst;
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_midi_resolve_note(base, value.qwerty->shift[slot], value.qwerty->control[slot], modifiers);
+#else
+    const auto code = (modifiers & Control) ? value.qwerty->control[slot] : value.qwerty->shift[slot];
+    return code ? (IsNoteBinding(code) ? code : 0) : base;
+#endif
 }
 inline void Bind(std::uint16_t hid, unsigned encoded) {
-    if (!keycode::IsSupported(hid) || encoded > kAddressCount) return;
-    Edit([&](Profile& value) { value.keys[hid] = static_cast<std::uint16_t>(encoded); });
+    if (!keycode::IsSupported(hid) || encoded > kLastBinding) return;
+    Edit([&](Profile& value) {
+        value.keys[hid] = static_cast<std::uint16_t>(encoded);
+        if (value.qwerty && hid >= kQwertyFirst && hid < kQwertyFirst + kQwertyCount) {
+            const auto slot = hid - kQwertyFirst;
+            value.qwerty->shift[slot] = value.qwerty->control[slot] = 0;
+            if (*value.qwerty == QwertyLayers{}) value.qwerty.reset();
+        }
+    });
 }
 inline std::wstring NoteName(unsigned note) {
     static constexpr const wchar_t* names[] = {L"C", L"C#", L"D", L"D#", L"E", L"F", L"F#", L"G", L"G#", L"A", L"A#", L"B"};
@@ -166,9 +213,47 @@ inline void PianoPreset(Profile& value) {
     static constexpr std::uint16_t upper[] = {0x14,0x1F,0x1A,0x20,0x08,0x15,0x22,0x17,0x23,0x1C,0x24,0x18,0x0C};
     const unsigned base = (value.paletteOctave + 1) * 12;
     value.keys.fill(0);
+    value.qwerty.reset();
     for (unsigned i = 0; i < 12 && base + i < 128; ++i)
         value.keys[lower[i]] = static_cast<std::uint16_t>(value.paletteChannel * 128 + base + i + 1);
     for (unsigned i = 0; i < 13 && base + i + 12 < 128; ++i)
         value.keys[upper[i]] = static_cast<std::uint16_t>(value.paletteChannel * 128 + base + i + 13);
+}
+
+inline void InstallVirtualPianoControls(Profile& value, unsigned channel) noexcept {
+    for (const unsigned hid : {225, 229}) if (!value.keys[hid]) value.keys[hid] = kShiftBinding;
+    for (const unsigned hid : {224, 228}) if (!value.keys[hid]) value.keys[hid] = kControlBinding;
+    if (!value.keys[44]) value.keys[44] = SustainBinding(channel); // Space
+}
+
+inline void VirtualPianoPreset(Profile& value) {
+    struct Key { char qwerty; int white; bool black; int control; };
+    static constexpr Key keys[] = {
+        {'1', 36, true,  21}, {'2', 38, true,  22}, {'3', 40, false, 23},
+        {'4', 41, true,  24}, {'5', 43, true,  25}, {'6', 45, true,  26},
+        {'7', 47, false, 27}, {'8', 48, true,  28}, {'9', 50, true,  29},
+        {'0', 52, false, 30}, {'Q', 53, true,  31}, {'W', 55, true,  32},
+        {'E', 57, true,  33}, {'R', 59, false, 34}, {'T', 60, true,  35},
+        {'Y', 62, true,  97}, {'U', 64, false, 98}, {'I', 65, true,  99},
+        {'O', 67, true, 100}, {'P', 69, true, 101}, {'A', 71, false,102},
+        {'S', 72, true, 103}, {'D', 74, true, 104}, {'F', 76, false,105},
+        {'G', 77, true, 106}, {'H', 79, true, 107}, {'J', 81, true, 108},
+        {'K', 83, false, -1}, {'L', 84, true,  -1}, {'Z', 86, true,  -1},
+        {'X', 88, false, -1}, {'C', 89, true,  -1}, {'V', 91, true,  -1},
+        {'B', 93, true,  -1}, {'N', 95, false, -1}, {'M', 96, false, -1},
+    };
+    const auto encode = [&](int note) {
+        return note < 0 ? kSilentLayer : static_cast<std::uint16_t>(value.paletteChannel * 128 + note + 1);
+    };
+    value.keys.fill(0);
+    InstallVirtualPianoControls(value, static_cast<unsigned>(value.paletteChannel));
+    auto& layers = value.qwerty.emplace();
+    for (const auto& key : keys) {
+        const unsigned hid = key.qwerty == '0' ? 39u :
+            key.qwerty <= '9' ? 30u + (key.qwerty - '1') : 4u + (key.qwerty - 'A');
+        value.keys[hid] = encode(key.white);
+        layers.shift[hid - kQwertyFirst] = encode(key.black ? key.white + 1 : -1);
+        layers.control[hid - kQwertyFirst] = encode(key.control);
+    }
 }
 }

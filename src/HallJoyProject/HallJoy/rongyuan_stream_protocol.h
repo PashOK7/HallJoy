@@ -304,8 +304,13 @@ inline constexpr bool Hator65WiredUsb(unsigned vid,unsigned pid) noexcept {
 }
 inline Report HatorRequest(std::uint8_t command,std::uint8_t a=0,std::uint8_t b=0,std::uint8_t page=0) noexcept {
  // SyncHUB Bit7 puts the checksum at payload index 7 (report ID is separate).
- Report report{};report[1]=command;report[2]=a;report[3]=b;report[4]=page;
+ Report report{};
+#if defined(HALLJOY_RUST_MAPPING)
+ halljoy_ry_request(command, a, b, page, false, false, report.data());
+#else
+ report[1]=command;report[2]=a;report[3]=b;report[4]=page;
  report[8]=static_cast<std::uint8_t>(255u-command-a-b-page);
+#endif
  return report;
 }
 inline bool HatorUltima(unsigned board) noexcept {
@@ -333,15 +338,23 @@ inline constexpr bool JedelTravelCollection(unsigned interfaceNumber,unsigned pa
 }
 struct Sample { unsigned slot=0,raw=0; };
 inline bool Parse(const unsigned char* p,unsigned size,Sample& out,bool alternateLength=false) noexcept {
+ #if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_ry_stream(p, size, alternateLength, &out.slot, &out.raw);
+ #else
  const bool validSize=alternateLength?size>=5 && size<=MaxWiredReportBytes:size==32;
  if(!validSize || p[0]!=5 || p[1]!=0x1b || p[4]>=128)return false;
  // Vendor decoders consume bytes 0..4; reserved padding is not a validity marker.
  out={p[4],unsigned(p[2])|(unsigned(p[3])<<8)};return true;
+ #endif
 }
 inline unsigned Units(unsigned version,const Report& r,bool required) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_ry_units(version, r.data(), 0, 0, 0, required, false);
+#else
  if(r[1]==0xe6 && r[2]==0xaa)return rongyuan::Units(version,r);
  if(required || !version || version==65535)return 0;
  return rongyuan::Units(version,{});
+#endif
 }
 inline bool Akko5075Usb(unsigned vid,unsigned pid) noexcept {
  return vid==0x38ee && pid==0x0001;
@@ -353,6 +366,9 @@ inline constexpr bool UrxCore75HeBoard(unsigned board,unsigned vid,unsigned pid)
  return vid==0x39ab && pid==0x9016 && (board==4175 || board==4248 || board==4325);
 }
 inline unsigned ModelUnits(const Model& model,unsigned version,const Report& r) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_ry_units(version, r.data(), model.board, model.vid, model.pid, model.precisionEnum, false);
+#else
  // The Core 75HE Fo driver uses E6 enums. A known legacy version can use
  // the vendor's initialized 0.1 mm scale when the feature reply is absent.
  if(UrxCore75HeBoard(model.board,model.vid,model.pid) && !(r[1]==0xe6 && r[2]==0xaa))
@@ -366,5 +382,6 @@ inline unsigned ModelUnits(const Model& model,unsigned version,const Report& r) 
   return version>=0x300 ? 100 : 10;
  }
  return Units(version,r,model.precisionEnum);
+#endif
 }
 }

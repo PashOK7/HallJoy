@@ -1,6 +1,9 @@
 #pragma once
 #include "aula_f75_protocol.h"
 #include <cstring>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_driveall.h"
+#endif
 namespace halljoy::boom68 {
 // This immutable upper-code fingerprint binds a reviewed RAM layout, not a
 // version allowlist. It is not a hash of the entire device firmware. A changed
@@ -119,14 +122,21 @@ private:
     bool Page(unsigned start,unsigned channels){
         f75::Report r{};
         if(!Exchange(0x16,DepthOffset+start*2,channels*2,r))return false;
+#if defined(HALLJOY_RUST_MAPPING)
+        std::array<std::uint16_t, 28> depths{};
+        if (!halljoy_boom68_page(r.data(), channels, depths.data())) return false;
+        const auto depth = [&](unsigned channel) { return depths[channel - start]; };
+#else
+        const auto depth = [&](unsigned channel) { return f75::Word(r.data() + 9 + 2 * (channel - start)); };
+#endif
         for(unsigned slot=0;slot<128;++slot)if(Factory[slot] && channel_[slot]>=start && channel_[slot]<start+channels){
-            const unsigned raw=f75::Word(r.data()+9+2*(channel_[slot]-start));
+            const unsigned raw=depth(channel_[slot]);
             if(raw>1000){Event("matrix16","depth_outside_reviewed_units",raw);return false;}
         }
         if(io_.Stopping())return false;
         unsigned samples=0;
         for(unsigned slot=0;slot<128;++slot)if(Factory[slot] && channel_[slot]>=start && channel_[slot]<start+channels){
-            const unsigned raw=f75::Word(r.data()+9+2*(channel_[slot]-start));
+            const unsigned raw=depth(channel_[slot]);
             out_.Sample(slot,raw,0,Stroke(axis_[slot]),3);++samples;
         }
         if(samples){live_=true;out_.Batch(samples,false);}return true;
@@ -165,9 +175,18 @@ private:
             std::any_of(slots.begin(),slots.end(),[](unsigned slot){return slot!=0;})){
             Event("status68","request_echo_not_analog");return false;
         }
-        for(unsigned i=0;i<slots.size();++i)if(f75::Word(r.data()+12+i*8)>1000){Event("status68","unsupported_depth_units");return false;}
+#if defined(HALLJOY_RUST_MAPPING)
+        std::array<std::array<std::uint16_t, 3>, 7> readings{};
+        if (!halljoy_driveall_status_words(r.data(), slots.size(), readings.data())) return false;
+        const auto depth = [&](unsigned index) { return readings[index][2]; };
+        const auto adc = [&](unsigned index) { return readings[index][1]; };
+#else
+        const auto depth = [&](unsigned index) { return f75::Word(r.data() + 12 + index * 8); };
+        const auto adc = [&](unsigned index) { return f75::Word(r.data() + 10 + index * 8); };
+#endif
+        for(unsigned i=0;i<slots.size();++i)if(depth(i)>1000){Event("status68","unsupported_depth_units");return false;}
         if(io_.Stopping())return false;
-        for(unsigned i=0;i<slots.size();++i)out_.Sample(slots[i],f75::Word(r.data()+12+i*8),f75::Word(r.data()+10+i*8),33,1);
+        for(unsigned i=0;i<slots.size();++i)out_.Sample(slots[i],depth(i),adc(i),33,1);
         live_=true;out_.Batch(unsigned(slots.size()),proof);return true;
     }
     void Trial68(){

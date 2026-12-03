@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstddef>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_mchose.h"
+#endif
 
 namespace halljoy::mix87 {
 using Report = std::array<std::uint8_t,64>;
@@ -41,11 +44,32 @@ inline Report FlagWrite(unsigned profile,std::uint8_t previous,bool enabled) noe
 }
 // Immutable factory descriptor, NOT the user's remapped key assignment.
 inline unsigned Hid(std::uint8_t type,std::uint8_t modifier,std::uint8_t code) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_mhub_hid(type, modifier, code, false);
+#else
     if(type!=0x10)return 0;
     if(!modifier)return code>=4 && code<=0x73?code:0;
     if(code || (modifier&(modifier-1)))return 0;
     unsigned bit=0;while((modifier>>bit)!=1)++bit;
     return 0xe0+bit;
+#endif
+}
+inline std::array<std::uint16_t, 2> DepthFields(const Report& report) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<std::uint16_t, 2> values{};
+    halljoy_mhub_fields(report.data(), values.data());
+    return values;
+#else
+    return {static_cast<std::uint16_t>((report[6] << 8) | report[7]),
+            static_cast<std::uint16_t>((report[14] << 8) | report[15])};
+#endif
+}
+inline std::uint16_t DepthMilli(unsigned raw, unsigned maximum) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_mhub_milli(raw, maximum);
+#else
+    return maximum ? static_cast<std::uint16_t>((raw * 1000u + maximum / 2) / maximum) : 0;
+#endif
 }
 struct Sample {unsigned hid=0;std::uint16_t milli=0;};
 // Mix87 III 1.22 (fingerprinted) has only 341; other Mix87 III versions and
@@ -54,9 +78,9 @@ struct Sample {unsigned hid=0;std::uint16_t milli=0;};
 inline bool Decode(const Report& p,const std::array<bool,256>& allowed,Sample& s,bool exact341=true) noexcept {
     if(p[0]!=0xa0)return false;
     const auto hid=Hid(p[1],p[2],p[3]);
-    const unsigned depth=(p[6]<<8)|p[7], maximum=(p[14]<<8)|p[15];
+    const auto [depth, maximum] = DepthFields(p);
     if(!hid || !allowed[hid] || (exact341?maximum!=341:(maximum<200 || maximum>600)) || depth>maximum)return false;
-    s={hid,static_cast<std::uint16_t>((depth*1000u+maximum/2)/maximum)};return true;
+    s={hid,DepthMilli(depth, maximum)};return true;
 }
 // Other M HUB ARM boards on the Mix87 III design (2026-10-02 review of each
 // official image: same 55/AA dispatcher, 03 (31-byte reply), E0 flash read,

@@ -86,6 +86,10 @@
 #include "overlay_server.h"
 #include "debug_log.h"
 #include "custom_page_surface.h"
+#include "perf_trace.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_overlay_palette.h"
+#endif
 #include "ui_popup_menu.h"
 #include "custom_page_controls.h"
 #include "ui_paint_audit.h"
@@ -108,6 +112,7 @@ static constexpr UINT WM_APP_CONFIG_MARK_SURFACE_DIRTY = WM_APP + 123;
 
 static constexpr UINT_PTR TOAST_TIMER_ID = 8811;
 static constexpr UINT_PTR ANALOG_SELF_TEST_TIMER_ID = 8812;
+static constexpr UINT_PTR BLOCK_KEYS_HIGHLIGHT_TIMER_ID = 8813;
 static constexpr DWORD    TOAST_SHOW_MS = 1600;
 static constexpr const wchar_t* CONFIG_SCROLLY_PROP = L"DD_ConfigScrollY";
 static constexpr bool kEnableSnappyDebug = false; // set true for temporary snappy toggle diagnostics
@@ -1777,7 +1782,7 @@ struct OverlayCustomState
     std::wstring labelHexText;
     halljoy::overlay_edit::Editor editor;
     bool selectingText = false;
-    std::wstring editFeedback;
+    UiMessage editFeedback;
     OverlayColorBitmapCache indicatorColorCache;
     OverlayColorBitmapCache labelColorCache;
     OverlayColorUiState indicatorColorUi;
@@ -2255,6 +2260,79 @@ static void OverlayCustom_SyncColorUiFromRgb(OverlayColorUiState& ui, uint32_t r
     ui.initialized = true;
 }
 
+static void OverlayCustom_DrawPalettePixelsLegacy(uint32_t* px, int width, int height, int bucket)
+{
+    if (bucket == -1) {
+        const int hueDen = std::max(1, height - 1);
+        for (int y = 0; y < height; ++y)
+        {
+            const double h = (double)y / (double)hueDen * 360.0;
+            const uint32_t color = 0xff000000u | OverlayPage_RgbFromHue(h);
+            std::fill_n(px + size_t(y) * width, width, color);
+        }
+        return;
+    }
+    const int satDen = std::max(1, width - 1);
+    const int valDen = std::max(1, height - 1);
+    for (int y = 0; y < height; ++y)
+    {
+        const double v = 1.0 - (double)y / (double)valDen;
+        for (int x = 0; x < width; ++x)
+        {
+            const double s = (double)x / (double)satDen;
+            px[size_t(y) * width + x] = 0xff000000u | OverlayPage_RgbFromHsv((double)bucket, s, v);
+        }
+    }
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+static bool g_rustOverlayPaletteEnabled = false;
+static bool g_overlayViewportCacheEnabled = false;
+
+void OverlayCustom_EnableViewportCache(bool enabled)
+{
+    g_overlayViewportCacheEnabled = enabled;
+}
+
+void OverlayCustom_EnableRustPalette(bool enabled)
+{
+    g_rustOverlayPaletteEnabled = enabled;
+}
+
+bool OverlayCustom_TestRustPalette()
+{
+    for (const auto& size : {SIZE{1, 1}, SIZE{2, 7}, SIZE{37, 13}, SIZE{777, 88}})
+    {
+        const auto count = size_t(size.cx) * size.cy;
+        std::vector<uint32_t> legacy(count);
+        std::vector<uint32_t> rust(count + 1, 0x12345678);
+        for (const int hue : {-1, 0, 1, 59, 60, 61, 119, 120, 179, 180, 239, 240, 299, 300, 359, 360})
+        {
+            OverlayCustom_DrawPalettePixelsLegacy(legacy.data(), size.cx, size.cy, hue);
+            if (!halljoy_overlay_palette_draw_v1(rust.data(), rust.size(), size.cx, size.cy, hue) ||
+                !std::equal(legacy.begin(), legacy.end(), rust.begin()) || rust.back() != 0x12345678)
+                return false;
+        }
+    }
+    uint32_t pixel = 0x12345678;
+    return !halljoy_overlay_palette_draw_v1(&pixel, 1, 2, 1, 0) &&
+        !halljoy_overlay_palette_draw_v1(&pixel, 1, 1, 1, 361) &&
+        !halljoy_overlay_palette_draw_v1(&pixel, 1, 0, 1, 0) &&
+        !halljoy_overlay_palette_draw_v1(nullptr, 1, 1, 1, 0) && pixel == 0x12345678;
+}
+#endif
+
+static void OverlayCustom_DrawPalettePixels(uint32_t* pixels, int width, int height, int hue)
+{
+    halljoy::perf::Scope scope("ui.page.overlay_palette");
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustOverlayPaletteEnabled &&
+        halljoy_overlay_palette_draw_v1(pixels, size_t(width) * height, width, height, hue))
+        return;
+#endif
+    OverlayCustom_DrawPalettePixelsLegacy(pixels, width, height, hue);
+}
+
 static HBITMAP OverlayCustom_GetPaletteBitmap(HDC hdc, OverlayColorBitmapCache& cache, int width, int height, double hue)
 {
     int bucket = std::clamp((int)std::lround(hue), 0, 360);
@@ -2278,19 +2356,7 @@ static HBITMAP OverlayCustom_GetPaletteBitmap(HDC hdc, OverlayColorBitmapCache& 
     cache.svBitmap = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (!cache.svBitmap || !bits)
         return nullptr;
-    uint32_t* px = (uint32_t*)bits;
-    int satDen = std::max(1, width - 1);
-    int valDen = std::max(1, height - 1);
-    for (int y = 0; y < height; ++y)
-    {
-        double v = 1.0 - (double)y / (double)valDen;
-        for (int x = 0; x < width; ++x)
-        {
-            double s = (double)x / (double)satDen;
-            uint32_t rgb = OverlayPage_RgbFromHsv((double)bucket, s, v);
-            px[y * width + x] = 0xff000000u | rgb;
-        }
-    }
+    OverlayCustom_DrawPalettePixels(static_cast<uint32_t*>(bits), width, height, bucket);
     cache.svW = width;
     cache.svH = height;
     cache.hueBucket = bucket;
@@ -2319,16 +2385,7 @@ static HBITMAP OverlayCustom_GetHueBitmap(HDC hdc, OverlayColorBitmapCache& cach
     cache.hueBitmap = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (!cache.hueBitmap || !bits)
         return nullptr;
-    uint32_t* px = (uint32_t*)bits;
-    int hueDen = std::max(1, height - 1);
-    for (int y = 0; y < height; ++y)
-    {
-        double h = (double)y / (double)hueDen * 360.0;
-        uint32_t rgb = OverlayPage_RgbFromHue(h);
-        uint32_t bgra = 0xff000000u | rgb;
-        for (int x = 0; x < width; ++x)
-            px[y * width + x] = bgra;
-    }
+    OverlayCustom_DrawPalettePixels(static_cast<uint32_t*>(bits), width, height, -1);
     cache.hueW = width;
     cache.hueH = height;
     return cache.hueBitmap;
@@ -2561,19 +2618,25 @@ static void OverlayCustom_DrawItem(HWND hWnd, HDC hdc, Graphics& g, OverlayCusto
     OverlayCustom_DrawItem(hWnd, hdc, g, st, it, st ? st->scrollY : 0, client);
 }
 
-static void OverlayCustom_RenderCacheContent(HWND hWnd, HDC hdc, const RECT& full, void* user)
+static void OverlayCustom_RenderCacheContent(HWND hWnd, HDC hdc, const RECT& band, void* user)
 {
+    halljoy::perf::Scope scope("ui.page.overlay_cache_draw");
     auto* st = (OverlayCustomState*)user;
     if (!st) return;
 
-    // Match the shared retained Global/Configuration page typography.
+    // The Rust cache clips the HDC. Mirror the band for the GDI+ primitives.
     HGDIOBJ oldFont = SelectObject(hdc, GetStockObject(SYSTEM_FONT));
     Graphics g(hdc);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+    if (band.top != 0 || band.bottom != st->surface.contentHeight)
+        g.SetClip(Rect(band.left, band.top, band.right - band.left, band.bottom - band.top), CombineModeIntersect);
+    RECT nearbyItems = band;
+    // Palette handles and antialiased outlines can extend outside an item.
+    InflateRect(&nearbyItems, 8, 8);
     for (const auto& it : st->items)
-        OverlayCustom_DrawItem(hWnd, hdc, g, st, it, 0, full);
+        OverlayCustom_DrawItem(hWnd, hdc, g, st, it, 0, nearbyItems);
     SelectObject(hdc, oldFont);
 }
 
@@ -2597,14 +2660,7 @@ static void OverlayCustom_DrawScrollbar(HWND hWnd, HDC hdc, Graphics& g, Overlay
 static void OverlayCustom_SetSliderFromPoint(HWND hWnd, OverlayCustomState* st, OverlayCustomItem* it, int x)
 {
     if (!st || !it) return;
-    RECT rc = it->rc;
-    int h = rc.bottom - rc.top;
-    int pad = std::clamp(h / 3, 8, 14);
-    int left = rc.left + pad;
-    int right = rc.right - pad;
-    int contentX = x;
-    double t = (double)(contentX - left) / (double)std::max(1, right - left);
-    int v = it->minV + (int)std::lround(std::clamp(t, 0.0, 1.0) * (double)(it->maxV - it->minV));
+    const int v = CustomPage_SliderValueFromPoint(hWnd, it->rc, it->minV, it->maxV, x);
     if (it->id == OVERLAY_ID_REFRESH_MS)
         OverlayServer_SetRefreshIntervalMs(v);
     else if (it->id == OVERLAY_ID_LABEL_SIZE)
@@ -2804,7 +2860,7 @@ static void OverlayCustom_Activate(HWND hWnd, OverlayCustomState* st, int id)
                 st->focusId = OVERLAY_ID_PORT;
                 st->editor.Reset(st->portText, halljoy::overlay_edit::Kind::Port);
                 st->editor.SelectAll();
-                st->editFeedback = L"Enter a port from 1 to 65535 before starting.";
+                st->editFeedback = UiMessage(L"Enter a port from 1 to 65535 before starting.");
                 OverlayCustom_MarkCacheDirty(hWnd, st);
                 return;
             }
@@ -2897,7 +2953,7 @@ static size_t OverlayCustom_EditHit(HWND hWnd, OverlayCustomState* st, const Ove
 
 static bool OverlayCustom_Paste(HWND hWnd, OverlayCustomState* st)
 {
-    if (!OpenClipboard(hWnd)) { st->editFeedback = L"Clipboard is busy. Please try again."; return false; }
+    if (!OpenClipboard(hWnd)) { st->editFeedback = UiMessage(L"Clipboard is busy. Please try again."); return false; }
     HANDLE data = GetClipboardData(CF_UNICODETEXT);
     const size_t capacity = data ? GlobalSize(data) / sizeof(wchar_t) : 0;
     const auto* text = data ? (const wchar_t*)GlobalLock(data) : nullptr;
@@ -2912,17 +2968,17 @@ static bool OverlayCustom_Paste(HWND hWnd, OverlayCustomState* st)
     }
     CloseClipboard();
     if (!bounded || copied.empty() || !st->editor.Replace(copied, true)) {
-        st->editFeedback = L"Paste a port number or a six-digit HEX color.";
+        st->editFeedback = UiMessage(L"Paste a port number or a six-digit HEX color.");
         return false;
     }
-    st->editFeedback.clear();
+    st->editFeedback = {};
     return true;
 }
 
 enum { OVERLAY_EDIT_UNDO = 1, OVERLAY_EDIT_REDO, OVERLAY_EDIT_CUT, OVERLAY_EDIT_COPY, OVERLAY_EDIT_PASTE, OVERLAY_EDIT_ALL };
 static void OverlayCustom_EditCommand(HWND hWnd, OverlayCustomState* st, int command)
 {
-    st->editFeedback.clear();
+    st->editFeedback = {};
     switch (command) {
     case OVERLAY_EDIT_UNDO: st->editor.Undo(); break;
     case OVERLAY_EDIT_REDO: st->editor.Undo(true); break;
@@ -2932,7 +2988,7 @@ static void OverlayCustom_EditCommand(HWND hWnd, OverlayCustomState* st, int com
         if (st->editor.Selected()) {
             if (OverlayPage_SetClipboardText(hWnd, st->editor.Selection())) {
                 if (command == OVERLAY_EDIT_CUT) st->editor.Replace(L"");
-            } else st->editFeedback = L"Could not copy. Please try again.";
+            } else st->editFeedback = UiMessage(L"Could not copy. Please try again.");
         }
         break;
     case OVERLAY_EDIT_PASTE: OverlayCustom_Paste(hWnd, st); break;
@@ -2944,9 +3000,10 @@ static void OverlayCustom_DrawEditFeedback(HWND hWnd, HDC dc, OverlayCustomState
 {
     if (!st || !OverlayCustom_IsEdit(st->focusId) || GetFocus() != hWnd || st->selectingText) return;
     uint32_t value = 0;
-    std::wstring message = st->editFeedback;
+    auto message = st->editFeedback.Resolve();
     if (message.empty() && !halljoy::overlay_edit::Value(st->editor.Text(), st->editor.kind, value))
-        message = st->editor.kind == halljoy::overlay_edit::Kind::Port ? L"Enter a port from 1 to 65535." : L"Enter six HEX digits, for example #4A90D9.";
+        message = UiText(st->editor.kind == halljoy::overlay_edit::Kind::Port
+            ? L"Enter a port from 1 to 65535." : L"Enter six HEX digits, for example #4A90D9.");
     if (message.empty()) return;
     for (const auto& item : st->items) if (item.id == st->focusId) {
         RECT client{}; GetClientRect(hWnd, &client);
@@ -2960,7 +3017,7 @@ static void OverlayCustom_DrawEditFeedback(HWND hWnd, HDC dc, OverlayCustomState
         OverlayCustom_DrawRoundRect(graphics, tip, RGB(55, 29, 34), RGB(190, 86, 99), (float)S(hWnd, 4), 255);
         InflateRect(&tip, -S(hWnd, 8), 0);
         HGDIOBJ font = SelectObject(dc, GetStockObject(SYSTEM_FONT));
-        OverlayCustom_DrawText(dc, UiText(message.c_str()), tip, RGB(245, 192, 198), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        OverlayCustom_DrawText(dc, message, tip, RGB(245, 192, 198), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(dc, font);
         break;
     }
@@ -3034,6 +3091,9 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
     case WM_CREATE:
     {
         st = new OverlayCustomState();
+#if defined(HALLJOY_RUST_MAPPING)
+        st->surface.cacheViewportBands = g_overlayViewportCacheEnabled;
+#endif
         st->portText = std::to_wstring((unsigned)OverlayServer_GetConfiguredPort());
         st->hexText = OverlayPage_FormatHex(OverlayServer_GetAccentColor());
         st->labelHexText = OverlayPage_FormatHex(OverlayServer_GetLabelColor());
@@ -3054,10 +3114,13 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         return 0;
 
     case WM_SIZE:
+    {
+        halljoy::perf::Scope resize("ui.page.overlay_layout");
         OverlayCustom_CloseComboAnchors(st);
         OverlayCustom_RebuildLayout(hWnd, st);
         InvalidateRect(hWnd, nullptr, FALSE);
         return 0;
+    }
 
     case WM_SHOWWINDOW:
         if (wParam && st)
@@ -3189,7 +3252,7 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         OverlayCustomItem* hit = OverlayCustom_HitTest(st, pt);
         const int oldFocus = st->focusId;
         st->focusId = 0;
-        st->editFeedback.clear();
+        st->editFeedback = {};
         if (hit && hit->enabled)
         {
             st->pressedId = hit->id;
@@ -3261,7 +3324,7 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
             st->surface.contentHeight = st->contentHeight;
             st->surface.scrollY = st->scrollY;
             CustomPageSurface_HandleScrollMessage(hWnd, &st->surface, &st->scroll,
-                msg, wParam, lParam, S(hWnd, 54));
+                msg, wParam, lParam, S(hWnd, 54), {&st->scrollY});
             st->scrollY = st->surface.scrollY;
             return 0;
         }
@@ -3272,10 +3335,10 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
         {
             // Control characters are handled exactly once by WM_KEYDOWN.
             if (wParam < 32 || (GetKeyState(VK_CONTROL) & 0x8000)) return 0;
-            st->editFeedback.clear();
+            st->editFeedback = {};
             if (!st->editor.Replace(std::wstring(1, (wchar_t)wParam)))
                 st->editFeedback = st->editor.kind == halljoy::overlay_edit::Kind::Port ?
-                    L"Use up to five digits for the port." : L"Use six HEX digits, optionally starting with #.";
+                    UiMessage(L"Use up to five digits for the port.") : UiMessage(L"Use six HEX digits, optionally starting with #.");
             OverlayCustom_ApplyEdit(hWnd, st);
             return 0;
         }
@@ -3316,7 +3379,7 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
             if (shift && wParam == VK_INSERT) command = OVERLAY_EDIT_PASTE;
             if (shift && wParam == VK_DELETE) command = OVERLAY_EDIT_CUT;
             if (command) { OverlayCustom_EditCommand(hWnd, st, command); return 0; }
-            st->editFeedback.clear();
+            st->editFeedback = {};
             switch (wParam) {
             case VK_LEFT: st->editor.Move(-1, shift, ctrl); break;
             case VK_RIGHT: st->editor.Move(1, shift, ctrl); break;
@@ -3401,6 +3464,134 @@ static LRESULT OverlayCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool OverlayCustom_TestViewportCache()
+{
+    GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    if (GdiplusStartup(&token, &input, nullptr) != Ok) return false;
+    const bool success = halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyOverlayViewport", [] {
+        constexpr int maxWidth = 820;
+        constexpr int maxHeight = 440;
+        struct Target {
+            HDC dc = CreateCompatibleDC(nullptr);
+            HBITMAP image = nullptr;
+            HGDIOBJ original = nullptr;
+            uint32_t* pixels = nullptr;
+
+            bool Initialize()
+            {
+                if (!dc) return false;
+                BITMAPINFO info{};
+                info.bmiHeader = {sizeof(BITMAPINFOHEADER), maxWidth, -maxHeight, 1, 32, BI_RGB};
+                void* bits = nullptr;
+                image = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+                if (!image) return false;
+                pixels = static_cast<uint32_t*>(bits);
+                original = SelectObject(dc, image);
+                return pixels && original && original != HGDI_ERROR;
+            }
+
+            ~Target()
+            {
+                if (original && original != HGDI_ERROR) SelectObject(dc, original);
+                if (image) DeleteObject(image);
+                if (dc) DeleteDC(dc);
+            }
+        };
+        WNDCLASSW cls{};
+        cls.hInstance = GetModuleHandleW(nullptr);
+        cls.lpszClassName = L"HallJoyOverlayViewportFixture";
+        cls.lpfnWndProc = KeyboardSubpages_InputOverlayPageProc;
+        if (!RegisterClassW(&cls)) return false;
+        const HWND root = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0,
+            maxWidth, maxHeight, nullptr, nullptr, cls.hInstance, nullptr);
+        if (!root) return false;
+
+        extern void CustomPageSurface_EnableRustCache(bool enabled);
+        CustomPageSurface_EnableRustCache(true);
+        const auto enabled = g_overlayViewportCacheEnabled;
+        HWND pages[2]{};
+        OverlayCustomState* states[2]{};
+        Target targets[2];
+        bool ok = true;
+        for (int i = 0; i < 2; ++i)
+        {
+            g_overlayViewportCacheEnabled = i != 0;
+            pages[i] = CreateWindowW(cls.lpszClassName, L"", WS_CHILD, 0, 0,
+                680, 300, root, nullptr, cls.hInstance, nullptr);
+            states[i] = pages[i] ? reinterpret_cast<OverlayCustomState*>(GetWindowLongPtrW(pages[i], GWLP_USERDATA)) : nullptr;
+            ok &= states[i] && targets[i].Initialize();
+        }
+        g_overlayViewportCacheEnabled = enabled;
+
+        const auto compare = [&](int width, int height, int requestedScroll) {
+            for (int i = 0; i < 2; ++i)
+            {
+                if (!SetWindowPos(pages[i], nullptr, 0, 0, width, height,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) return false;
+                auto& state = *states[i];
+                state.scrollY = std::clamp(requestedScroll, 0, std::max(0, state.contentHeight - height));
+                std::fill_n(targets[i].pixels, maxWidth * maxHeight, 0x00d46ea2u);
+                SendMessageW(pages[i], WM_PRINTCLIENT, reinterpret_cast<WPARAM>(targets[i].dc), PRF_CLIENT);
+            }
+            GdiFlush();
+            bool drewContent = false;
+            const auto background = UiTheme::Color_PanelBg();
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    const auto a = targets[0].pixels[y * maxWidth + x] & 0x00ffffffu;
+                    const auto b = targets[1].pixels[y * maxWidth + x] & 0x00ffffffu;
+                    if (a != b)
+                    {
+                        std::printf("OVERLAY_VIEWPORT_PIXEL_MISMATCH width=%d height=%d scroll=%d x=%d y=%d full=%06x viewport=%06x\n",
+                            width, height, states[1]->scrollY, x, y, a, b);
+                        return false;
+                    }
+                    const auto color = RGB((a >> 16) & 255, (a >> 8) & 255, a & 255);
+                    if (color != background && a != 0x00d46ea2u)
+                        drewContent = true;
+                }
+            }
+            return drewContent && states[0]->surface.rustPageCache && states[1]->surface.rustPageCache;
+        };
+
+        if (ok) ok = compare(680, 300, 0);
+        if (ok)
+        {
+            const unsigned rebuilds = states[1]->surface.cacheRebuilds;
+            ok = compare(680, 300, 32) && states[1]->surface.cacheRebuilds == rebuilds;
+        }
+        struct View { int width, height, scroll; };
+        for (const auto& view : {View{680, 300, 80}, View{680, 300, 360}, View{680, 300, 620},
+            View{680, 300, INT_MAX}, View{680, 300, 430}, View{680, 300, 130}, View{680, 300, 0},
+            View{760, 390, 430}, View{760, 440, 520}, View{700, 300, INT_MAX}, View{700, 320, 0}})
+        {
+            if (!ok) break;
+            ok = compare(view.width, view.height, view.scroll);
+        }
+        if (ok)
+        {
+            for (auto* state : states)
+            {
+                state->copyFeedback = OverlayCopyState::Copied;
+                state->surface.cacheDirty = true;
+            }
+            ok = compare(700, 320, 0);
+        }
+
+        DestroyWindow(root);
+        CustomPageSurface_EnableRustCache(false);
+        std::printf("OVERLAY_VIEWPORT_CACHE=%s\n", ok ? "PASS" : "FAIL");
+        return ok;
+    });
+    GdiplusShutdown(token);
+    return success;
+}
+#endif
 
 #if defined(HALLJOY_ANALOG_SIMULATOR)
 // Production event wiring exercised on a private, never-displayed desktop.
@@ -4369,7 +4560,7 @@ static void Layout_SetUnsaved(LayoutPageState* st, bool on)
         const HWND host = GetParent(GetParent(st->btnSave));
         std::wstring title = std::wstring(UiText(L"HallJoy - Layout Editor")) + L" - ";
         title += KeyboardLayout_GetPresetDisplayName(st->editingPresetIdx);
-        if (on) title += L" - Unsaved changes";
+        if (on) { title += L" - "; title += UiText(L"Unsaved changes"); }
         Layout_SetWindowTextIfChanged(host, title.c_str());
     }
     if (st->btnSave && IsWindow(st->btnSave))
@@ -4688,14 +4879,14 @@ static INT_PTR CALLBACK Layout_SaveDialogProc(HWND dialog, UINT msg, WPARAM wPar
             SendMessageW(child, WM_SETFONT, (WPARAM)GetStockObject(SYSTEM_FONT), FALSE);
             return child;
         };
-        control(L"STATIC", L"Save changes to this layout?", SS_LEFT, 101, 24, 20, 472, 28);
+        control(L"STATIC", UiText(L"Save changes to this layout?"), SS_LEFT, 101, 24, 20, 472, 28);
         control(L"STATIC", (const wchar_t*)lParam, SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX,
             102, 24, 58, 472, 24);
-        control(L"STATIC", L"This layout is shared by HallJoy and Input Overlay.", SS_LEFT,
+        control(L"STATIC", UiText(L"This layout is shared by HallJoy and Input Overlay."), SS_LEFT,
             103, 24, 94, 472, 38);
-        control(L"BUTTON", L"Save changes", BS_OWNERDRAW | WS_TABSTOP, IDYES, 24, 150, 152, 32);
-        control(L"BUTTON", L"Discard changes", BS_OWNERDRAW | WS_TABSTOP, IDNO, 184, 150, 168, 32);
-        HWND cancel = control(L"BUTTON", L"Cancel", BS_OWNERDRAW | WS_TABSTOP, IDCANCEL, 360, 150, 136, 32);
+        control(L"BUTTON", UiText(L"Save changes"), BS_OWNERDRAW | WS_TABSTOP, IDYES, 24, 150, 152, 32);
+        control(L"BUTTON", UiText(L"Discard changes"), BS_OWNERDRAW | WS_TABSTOP, IDNO, 184, 150, 168, 32);
+        HWND cancel = control(L"BUTTON", UiText(L"Cancel"), BS_OWNERDRAW | WS_TABSTOP, IDCANCEL, 360, 150, 136, 32);
         SendMessageW(dialog, DM_SETDEFID, IDCANCEL, 0);
         SetFocus(cancel);
 #if defined(HALLJOY_ANALOG_SIMULATOR)
@@ -5829,7 +6020,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
         if (LOWORD(wParam) == ID_LAYOUT_BIND_KEY && HIWORD(wParam) == BN_CLICKED)
         {
             if (st->bindArmed)
-                Layout_StopBindCapture(hWnd, st, L"Bind cancelled.");
+                Layout_StopBindCapture(hWnd, st, UiText(L"Bind cancelled."));
             else
                 Layout_StartBindCapture(hWnd, st);
             return 0;
@@ -6205,7 +6396,7 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
         }
         if (wParam == VK_ESCAPE && st->bindArmed)
         {
-            Layout_StopBindCapture(hWnd, st, L"Bind cancelled.");
+            Layout_StopBindCapture(hWnd, st, UiText(L"Bind cancelled."));
             return 0;
         }
         if (wParam == VK_RETURN)
@@ -7841,7 +8032,7 @@ static void Global_RefreshGlobalProfileCombo(GlobalSettingsPageState* st)
             PremiumCombo::SetItemButtonKind(st->cmbGlobalProfile, idx, PremiumCombo::ItemButtonKind::Delete);
     }
 
-    int createIdx = PremiumCombo::AddString(st->cmbGlobalProfile, L"+ Create New Profile...");
+    int createIdx = PremiumCombo::AddUiString(st->cmbGlobalProfile, L"+ Create New Profile...");
     (void)createIdx;
     PremiumCombo::SetDropMaxVisible(st->cmbGlobalProfile, 10);
 
@@ -8390,7 +8581,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
         st->help.Handle(hWnd, msg, wParam, lParam, help);
     }
     if (msg == UiLanguageChangedMessage()) {
-        if (st) { Global_CloseComboAnchors(st); Global_Layout(hWnd, st); }
+        if (st) { GlobalToast_Hide(hWnd, st); Global_CloseComboAnchors(st); Global_Layout(hWnd, st); }
         return 0;
     }
     if (msg == PremiumCombo::MsgDropStateChanged())
@@ -8540,7 +8731,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
             st->pendingDeleteIdx = idx;
             st->pendingDeleteTick = now;
             st->pendingDeleteIsGlobalProfile = true;
-            GlobalToast_ShowNearCursor(hWnd, st, L"Click again to confirm delete");
+            GlobalToast_ShowNearCursor(hWnd, st, UiText(L"Click again to confirm delete"));
             return 0;
         }
 
@@ -8797,7 +8988,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
         {
             Global_CloseComboAnchors(st);
             CustomPageSurface_HandleScrollMessage(hWnd, &st->surface,
-                &st->scroll, msg, wParam, lParam, S(hWnd, 54));
+                &st->scroll, msg, wParam, lParam, S(hWnd, 54), {&st->scrollY});
             st->scrollY = st->surface.scrollY;
             return 0;
         }
@@ -9023,7 +9214,7 @@ LRESULT CALLBACK KeyboardSubpages_GlobalSettingsPageProc(HWND hWnd, UINT msg, WP
         {
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(hWnd, L"open", kDiscordInviteUrl,
                 nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-                const std::wstring error = std::wstring(L"Could not open Discord. Please try again or use the invite:\n") + kDiscordInviteUrl;
+                const std::wstring error = UiCompose(L"Could not open Discord. Try again or use the invite:\n{0}", {kDiscordInviteUrl});
                 MessageBoxW(hWnd, error.c_str(),
                     L"HallJoy", MB_OK | MB_ICONWARNING);
             }
@@ -9688,7 +9879,7 @@ static void Mouse_DrawVisualization(HWND hWnd, HDC hdc, MouseSettingsPageState* 
         fmt.SetAlignment(StringAlignmentNear);
         fmt.SetLineAlignment(StringAlignmentCenter);
         SolidBrush tb(Gp(UiTheme::Color_TextMuted()));
-        g.DrawString(L"Mouse -> Stick Visualizer", -1, &font, titleR, &fmt, &tb);
+        g.DrawString(UiText(L"Mouse-to-stick preview"), -1, &font, titleR, &fmt, &tb);
     }
 
     RectF plotR(
@@ -10027,13 +10218,7 @@ static void MouseCustom_RenderCacheContent(HWND hWnd, HDC hdc, const RECT& full,
 static void MouseCustom_SetSliderFromPoint(HWND hWnd, MouseCustomState* st, MouseCustomItem* it, int x)
 {
     if (!st || !it) return;
-    RECT rc = it->rc;
-    int h = rc.bottom - rc.top;
-    int pad = std::clamp(h / 3, 8, 14);
-    int left = rc.left + pad;
-    int right = rc.right - pad;
-    double t = (double)(x - left) / (double)std::max(1, right - left);
-    int v = it->minV + (int)std::lround(std::clamp(t, 0.0, 1.0) * (double)(it->maxV - it->minV));
+    const int v = CustomPage_SliderValueFromPoint(hWnd, it->rc, it->minV, it->maxV, x);
     switch (it->id)
     {
     case MOUSE_ID_SENS_SLIDER: Settings_SetMouseToStickSensitivity((float)v / 100.0f); break;
@@ -10133,7 +10318,7 @@ static LRESULT MouseCustom_PageProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
             st->surface.scrollY = st->scrollY;
             st->surface.contentHeight = st->contentHeight;
             CustomPageSurface_HandleScrollMessage(hWnd, &st->surface, &st->scroll,
-                msg, wParam, lParam, S(hWnd, 44));
+                msg, wParam, lParam, S(hWnd, 44), {&st->scrollY});
             st->scrollY = st->surface.scrollY;
             return 0;
         }
@@ -11057,8 +11242,8 @@ struct ConfigPageState
     HWND sldLastKeyPrioritySensitivity = nullptr;
     HWND chipLastKeyPrioritySensitivity = nullptr;
     HWND chkBlockBoundKeys = nullptr;
-    bool blockShortcutCapturing = false;
-    std::wstring blockShortcutError;
+    bool blockShortcutCapturing = false, highlightBlockKeys = false;
+    UiMessage blockShortcutError;
     HWND btnAnalogSelfTest = nullptr;
     HWND lblAnalogSelfTest = nullptr;
 
@@ -11960,7 +12145,17 @@ static void Config_DrawCustomControls(HWND hWnd, HDC hdc, ConfigPageState* st)
     swprintf_s(chip, L"%d%%", lkp);
     CustomPage_DrawChip(g, hdc, Config_ToViewRect(Config_CustomLkpChipRect(hWnd), st), chip, Settings_GetLastKeyPriority());
 
-    Config_DrawCustomToggle(hWnd, hdc, g, Config_ToViewRect(Config_CustomToggleRect(hWnd, 2), st), UiText(L"Block Bound Keys"), Settings_GetBlockBoundKeys(), true);
+    const RECT blockKeys = Config_ToViewRect(Config_CustomToggleRect(hWnd, 2), st);
+    if (st->highlightBlockKeys) {
+        RECT frame = blockKeys;
+        InflateRect(&frame, S(hWnd, 4), S(hWnd, 3));
+        RECT client{};
+        GetClientRect(hWnd, &client);
+        frame.right = std::min(frame.right, client.right - S(hWnd, 24));
+        const COLORREF accent = UiTheme::Color_Accent();
+        CustomPage_DrawRoundRect(g, frame, UiTheme::Color_ControlBg(), accent, static_cast<float>(S(hWnd, 5)));
+    }
+    Config_DrawCustomToggle(hWnd, hdc, g, blockKeys, UiText(L"Block Bound Keys"), Settings_GetBlockBoundKeys(), true);
     if (Settings_GetBlockBoundKeys()) {
     // Inset children and a quiet connecting rail express ownership without
     // introducing another heading/font or a permanently empty container.
@@ -11985,7 +12180,7 @@ static void Config_DrawCustomControls(HWND hWnd, HDC hdc, ConfigPageState* st)
         Settings_GetBlockKeysHotkey() != 0);
     if (!st->blockShortcutError.empty() || App_BlockKeysHotkeyError()) {
         RECT error{S(hWnd, 36), shortcut.bottom + S(hWnd, 6), S(hWnd, 720), shortcut.bottom + S(hWnd, 34)};
-        CustomPage_DrawText(hdc, st->blockShortcutError.empty() ? UiText(L"Shortcut unavailable. Click to reassign it.") : st->blockShortcutError,
+        CustomPage_DrawText(hdc, st->blockShortcutError.empty() ? UiText(L"Shortcut unavailable. Click to reassign it.") : st->blockShortcutError.Resolve(),
             Config_ToViewRect(error, st), RGB(235, 185, 100), DT_LEFT | DT_WORDBREAK);
     }
     }
@@ -12100,9 +12295,8 @@ static void Config_MarkSurfaceDirty(HWND hWnd, ConfigPageState* st)
     CustomPageSurface_MarkDirty(hWnd, &st->surface);
 }
 
-static void Config_ClosePopupAnchors(ConfigPageState* st)
+static void Config_CloseSparkPopupAnchors(ConfigPageState* st)
 {
-    KeySettingsPanel_CloseCustomPopups();
     if (!st) return;
     HWND combos[] = { st->cmbSparkPollMode, st->cmbSparkRows };
     for (HWND combo : combos)
@@ -12111,6 +12305,12 @@ static void Config_ClosePopupAnchors(ConfigPageState* st)
         PremiumCombo::ShowDropDown(combo, false);
         ShowWindow(combo, SW_HIDE);
     }
+}
+
+static void Config_ClosePopupAnchors(ConfigPageState* st)
+{
+    KeySettingsPanel_CloseCustomPopups();
+    Config_CloseSparkPopupAnchors(st);
 }
 
 static void Config_OpenPopupAnchor(HWND hWnd, ConfigPageState* st, HWND combo, RECT contentRect)
@@ -12144,6 +12344,8 @@ static bool Config_HandleCustomControlsMouse(HWND hWnd, ConfigPageState* st, UIN
     else if (st->sparkControlsVisible && hit(Config_CustomSparkModeRect(hWnd))) hitId = ID_SPARK_POLL_MODE;
     else if (st->sparkControlsVisible && hit(Config_CustomSparkRowsRect(hWnd))) hitId = ID_SPARK_ROW_LIMIT;
     else if (hit(Config_CustomLkpSliderRect(hWnd))) hitId = ID_LAST_KEY_PRIORITY_SENS_SLIDER;
+    const HWND combo = hitId == ID_SPARK_POLL_MODE ? st->cmbSparkPollMode
+        : hitId == ID_SPARK_ROW_LIMIT ? st->cmbSparkRows : nullptr;
 
     if (msg == WM_MOUSEMOVE)
     {
@@ -12168,9 +12370,17 @@ static bool Config_HandleCustomControlsMouse(HWND hWnd, ConfigPageState* st, UIN
 
     if (msg == WM_LBUTTONDOWN)
     {
+        if (combo && PremiumCombo::HandleRetainedFacePress(st->pressedCustomId, hitId, true,
+                PremiumCombo::GetDroppedState(combo)) == PremiumCombo::FaceAction::Close)
+        {
+            Config_ClosePopupAnchors(st);
+            Config_MarkSurfaceDirty(hWnd, st);
+            return true;
+        }
         if (hitId)
         {
-            st->pressedCustomId = hitId;
+            Config_ClosePopupAnchors(st);
+            if (!combo) st->pressedCustomId = hitId;
             if (hitId == ID_LAST_KEY_PRIORITY_SENS_SLIDER)
                 st->dragCustomId = hitId;
             SetFocus(hWnd);
@@ -12183,13 +12393,18 @@ static bool Config_HandleCustomControlsMouse(HWND hWnd, ConfigPageState* st, UIN
 
     if (msg == WM_LBUTTONUP)
     {
-        int pressed = st->pressedCustomId;
+        const int pressed = st->pressedCustomId;
+        const bool sparkPress = pressed == ID_SPARK_POLL_MODE || pressed == ID_SPARK_ROW_LIMIT;
+        const bool activate = sparkPress
+            ? PremiumCombo::HandleRetainedFacePress(st->pressedCustomId, hitId, false,
+                combo && PremiumCombo::GetDroppedState(combo)) == PremiumCombo::FaceAction::Activate
+            : pressed && pressed == hitId;
         st->pressedCustomId = 0;
         st->dragCustomId = 0;
-        if (GetCapture() == hWnd)
+        if (pressed && GetCapture() == hWnd)
             ReleaseCapture();
 
-        if (!pressed || pressed != hitId)
+        if (!activate)
         {
             Config_MarkSurfaceDirty(hWnd, st);
             return pressed != 0;
@@ -12401,7 +12616,7 @@ static CustomPageScrollResult Config_HandleSharedScroll(
     Config_RecalcContentHeight(hWnd, st);
     CustomPageSurface_SetState(&st->surface, st->scrollY, st->contentHeight);
     CustomPageScrollResult result = CustomPageSurface_HandleScrollMessage(
-        hWnd, &st->surface, &st->scroll, msg, wParam, lParam, S(hWnd, 54));
+        hWnd, &st->surface, &st->scroll, msg, wParam, lParam, S(hWnd, 54), {&st->scrollY, CONFIG_SCROLLY_PROP});
     if (result == CustomPageScrollResult::OffsetChanged)
     {
         st->scrollY = st->surface.scrollY;
@@ -12810,10 +13025,10 @@ static void Config_CommitBlockShortcut(HWND hWnd, ConfigPageState* st, UINT shor
     const DWORD error = App_SetBlockKeysHotkey(shortcut);
     if (error) {
         st->blockShortcutError = error == ERROR_ALREADY_ASSIGNED
-            ? L"This shortcut is already used by Pause/Resume. Choose another."
-            : L"This shortcut is unavailable. Choose another.";
+            ? UiMessage(L"This shortcut is already used by another command.")
+            : UiMessage(L"This shortcut is unavailable. Choose another.");
     } else {
-        st->blockShortcutError.clear();
+        st->blockShortcutError = {};
         HWND root = GetAncestor(hWnd, GA_ROOT);
         if (root) PostMessageW(root, WM_APP_REQUEST_SAVE, 0, 0);
     }
@@ -12826,6 +13041,15 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
     auto* st = (ConfigPageState*)GetWindowLongPtrW(hWnd, GWLP_USERDATA);
     if (st && st->blockShortcutCapturing && !Settings_GetBlockBoundKeys())
         Config_EndBlockShortcutCapture(hWnd, st);
+    if (msg == WM_APP_REVEAL_BLOCK_KEYS) {
+        if (st) {
+            Config_RecalcContentHeight(hWnd, st);
+            Config_SetScrollY(hWnd, st, Config_CustomToggleRect(hWnd, 2).top - S(hWnd, 14));
+            st->highlightBlockKeys = SetTimer(hWnd, BLOCK_KEYS_HIGHLIGHT_TIMER_ID, 4500, nullptr) != 0;
+            Config_MarkSurfaceDirty(hWnd, st);
+        }
+        return 0;
+    }
     if (msg == WM_APP_BLOCK_KEYS_CHANGED) {
         if (st) {
             Config_RefreshFromCurrentSettings(hWnd, st);
@@ -12848,7 +13072,10 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
     }
     if (msg == WM_CAPTURECHANGED || msg == WM_CANCELMODE || msg == WM_KILLFOCUS ||
         msg == WM_DESTROY || (msg == WM_SHOWWINDOW && !wParam))
+    {
+        KeySettingsPanel_CancelComboFacePress();
         KeySettingsPanel_CancelButtonThresholdDrag();
+    }
     if (st && st->blockShortcutCapturing &&
         (msg == WM_DESTROY || (msg == WM_SHOWWINDOW && !wParam)))
         Config_EndBlockShortcutCapture(hWnd, st);
@@ -12867,7 +13094,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         if (LOWORD(wParam) == ID_BLOCK_KEYS_SHORTCUT) {
             Config_ClosePopupAnchors(st);
             SetFocus(hWnd);
-            st->blockShortcutError.clear();
+            st->blockShortcutError = {};
             if (st->blockShortcutCapturing) {
                 // Clicking the button again cancels the capture.
                 Config_EndBlockShortcutCapture(hWnd, st);
@@ -12919,7 +13146,12 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
         st->help.Handle(hWnd, msg, wParam, lParam, help);
     }
     if (msg == UiLanguageChangedMessage()) {
-        if (st) { Config_ClosePopupAnchors(st); Config_RecalcContentHeight(hWnd, st); Config_MarkSurfaceDirty(hWnd, st); }
+        if (st) {
+            Toast_Hide(hWnd, st);
+            Config_ClosePopupAnchors(st);
+            Config_RecalcContentHeight(hWnd, st);
+            Config_MarkSurfaceDirty(hWnd, st);
+        }
         return 0;
     }
     static UiPaintAuditCounter paintAudit(L"configuration");
@@ -12944,6 +13176,13 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
     if (msg == WM_TIMER)
     {
+        if (wParam == BLOCK_KEYS_HIGHLIGHT_TIMER_ID && st) {
+            KillTimer(hWnd, BLOCK_KEYS_HIGHLIGHT_TIMER_ID);
+            st->highlightBlockKeys = false;
+            Config_MarkSurfaceDirty(hWnd, st);
+            return 0;
+        }
+
         // 1) toast auto-hide
         if (wParam == TOAST_TIMER_ID && st)
         {
@@ -13177,7 +13416,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
             st->pendingDeleteIdx = idx;
             st->pendingDeleteTick = now;
 
-            Toast_ShowNearCursor(hWnd, st, L"Click again to confirm delete");
+            Toast_ShowNearCursor(hWnd, st, UiText(L"Click again to confirm delete"));
             SetProfileStatus(st, {}); // don't spam status bar
             return 0;
         }
@@ -13532,15 +13771,12 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
     case WM_LBUTTONDOWN:
     {
-        if (st)
+        if (st && Config_HandleSharedScroll(hWnd, st, msg, wParam, lParam) !=
+            CustomPageScrollResult::NotHandled)
         {
             Config_ClosePopupAnchors(st);
-            if (Config_HandleSharedScroll(hWnd, st, msg, wParam, lParam) !=
-                CustomPageScrollResult::NotHandled)
-            {
-                Config_MarkSurfaceDirty(hWnd, st);
-                return 0;
-            }
+            Config_MarkSurfaceDirty(hWnd, st);
+            return 0;
         }
 
         LPARAM lpAdj = Config_AdjustClientMouseLParamForScroll(st, lParam);
@@ -13548,9 +13784,11 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
             return 0;
         if (KeySettingsPanel_HandleCustomControlsMouse(hWnd, WM_LBUTTONDOWN, wParam, lpAdj))
         {
+            Config_CloseSparkPopupAnchors(st);
             Config_MarkSurfaceDirty(hWnd, st);
             return 0;
         }
+        Config_ClosePopupAnchors(st);
         if (KeySettingsPanel_HandleMouse(hWnd, WM_LBUTTONDOWN, wParam, lpAdj))
         {
             Config_MarkSurfaceDirty(hWnd, st);
@@ -13824,6 +14062,114 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
 
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
+
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool KeyboardSubpages_TestConfigComboFace()
+{
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyConfigCombo", [] {
+        const HINSTANCE module = GetModuleHandleW(nullptr);
+        const WNDCLASSW cls{
+            0, [](HWND window, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+                // Use the real Configuration input handler with fixture controls
+                // instead of loading or saving the user's presets during WM_CREATE.
+                if (msg == WM_CREATE || msg == WM_PAINT) return DefWindowProcW(window, msg, wp, lp);
+                return KeyboardSubpages_ConfigPageProc(window, msg, wp, lp);
+            },
+            0, 0, module, nullptr, nullptr, nullptr, nullptr, L"HallJoyTestConfigCombo"
+        };
+        if (!RegisterClassW(&cls)) return false;
+        const HWND page = CreateWindowW(cls.lpszClassName, L"", WS_POPUP | WS_VISIBLE,
+            0, 0, 860, 680, nullptr, nullptr, module, nullptr);
+        if (!page) { UnregisterClassW(cls.lpszClassName, module); return false; }
+        auto* st = new ConfigPageState();
+        st->contentHeight = 910;
+        st->sparkControlsVisible = true;
+        constexpr int offset = 24;
+        st->scrollY = offset;
+        st->surface.scrollY = offset;
+        SetWindowLongPtrW(page, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+        SetPropW(page, CONFIG_SCROLLY_PROP, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(offset)));
+
+        g_kspParent = page;
+        const auto makeCombo = [&](int id) {
+            const HWND combo = PremiumCombo::Create(page, module, 0, 0, 1, 1, id, WS_CHILD | WS_TABSTOP);
+            const std::wstring name = L"Test option";
+            PremiumCombo::AddString(combo, name.c_str());
+            PremiumCombo::SetCurSel(combo, 0, false);
+            return combo;
+        };
+        g_kspComboMode = makeCombo(KSP_ID_MODE);
+        g_kspComboProfile = makeCombo(KSP_ID_PROFILE);
+        st->cmbSparkPollMode = makeCombo(ID_SPARK_POLL_MODE);
+        st->cmbSparkRows = makeCombo(ID_SPARK_ROW_LIMIT);
+        KeySettingsPanel_EnableCustomControls(true);
+
+        extern RECT KeySettingsPanel_TestComboFaceRect(HWND parent, bool preset);
+        const auto clientCenter = [offset](const RECT& bounds) -> POINT {
+            return {(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2 - offset};
+        };
+        const auto mouse = [](HWND window, UINT msg, POINT point) {
+            SendMessageW(window, msg, msg == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(point.x, point.y));
+        };
+        const auto click = [&](POINT p) { mouse(page, WM_LBUTTONDOWN, p); mouse(page, WM_LBUTTONUP, p); };
+
+        struct Face { HWND combo; RECT bounds; };
+        const Face faces[] = {
+            {g_kspComboMode, KeySettingsPanel_TestComboFaceRect(page, false)},
+            {g_kspComboProfile, KeySettingsPanel_TestComboFaceRect(page, true)},
+            {st->cmbSparkPollMode, Config_CustomSparkModeRect(page)},
+            {st->cmbSparkRows, Config_CustomSparkRowsRect(page)}
+        };
+        bool ok = true;
+        for (const auto& face : faces)
+        {
+            if (!face.combo) { ok = false; break; }
+            const POINT header = clientCenter(face.bounds);
+            const auto open = [&] { return PremiumCombo::GetDroppedState(face.combo); };
+            const auto closed = [&] { return !open() && !IsWindowVisible(face.combo); };
+
+            mouse(page, WM_LBUTTONUP, header);
+            ok &= closed();
+            click(header);
+            if (!open() || !IsWindowVisible(face.combo)) { ok = false; break; }
+
+            POINT captured = header;
+            MapWindowPoints(page, face.combo, &captured, 1);
+            mouse(face.combo, WM_LBUTTONDOWN, captured);
+            ok &= closed();
+            // The child is hidden synchronously, so the up goes back to the page.
+            mouse(page, WM_LBUTTONUP, header);
+            ok &= closed() && PremiumCombo::GetCurSel(face.combo) == 0;
+            click(header);
+            ok &= open();
+            // The input can also arrive on the retained page while the
+            // controller is still logically open.
+            click(header);
+            ok &= closed();
+            click(header);
+            ok &= open();
+            SendMessageW(face.combo, WM_KEYDOWN, VK_ESCAPE, 0);
+            ok &= closed();
+
+            mouse(page, WM_LBUTTONDOWN, header);
+            SendMessageW(page, WM_CANCELMODE, 0, 0);
+            mouse(page, WM_LBUTTONUP, header);
+            ok &= closed();
+        }
+        mouse(page, WM_LBUTTONDOWN, clientCenter(faces[0].bounds));
+        mouse(page, WM_LBUTTONUP, clientCenter(faces[1].bounds));
+        ok &= !PremiumCombo::GetDroppedState(faces[0].combo) && !PremiumCombo::GetDroppedState(faces[1].combo);
+        ok &= GetCapture() != page;
+
+        DestroyWindow(page);
+        g_kspParent = g_kspComboMode = g_kspComboProfile = nullptr;
+        UnregisterClassW(cls.lpszClassName, module);
+        std::printf("CONFIG_COMBO_FACE=%s\n", ok ? "PASS" : "FAIL");
+        return ok;
+    });
+}
+#endif
 
 #if defined(HALLJOY_ANALOG_SIMULATOR)
 int KeyboardSubpages_TestCurvePresetCreation()

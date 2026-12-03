@@ -14,7 +14,17 @@ HALLJOY_NATIVE_BACKEND(Shark_GetNativeBackendDescriptor)
 HALLJOY_NATIVE_BACKEND(Mini60_GetNativeBackendDescriptor)
 #endif
 #if defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+#if defined(HALLJOY_RUST_MAPPING)
+HALLJOY_NATIVE_BACKEND(KeychronDepth_GetNativeBackendDescriptor)
+#endif
 HALLJOY_NATIVE_BACKEND(KeychronOnboard_GetNativeBackendDescriptor)
+#endif
+#if defined(HALLJOY_RUST_MAPPING)
+HALLJOY_NATIVE_BACKEND(KeychronFar_GetNativeBackendDescriptor)
+HALLJOY_NATIVE_BACKEND(WootingRust_GetNativeBackendDescriptor)
+HALLJOY_NATIVE_BACKEND(RazerRust_GetNativeBackendDescriptor)
+HALLJOY_NATIVE_BACKEND(NuPhyRust_GetNativeBackendDescriptor)
+HALLJOY_NATIVE_BACKEND(MadlionsRust_GetNativeBackendDescriptor)
 #endif
 // Retained limited stock analog is part of the ordinary image.
 HALLJOY_NATIVE_BACKEND(Mad68DualTrial_GetNativeBackendDescriptor)
@@ -32,6 +42,8 @@ HALLJOY_NATIVE_BACKEND(IrokNd75_GetNativeBackendDescriptor)
 #endif
 #if defined(HALLJOY_DRUNKDEER_DIAGNOSTIC)
 HALLJOY_NATIVE_BACKEND(DrunkDeer_GetNativeBackendDescriptor)
+#elif defined(HALLJOY_RUST_MAPPING)
+HALLJOY_NATIVE_BACKEND(DrunkDeerRust_GetNativeBackendDescriptor)
 #endif
 #if defined(HALLJOY_MCHOSE_ACE68_DIAGNOSTIC)
 HALLJOY_NATIVE_BACKEND(MchoseAce68Diagnostic_GetNativeBackendDescriptor)

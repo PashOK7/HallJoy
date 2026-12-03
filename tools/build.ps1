@@ -15,12 +15,9 @@ if ($CheckOnly) {
     Write-Output 'FULL_BUILD_ENVIRONMENT=PASS Python and x64 Clang found; no compilation, downloads or packaging started.'
     return
 }
-$pluginRoot = Join-Path $root 'third_party\UniversalAnalogPluginFixed'
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Cargo is required to build the native HID engine.' }
 $hallJoyRoot = Join-Path $root 'src\HallJoyProject'
-$pluginBuild = Join-Path $pluginRoot 'tools\build_fixed_plugin.ps1'
-$soupPatch = Join-Path $pluginRoot 'tools\Apply-Soup-Madlions-Fix.ps1'
 $project = Join-Path $hallJoyRoot 'HallJoy\HallJoy.vcxproj'
-$runtime = Join-Path $hallJoyRoot '..\..\build\runtime'
 $outDir = Join-Path $root 'build\obj\ReleaseCandidate\x64'
 $targetName = 'HallJoy'
 $exe = Join-Path $outDir ($targetName + '.exe')
@@ -44,28 +41,10 @@ $vigemInstallerExpectedSize = [long]$vigemInstallerSpec.installerSize
 $vigemInstallerExpectedSha256 = [string]$vigemInstallerSpec.installerSha256
 
 $required = @(
-    (Join-Path $PSScriptRoot 'build_uap_isolation.ps1'),
     (Join-Path $PSScriptRoot 'close_project_halljoy.ps1'),
     (Join-Path $PSScriptRoot 'halljoy_process_identity.ps1'),
     $dependencyLockPath,
     $thirdPartyNoticesPath,
-    $pluginBuild,
-    $soupPatch,
-    (Join-Path $pluginRoot 'abiv0.sun'),
-    (Join-Path $pluginRoot 'abiv1-pluswooting.sun'),
-    (Join-Path $pluginRoot 'abiv0-mad68native.sun'),
-    (Join-Path $pluginRoot 'abiv1-pluswooting-mad68native.sun'),
-    (Join-Path $pluginRoot 'main.cpp'),
-    (Join-Path $pluginRoot 'halljoy_uap_cabi_guard.h'),
-    (Join-Path $pluginRoot 'halljoy_uap_device_identity.h'),
-    (Join-Path $pluginRoot 'halljoy_uap_pinned_owners.h'),
-    (Join-Path $pluginRoot 'halljoy_uap_poll_pacing.h'),
-    (Join-Path $pluginRoot 'halljoy_plugin_telemetry.h'),
-    (Join-Path $pluginRoot 'halljoy_dense_snapshot.h'),
-    (Join-Path $pluginRoot 'halljoy_analog_provider_v2_contract.h'),
-    (Join-Path $pluginRoot 'halljoy_uap_provider_v2.h'),
-    (Join-Path $pluginRoot 'halljoy_uap_provider_v2_projection.h'),
-    (Join-Path $pluginRoot 'halljoy_native_hid_claim.h'),
     $project,
     (Join-Path $hallJoyRoot 'HallJoy\ui_paint_audit.h'),
     (Join-Path $hallJoyRoot 'HallJoy\mad68pr_backend.cpp'),
@@ -197,7 +176,6 @@ $required = @(
     (Join-Path $root 'tools\run_ui_scroll_stress.ps1'),
     (Join-Path $root 'tools\run_long_soak.ps1'),
     (Join-Path $root 'tools\run_storage_migration_test.ps1'),
-    (Join-Path $root 'tools\check_private_uap_abi.py'),
     (Join-Path $root 'tools\analyze_stability_trace.py'),
     (Join-Path $root 'tools\collect_stability_trace.ps1'),
     (Join-Path $root 'tools\COLLECT_STABILITY_TRACE.cmd'),
@@ -254,45 +232,6 @@ if ($projectText -notmatch [regex]::Escape($uapIncludeMarker) -or
     throw 'Clean-layout include preflight failed: HallJoy is not wired to third_party\UniversalAnalogPluginFixed.'
 }
 
-$standardSunText = (Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv0.sun') -Raw) +
-    (Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv1-pluswooting.sun') -Raw)
-$nativeSunText = (Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv0-mad68native.sun') -Raw) +
-    (Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv1-pluswooting-mad68native.sun') -Raw)
-if ($standardSunText -match 'UAP_EXCLUDE_HALLJOY_NATIVE') {
-    throw 'Regression guard failed: standard UAP targets must not exclude MAD68 Pro R.'
-}
-if ($nativeSunText -notmatch 'UAP_EXCLUDE_HALLJOY_NATIVE=1') {
-    throw 'Native UAP targets do not contain the HallJoy native-protocol routing gate.'
-}
-
-function Normalize-UapSun([string]$Text) {
-    $lines = $Text -split "`r?`n" | Where-Object {
-        $_ -notmatch '^\s*name\s+' -and
-        $_ -notmatch 'UAP_EXCLUDE_HALLJOY_NATIVE'
-    }
-    return (($lines | ForEach-Object { $_.TrimEnd() }) -join "`n").Trim()
-}
-$standardAbi0 = Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv0.sun') -Raw
-$nativeAbi0 = Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv0-mad68native.sun') -Raw
-$standardAbi1 = Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv1-pluswooting.sun') -Raw
-$nativeAbi1 = Get-Content -LiteralPath (Join-Path $pluginRoot 'abiv1-pluswooting-mad68native.sun') -Raw
-if ((Normalize-UapSun $standardAbi0) -ne (Normalize-UapSun $nativeAbi0) -or
-    (Normalize-UapSun $standardAbi1) -ne (Normalize-UapSun $nativeAbi1)) {
-    throw 'Regression guard failed: native UAP flags differ from baseline by more than the native routing gate/name.'
-}
-if ($nativeSunText -notmatch 'UAP_DISABLE_HOTPLUG=1' -or $standardSunText -notmatch 'UAP_DISABLE_HOTPLUG=1') {
-    throw 'Regression guard failed: baseline HallJoy UAP hotplug policy was changed.'
-}
-
-$soupPatchText = Get-Content -LiteralPath $soupPatch -Raw
-if ($soupPatchText -notmatch 'HallJoy native analogue pre-open exclusion' -or
-    $soupPatchText -notmatch 'UAP_EXCLUDE_HALLJOY_NATIVE' -or
-    $soupPatchText -notmatch 'halljoy_should_exclude_hid_interface' -or
-    $soupPatchText -match 'HALLJOY_UAP_NATIVE_HID_IDS' -or
-    $soupPatchText -notmatch '\$hidSourceText\.Insert\(\$braceStart \+ 1, \$preOpenBlock\)') {
-    throw 'Regression guard failed: the dedicated UAP does not apply dynamic native routing before Soup CreateFileW.'
-}
-
 $madBackendText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\mad68pr_backend.cpp') -Raw
 $madHeaderText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\mad68pr_backend.h') -Raw
 $madProtocolText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\mad68pr_protocol.h') -Raw
@@ -311,12 +250,10 @@ $vigemProcessClientText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'Hall
 $vigemSupervisorText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\process_generation_supervisor.cpp') -Raw
 $vigemTransportText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\vigem_child_transport.cpp') -Raw
 $appText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\app.cpp') -Raw
-$mainText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\main.cpp') -Raw
 $addressedText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\addressed_analog_backend.cpp') -Raw
 $debugLogText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\debug_log.cpp') -Raw
 $sparkText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\backend_sparklink.inc') -Raw
 $sayoText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\backend_sayo.inc') -Raw
-$uapMainText = Get-Content -LiteralPath (Join-Path $pluginRoot 'main.cpp') -Raw
 if ($madBackendText -notmatch 'Mad68ProR_PrepareProtocolRouting' -or
     $madBackendText -notmatch 'ProbeNativeControlProtocol' -or
     $madBackendText -notmatch 'LooksLikeMad68Family' -or
@@ -334,15 +271,8 @@ if ($madBackendText -notmatch 'Mad68ProR_PrepareProtocolRouting' -or
     $nativeCatalogText -notmatch 'Mad68ProR_GetNativeBackendDescriptor' -or
     $nativeCatalogText -notmatch 'Hex80_GetNativeBackendDescriptor' -or
     $nativeCatalogText -notmatch 'AddressedAnalog_GetNativeBackendDescriptor' -or
-    $nativeRoutingText -notmatch 'HALLJOY_UAP_NATIVE_HID_PATHS' -or
-    $nativeRoutingText -notmatch 'InterfaceClaimRegistry' -or
-    $uapMainText -notmatch 'halljoy_should_exclude_hid_interface' -or
-    $uapMainText -notmatch 'halljoy_uap_native_hid_excluded') {
-    throw 'Native protocol-routing preflight failed: descriptor catalog or native/UAP arbitration is incomplete.'
-}
-if ($mainText -notmatch 'universal native continuation enabled; UAP unavailable for this run' -or
-    $mainText -match 'if \(Mad68ProR_IsProtocolDevicePresent\(\)\)') {
-    throw 'Universal startup preflight failed: UAP preparation fallback is still tied to one MAD68 device.'
+    $nativeRoutingText -notmatch 'InterfaceClaimRegistry') {
+    throw 'Native protocol-routing preflight failed: descriptor catalog or native HID arbitration is incomplete.'
 }
 if ($hexProtocolText -notmatch 'kTravelBuffer = 0x1C' -or
     $hexProtocolText -notmatch 'kTravelInfo = 0x24' -or
@@ -378,7 +308,6 @@ if ($sayoText -notmatch 'attr.VendorID != kSayoVendorId' -or
     $backendText.IndexOf('NativeAnalogBackends_StartPhase(NativeAnalogStartPhase::BeforeUap)') -gt $backendText.IndexOf('wooting_analog_initialise()')) {
     throw 'Sayo protocol-routing preflight failed: same-brand capability validation or pre-UAP ownership claim is incomplete.'
 }
-$analogHostText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\analog_host_client.cpp') -Raw
 $keyboardSubpagesText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\keyboard_subpages.cpp') -Raw
 $debugLogHeaderText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\debug_log.h') -Raw
 $stabilityTraceHeaderText = Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\stability_trace.h') -Raw
@@ -386,9 +315,8 @@ if ($projectText -notmatch 'HALLJOY_MAD68PR_NATIVE;HALLJOY_PRODUCTION' -or
     $projectText -match 'HALLJOY_MAD68PR_NATIVE;HALLJOY_DIAGNOSTIC') {
     throw 'Final-build preflight failed: native target must be production and must not enable file diagnostics.'
 }
-$linkConfigurationCount = ([regex]::Matches($projectText, '<AdditionalDependencies>')).Count
-$synchronizationLibraryCount = ([regex]::Matches($projectText, 'Synchronization\.lib')).Count
-if ($linkConfigurationCount -eq 0 -or $synchronizationLibraryCount -ne $linkConfigurationCount) {
+$addressWakeLinks = ([regex]::Matches($projectText, '<AdditionalDependencies>ViGEmClient[^<]*;Synchronization\.lib;')).Count
+if ($addressWakeLinks -ne 2 -or $projectText -notmatch '<AdditionalDependencies>[^<]*halljoy_mapping\.lib;[^<]*%\(AdditionalDependencies\)') {
     throw 'Linker preflight failed: all HallJoy configurations must link Synchronization.lib for WaitOnAddress/WakeByAddress.'
 }
 if ($realtimeText -notmatch 'WaitOnAddress' -or
@@ -403,7 +331,6 @@ if ($realtimeText -notmatch 'WaitOnAddress' -or
     throw 'Realtime wake preflight failed: final build must use address wakes plus a precise internal output-deadline timer.'
 }
 if ($madBackendText -notmatch '(?s)#if !defined\(HALLJOY_DIAGNOSTIC\).*?Final builds expose live state' -or
-    $analogHostText -notmatch '(?s)#if !defined\(HALLJOY_DIAGNOSTIC\).*?Production telemetry is kept in shared memory' -or
     $debugLogHeaderText -notmatch '#define DebugLog_Write\(\.\.\.\) do \{ if constexpr \(false\)' -or
     $stabilityTraceHeaderText -notmatch '#define StabilityTrace_Write\(\.\.\.\) do \{ if constexpr \(false\)' -or
     $debugLogText -notmatch '(?s)#elif defined\(HALLJOY_PRODUCTION\).*?SetUnhandledExceptionFilter' -or
@@ -480,7 +407,7 @@ if ($madBackendText -notmatch 'HALLJOY_BUILD_ID_W' -or
     $madProtocolText -notmatch 'IsPostSweepAnalogProof') {
     throw 'MAD68 native v3.6 safety/freshness markers are missing.'
 }
-$rawInputRegistrationIndex = $appText.IndexOf('RegisterRawInputDevices(rid, 2')
+$rawInputRegistrationIndex = $appText.IndexOf('RegisterRawInputDevices(devices, _countof(devices)')
 $rawInputPublishedIndex = $appText.IndexOf('g_rawInputRegistered.store(rawInputRegistered')
 $startupFunctionIndex = $appText.IndexOf('static bool AppStartBackendDependents(bool rawInputRegistered')
 $startupFunctionEnd = $appText.IndexOf('static bool EngineRuntimeCloseAdmission', $startupFunctionIndex)
@@ -549,57 +476,6 @@ if ($vigemInstallerSignature.Status -ne 'Valid' -or
 }
 Write-Host "Embedded ViGEmBus installer: exact hash and Nefarius signature verified." -ForegroundColor DarkGray
 
-Write-Host 'Building the embedded UAP with capability-validated native routing...' -ForegroundColor Cyan
-& python (Join-Path $root 'tools/build_cpu_budget.py') --run powershell -NoProfile -ExecutionPolicy Bypass -File $pluginBuild `
-    -ExcludeMad68ProRNative -DependencyLock $dependencyLockPath
-if ($LASTEXITCODE -ne 0) { throw "Plugin build failed: $LASTEXITCODE" }
-
-$patchedHid = Join-Path $root '.cache\uap\Soup\soup\hwHid.cpp'
-if (-not (Test-Path -LiteralPath $patchedHid -PathType Leaf)) {
-    throw "Patched Soup hwHid.cpp was not found: $patchedHid"
-}
-$patchedHidText = Get-Content -LiteralPath $patchedHid -Raw
-$preOpenIndex = $patchedHidText.IndexOf('HallJoy native analogue pre-open exclusion')
-$createFileIndex = $patchedHidText.IndexOf('hid.handle = CreateFileW')
-if ($preOpenIndex -lt 0 -or $createFileIndex -lt 0 -or $preOpenIndex -gt $createFileIndex) {
-    throw 'Regression guard failed: dynamic native routing is not located before Soup CreateFileW.'
-}
-Write-Host 'Verified: the isolated UAP skips only exact HID interface paths validated by a HallJoy native protocol before opening HID.' -ForegroundColor DarkGray
-
-$pluginOut = Join-Path $root 'build\bin\UAP\native\universal-analog-plugin'
-$abi1 = Join-Path $pluginOut 'abiv1.dll'
-if (-not (Test-Path -LiteralPath $abi1)) {
-    throw 'Universal Analog Plugin build did not produce abiv1.dll.'
-}
-$uapAbiCheck = Join-Path $root 'tools\check_private_uap_abi.py'
-. (Join-Path $PSScriptRoot 'build_uap_isolation.ps1')
-Invoke-HallJoyUapIsolation {
-try {
-    $activeHallJoy = @(
-        Get-CimInstance Win32_Process -Filter "Name='HallJoy.exe'" -ErrorAction Stop
-    )
-}
-catch {
-    throw 'Cannot prove an isolated physical-UAP session because HallJoy process enumeration failed.'
-}
-if ($activeHallJoy.Count -ne 0) {
-    $owners = ($activeHallJoy | ForEach-Object {
-        $path = if ($_.ExecutablePath) { [string]$_.ExecutablePath } else { '<unknown>' }
-        "PID=$($_.ProcessId) path=$path"
-    }) -join '; '
-    throw "Official build's physical-UAP runtime gate requires every HallJoy instance to be closed: $owners"
-}
-& python $uapAbiCheck $abi1
-if ($LASTEXITCODE -ne 0) { throw "Private UAP ABI runtime gate failed: $LASTEXITCODE" }
-}
-New-Item -ItemType Directory -Path $runtime -Force | Out-Null
-Copy-Item -LiteralPath $abi1 -Destination (Join-Path $runtime 'universal_analog_abiv1.dll') -Force
-Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $pluginOut) 'abiv1-link.map') -Destination (Join-Path $runtime 'universal_analog_abiv1.map') -Force
-Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $pluginOut) 'abiv1-link-closure.json') -Destination (Join-Path $runtime 'universal_analog_abiv1.json') -Force
-
-# A static audit cannot detect a loader which silently substitutes defaults.
-# The simulator embeds the same runtime resources: materialize them FIRST on a
-# clean checkout, then test file roundtrips with backend initialization forbidden.
 Write-Host 'Running production-linked settings/profile roundtrip tests...' -ForegroundColor Cyan
 & (Join-Path $root 'tools\run_profile_transaction_tests.ps1')
 
@@ -622,9 +498,10 @@ if (-not $msbuild) {
 }
 
 # Rebuild owns compiler intermediates; never recursively erase adjacent runtime data.
-Write-Host "Building $targetName.exe with MAD68 + Hex80 + Addressed + Aula + Spark + Sayo + UAP..." -ForegroundColor Cyan
+Write-Host "Building $targetName.exe with native Rust input..." -ForegroundColor Cyan
 $buildOutput = @(& python (Join-Path $root 'tools/build_cpu_budget.py') --run $msbuild $project `
-    '/t:Rebuild' `
+    '/t:Build' `
+    '/p:HallJoyRustMapping=true' `
     "/p:OutDir=$outDir\" `
     '/p:Configuration=Release' `
     '/p:Platform=x64' `
@@ -647,7 +524,9 @@ if ($productionWarnings.Count -ne 0) {
 Write-Host 'Production warnings: 0.' -ForegroundColor DarkGray
 if (-not (Test-Path -LiteralPath $exe)) { throw "Executable not produced: $exe" }
 
-foreach ($check in @('--halljoy-require-k4-onboard', '--halljoy-support-self-test', '--halljoy-shark-self-test', '--halljoy-mini60-self-test', '--halljoy-na87-native-self-test')) {
+foreach ($check in @('--halljoy-require-no-uap', '--halljoy-require-full-catalog',
+    '--halljoy-rust-mapping-self-test', '--halljoy-test-keychron-far', '--halljoy-test-wooting-rust',
+    '--halljoy-test-razer-rust', '--halljoy-test-drunkdeer-rust', '--halljoy-test-nuphy-rust', '--halljoy-test-madlions-rust', '--halljoy-require-k4-onboard', '--halljoy-support-self-test', '--halljoy-shark-self-test', '--halljoy-mini60-self-test', '--halljoy-na87-native-self-test')) {
     $checkProcess = Start-Process -FilePath $exe -ArgumentList $check -WindowStyle Hidden -PassThru
     if (-not $checkProcess.WaitForExit(30000)) { Stop-Process -InputObject $checkProcess -Force; throw "Release check timed out: $check" }
     if ($checkProcess.ExitCode -ne 0) { throw "Release check failed: $check ($($checkProcess.ExitCode))" }
@@ -706,7 +585,7 @@ $preservedRuntimeNames = @(
     'GlobalProfiles', 'Layouts', 'CurvePresets', 'HallJoy.portable'
 )
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
-& python (Join-Path $root 'tools/verify_embedded_licenses.py') $exe
+& python (Join-Path $root 'tools/verify_embedded_licenses.py') $exe --without-uap
 if ($LASTEXITCODE -ne 0) { throw 'Embedded legal resources verification failed.' }
 & python (Join-Path $root 'tools/check_tester_delivery.py') --exe $exe
 if ($LASTEXITCODE -ne 0) { throw 'Tester admission end-to-end gate failed; running HallJoy was not touched.' }

@@ -1,11 +1,11 @@
 """Read-only Windows PE resource check; does not execute the candidate application."""
+import argparse
 import ctypes
 from ctypes import wintypes as w
 from pathlib import Path
-import sys
 
 
-def verify(exe, root):
+def verify(exe, root, *, without_uap=False):
     api = ctypes.WinDLL('kernel32', use_last_error=True)
     api.LoadLibraryExW.argtypes = [w.LPCWSTR, w.HANDLE, w.DWORD]
     api.LoadLibraryExW.restype = w.HMODULE
@@ -22,8 +22,16 @@ def verify(exe, root):
     if not module:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        for resource_id, name in [(133, 'LICENSE'), (134, 'THIRD_PARTY_NOTICES.md'),
-                                  (131, 'build/runtime/universal_analog_abiv1.dll')]:
+        resources = [(133, 'LICENSE'), (134, 'THIRD_PARTY_NOTICES.md')]
+        if without_uap:
+            if api.FindResourceW(module, 131, 10):
+                raise RuntimeError('Unexpected embedded UAP DLL')
+            error = ctypes.get_last_error()
+            if error != 1814:  # ERROR_RESOURCE_NAME_NOT_FOUND
+                raise ctypes.WinError(error)
+        else:
+            resources.append((131, 'build/runtime/universal_analog_abiv1.dll'))
+        for resource_id, name in resources:
             resource = api.FindResourceW(module, resource_id, 10)
             if not resource:
                 raise RuntimeError('Missing embedded ' + name)
@@ -40,8 +48,14 @@ def verify(exe, root):
             raise RuntimeError('Missing license viewer dialog')
     finally:
         api.FreeLibrary(module)
-    print('Embedded ABI1, LICENSE, notices and viewer: PASS (exact source bytes)')
+    uap = 'UAP absent' if without_uap else 'embedded ABI1'
+    print(f'LICENSE, notices, viewer and {uap}: PASS')
 
 
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]), Path(__file__).resolve().parents[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('exe', type=Path)
+    parser.add_argument('--without-uap', action='store_true',
+                        help='require the UAP DLL resource to be absent')
+    args = parser.parse_args()
+    verify(args.exe, Path(__file__).resolve().parents[1], without_uap=args.without_uap)

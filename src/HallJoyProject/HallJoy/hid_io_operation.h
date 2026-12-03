@@ -1,5 +1,75 @@
 #pragma once
 
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_windows_hid_io.h"
+
+class HidIoOperation final
+{
+public:
+    enum class StartResult : uint32_t { Completed, Pending, Failed };
+
+    explicit HidIoOperation(HANDLE handle, HANDLE reusableEvent = nullptr) {
+        halljoy_win_hid_init_v1(&operation_, handle, reusableEvent);
+    }
+
+    HidIoOperation(const HidIoOperation&) = delete;
+    HidIoOperation& operator=(const HidIoOperation&) = delete;
+    ~HidIoOperation() { halljoy_win_hid_destroy_v1(&operation_); }
+
+    bool IsValid() const {
+        return operation_.device && operation_.device != INVALID_HANDLE_VALUE && Event();
+    }
+
+    HANDLE Event() const { return operation_.overlapped.hEvent; }
+
+    StartResult StartRead(void* buffer, DWORD length, DWORD* error) {
+        return Start(HALLJOY_HID_READ, buffer, length, 0, nullptr, 0, error);
+    }
+
+    StartResult StartWrite(const void* buffer, DWORD length, DWORD* error) {
+        return Start(HALLJOY_HID_WRITE, const_cast<void*>(buffer), length, 0, nullptr, 0, error);
+    }
+
+    StartResult StartControl(DWORD code, void* input, DWORD inputLength,
+                             void* output, DWORD outputLength, DWORD* error) {
+        return Start(HALLJOY_HID_CONTROL_REQUEST, input, inputLength, code, output, outputLength, error);
+    }
+
+    DWORD Wait(DWORD timeout, HANDLE cancel = nullptr) const {
+        return halljoy_win_hid_wait_v1(&operation_, cancel, timeout);
+    }
+
+    bool Finish(DWORD* transferred, DWORD* error, bool wait) {
+        return FinishOperation(transferred, error, wait, false);
+    }
+
+    bool CancelAndDrain(DWORD* transferred, DWORD* error) {
+        return FinishOperation(transferred, error, true, true);
+    }
+
+private:
+    StartResult Start(HallJoyWindowsHidMode mode, void* input, DWORD inputLength,
+                      DWORD code, void* output, DWORD outputLength, DWORD* error) {
+        uint32_t nativeError = 0;
+        const auto started = halljoy_win_hid_start_v1(&operation_, mode, input, inputLength,
+            code, output, outputLength, &nativeError);
+        if (error) *error = nativeError;
+        return static_cast<StartResult>(started);
+    }
+
+    bool FinishOperation(DWORD* transferred, DWORD* error, bool wait, bool cancel) {
+        HallJoyWindowsHidCompletionV1 result{};
+        const auto ok = halljoy_win_hid_finish_v1(&operation_, wait, cancel, &result);
+        if (transferred) *transferred = result.transferred;
+        if (error) *error = result.error;
+        return ok != 0;
+    }
+
+    HallJoyWindowsHidOperationV1 operation_;
+};
+#else
+// The standalone C++ fixtures and legacy configuration provide their original Win32 transport.
+
 // Owns the lifetime of a single overlapped Win32 I/O request.
 //
 // CancelIoEx() only requests cancellation; it does not guarantee that the
@@ -187,3 +257,17 @@ private:
     bool active_ = false;
     OVERLAPPED overlapped_{};
 };
+
+#endif
+
+#if defined(_WIN32)
+namespace halljoy::hid {
+inline HANDLE OpenDevice(const wchar_t* path, DWORD access, DWORD share, DWORD flags) {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_win_hid_open_v1(path, access, share, flags);
+#else
+    return CreateFileW(path, access, share, nullptr, OPEN_EXISTING, flags, nullptr);
+#endif
+}
+}
+#endif

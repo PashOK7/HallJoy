@@ -11,10 +11,15 @@
 #include <functional>
 #include <cwchar>
 #include <string>
+#if defined(HALLJOY_RUST_MAPPING)
+#include <limits>
+#include "halljoy_curve_graph.h"
+#endif
 
 #include <objidl.h>
 #include <gdiplus.h>
 
+#include "ui_language.h"
 #include "keyboard_keysettings_panel_internal.h"
 #include "keyboard_keysettings_panel.h"
 #include "analog_key_codes.h"
@@ -26,6 +31,27 @@
 #include "profile_runtime_gate.h"
 
 using namespace Gdiplus;
+#if defined(HALLJOY_RUST_MAPPING)
+static bool g_rustCurveGraph = true;
+
+static_assert(sizeof(HallJoyCurveGraphDefinition) == 48);
+static_assert(sizeof(HallJoyCurveGraphMorph) == 100);
+static_assert(sizeof(HallJoyCurveGraphPlan) == 2092);
+
+void KeySettingsPanel_EnableRustGraph(bool enabled) { g_rustCurveGraph = enabled; }
+
+static HallJoyCurveGraphDefinition GraphDefinition(const KeyDeadzone& curve)
+{
+    return {{{curve.low, curve.antiDeadzone}, {curve.cp1_x, curve.cp1_y},
+        {curve.cp2_x, curve.cp2_y}, {curve.high, curve.outputCap}},
+        {curve.cp1_w, curve.cp2_w}, curve.curveMode == 1 ? 1u : 0u, curve.invert ? 1u : 0u};
+}
+
+static HallJoyCurveGraphBounds GraphBounds(const RectF& bounds)
+{
+    return {bounds.X, bounds.Y, bounds.Width, bounds.Height};
+}
+#endif
 
 static int S(HWND hwnd, int px) { return WinUtil_ScalePx(hwnd, px); }
 static constexpr const wchar_t* CONFIG_SCROLLY_PROP = L"DD_ConfigScrollY";
@@ -199,7 +225,7 @@ static float EvalLinear(float x, const KeyDeadzone& ks)
     }
 }
 
-static void ComputeYMinMax(const KeyDeadzone& ks, float& outYMin, float& outYMax)
+static void ComputeYMinMaxLegacy(const KeyDeadzone& ks, float& outYMin, float& outYMax)
 {
     if (ks.curveMode == 1) // Linear
     {
@@ -227,6 +253,21 @@ static void ComputeYMinMax(const KeyDeadzone& ks, float& outYMin, float& outYMax
     if (outYMax < outYMin) std::swap(outYMin, outYMax);
 }
 
+static void ComputeYMinMax(const KeyDeadzone& ks, float& outYMin, float& outYMax)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph) {
+        const auto definition = GraphDefinition(ks);
+        HallJoyCurveGraphRange range;
+        halljoy_curve_graph_range(&definition, &range);
+        outYMin = range.min;
+        outYMax = range.max;
+        return;
+    }
+#endif
+    ComputeYMinMaxLegacy(ks, outYMin, outYMax);
+}
+
 static void BuildInfoText(const KeyDeadzone& ks, wchar_t out[256])
 {
     auto pct = [](float f) { return f * 100.0f; };
@@ -234,13 +275,13 @@ static void BuildInfoText(const KeyDeadzone& ks, wchar_t out[256])
     ComputeYMinMax(ks, shownAnti, shownCap);
 
     if (!Ksp_IsKeySelected())
-        swprintf_s(out, 256, L"Global | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%",
+        swprintf_s(out, 256, UiText(L"Global | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%"),
             pct(ks.low), pct(ks.high), pct(shownAnti), pct(shownCap));
     else if (!Ksp_EditingUniqueKey())
-        swprintf_s(out, 256, L"Editing Global via Key 0x%02X | Min: %.1f%% | Max: %.1f%%",
+        swprintf_s(out, 256, UiText(L"Editing Global via Key 0x%02X | Min: %.1f%% | Max: %.1f%%"),
             g_kspSelectedHid, pct(shownAnti), pct(shownCap));
     else
-        swprintf_s(out, 256, L"Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%",
+        swprintf_s(out, 256, UiText(L"Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%"),
             g_kspSelectedHid, pct(ks.low), pct(ks.high), pct(shownAnti), pct(shownCap));
 }
 
@@ -326,19 +367,22 @@ static void DrawHandle(Graphics& g, PointF p, float r, bool filled, Color fill, 
     g.DrawEllipse(&pen, p.X - r, p.Y - r, r * 2, r * 2);
 }
 
-// ---------------- Morph easing helper ----------------
+static float LegacyMorphEase(DWORD elapsed, DWORD duration)
+{
+    float t = duration > 0 ? (float)elapsed / (float)duration : 1.0f;
+    t = std::clamp(t, 0.0f, 1.0f);
+    const float e = t < 0.5f ? 4.0f * t * t * t : 1.0f - powf(-2.0f * t + 2.0f, 3.0f) / 2.0f;
+    return std::clamp(e, 0.0f, 1.0f);
+}
+
 static float MorphEase01()
 {
     if (!g_kspMorph.running) return 1.0f;
-
-    DWORD now = GetTickCount();
-    DWORD dt = now - g_kspMorph.startTick;
-    float t = (g_kspMorph.durationMs > 0) ? (float)dt / (float)g_kspMorph.durationMs : 1.0f;
-    t = std::clamp(t, 0.0f, 1.0f);
-
-    // ease-in-out
-    float e = (t < 0.5f) ? (4.0f * t * t * t) : (1.0f - powf(-2.0f * t + 2.0f, 3.0f) / 2.0f);
-    return std::clamp(e, 0.0f, 1.0f);
+    const DWORD elapsed = GetTickCount() - g_kspMorph.startTick;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph) return halljoy_curve_graph_ease(elapsed, g_kspMorph.durationMs);
+#endif
+    return LegacyMorphEase(elapsed, g_kspMorph.durationMs);
 }
 
 // ---------------- Morph evaluation as parametric curve (no inverse y(x)) ----------------
@@ -386,16 +430,15 @@ static CurveMath::Vec2 EvalCurvePointT(const KeyDeadzone& ks, float t)
     return CurveMath::EvalRationalBezier(c, t);
 }
 
-static void BuildCurvePath(GraphicsPath& curvePath, const RectF& inner,
-    const KeyDeadzone& ks, bool isMorphing, float& yMin, float& yMax)
+static void BuildCurvePathLegacy(GraphicsPath& curvePath, const RectF& inner,
+    const KeyDeadzone& ks, const KeyDeadzone& from, const KeyDeadzone& to,
+    bool isMorphing, float ease, float& yMin, float& yMax)
 {
     yMin = 0.0f;
     yMax = 1.0f;
 
     if (isMorphing)
     {
-        float e = MorphEase01();
-
         // Parametric morph sampling eliminates staircase artifacts at extreme weights
         constexpr int N = 260;
         std::vector<PointF> pts;
@@ -414,12 +457,12 @@ static void BuildCurvePath(GraphicsPath& curvePath, const RectF& inner,
         {
             float t = (float)i / (float)(N - 1);
 
-            CurveMath::Vec2 a = EvalCurvePointT(g_kspMorph.fromKs, t);
-            CurveMath::Vec2 b = EvalCurvePointT(g_kspMorph.toKs, t);
+            CurveMath::Vec2 a = EvalCurvePointT(from, t);
+            CurveMath::Vec2 b = EvalCurvePointT(to, t);
 
             CurveMath::Vec2 p{
-                a.x + (b.x - a.x) * e,
-                a.y + (b.y - a.y) * e
+                a.x + (b.x - a.x) * ease,
+                a.y + (b.y - a.y) * ease
             };
 
             p.x = std::clamp(p.x, 0.0f, 1.0f);
@@ -436,7 +479,7 @@ static void BuildCurvePath(GraphicsPath& curvePath, const RectF& inner,
     }
     else
     {
-        ComputeYMinMax(ks, yMin, yMax);
+        ComputeYMinMaxLegacy(ks, yMin, yMax);
 
         auto toScr = [&](float x, float y) -> PointF {
             x = std::clamp(x, 0.0f, 1.0f);
@@ -470,6 +513,29 @@ static void BuildCurvePath(GraphicsPath& curvePath, const RectF& inner,
         }
     }
 
+}
+
+static void BuildCurvePath(GraphicsPath& curvePath, const RectF& inner,
+    const KeyDeadzone& ks, bool morphing, float& yMin, float& yMax)
+{
+    const float ease = morphing ? MorphEase01() : 1.0f;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph) {
+        const auto definition = GraphDefinition(ks);
+        HallJoyCurveGraphMorph morph;
+        if (morphing) morph = {GraphDefinition(g_kspMorph.fromKs), GraphDefinition(g_kspMorph.toKs), ease};
+        HallJoyCurveGraphPlan plan;
+        halljoy_curve_graph_plan(&definition, GraphBounds(inner), morphing ? &morph : nullptr, &plan);
+        yMin = plan.range.min;
+        yMax = plan.range.max;
+        PointF points[HallJoyCurveGraphMaxPoints];
+        for (uint32_t i = 0; i < plan.count; ++i)
+            points[i] = PointF(plan.points[i].x, plan.points[i].y);
+        curvePath.AddLines(points, static_cast<INT>(plan.count));
+        return;
+    }
+#endif
+    BuildCurvePathLegacy(curvePath, inner, ks, g_kspMorph.fromKs, g_kspMorph.toKs, morphing, ease, yMin, yMax);
 }
 
 static bool SameKs2(const KeyDeadzone& a, const KeyDeadzone& b);
@@ -778,15 +844,9 @@ static void RenderGraphToDC(HDC dc, int w, int h, const KeyDeadzone& ks, bool mo
 // ----------------------------------------------------------------------------
 // Live Marker
 // ----------------------------------------------------------------------------
-static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDeadzone& ks, bool morphing)
+static PointF LegacyMarkerPoint(const RectF& inner, const KeyDeadzone& ks,
+    const KeyDeadzone& from, const KeyDeadzone& to, bool morphing, float ease, float raw, float out)
 {
-    if (!Ksp_IsKeySelected()) return;
-    uint16_t hid = g_kspSelectedHid;
-    if (!halljoy::keycode::IsSupported(hid)) return;
-
-    float raw = (float)BackendUI_GetRawMilli(hid) / 1000.0f;
-    float out = (float)BackendUI_GetAnalogMilli(hid)/1000.f;
-    if(KeySettingsPanel_ActiveBinding(nullptr,nullptr))out=KeySettingsPanel_ApplySelectedCurve(raw);
     raw = std::clamp(raw, 0.0f, 1.0f);
     out = std::clamp(out, 0.0f, 1.0f);
 
@@ -807,10 +867,9 @@ static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDead
     float yCurve = 0.0f;
     if (morphing)
     {
-        float e = MorphEase01();
-        float y1 = evalExactY(g_kspMorph.fromKs);
-        float y2 = evalExactY(g_kspMorph.toKs);
-        yCurve = y1 + (y2 - y1) * e;
+        float y1 = evalExactY(from);
+        float y2 = evalExactY(to);
+        yCurve = y1 + (y2 - y1) * ease;
     }
     else
     {
@@ -833,7 +892,36 @@ static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDead
     }
     y = std::clamp(y, 0.0f, 1.0f);
 
-    PointF p(inner.X + x * inner.Width, inner.GetBottom() - y * inner.Height);
+    return PointF(inner.X + x * inner.Width, inner.GetBottom() - y * inner.Height);
+
+}
+
+static PointF MarkerPoint(const RectF& inner, const KeyDeadzone& ks, bool morphing, float raw, float out)
+{
+    const float ease = morphing ? MorphEase01() : 1.0f;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph) {
+        const auto definition = GraphDefinition(ks);
+        HallJoyCurveGraphMorph morph;
+        if (morphing) morph = {GraphDefinition(g_kspMorph.fromKs), GraphDefinition(g_kspMorph.toKs), ease};
+        HallJoyCurveGraphPoint point;
+        halljoy_curve_graph_marker(&definition, GraphBounds(inner), morphing ? &morph : nullptr, raw, out, &point);
+        return PointF(point.x, point.y);
+    }
+#endif
+    return LegacyMarkerPoint(inner, ks, g_kspMorph.fromKs, g_kspMorph.toKs, morphing, ease, raw, out);
+}
+
+static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDeadzone& ks, bool morphing)
+{
+    if (!Ksp_IsKeySelected()) return;
+    uint16_t hid = g_kspSelectedHid;
+    if (!halljoy::keycode::IsSupported(hid)) return;
+
+    float raw = (float)BackendUI_GetRawMilli(hid) / 1000.0f;
+    float out = (float)BackendUI_GetAnalogMilli(hid)/1000.f;
+    if(KeySettingsPanel_ActiveBinding(nullptr,nullptr))out=KeySettingsPanel_ApplySelectedCurve(raw);
+    const PointF p = MarkerPoint(inner, ks, morphing, raw, out);
 
     {
         Pen vx(Color(70, 255, 255, 255), 1.0f);
@@ -859,6 +947,110 @@ static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDead
 }
 
 // ---------------- Mouse interaction ----------------
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool KeySettingsPanel_TestRustGraph()
+{
+    struct RestoreMode {
+        bool enabled;
+        ~RestoreMode() { KeySettingsPanel_EnableRustGraph(enabled); }
+    } restore{g_rustCurveGraph};
+
+    struct GdiSession {
+        ULONG_PTR token{};
+        ~GdiSession() { if (token) GdiplusShutdown(token); }
+    } gdi;
+    GdiplusStartupInput input;
+    if (GdiplusStartup(&gdi.token, &input, nullptr) != Ok) return false;
+
+    auto close = [](float a, float b) { return std::fabs(a - b) <= 0.00015f; };
+    KeyDeadzone curves[4]{};
+    for (auto& curve : curves) {
+        curve.low = 0.07f; curve.high = 0.94f;
+        curve.antiDeadzone = 0.13f; curve.outputCap = 0.91f;
+        curve.cp1_x = 0.19f; curve.cp1_y = 0.75f;
+        curve.cp2_x = 0.79f; curve.cp2_y = 0.31f;
+        curve.curveMode = 0; curve.invert = false;
+    }
+    curves[0].cp1_w = 0.17f; curves[0].cp2_w = 0.68f;
+    curves[1].cp1_w = 1.0f; curves[1].cp2_w = 0.0f;
+    curves[1].cp1_y = 1.0f; curves[1].invert = true;
+    curves[2] = curves[0]; curves[2].curveMode = 1;
+    curves[2].cp1_x = curves[2].low; curves[2].cp1_y = curves[2].antiDeadzone;
+    curves[3] = curves[1]; curves[3].curveMode = 1;
+    curves[3].cp2_x = curves[3].high; curves[3].cp2_y = curves[3].outputCap;
+
+    for (unsigned elapsed = 0; elapsed <= 200; ++elapsed) {
+        if (!close(halljoy_curve_graph_ease(elapsed, 140), LegacyMorphEase(elapsed, 140)))
+            return false;
+    }
+    for (const RectF bounds : {RectF(8, 24, 312, 156), RectF(-5, -81, 490, 276)}) {
+        for (const KeyDeadzone& curve : curves) {
+            const auto definition = GraphDefinition(curve);
+            for (const KeyDeadzone& to : curves) {
+                for (float fraction : {-1.0f, 0.0f, 0.09f, 0.5f, 0.94f, 1.0f}) {
+                    const bool moving = fraction >= 0.0f;
+                    const HallJoyCurveGraphMorph morph{definition, GraphDefinition(to), fraction};
+                    HallJoyCurveGraphPlan plan;
+                    halljoy_curve_graph_plan(&definition, GraphBounds(bounds), moving ? &morph : nullptr, &plan);
+                    GraphicsPath reference;
+                    float min = 0.0f, max = 1.0f;
+                    BuildCurvePathLegacy(reference, bounds, curve, curve, to, moving, fraction, min, max);
+                    if (reference.GetPointCount() != static_cast<INT>(plan.count) ||
+                        !close(min, plan.range.min) || !close(max, plan.range.max))
+                        return false;
+                    PointF points[HallJoyCurveGraphMaxPoints];
+                    if (reference.GetPathPoints(points, static_cast<INT>(plan.count)) != Ok)
+                        return false;
+                    for (unsigned index = 0; index < plan.count; ++index) {
+                        if (!close(points[index].X, plan.points[index].x) ||
+                            !close(points[index].Y, plan.points[index].y))
+                            return false;
+                    }
+
+                    for (unsigned step = 0; step <= 40; ++step) {
+                        const float raw = step / 40.0f;
+                        for (float output : {0.0f, 0.76f, 1.0f, std::numeric_limits<float>::quiet_NaN()}) {
+                            const PointF expected = LegacyMarkerPoint(bounds, curve, curve, to, moving, fraction, raw, output);
+                            HallJoyCurveGraphPoint actual;
+                            halljoy_curve_graph_marker(&definition, GraphBounds(bounds), moving ? &morph : nullptr,
+                                raw, output, &actual);
+                            if (!close(expected.X, actual.x) || !close(expected.Y, actual.y))
+                                return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Render the actual stationary graph, including sibling curves and zones.
+    constexpr int width = 614, height = 190;
+    std::vector<uint32_t> legacy(width * height), rust(width * height);
+    for (const KeyDeadzone& curve : curves) {
+        const std::vector<KeyDeadzone> siblings{curves[0], curves[1], curves[2], curves[2]};
+        for (bool useRust : {false, true}) {
+            auto& pixels = useRust ? rust : legacy;
+            std::fill(pixels.begin(), pixels.end(), 0xff1c1c1cu);
+            Bitmap bitmap(width, height, width * sizeof(uint32_t), PixelFormat32bppPARGB,
+                reinterpret_cast<BYTE*>(pixels.data()));
+            Graphics graphics(&bitmap);
+            graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+            graphics.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+            KeySettingsPanel_EnableRustGraph(useRust);
+            RenderGraphContent(graphics, RectF(8, 8, 598, 174), curve, false, siblings);
+            if (graphics.GetLastStatus() != Ok) return false;
+            graphics.Flush(FlushIntentionSync);
+        }
+        if (legacy != rust || std::all_of(rust.begin(), rust.end(), [](uint32_t pixel) {
+                return pixel == 0xff1c1c1cu;
+            }))
+            return false;
+    }
+    return true;
+}
+#endif
+
 static float DistSq2(PointF a, POINT b)
 {
     float dx = a.X - (float)b.x;

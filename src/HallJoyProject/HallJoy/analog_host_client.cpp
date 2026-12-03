@@ -7,8 +7,8 @@
 #include <dbghelp.h>
 #include <cfgmgr32.h>
 #include <hidsdi.h>
-#include "halljoy_uap_discovery_policy.h"
-#include "halljoy_native_hid_claim.h"
+#include <hidpi.h>
+#include "uap_standby_policy.h"
 #pragma comment(lib, "cfgmgr32.lib")
 
 #include <algorithm>
@@ -23,6 +23,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "analog_host_client.h"
@@ -38,6 +39,10 @@
 #include "embedded_analog_stack.h"
 #include "halljoy_uap_provider_v2_projection.h"
 #include "monotonic_time.h"
+#include "native_analog_backend_registry.h"
+#include "native_hid_interface_claim_registry.h"
+#include "native_hid_inventory.h"
+#include "perf_trace.h"
 #include "provider_v2_data_plane_windows.h"
 #include "provider_v2_snapshot_broker.h"
 #include "realtime_loop.h"
@@ -61,6 +66,7 @@ namespace
     constexpr ULONGLONG kHostStatsIntervalMs = 10000;
     constexpr DWORD kHostExitProviderPlaneResize = 0xE0485632u;
     constexpr DWORD kHostExitDeviceRefresh = 0xE0484456u;
+    constexpr DWORD kHostExitPluginLoadFailed = 34;
 #if defined(HALLJOY_DIAGNOSTIC)
     constexpr bool kUseChildDebugger = true;
 #else
@@ -70,22 +76,55 @@ namespace
     constexpr bool kUseChildDebugger = false;
 #endif
 
-    // Metadata-only topology: do not open HID or query USB descriptors here.
-    bool ReadUapTopology(std::vector<std::string>& paths) {
-        GUID guid{};HidD_GetHidGuid(&guid);
-        for(unsigned attempt=0;attempt<3;++attempt) {
-            ULONG count=0;
-            if(CM_Get_Device_Interface_List_SizeW(&count,&guid,nullptr,CM_GET_DEVICE_INTERFACE_LIST_PRESENT)!=CR_SUCCESS)return false;
-            if(!count || count>1024*1024)return false;
-            std::vector<wchar_t> buffer(count,0);
-            const auto result=CM_Get_Device_Interface_ListW(&guid,nullptr,buffer.data(),count,CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
-            if(result==CR_BUFFER_SMALL)continue;
-            if(result!=CR_SUCCESS)return false;
-            paths.clear();
-            for(const wchar_t* p=buffer.data();*p;p+=wcslen(p)+1)
-                if(halljoy::uap_discovery::MayUsePath(p))paths.push_back(halljoy::native_hid::MakeInterfaceClaimToken(p));
-            std::sort(paths.begin(),paths.end());return true;
-        }
+    // The running child's topology comparison does not open HID interfaces.
+    bool ReadHidTopology(std::vector<std::string>& paths, bool uapOnly = true)
+    {
+        std::vector<wchar_t> buffer;
+        if (!halljoy::native_hid::ReadPresentInterfaces(buffer)) return false;
+        paths.clear();
+        for (const wchar_t* p = buffer.data(); *p; p += wcslen(p) + 1)
+            if (!uapOnly || halljoy::uap_discovery::MayUsePath(p))
+                paths.push_back(halljoy::native_hid::MakeInterfaceClaimToken(p));
+        std::sort(paths.begin(), paths.end());
+        return true;
+    }
+
+    bool UseUapStandby() noexcept
+    {
+#if defined(HALLJOY_RUST_MAPPING) && !defined(HALLJOY_ANALOG_SIMULATOR) && !defined(HALLJOY_DIAGNOSTIC)
+        const auto command = GetCommandLineW();
+        return !wcsstr(command, L"--halljoy-test-k4-uap-capture") &&
+            !wcsstr(command, L"--halljoy-test-uap-provider-v2-dual-capture");
+#else
+        return false;
+#endif
+    }
+
+    bool MayUseUapCollection(const wchar_t* path)
+    {
+        const HANDLE device = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (device == INVALID_HANDLE_VALUE) return true;
+        HIDD_ATTRIBUTES attributes{};
+        attributes.Size = sizeof(attributes);
+        PHIDP_PREPARSED_DATA prepared = nullptr;
+        HIDP_CAPS caps{};
+        const bool known = HidD_GetAttributes(device, &attributes) &&
+            HidD_GetPreparsedData(device, &prepared) &&
+            HidP_GetCaps(prepared, &caps) == HIDP_STATUS_SUCCESS;
+        if (prepared) HidD_FreePreparsedData(prepared);
+        CloseHandle(device);
+        return !known || halljoy::uap_discovery::MayUseCollection(
+            attributes.VendorID, attributes.ProductID, caps.UsagePage, caps.Usage);
+    }
+
+    bool HasPossibleUapSource()
+    {
+        std::vector<wchar_t> buffer;
+        if (!halljoy::native_hid::ReadPresentInterfaces(buffer)) return true;
+        for (const wchar_t* p = buffer.data(); *p; p += wcslen(p) + 1)
+            if (halljoy::uap_discovery::MayUsePath(p) && !NativeAnalogRouting_IsClaimed(p) &&
+                MayUseUapCollection(p)) return true;
         return false;
     }
 
@@ -96,6 +135,7 @@ namespace
         SharedState* shared = nullptr;
         HANDLE stopEvent = nullptr;
         HANDLE snapshotEvent = nullptr;
+        HANDLE deviceRefreshEvent = nullptr;
         HANDLE ownerProcess = nullptr;
         HANDLE snapshotBridgeThread = nullptr;
         HANDLE supervisorThread = nullptr;
@@ -817,7 +857,7 @@ namespace
             CloseHandle(stopEvent);
             UnmapViewOfFile(shared);
             CloseHandle(mapping);
-            return 34;
+            return kHostExitPluginLoadFailed;
         }
         if (!LoadHostApi(api, launch.privatePluginPath))
         {
@@ -830,7 +870,7 @@ namespace
             CloseHandle(stopEvent);
             UnmapViewOfFile(shared);
             CloseHandle(mapping);
-            return 34;
+            return kHostExitPluginLoadFailed;
         }
         CloseHandle(verifiedPluginLease);
 
@@ -1903,6 +1943,61 @@ namespace
         return true;
     }
 
+    bool WaitForPossibleUapSource()
+    {
+        bool standby = false;
+        const HANDLE waits[] = {g_client.stopEvent, g_client.deviceRefreshEvent};
+        while (!g_client.stopping.load(std::memory_order_acquire))
+        {
+            const auto before = g_client.deviceRefreshGeneration.load(std::memory_order_acquire);
+            if (HasPossibleUapSource())
+            {
+                if (!standby) return true;
+                std::vector<std::string> presentHidPaths;
+                if (!ReadHidTopology(presentHidPaths, false)) return true;
+                NativeAnalogBackends_ReprobeBeforeUapRestart(presentHidPaths);
+                if (HasPossibleUapSource()) return true;
+            }
+            if (!standby)
+            {
+                InterlockedExchange(&g_client.shared->initResult, 0);
+                InterlockedExchange(&g_client.shared->transportError, 0);
+                InvalidateSnapshot(g_client.shared, Status_Standby, 0, g_client.snapshotEvent);
+                SupportLog_Event("uap.standby", 1);
+                standby = true;
+            }
+            if (before != g_client.deviceRefreshGeneration.load(std::memory_order_acquire)) continue;
+            const DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+            if (wait == WAIT_OBJECT_0) return false;
+            if (wait != WAIT_OBJECT_0 + 1) return true; // Fall back to the normal host on a wait failure.
+        }
+        return false;
+    }
+
+    bool PreparePrivatePluginForLaunch()
+    {
+#if defined(HALLJOY_RUST_MAPPING)
+        if (g_client.privatePluginPath.empty())
+        {
+            const auto start = halljoy::perf::Now();
+            const bool prepared = EmbeddedAnalogStack_Prepare(GetModuleHandleW(nullptr));
+            halljoy::perf::Span("analog.host.private_uap_prepare", 0, start);
+            auto runtime = EmbeddedAnalogStack_GetRuntimeInfo();
+            if (!prepared || runtime.pluginPath.empty())
+            {
+                const DWORD error = runtime.lastError ? runtime.lastError : ERROR_MOD_NOT_FOUND;
+                PublishHostError(g_client.shared, static_cast<LONG>(error),
+                    WootingAnalogResult_DLLNotFound);
+                SupportLog_Event("uap.private_prepare_failed", 0, SupportLog_Win32(error));
+                return false;
+            }
+            g_client.privatePluginPath = std::move(runtime.pluginPath);
+            SupportLog_Event("uap.private_prepared", 1);
+        }
+#endif
+        return true;
+    }
+
     DWORD SupervisorThreadProcImpl()
     {
         if constexpr (kUseChildDebugger)
@@ -1919,6 +2014,9 @@ namespace
         g_client.unplannedRestarts.store(0, std::memory_order_release);
         while (!g_client.stopping.load(std::memory_order_acquire))
         {
+            if (g_client.deviceRefreshEvent && !WaitForPossibleUapSource())
+                break;
+            if (g_client.stopping.load(std::memory_order_acquire)) break;
             if (g_client.shared)
             {
                 InvalidateSnapshot(g_client.shared,
@@ -1927,6 +2025,16 @@ namespace
                 InterlockedExchange(&g_client.shared->restartCount, restartCount);
                 InterlockedExchange(&g_client.shared->transportError, 0);
             }
+
+            if (!PreparePrivatePluginForLaunch())
+            {
+                if (WaitForSingleObject(g_client.stopEvent, kRestartDelayMs) != WAIT_TIMEOUT)
+                    break;
+                g_client.unplannedRestarts.fetch_add(1, std::memory_order_release);
+                ++restartCount;
+                continue;
+            }
+            if (g_client.stopping.load(std::memory_order_acquire)) break;
 
             DWORD providerPlaneError = ERROR_SUCCESS;
             if (!PrepareProviderPlaneForChild(&providerPlaneError))
@@ -1947,22 +2055,26 @@ namespace
                 continue;
             }
 
-            std::vector<std::string> uapTopology;
-            bool topologyKnown = ReadUapTopology(uapTopology);
             std::uint64_t deviceRefreshGenerationAtLaunch =
                 g_client.deviceRefreshGeneration.load(std::memory_order_acquire);
+            std::vector<std::string> uapTopology;
+            bool topologyKnown = ReadHidTopology(uapTopology);
 
             PROCESS_INFORMATION pi{};
+            std::string uapExclusions;
             g_client.expectedHostPid.store(0, std::memory_order_release);
-            const bool created = CreateHostProcess(pi);
+            auto nativeDiscoveryLease = NativeAnalogBackends_LockDiscoveryForFallback();
+            const bool created = NativeAnalogRouting_CreateUapChild(uapExclusions,
+                [&] { return CreateHostProcess(pi); });
+            const DWORD createError = created ? ERROR_SUCCESS : GetLastError();
             g_client.providerPlane.CloseWriterHandleInParent();
             if (!created)
             {
-                const DWORD error = GetLastError();
+                nativeDiscoveryLease.unlock();
                 if (g_client.shared)
-                    PublishHostError(g_client.shared, static_cast<LONG>(error), WootingAnalogResult_Failure);
-                DebugLog_Write(L"[analog.host] CreateProcess failed err=%lu", error);
-                SupportLog_ReportFailure("uap.create_process_failed", error);
+                    PublishHostError(g_client.shared, static_cast<LONG>(createError), WootingAnalogResult_Failure);
+                DebugLog_Write(L"[analog.host] child launch failed err=%lu", createError);
+                SupportLog_ReportFailure("uap.create_process_failed", createError);
                 if (WaitForSingleObject(g_client.stopEvent, kRestartDelayMs) == WAIT_OBJECT_0)
                     break;
                 g_client.unplannedRestarts.fetch_add(1, std::memory_order_release);
@@ -1977,10 +2089,15 @@ namespace
                 if (pi.hProcess)
                 {
                     TerminateProcess(pi.hProcess, invalidProcessInfo);
+                    // This is a defensive path. Retain the discovery lease as
+                    // long as the unexpectedly incomplete process can use HID.
+                    while (WaitForSingleObject(pi.hProcess, 250) != WAIT_OBJECT_0)
+                        Sleep(100);
                     CloseHandle(pi.hProcess);
                 }
                 if (pi.hThread)
                     CloseHandle(pi.hThread);
+                nativeDiscoveryLease.unlock();
                 PublishHostError(g_client.shared, static_cast<LONG>(invalidProcessInfo), WootingAnalogResult_Failure);
                 StabilityTrace_WriteCritical(L"ERROR", L"analog-host", L"child.invalid_process_info",
                     L"process_handle=%d thread_handle=%d restart_blocked=0",
@@ -1991,6 +2108,7 @@ namespace
                 ++restartCount;
                 continue;
             }
+            halljoy::native_hid::RemoveClaimedInterfaces(uapTopology, uapExclusions);
             g_client.expectedHostPid.store(pi.dwProcessId, std::memory_order_release);
             bool restartAllowed = true;
             if (!AssignProcessToJobObject(g_client.job, pi.hProcess))
@@ -2026,12 +2144,13 @@ namespace
                 }
 
                 // A broadcast can describe our own virtual controller or an
-                // unrelated HID. Restart UAP only when its possible sources change.
+                // unrelated HID. Compare sources this particular child can open.
                 const auto refreshGeneration=g_client.deviceRefreshGeneration.load(std::memory_order_acquire);
                 if (!g_client.stopping.load(std::memory_order_acquire) &&
                     refreshGeneration != deviceRefreshGenerationAtLaunch) {
                     std::vector<std::string> observed;
-                    if(ReadUapTopology(observed)) {
+                    if(ReadHidTopology(observed)) {
+                        halljoy::native_hid::RemoveClaimedInterfaces(observed, uapExclusions);
                         deviceRefreshGenerationAtLaunch=refreshGeneration;
                         const bool changed=!topologyKnown || observed!=uapTopology;
                         topologyKnown=true;uapTopology=std::move(observed);
@@ -2190,6 +2309,10 @@ namespace
                     L"pid=%lu restart_blocked=1", pi.dwProcessId);
             }
             GetExitCodeProcess(pi.hProcess, &processExitCode);
+#if defined(HALLJOY_RUST_MAPPING)
+            if (processExitCode == kHostExitPluginLoadFailed)
+                g_client.privatePluginPath.clear();
+#endif
             SupportLog_Event("uap.child_exit", processExitCode);
             const bool expectedHostRestart = processExitCode == kHostExitProviderPlaneResize ||
                 processExitCode == kHostExitDeviceRefresh;
@@ -2199,6 +2322,7 @@ namespace
             if (pi.hThread)
                 CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
+            nativeDiscoveryLease.unlock();
 
             bool immediateRestart = false;
             if (!ApplyProviderPlaneDemandAfterReap(
@@ -2241,6 +2365,13 @@ namespace
             if (g_client.stopping.load(std::memory_order_acquire) || !restartAllowed ||
                 g_client.restartBlocked.load(std::memory_order_acquire))
                 break;
+            if (processExitCode == kHostExitDeviceRefresh)
+            {
+                std::vector<std::string> presentHidPaths;
+                if (ReadHidTopology(presentHidPaths, false))
+                    NativeAnalogBackends_ReprobeBeforeUapRestart(presentHidPaths);
+                immediateRestart = true;
+            }
             if (!expectedHostRestart)
                 g_client.unplannedRestarts.fetch_add(1, std::memory_order_release);
             ++restartCount;
@@ -2642,7 +2773,7 @@ namespace
     bool ClientOwnsResourcesLocked() noexcept
     {
         return g_client.mapping || g_client.shared || g_client.stopEvent ||
-            g_client.snapshotEvent || g_client.ownerProcess || g_client.snapshotBridgeThread ||
+            g_client.snapshotEvent || g_client.deviceRefreshEvent || g_client.ownerProcess || g_client.snapshotBridgeThread ||
             g_client.supervisorThread || g_client.supervisorReadyEvent || g_client.job ||
             g_client.providerPlane.OwnsResources();
     }
@@ -2675,6 +2806,7 @@ namespace
         if (g_client.mapping) CloseHandle(g_client.mapping);
         if (g_client.stopEvent) CloseHandle(g_client.stopEvent);
         if (g_client.snapshotEvent) CloseHandle(g_client.snapshotEvent);
+        if (g_client.deviceRefreshEvent) CloseHandle(g_client.deviceRefreshEvent);
         if (g_client.ownerProcess) CloseHandle(g_client.ownerProcess);
         if (g_client.supervisorReadyEvent) CloseHandle(g_client.supervisorReadyEvent);
         if (g_client.job) CloseHandle(g_client.job);
@@ -2685,6 +2817,8 @@ namespace
         g_client.mapping = nullptr;
         g_client.stopEvent = nullptr;
         g_client.snapshotEvent = nullptr;
+        g_client.deviceRefreshEvent = nullptr;
+        g_client.privatePluginPath.clear();
         g_client.ownerProcess = nullptr;
         g_client.supervisorReadyEvent = nullptr;
         g_client.expectedHostPid.store(0, std::memory_order_release);
@@ -2742,16 +2876,19 @@ namespace
             return false;
         }
 
-        g_client.privatePluginPath = EmbeddedAnalogStack_PrivatePluginPath();
+#if !defined(HALLJOY_RUST_MAPPING)
+        auto runtime = EmbeddedAnalogStack_GetRuntimeInfo();
+        g_client.privatePluginPath = std::move(runtime.pluginPath);
         if (g_client.privatePluginPath.empty())
         {
-            const DWORD error = EmbeddedAnalogStack_LastError();
+            const DWORD error = runtime.lastError;
             (void)g_client.lifecycle.FailStartBeforeWorker(start.generation, error);
             ReleaseSRWLockExclusive(&g_client.lock);
             DebugLog_Write(L"[analog.host] private UAP path is unavailable err=%lu",
                 error);
             return false;
         }
+#endif
 
         g_client.ownerPid = GetCurrentProcessId();
         if (!GenerateLaunchNonce(g_client.nonce))
@@ -2812,6 +2949,8 @@ namespace
             if (!g_client.snapshotEvent)
                 resourceError = GetLastError();
         }
+        if (resourceError == ERROR_SUCCESS && UseUapStandby())
+            g_client.deviceRefreshEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (resourceError == ERROR_SUCCESS && !DuplicateHandle(
             GetCurrentProcess(),
             GetCurrentProcess(),
@@ -2979,8 +3118,29 @@ bool AnalogHost_TryRunCommand(int& exitCode)
     return true;
 }
 
+bool AnalogHostClient_NativeOnly() noexcept
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    static const bool selected = []() noexcept {
+        int count = 0;
+        LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
+        if (!args) return false;
+        bool matched = false;
+        for (int i = 1; i < count; ++i)
+            matched = matched || wcscmp(args[i], L"--halljoy-native-only") == 0;
+        LocalFree(args);
+        return matched;
+    }();
+    return selected;
+#else
+    return false;
+#endif
+}
+
 int AnalogHostClient_Initialise()
 {
+    if (AnalogHostClient_NativeOnly())
+        return WootingAnalogResult_NotAvailable;
     if (!EnsureClientResources())
         return WootingAnalogResult_Failure;
 
@@ -2988,6 +3148,7 @@ int AnalogHostClient_Initialise()
     while (GetTickCount64() < deadline)
     {
         const LONG status = InterlockedCompareExchange(&g_client.shared->status, 0, 0);
+        if (status == Status_Standby) return 0;
         if (status == Status_Ready)
         {
             const DWORD expectedHostPid = g_client.expectedHostPid.load(std::memory_order_acquire);
@@ -3054,14 +3215,18 @@ bool AnalogHostClient_RequestDeviceRefresh() noexcept
     return false;
 #endif
 
+    AcquireSRWLockShared(&g_client.lock);
     if (g_client.stopping.load(std::memory_order_acquire) ||
         g_client.restartBlocked.load(std::memory_order_acquire) ||
         g_client.lifecycle.State() != halljoy::lifecycle::WorkerState::Running)
     {
+        ReleaseSRWLockShared(&g_client.lock);
         return false;
     }
     g_client.deviceRefreshGeneration.fetch_add(1,
         std::memory_order_release);
+    if (g_client.deviceRefreshEvent) SetEvent(g_client.deviceRefreshEvent);
+    ReleaseSRWLockShared(&g_client.lock);
     return true;
 }
 
@@ -3489,10 +3654,14 @@ WootingAnalogResult AnalogHostClient_Uninitialise()
 
 WootingAnalogResult AnalogHostClient_SetKeycodeMode(WootingAnalog_KeycodeType mode)
 {
-    if (!g_client.shared || !AnalogHostClient_IsInitialised())
+    if (!g_client.shared)
         return WootingAnalogResult_UnInitialized;
+    const bool standby = InterlockedCompareExchange(&g_client.shared->status, 0, 0) == Status_Standby;
+    if (!standby && !AnalogHostClient_IsInitialised()) return WootingAnalogResult_UnInitialized;
     if (mode < WootingAnalog_KeycodeType_HID || mode > WootingAnalog_KeycodeType_VirtualKeyTranslate)
         return WootingAnalogResult_InvalidArgument;
+    if (standby) return mode == WootingAnalog_KeycodeType_HID ? WootingAnalogResult_Ok :
+        WootingAnalogResult_NotAvailable;
     InterlockedExchange(&g_client.shared->requestedKeycodeMode, static_cast<LONG>(mode));
     const ULONGLONG deadline = GetTickCount64() + 500;
     while (GetTickCount64() < deadline)
@@ -3513,6 +3682,7 @@ int AnalogHostClient_GetConnectedDevicesInfo(WootingAnalog_DeviceInfo_FFI** buff
     std::fill_n(buffer, len, nullptr);
 
     SharedState* shared = g_client.shared;
+    if (shared && InterlockedCompareExchange(&shared->status, 0, 0) == Status_Standby) return 0;
     if (!shared || !AnalogHostClient_IsInitialised())
         return WootingAnalogResult_UnInitialized;
 

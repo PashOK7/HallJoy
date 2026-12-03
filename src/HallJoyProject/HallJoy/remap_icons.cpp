@@ -97,14 +97,19 @@ const RemapIconDef& RemapIcons_Get(int idx)
     static_assert(sizeof(g_icons) / sizeof(g_icons[0]) > 0);
     const int n = RemapIcons_Count();
 #ifndef HALLJOY_DISABLE_MIDI
-    if (idx >= n && idx < n + static_cast<int>(halljoy::midi::kAddressCount)) {
+    if (idx >= n && idx < n + static_cast<int>(halljoy::midi::kLastBinding)) {
         struct MidiGlyphs {
             std::array<std::wstring, halljoy::midi::kAddressCount> labels;
-            std::array<RemapIconDef, halljoy::midi::kAddressCount> defs;
+            std::array<RemapIconDef, halljoy::midi::kLastBinding> defs;
             MidiGlyphs() {
                 for (unsigned a = 0; a < halljoy::midi::kAddressCount; ++a) {
                     labels[a] = halljoy::midi::NoteName(a % 128);
                     defs[a] = {labels[a].c_str(), BindingAction_Midi(a), RGB(178, 150, 240), false};
+                }
+                using namespace halljoy::midi;
+                for (unsigned code = kShiftBinding; code <= kLastBinding; ++code) {
+                    const wchar_t* label = code == kShiftBinding ? L"Shift" : code == kControlBinding ? L"Ctrl" : L"CC64";
+                    defs[code - 1] = {label, BindingAction_Midi(code - 1), RGB(158, 194, 240), false};
                 }
             }
         };
@@ -267,7 +272,9 @@ void RemapIcons_DrawGlyphAA(HDC hdc, const RECT& rc, int iconIdx, bool brightFil
     fmt.SetLineAlignment(StringAlignmentCenter);
     fmt.SetFormatFlags(StringFormatFlagsNoWrap);
 
-    float fs = std::clamp(w * (BindingAction_IsMidi(def.action) ? 0.29f : 0.38f), 8.0f, 16.0f);
+    const auto midiAction = BindingAction_IsMidi(def.action);
+    const auto pedal = midiAction && halljoy::midi::IsControlBinding(BindingAction_MidiAddress(def.action) + 1);
+    float fs = std::clamp(w * (pedal ? 0.22f : midiAction ? 0.29f : 0.38f), pedal ? 6.0f : 8.0f, 16.0f);
     Font font(L"Segoe UI", fs, FontStyleBold, UnitPixel);
     g.DrawString(def.label, -1, &font, r, &fmt, &txt);
 }

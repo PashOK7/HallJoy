@@ -2,6 +2,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_corsair.h"
+#endif
 #include <string_view>
 
 namespace halljoy::corsair_k70 {
@@ -114,12 +117,16 @@ constexpr std::uint32_t U32(const Frame& frame, std::size_t offset) noexcept {
 }
 
 inline bool ReadWords(const Frame& frame, const Layout& layout, Samples& out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_corsair_k70_words(frame.data(), layout.count, out.data());
+#else
     const auto end = kDataOffset + 2 * layout.count;
     for (std::size_t i = end; i < frame.size(); ++i)
         if (frame[i]) return false;
     for (std::size_t i = 0; i < layout.count; ++i)
         out[i] = U16(frame, kDataOffset + 2 * i);
     return true;
+#endif
 }
 
 struct Profile {
@@ -150,9 +157,13 @@ inline std::uint16_t Normalize(std::uint16_t raw, const Profile& profile, std::s
     if (raw <= profile.rest[i]) return 0;
     const auto delta = unsigned(raw - profile.rest[i]);
     const auto& curve = kCurves[profile.layout->curve[i]];
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_corsair_curve(static_cast<std::uint16_t>(delta), profile.scale[i], 1, curve);
+#else
     for (unsigned step = kTravelSteps; step; --step)
         if (delta > curve[step] * unsigned(profile.scale[i]))
             return static_cast<std::uint16_t>(step * 25);
     return 0;
+#endif
 }
 } // namespace halljoy::corsair_k70

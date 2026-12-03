@@ -71,8 +71,8 @@ checks = {
         "AddressedAnalog_GetNativeBackendDescriptor" in catalog
         and "RealtimeLoop_NotifyInputChanged" in addressed
         and "AddressedAnalog disabled" not in app),
-    "independent native routes survive unavailable UAP": (
-        "universal native continuation enabled; UAP unavailable for this run" in main
+    "independent native discovery uses the catalog without plugin setup": (
+        "EmbeddedAnalogStack_Prepare" not in main
         and "NativeAnalogBackends_AnyProtocolDevicePresent()" in backend),
     "real analogue sources aggregate through one common registry": (
         "NativeAnalogBackends_ReadMilli(hidKeycode)" in backend

@@ -1,6 +1,7 @@
 #include "input_shortcuts.h"
 #ifdef _WIN32
 // Windows hook scan-code mapping; the shortcut engine itself is portable.
+#define HALLJOY_INPUT_PARITY_TEST
 #include "keyboard_scan_hid.h"
 #endif
 #include <cassert>
@@ -41,6 +42,13 @@ struct Harness {
 }
 
 int main() {
+#if defined(_WIN32) && defined(HALLJOY_RUST_MAPPING)
+    for (unsigned scan = 0; scan < 256; ++scan)
+        for (const bool extended : {false, true})
+            for (unsigned vk = 0; vk < 256; ++vk)
+                assert(HidFromKeyboardScanCode(scan, extended, vk) ==
+                    HidFromKeyboardScanCodeReference(scan, extended, vk));
+#endif
     // Packing and validation.
     assert(Valid(0) && Valid(W) && Valid(Make(W, kCtrl | kShift)) && Valid(LCtrl));
     assert(!Valid(Make(LCtrl, kShift)) && !Valid(3) && !Valid(232) && !Valid(1u << 12));
@@ -168,6 +176,20 @@ int main() {
         h.Analog(96, 0); assert(h.Digital(96, false));
         assert(h.Digital(96, true)); assert(h.Take() == Action::PauseToggle);
         assert(h.Digital(96, false));
+    }
+    {
+        Harness h;
+        h.allow[static_cast<unsigned>(Action::MidiBlockToggle)] = true;
+        h.bindings[BindingIndex(Action::MidiBlockToggle)] = F8;
+        assert(ProfileSlotIndex(Action::MidiBlockToggle) == -1);
+        assert(h.Digital(F8, true));
+        assert(h.Take() == Action::MidiBlockToggle);
+        assert(h.Digital(F8, true) && h.Take() == Action::None);
+        assert(h.Digital(F8, false));
+        h.Analog(F8, 0);
+        h.Analog(F8, 400);
+        assert(h.Take() == Action::MidiBlockToggle);
+        h.Analog(F8, 0);
     }
 #ifdef _WIN32
     {   // Num Lock on: Ctrl+Shift+Numpad8 as the hook sees it while paused

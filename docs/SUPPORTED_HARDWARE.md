@@ -80,8 +80,6 @@ to synthesize analogue depth.
   this does not claim a hardware test for each model.
 - **Experimental:** enabled in the ordinary candidate where stated, with testing
   notices; not synonymous with a disabled diagnostic-only backend.
-- **Bundled runtime:** supported through the pinned private analogue runtime;
-  users do not need a separate Wooting SDK or Universal Analog Plugin install.
 - **Disabled:** retained research or detection notices do not enable analogue input.
 
 ## Implemented model inventory
@@ -124,7 +122,7 @@ to synthesize analogue depth.
 | Lemokey | **P1 HE ANSI**, **P1 HE ISO** | — |
 | NuPhy | **Air60 HE**, **Air75 HE**, **Field75 HE** | — |
 | DrunkDeer | **A75**, **A75 Pro**, **G60**, **G65**, **G75** | — |
-| Wooting | **60HE**, **60HE+**, **60HE v2**, **80HE**, **80HE+**, **One**, **Two**, **Two HE**, **UwU / UwU RGB** | Bundled analogue runtime. New v2 / Split / UwU layouts are in the 1.6.0 development build; see below. |
+| Wooting | **60HE**, **60HE+**, **60HE v2**, **80HE**, **80HE+**, **One**, **Two**, **Two HE**, **UwU / UwU RGB** | Native HID reader for Wooting V1 and V2. See below for Split and UwU layouts. |
 | YUNZII (wired USB) | **RT75 Pro** (`3151:5030`, boards 2865 / 3755) | Supported after a user's log (2026-10-28, HallJoy 1.6.11: connected through the rongyuan-stream path, board 2865, 81 keys, analog streaming, 0 failures; user confirmed working). Built-in **approximate** layout "YUNZII RT75 Pro ANSI" (81 keys): the vendor RT75 PRO geometry module was not captured, so geometry is adapted from the identical-key-set rongyuan 75% sibling Rampage ZENITH PRO with the Home key removed, and the key set is verified equal to the boards 2865/3755 factory matrix; positions are borrowed, no visual test claimed. Boards 3100 and 2445 are also sold as RT75 PRO but are different internal layouts (84 / 86 keys) and keep the protocol-match path only. [Details](current/YUNZII_RT75PRO_2026-10-28.md) |
 
 **Akko TAC75 HE (BY) — Supported** for wired 38EE:0016 with a verified ATC75

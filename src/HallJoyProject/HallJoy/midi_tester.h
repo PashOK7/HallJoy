@@ -3,6 +3,7 @@
 #include "custom_page_controls.h"
 #include "gamepad_render.h"
 #include "ui_theme.h"
+#include "ui_language.h"
 #include "win_util.h"
 #include <algorithm>
 
@@ -22,34 +23,38 @@ inline void MidiTester_Draw(HWND window, HDC dc, const RECT& card, const MidiTel
         CustomPage_DrawText(dc, text.c_str(), rect, color, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         y += scale(20);
     };
-    line(L"MIDI Tester");
+    line(UiText(L"MIDI Tester"));
     line(MidiOutput_Status(), UiTheme::Color_TextMuted());
-    line(L"Computed notes: " + std::to_wstring(telemetry.generatedActive) + L"    Sent notes: " + std::to_wstring(telemetry.sentActive) +
-        L"    Messages sent: " + std::to_wstring(telemetry.sentMessages));
+    line(UiCompose(L"Active notes: {0} computed, {1} sent. Messages sent: {2}",
+        {std::to_wstring(telemetry.generatedActive), std::to_wstring(telemetry.sentActive),
+         std::to_wstring(telemetry.sentMessages)}));
     auto lastText = [](unsigned packed) {
-        if (!(packed & 4095)) return std::wstring(L"none");
+        if (!(packed & 4095)) return std::wstring(UiText(L"No note"));
         const unsigned address = (packed & 4095) - 1;
-        return halljoy::midi::NoteName(address % 128) + L" (#" + std::to_wstring(address % 128) +
-            L", Ch " + std::to_wstring(address / 128 + 1) + L") velocity " + std::to_wstring(packed >> 12);
+        return UiCompose(L"{0} (#{1}, channel {2}), velocity {3}",
+            {halljoy::midi::NoteName(address % 128), std::to_wstring(address % 128),
+             std::to_wstring(address / 128 + 1), std::to_wstring(packed >> 12)});
     };
-    line(L"Last computed: " + lastText(telemetry.lastGenerated));
-    line(L"Last sent: " + lastText(telemetry.lastSent));
-    line(L"Send errors: " + std::to_wstring(telemetry.sendErrors) + L"    Queue resets: " + std::to_wstring(telemetry.overflows) +
-        L"    Attacks with sparse observations: " + std::to_wstring(telemetry.sparseAttacks), UiTheme::Color_TextMuted());
+    line(UiCompose(L"Last computed: {0}", {lastText(telemetry.lastGenerated)}));
+    line(UiCompose(L"Last sent: {0}", {lastText(telemetry.lastSent)}));
+    line(UiCompose(L"Send errors: {0}, queue resets: {1}, sparse attacks: {2}",
+        {std::to_wstring(telemetry.sendErrors), std::to_wstring(telemetry.overflows + telemetry.queueExpirations),
+         std::to_wstring(telemetry.sparseAttacks)}), UiTheme::Color_TextMuted());
     const auto quality = telemetry.touch.quality;
-    const wchar_t* qualityText = quality == halljoy::midi::TouchQuality::CapturedMotion ? L"captured motion" :
+    const wchar_t* qualityText = UiText(
+        quality == halljoy::midi::TouchQuality::CapturedMotion ? L"captured motion" :
         quality == halljoy::midi::TouchQuality::SnapshotMotion ? L"snapshot motion" :
         quality == halljoy::midi::TouchQuality::SparseInterval ? L"single interval / interrupted stroke" :
-        quality == halljoy::midi::TouchQuality::UnresolvedTiming ? L"timing unresolved" : L"no attack";
-    line(std::wstring(L"Touch v1: ") + qualityText + L"    Speed " +
-        std::to_wstring(telemetry.touch.speedMilli / 1000.0) + L" travel/s    Interval " +
-        std::to_wstring(telemetry.touch.intervalUs / 1000.0) + L" ms", UiTheme::Color_TextMuted());
-    line(L"Input history: " + std::to_wstring(telemetry.historySamples) + L" samples    Loss resets: " +
-        std::to_wstring(telemetry.historyLosses) + L"    Invalid: " + std::to_wstring(telemetry.invalidObservations), UiTheme::Color_TextMuted());
-    const wchar_t* uapMode=telemetry.uapHistoryMode==1 ? L"ordered history" : telemetry.uapHistoryMode==2 ? L"snapshot fallback" : telemetry.uapHistoryMode==3 ? L"starting history" : L"idle";
-    line(std::wstring(L"UAP: ") + uapMode + L"    Samples: " + std::to_wstring(telemetry.snapshotObservations) + L"    Gaps: " +
-        std::to_wstring(telemetry.snapshotGaps) + L"    Max queue age: " +
-        std::to_wstring(telemetry.maximumHistoryAgeUs / 1000.0) + L" ms", UiTheme::Color_TextMuted());
+        quality == halljoy::midi::TouchQuality::UnresolvedTiming ? L"timing unresolved" : L"no attack");
+    line(UiCompose(L"Touch: {0}, speed {1} travels/s, interval {2} ms",
+        {qualityText, std::to_wstring(telemetry.touch.speedMilli / 1000.0),
+         std::to_wstring(telemetry.touch.intervalUs / 1000.0)}), UiTheme::Color_TextMuted());
+    line(UiCompose(L"Input history: {0} samples, {1} loss resets, {2} invalid",
+        {std::to_wstring(telemetry.historySamples), std::to_wstring(telemetry.historyLosses),
+         std::to_wstring(telemetry.invalidObservations)}), UiTheme::Color_TextMuted());
+    line(UiCompose(L"MIDI queue: peak {0} ms, expired {1}, pressure updates merged {2}",
+        {std::to_wstring(telemetry.maximumQueueAgeMs),std::to_wstring(telemetry.queueExpirations),
+         std::to_wstring(telemetry.coalescedPressure)}), UiTheme::Color_TextMuted());
     y += scale(6);
     unsigned shown = 0;
     for (unsigned address = 0; address < halljoy::midi::kAddressCount && shown < 8; ++address) {
@@ -57,8 +62,9 @@ inline void MidiTester_Draw(HWND window, HDC dc, const RECT& card, const MidiTel
         if (!note.velocity) continue;
         const bool sent = telemetry.sent[address].velocity != 0;
         RECT label{x, y, x + scale(178), y + scale(18)};
-        const auto text = halljoy::midi::NoteName(address % 128) + L"  Ch " + std::to_wstring(address / 128 + 1) +
-            L"  " + (sent ? L"sent" : L"monitor / pending");
+        const auto text = UiCompose(L"{0}, ch. {1}, {2}",
+            {halljoy::midi::NoteName(address % 128), std::to_wstring(address / 128 + 1),
+             UiText(sent ? L"sent" : L"monitor / pending")});
         CustomPage_DrawText(dc, text.c_str(), label, UiTheme::Color_Text(), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         const int left = std::min(right - scale(40), x + scale(180));
         const int width = std::max(scale(20), (right - left - scale(10)) / 2);
@@ -67,10 +73,10 @@ inline void MidiTester_Draw(HWND window, HDC dc, const RECT& card, const MidiTel
         GamepadRender_DrawTriggerBar01(dc, velocity, static_cast<std::uint8_t>((note.velocity * 255u + 63) / 127));
         GamepadRender_DrawTriggerBar01(dc, pressure, static_cast<std::uint8_t>((note.pressure * 255u + 63) / 127));
         RECT values{left, y + scale(15), right, y + scale(32)};
-        const auto numbers = L"Velocity " + std::to_wstring(note.velocity) + L"     Depth / aftertouch " + std::to_wstring(note.pressure);
+        const auto numbers = UiCompose(L"Velocity {0}, depth / aftertouch {1}", {std::to_wstring(note.velocity), std::to_wstring(note.pressure)});
         CustomPage_DrawText(dc, numbers.c_str(), values, UiTheme::Color_TextMuted(), DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         y += scale(36); ++shown;
     }
-    if (!shown) line(L"Press a bound key to test notes, velocity and depth.", UiTheme::Color_TextMuted());
-    if (telemetry.generatedActive > shown) line(L"Additional held notes: " + std::to_wstring(telemetry.generatedActive - shown), UiTheme::Color_TextMuted());
+    if (!shown) line(UiText(L"Press a bound key to test notes, velocity and depth."), UiTheme::Color_TextMuted());
+    if (telemetry.generatedActive > shown) line(UiCompose(L"Additional held notes: {0}", {std::to_wstring(telemetry.generatedActive - shown)}), UiTheme::Color_TextMuted());
 }

@@ -64,6 +64,43 @@ the owner's decisions. It supersedes the behaviour section of
   existing commit gate. The runtime publishes a neutral snapshot first, and no
   backend is restarted.
 
+### Rust profile selection
+
+The working Rust build uses [game_profiles.rs](../../src/HallJoyRust/src/game_profiles.rs)
+to rank path, executable and title rules and to choose what happens on focus
+change, game exit and resumption after a manual selection. An equal score
+keeps the first rule. The host supplies the same wide-character case folding
+used by the catalog, so existing path, title and profile strings keep their
+meaning. Windows observes the foreground window, watches process exit and
+applies selections through the existing profile transaction.
+
+Use `python tools/run_rust_mapping_check.py --profiles-only` to run the same
+rules fixture through C++ and Rust. The normal Rust build runs the profile
+smoke scenario through `--halljoy-rust-mapping-self-test` on the resulting EXE.
+
+Verified on Windows x64 on 2026-12-03. Both fixtures passed, including
+title changes in the same process, file and path priority, ties, Unicode title
+matching and manual holds. All 56 Rust tests and 38 working-image checks
+passed. Working EXE 1.6.19.1, 13,447,168 bytes, SHA-256
+`caa108242cfabee00719a9ab5bbe44cf4d0781201faae5c673ba6cacba919251`. The focus scenarios use synthetic events.
+
+### Rust profile transactions
+
+The working Rust build uses [profile_storage.rs](../../src/HallJoyRust/src/profile_storage.rs)
+for the switching transaction, atomic save sequence and startup recovery order.
+A switch validates the target before saving the previous profile. If applying the
+new profile fails after the selection has been saved, the transaction restores
+the previous selection. Recovery checks the current file, the pre-bundle backup
+and the ordinary backup. It prefers a complete settings/bindings pair and keeps
+independently valid data when no complete pair is available.
+
+The Windows adapter retains Win32 INI encoding and section handling, profile
+filenames, verified recovery copies and the runtime commit gate. The format and
+profile names are preserved. Legacy hexadecimal and decimal INI values are
+validated with the same limits. The working EXE self-test writes a legacy-style
+value to an isolated temporary file, rejects an out-of-range replacement and
+reads the previous value back from disk.
+
 ## Shortcuts
 
 They use the existing shortcut engine (digital or analog presses, chords):

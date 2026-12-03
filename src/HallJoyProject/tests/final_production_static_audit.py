@@ -29,13 +29,15 @@ checks = {
     'native target is production': 'HALLJOY_MAD68PR_NATIVE;HALLJOY_PRODUCTION' in project,
     'native target does not force diagnostic': 'HALLJOY_MAD68PR_NATIVE;HALLJOY_DIAGNOSTIC' not in project,
     'address wake is used': all(x in rt for x in ('WaitOnAddress', 'WakeByAddressSingle', 'WakeByAddressAll')),
-    'address wake import library is linked in every supported configuration': (
-        project.count('<AdditionalDependencies>') > 0 and
-        project.count('Synchronization.lib') == project.count('<AdditionalDependencies>')
+    'address wake import library is linked in both base configurations and inherited by Rust': (
+        len(re.findall(r'<AdditionalDependencies>ViGEmClient[^<]*;Synchronization\.lib;', project)) == 2 and
+        re.search(r'<AdditionalDependencies>[^<]*halljoy_mapping\.lib;[^<]*%\(AdditionalDependencies\)', project)
     ),
     'precise output deadline timer is used': all(x in rt for x in ('CREATE_WAITABLE_TIMER_HIGH_RESOLUTION', 'Backend_GetNextOutputDeadlineQpc', 'precise_output_deadline')),
     'all native families participate in UAP arbitration': ('NativeAnalogProtocol::Mad68A0' in mad and 'NativeAnalogProtocol::Hex80' in hex80 and 'NativeAnalogProtocol::Addressed09402' in addressed and 'NativeAnalogProtocol::SparkLink' in spark and 'NativeAnalogProtocol::SayoDepth' in sayo),
-    'universal native target can run without UAP': ('universal native continuation enabled; UAP unavailable for this run' in main and 'if (Mad68ProR_IsProtocolDevicePresent())' not in main),
+    'universal native target starts independently of the retired UAP': (
+        'EmbeddedAnalogStack_Prepare' not in main and 'Include="analog_host_client.cpp"' not in project
+    ),
     'native protocols preserve ordinary-HID multi-device analogue max while extended native keys avoid duplicate SDK reads': ('NativeAnalogBackends_ReadMilli(hidKeycode)' in backend and 'Arbitrate({ hidKeycode' in backend and '(!native.owned || halljoy::keycode::IsStandardHid(hidKeycode))' in backend),
     'unified output scheduler is wired': all(x in backend for x in ('VigemOutputScheduler::Decision::DeferUntilDeadline', 'The scheduler remains in realtime', 'Backend_GetNextOutputDeadlineQpc')),
     'all analogue sources issue realtime wakes': ('RealtimeLoop_NotifyInputChangedAt' in mad and 'RealtimeLoop_NotifyInputChanged' in host and 'RealtimeLoop_NotifyInputChanged' in spark and 'RealtimeLoop_NotifyInputChanged' in sayo and 'RealtimeLoop_NotifyInputChangedAt' in hex80 and 'RealtimeLoop_NotifyInputChanged' in addressed),
@@ -63,7 +65,7 @@ checks = {
     'gamepad tester covers Sayo': 'Analog input: SayoDevice' in ui,
     'gamepad tester covers UAP/Wooting': 'Analog input: Wooting Analog SDK' in ui,
     'both UI pages request live telemetry': ui.count('Backend_GetAnalogTelemetry') >= 4,
-    'Raw Input registration remains': 'RegisterRawInputDevices(rid, 2' in app,
+    'Raw Input registration remains': 'RegisterRawInputDevices(devices, _countof(devices)' in app,
     'green digital indicator remains': 'DrawDigitalIndicatorAA' in render,
     'v1.4 build identity is present': 'HALLJOY_BUILD_ID_W' in mad,
 }

@@ -3,6 +3,7 @@
 
 #include "native_analog_routing.h"
 #include "stability_trace.h"
+#include "worker_exception_barrier.h"
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,8 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include "native_hid_inventory.h"
+#include "native_hid_interface_claim_registry.h"
 
 // The manifest is the only central source edit required by a manually added
 // native protocol. Getter declarations and catalog entries are both generated
@@ -34,6 +37,13 @@ static_assert(std::size(kCatalog) == kNativeAnalogBackendMaxCount,
 
 halljoy::lifecycle::BackendLifecycleRegistry<kNativeAnalogBackendMaxCount> g_lifecycle;
 std::mutex g_lifecycleMutex;
+std::mutex g_discoveryGate;
+#if defined(HALLJOY_RUST_MAPPING)
+std::mutex g_discoveryControl;
+HANDLE g_discoveryThread = nullptr;
+HANDLE g_discoveryStop = nullptr;
+HANDLE g_discoveryWake = nullptr;
+#endif
 
 std::uint64_t CurrentOwnerToken() noexcept
 {
@@ -116,6 +126,106 @@ bool NativeAnalogBackends_PrepareRouting()
     return any;
 }
 
+namespace
+{
+void ReprobeNativeRoutes(std::span<const std::string> presentHidPaths)
+{
+    for (std::size_t i = 0; i < std::size(kCatalog); ++i)
+    {
+        if (DescriptorValidAt(i) && kCatalog[i]->reprobeBeforeUapRestart)
+            kCatalog[i]->reprobeBeforeUapRestart(presentHidPaths);
+    }
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+DWORD WINAPI DiscoveryThread(void*) noexcept
+{
+    return halljoy::worker::RunWorkerEntryBarrier([] {
+        const HANDLE waits[] = {g_discoveryStop, g_discoveryWake};
+        std::vector<std::string> last;
+        bool haveInventory = false;
+        while (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
+        {
+            std::unique_lock gate(g_discoveryGate, std::try_to_lock);
+            if (!gate.owns_lock()) continue; // The fallback still owns its HID handles.
+            std::vector<wchar_t> paths;
+            if (!halljoy::native_hid::ReadPresentInterfaces(paths)) continue;
+            std::vector<std::string> present;
+            for (const wchar_t* path = paths.data(); *path; path += wcslen(path) + 1)
+                present.push_back(halljoy::native_hid::MakeInterfaceClaimToken(path));
+            std::sort(present.begin(), present.end());
+            if (haveInventory && present == last) continue;
+            haveInventory = true;
+            last = std::move(present);
+            if (WaitForSingleObject(g_discoveryStop, 0) == WAIT_TIMEOUT)
+                ReprobeNativeRoutes(last);
+        }
+        return 0u;
+    }, [](const halljoy::worker::WorkerExceptionRecord&) noexcept {
+        StabilityTrace_WriteCritical(L"ERROR", L"native-registry", L"discovery.fault", L"worker=hid");
+    }, [](const halljoy::worker::WorkerExceptionRecord&) noexcept {}, 1);
+}
+
+bool StartDiscovery()
+{
+    const std::lock_guard lock(g_discoveryControl);
+    if (g_discoveryThread)
+        return WaitForSingleObject(g_discoveryThread, 0) == WAIT_TIMEOUT;
+    g_discoveryStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_discoveryWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (g_discoveryStop && g_discoveryWake)
+        g_discoveryThread = CreateThread(nullptr, 0, DiscoveryThread, nullptr, 0, nullptr);
+    if (g_discoveryThread) return true;
+    if (g_discoveryStop) CloseHandle(g_discoveryStop);
+    if (g_discoveryWake) CloseHandle(g_discoveryWake);
+    g_discoveryStop = g_discoveryWake = nullptr;
+    return false;
+}
+
+bool StopDiscovery()
+{
+    HANDLE thread = nullptr;
+    {
+        const std::lock_guard lock(g_discoveryControl);
+        if (!g_discoveryThread) return true;
+        thread = g_discoveryThread;
+        SetEvent(g_discoveryStop);
+    }
+    if (WaitForSingleObject(thread, 5000) != WAIT_OBJECT_0)
+    {
+        StabilityTrace_WriteCritical(L"ERROR", L"native-registry", L"discovery.stop_incomplete",
+            L"worker=hid resources_retained=1");
+        return false;
+    }
+    const std::lock_guard lock(g_discoveryControl);
+    CloseHandle(thread);
+    CloseHandle(g_discoveryStop);
+    CloseHandle(g_discoveryWake);
+    g_discoveryThread = g_discoveryStop = g_discoveryWake = nullptr;
+    return true;
+}
+#endif
+}
+
+void NativeAnalogBackends_ReprobeBeforeUapRestart(std::span<const std::string> presentHidPaths)
+{
+    const std::lock_guard lock(g_discoveryGate);
+    ReprobeNativeRoutes(presentHidPaths);
+}
+
+std::unique_lock<std::mutex> NativeAnalogBackends_LockDiscoveryForFallback()
+{
+    return std::unique_lock(g_discoveryGate);
+}
+
+void NativeAnalogBackends_RequestDiscovery()
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    const std::lock_guard lock(g_discoveryControl);
+    if (g_discoveryWake) SetEvent(g_discoveryWake);
+#endif
+}
+
 NativeAnalogPhaseStartResult NativeAnalogBackends_StartPhase(NativeAnalogStartPhase phase)
 {
     NativeAnalogPhaseStartResult phaseResult{};
@@ -176,11 +286,18 @@ NativeAnalogPhaseStartResult NativeAnalogBackends_StartPhase(NativeAnalogStartPh
             ++phaseResult.rejected;
         }
     }
+#if defined(HALLJOY_RUST_MAPPING)
+    if (phase == NativeAnalogStartPhase::BeforeUap && phaseResult.TransactionSafe() && !StartDiscovery())
+        StabilityTrace_WriteCritical(L"ERROR", L"native-registry", L"discovery.start_failed", L"worker=hid");
+#endif
     return phaseResult;
 }
 
 bool NativeAnalogBackends_StopPhase(NativeAnalogStartPhase phase)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (phase == NativeAnalogStartPhase::BeforeUap && !StopDiscovery()) return false;
+#endif
     bool allStopped = true;
     for (std::size_t i = std::size(kCatalog); i-- > 0;)
     {
@@ -219,6 +336,9 @@ bool NativeAnalogBackends_StopPhase(NativeAnalogStartPhase phase)
 
 bool NativeAnalogBackends_StopAll()
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!StopDiscovery()) return false;
+#endif
     bool allStopped = true;
     for (std::size_t i = std::size(kCatalog); i-- > 0;)
     {

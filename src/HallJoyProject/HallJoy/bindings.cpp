@@ -412,17 +412,22 @@ void Bindings_ClearHid(uint16_t hid)
         Bindings_ClearHidForPad(pad, hid);
 }
 
-bool Bindings_IsHidBound(uint16_t hid)
+bool Bindings_IsGamepadHidBound(uint16_t hid)
 {
-#ifndef HALLJOY_DISABLE_MIDI
-    if (halljoy::midi::IsBound(hid)) return true;
-#endif
     for (int pad = 0; pad < BINDINGS_MAX_GAMEPADS; ++pad)
     {
         if (Bindings_IsHidBoundForPad(pad, hid))
             return true;
     }
     return false;
+}
+
+bool Bindings_IsHidBound(uint16_t hid)
+{
+#ifndef HALLJOY_DISABLE_MIDI
+    if (halljoy::midi::IsBound(hid)) return true;
+#endif
+    return Bindings_IsGamepadHidBound(hid);
 }
 
 void Bindings_Capture(BindingsSnapshot& out) noexcept {

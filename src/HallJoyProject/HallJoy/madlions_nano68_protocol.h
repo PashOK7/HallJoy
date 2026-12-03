@@ -147,14 +147,13 @@ struct Travel {
     bool Consume(const Report& packet, jet75::Sample& value) noexcept {
         if (packet[0] != 0xa0) return false;
         const auto slot = Slot(packet);
-        const unsigned depth = (packet[6] << 8) | packet[7];
-        const unsigned maximum = (packet[14] << 8) | packet[15];
+        const auto [depth, maximum] = jet75::DepthFields(packet);
         if (slot == Channels || !jet75::KnownMaximum(maximum) || depth > maximum) {
             ++rejected;
             return false;
         }
         value = {slot == std::size(Keys) ? unsigned(Fn) : unsigned(Keys[slot]),
-            static_cast<std::uint16_t>((depth * 1000u + maximum / 2) / maximum)};
+            jet75::DepthMilli(depth, maximum)};
         ++samples;
         if (!seen[slot]) { seen[slot] = true; ++channels; }
         if (!active[slot] && depth) { peak = std::max(peak, ++held); }

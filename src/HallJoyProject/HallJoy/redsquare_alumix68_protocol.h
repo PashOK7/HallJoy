@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_driveall.h"
+#endif
 
 #include "analog_key_codes.h"
 
@@ -106,8 +109,12 @@ inline bool ExactCollection(unsigned page, unsigned usage,
 }
 
 inline std::uint16_t ToMilli(std::uint16_t stroke) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_driveall_milli(stroke, kFullScaleStroke);
+#else
     const std::uint32_t scaled = std::uint32_t(stroke) * 1000u / kFullScaleStroke;
     return static_cast<std::uint16_t>(scaled > 1000u ? 1000u : scaled);
+#endif
 }
 
 // The AULA MINI 60 HE PRO (wired) has the same USB identity 0C45:80A2, collection FF68:61 and

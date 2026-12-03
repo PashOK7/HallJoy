@@ -1,4 +1,6 @@
-#include "ui_language.h"
+#include "ui_font.h"
+#include "ui_language_win32.h"
+#include <array>
 #include "ui_activity.h"
 #include <windowsx.h>
 #include <commctrl.h>
@@ -8,6 +10,9 @@
 #include <optional>
 #include <string>
 #include "midi_settings_page.h"
+#include "app.h"
+#include "input_shortcuts_runtime.h"
+#include "keyboard_scan_hid.h"
 #include "midi_output.h"
 #include "backend.h"
 #include "keyboard_ui.h"
@@ -20,9 +25,205 @@ namespace {
 using namespace Gdiplus;
 using namespace halljoy::midi;
 constexpr COLORREF purple = RGB(177, 146, 241), blue = RGB(100, 190, 228);
-enum Action { None, Reset, ShowFullCurve, Start, Stop, Expression, Advanced, Noise,
-    SpeedField, VelocityField, AxisField, Point1, Point5 = Point1 + 4, Curve1, Curve5 = Curve1 + 4 };
+enum Action { None, Reset, ShowFullCurve, Start, Stop, Expression, BlockKeys, KeepAltTab, BlockShortcut, ClearBlockShortcut, Noise,
+    SpeedField, VelocityField, AxisField, Point1, Point2, Point3, Point4, Point5, Curve1, Curve5 = Curve1 + 4 };
+int S(HWND w, int value) { return WinUtil_ScalePx(w, value); }
+Color C(COLORREF color, BYTE alpha = 255) { return Color(alpha, GetRValue(color), GetGValue(color), GetBValue(color)); }
+std::wstring Percent(int milli) {
+    return std::to_wstring(milli / 10) + (milli % 10 ? L"." + std::to_wstring(milli % 10) : L"") + L"%";
+}
+const wchar_t* FieldLabel(int field) {
+    const wchar_t* labels[]{UiText(L"Point speed"), UiText(L"Point velocity"), UiText(L"X-axis limit")};
+    return labels[field - SpeedField];
+}
+const wchar_t* NoteHelp() { return UiText(L"Drag the markers. Lift past blue to play the note again."); }
+const wchar_t* AftertouchLabel() { return UiText(L"Send polyphonic aftertouch"); }
+const wchar_t* AftertouchHelp() {
+    return UiText(L"Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.");
+}
+constexpr UINT kWrappedText = DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX;
+SIZE Measure(HDC dc, const wchar_t* text) {
+    SIZE size{};
+    GetTextExtentPoint32W(dc, text, lstrlenW(text), &size);
+    return size;
+}
+RECT WrappedBounds(HDC dc, RECT rect, const wchar_t* text) {
+    DrawTextW(dc, text, -1, &rect, kWrappedText | DT_CALCRECT);
+    return rect;
+}
+int TextHeight(HDC dc, int width, const wchar_t* text) {
+    return WrappedBounds(dc, RECT{0, 0, width, 0}, text).bottom;
+}
+HFONT MidiTextFont(unsigned dpi) {
+    return UiLocaleFont(static_cast<HFONT>(GetStockObject(SYSTEM_FONT)), dpi);
+}
+
+struct Layout {
+    unsigned dpi = 96;
+    int left = 0, right = 0, graphShift = 0;
+    RECT title{}, reset{}, show{}, curveHelp{}, curveCard{}, noteCard{}, noteHelp{}, travel{}, noteDepth{};
+    RECT filterLabel{}, noise{}, expression{}, expressionHelp{}, blockKeys{}, blockKeysLabel{}, expressionCard{};
+    RECT keepAltTab{}, keepAltTabLabel{}, shortcutLabel{}, shortcut{}, shortcutClear{}, shortcutFeedback{};
+    std::array<RECT,3> fieldLabels{}, fields{};
+    std::array<RECT,5> points{};
+
+    int Px(int units) const { return MulDiv(units, dpi, 96); }
+    RECT Row(int top, int bottom) const { return {left, top, right, bottom}; }
+    RECT InsetRow(int top, int bottom, int inset) const { return {left + inset, top, right - inset, bottom}; }
+    RECT GraphRow(int top, int bottom) const { return Row(Px(top) + graphShift, Px(bottom) + graphShift); }
+    RECT Plot() const { return {left + Px(46), Px(97) + graphShift, right - Px(24), Px(306) + graphShift}; }
+    RECT Rect(int action) const {
+        if (action >= Point1 && action <= Point5) return points[action - Point1];
+        if (action >= SpeedField && action <= AxisField) return fields[action - SpeedField];
+        switch (action) {
+        case Reset: return reset;
+        case ShowFullCurve: return show;
+        case Expression: return expression;
+        case BlockKeys: return blockKeys;
+        case KeepAltTab: return keepAltTab;
+        case BlockShortcut: return shortcut;
+        case ClearBlockShortcut: return shortcutClear;
+        case Noise: return noise;
+        default: return {};
+        }
+    }
+    int Height() const { return expressionCard.bottom + Px(16); }
+
+    // The paint, hit-test and scroll code share these measured rectangles.
+    Layout(int clientWidth, unsigned windowDpi, HDC dc, unsigned fontDpi,
+           bool showBlockOptions, const std::wstring& shortcutError = {}) : dpi(windowDpi) {
+        const auto old = SelectObject(dc, MidiTextFont(fontDpi));
+        left = Px(16);
+        right = std::max(left + Px(280), std::min(clientWidth - Px(28), Px(946)));
+        const int contentWidth = right - left;
+        const int inset = Px(14);
+        const int innerWidth = contentWidth - 2 * inset;
+        const int gap = Px(8);
+        const auto buttonWidth = [&](const wchar_t* caption, int minimum) {
+            return std::max(Px(minimum), int(Measure(dc, caption).cx) + 2 * gap);
+        };
+        const int resetWidth = buttonWidth(UiText(L"Reset curve"), 94);
+        const bool stackTitle = Measure(dc, UiText(L"MIDI velocity curve")).cx + resetWidth + gap > contentWidth;
+        title = {left, Px(6), stackTitle ? right : right - resetWidth - gap, Px(34)};
+        graphShift = stackTitle ? Px(34) : 0;
+        reset = {right - resetWidth, Px(6) + graphShift, right, Px(34) + graphShift};
+
+        int labelTop = Px(332) + graphShift;
+        std::array<int,3> fieldWidths{};
+        int extra = innerWidth - 2 * gap;
+        for (int i = 0; i < 3; ++i) {
+            const RECT bounds = WrappedBounds(dc, RECT{0, 0, Px(56), 0}, FieldLabel(SpeedField + i));
+            fieldWidths[i] = std::max(Px(56), int(bounds.right));
+            extra -= fieldWidths[i];
+        }
+        const bool stackFields = extra < 0;
+        int labelHeight = Px(17);
+        for (int i = 0; i < 3; ++i) {
+            fieldWidths[i] = stackFields ? innerWidth : fieldWidths[i] + extra / 3;
+            labelHeight = std::max(labelHeight, TextHeight(dc, fieldWidths[i], FieldLabel(SpeedField + i)));
+        }
+        int fieldLeft = left + inset;
+        for (int i = 0; i < 3; ++i) {
+            const int fieldRight = fieldLeft + fieldWidths[i];
+            fieldLabels[i] = {fieldLeft, labelTop, fieldRight, labelTop + labelHeight};
+            fields[i] = {fieldLeft, labelTop + labelHeight + Px(3), fieldRight, labelTop + labelHeight + Px(33)};
+            if (stackFields) labelTop = int(fields[i].bottom) + gap;
+            else fieldLeft = fieldRight + gap;
+        }
+
+        const int buttonTop = int(fields.back().bottom) + Px(14);
+        int x = left + inset;
+        for (int i = 0; i < 5; ++i) {
+            const int width = i == 0 ? buttonWidth(UiText(L"Start"), 56) :
+                i == 4 ? buttonWidth(UiText(L"End"), 56) : Px(32);
+            points[i] = {x, buttonTop, x + width, buttonTop + Px(27)};
+            x += width + Px(5);
+        }
+        const int helpTop = buttonTop + Px(35);
+        const int showWidth = buttonWidth(UiText(L"Show full curve"), 118);
+        const bool stackShow = innerWidth - showWidth - gap < Px(148);
+        const int helpWidth = stackShow ? innerWidth : innerWidth - showWidth - gap;
+        const wchar_t* helpKeys[]{UiText(L"Enter to apply, Esc to cancel"), UiText(L"Points off-screen"),
+            UiText(L"Silent before Start, capped at End velocity"), UiText(L"Enter an axis limit greater than zero."),
+            UiText(L"Enter a value within the neighbouring points.")};
+        int helpHeight = Px(28);
+        for (auto* text : helpKeys) helpHeight = std::max(helpHeight, TextHeight(dc, helpWidth, text));
+        curveHelp = InsetRow(helpTop, helpTop + helpHeight, inset);
+        const int showTop = stackShow ? helpTop + helpHeight + gap : helpTop;
+        show = {right - inset - showWidth, showTop, right - inset, showTop + Px(28)};
+        curveCard = GraphRow(43, 43);
+        curveCard.bottom = std::max(curveHelp.bottom, show.bottom) + Px(10);
+
+        const int touchTop = int(curveCard.bottom) + Px(13);
+        const int noteHelpTop = touchTop + Px(34);
+        const int noteHelpHeight = TextHeight(dc, innerWidth, NoteHelp());
+        noteHelp = InsetRow(noteHelpTop, noteHelpTop + noteHelpHeight, inset);
+        const int travelTop = int(noteHelp.bottom) + Px(14);
+        travel = InsetRow(travelTop, travelTop + Px(28), Px(18));
+        const int depthTop = int(travel.bottom) + Px(12);
+        const auto depthExample = UiCompose(L"Start {0}, stop {1}, deepest bound key {2}", {L"100%", L"100%", L"100%"});
+        noteDepth = InsetRow(depthTop, depthTop + TextHeight(dc, innerWidth, depthExample.c_str()) + Px(3), inset);
+        const int filterTop = int(noteDepth.bottom) + gap;
+        filterLabel = InsetRow(filterTop, filterTop + Px(23), inset);
+        noise = InsetRow(filterTop + Px(23), filterTop + Px(49), inset);
+        noteCard = Row(touchTop, int(noise.bottom) + Px(12));
+
+        const int expressionTop = int(noteCard.bottom) + Px(12);
+        expression = InsetRow(expressionTop + Px(5), expressionTop + Px(35), inset);
+        const int expressionHelpTop = expressionTop + Px(37);
+        expressionHelp = InsetRow(expressionHelpTop, expressionHelpTop + TextHeight(dc, innerWidth, AftertouchHelp()), inset);
+        const int blockTop = int(expressionHelp.bottom) + gap;
+        const auto checkbox = [&](int top, int leftInset, const wchar_t* caption, RECT& box, RECT& label) {
+            const int textInset = Px(28);
+            const int labelHeight = TextHeight(dc, contentWidth - leftInset - inset - textInset, caption);
+            const int height = std::max(Px(30), labelHeight + Px(6));
+            box = {left + leftInset, top, right - inset, top + height};
+            const int labelTop = top + (height - labelHeight) / 2;
+            label = {box.left + textInset, labelTop, box.right, labelTop + labelHeight};
+        };
+        checkbox(blockTop, inset, UiText(L"Block Bound Keys"), blockKeys, blockKeysLabel);
+        int bottom = blockKeys.bottom;
+        if (showBlockOptions) {
+            const int childInset = inset + Px(16);
+            const int childWidth = contentWidth - childInset - inset;
+            checkbox(bottom + Px(3), childInset, UiText(L"Keep Alt and Tab unblocked"), keepAltTab, keepAltTabLabel);
+            const int shortcutLabelTop = keepAltTab.bottom + gap;
+            const int shortcutLabelHeight = TextHeight(dc, childWidth, UiText(L"Toggle shortcut"));
+            shortcutLabel = {left + childInset, shortcutLabelTop, right - inset, shortcutLabelTop + shortcutLabelHeight};
+            const int shortcutTop = shortcutLabel.bottom + Px(4);
+            const int clearWidth = buttonWidth(UiText(L"Clear"), 62);
+            const int minShortcutWidth = std::max(buttonWidth(UiText(L"Press shortcut..."), 116),
+                buttonWidth(UiText(L"Set shortcut"), 116));
+            const bool stack = minShortcutWidth + clearWidth + gap > childWidth;
+            shortcut = {shortcutLabel.left, shortcutTop, right - inset - (stack ? 0 : clearWidth + gap), shortcutTop + Px(28)};
+            const int clearTop = stack ? shortcut.bottom + gap : shortcutTop;
+            shortcutClear = {right - inset - clearWidth, clearTop, right - inset, clearTop + Px(28)};
+            bottom = shortcutClear.bottom;
+            if (!shortcutError.empty()) {
+                const int errorTop = bottom + gap;
+                shortcutFeedback = {shortcutLabel.left, errorTop, right - inset,
+                    errorTop + TextHeight(dc, childWidth, shortcutError.c_str())};
+                bottom = shortcutFeedback.bottom;
+            }
+        }
+        expressionCard = Row(expressionTop, bottom + Px(7));
+        SelectObject(dc, old);
+    }
+    static Layout Capture(HWND window, const std::wstring& shortcutError = {}) {
+        RECT client{};
+        GetClientRect(window, &client);
+        HDC dc = GetDC(window);
+        const auto dpi = WinUtil_GetDpiForWindowCompat(window);
+        Layout layout(client.right, dpi, dc, dc ? GetDeviceCaps(dc, LOGPIXELSY) : dpi,
+            Get()->blockBoundKeys, shortcutError);
+        if (dc) ReleaseDC(window, dc);
+        return layout;
+    }
+};
+
 struct State {
+    explicit State(HWND w) : layout(Layout::Capture(w)) {}
+    Layout layout;
     CustomPageSurface surface;
     CustomPageScrollController scroll;
     std::shared_ptr<const Profile> displayed;
@@ -31,49 +232,14 @@ struct State {
     std::optional<Profile> draft;
     unsigned depth = 0;
     int hot = None, pressed = None, drag = None;
-    bool advanced = false, edited = false;
+    bool edited = false;
     POINT dragOrigin{};
     unsigned selectedPoint = 0;
     int field = None;
     HWND editor = nullptr;
     std::shared_ptr<const Profile> editBase;
-    std::wstring feedback;
-};
-int S(HWND w, int value) { return WinUtil_ScalePx(w, value); }
-Color C(COLORREF color, BYTE alpha = 255) { return Color(alpha, GetRValue(color), GetGValue(color), GetBValue(color)); }
-std::wstring Percent(int milli) {
-    return std::to_wstring(milli / 10) + (milli % 10 ? L"." + std::to_wstring(milli % 10) : L"") + L"%";
-}
-struct Layout {
-    HWND w;
-    int left, right;
-    explicit Layout(HWND window) : w(window) {
-        RECT client{}; GetClientRect(w, &client);
-        left = S(w, 16); right = std::max(left + S(w, 280), std::min<int>(client.right - S(w, 28), S(w, 946)));
-    }
-    RECT Row(int top, int bottom) const { return {left, S(w, top), right, S(w, bottom)}; }
-    RECT Plot() const { return {left + S(w, 46), S(w, 80), right - S(w, 24), S(w, 306)}; }
-    RECT Travel() const { return {left + S(w, 18), S(w, 516), right - S(w, 18), S(w, 544)}; }
-    RECT Rect(int action) const {
-        if (action >= Point1 && action <= Point5) {
-            const int index = action - Point1;
-            const int x = left + S(w, 14 + index * 45);
-            return {x, S(w, 388), x + S(w, 40), S(w, 413)};
-        }
-        if (action >= SpeedField && action <= AxisField) {
-            const int gap = S(w, 8), index = action - SpeedField;
-            const int width = (right - left - S(w, 28) - 2 * gap) / 3;
-            const int x = left + S(w, 14) + index * (width + gap);
-            return {x, S(w, 343), x + width, S(w, 373)};
-        }
-        if (action == Reset) return {right - S(w, 94), S(w, 6), right, S(w, 34)};
-        if (action == ShowFullCurve) return {right - S(w, 132), S(w, 418), right - S(w, 14), S(w, 445)};
-        if (action == Expression) return {left + S(w, 14), S(w, 590), right - S(w, 14), S(w, 620)};
-        if (action == Advanced) return Row(642, 672);
-        if (action == Noise) return {left + S(w, 132), S(w, 706), right - S(w, 18), S(w, 736)};
-        return {};
-    }
-    int Height(bool advanced) const { return S(w, advanced ? 789 : 690); }
+    UiMessage feedback, blockShortcutError;
+    bool blockShortcutCapturing = false;
 };
 void Text(HDC dc, RECT r, const std::wstring& text, bool muted = false, UINT format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS) {
     const auto previous = SelectObject(dc, GetStockObject(SYSTEM_FONT));
@@ -88,6 +254,43 @@ void DrawNumberField(HWND w, Graphics& g, HDC dc, RECT field,
     if (!editing) Text(dc, field, text);
 }
 void Card(Graphics& g, RECT r) { CustomPage_DrawRoundRect(g, r, UiTheme::Color_ControlBg(), UiTheme::Color_Border(), 10); }
+void Reflow(HWND w, State& st) {
+    st.layout = Layout::Capture(w, st.blockShortcutError.Resolve());
+    CustomPageSurface_SetContentHeight(w, &st.surface, st.layout.Height());
+    CustomPageSurface_MarkDirty(w, &st.surface);
+}
+void EndBlockShortcutCapture(HWND w, State& st) {
+    if (!st.blockShortcutCapturing) return;
+    App_EndShortcutCapture(w);
+    st.blockShortcutCapturing = false;
+    CustomPageSurface_MarkDirty(w, &st.surface);
+}
+void SyncBlockOptions(HWND w, State& st) {
+    const bool expanded = Get()->blockBoundKeys;
+    if (expanded == !IsRectEmpty(&st.layout.keepAltTab)) return;
+    if (!expanded) {
+        EndBlockShortcutCapture(w, st);
+        st.blockShortcutError = {};
+    }
+    Reflow(w, st);
+}
+void SaveBlockPreferences(HWND w) {
+    if (HWND root = GetAncestor(w, GA_ROOT)) PostMessageW(root, WM_APP + 1, 0, 0);
+}
+void CommitBlockShortcut(HWND w, State& st, unsigned shortcut) {
+    EndBlockShortcutCapture(w, st);
+    const DWORD error = App_ValidateCommandShortcut(static_cast<unsigned>(halljoy::shortcuts::Action::MidiBlockToggle), shortcut);
+    if (error) {
+        st.blockShortcutError = error == ERROR_ALREADY_ASSIGNED
+            ? UiMessage(L"This shortcut is already used by another command.")
+            : UiMessage(L"This shortcut is unavailable. Choose another.");
+    } else {
+        st.blockShortcutError = {};
+        blockKeysShortcut.store(shortcut, std::memory_order_release);
+        SaveBlockPreferences(w);
+    }
+    Reflow(w, st);
+}
 void Save(HWND w, State& st) {
     if (st.edited) { st.edited = false; KeyboardUI_SaveBindingsAfterUserChange(w); }
 }
@@ -109,7 +312,9 @@ template<class Change> void ChangeValue(HWND w, State& st, Change change) {
     const auto current = Get();
     const auto& before = st.draft ? *st.draft : *current;
     Profile value = before; change(value);
-    if (!ValidTouch(value) || (SamePerformance(value, before) && value.velocityAxisMaximum==before.velocityAxisMaximum)) return;
+    if (!ValidTouch(value) || (SamePerformance(value, before) &&
+        value.velocityAxisMaximum == before.velocityAxisMaximum &&
+        value.blockBoundKeys == before.blockBoundKeys)) return;
     if (st.draft) *st.draft = std::move(value);
     else { Apply(value); st.edited = true; }
     CustomPageSurface_MarkDirty(w, &st.surface);
@@ -195,7 +400,9 @@ void EndField(HWND w, State& st, bool commit) {
         if(valid && (FieldText(*base,st.selectedPoint,field)!=FieldText(value,st.selectedPoint,field))) {
             Apply(value);st.edited=true;Save(w,st);
         }
-        st.feedback=valid?L"":field==AxisField?L"Enter an axis limit greater than zero.":L"Enter a value within the neighbouring points.";
+        st.feedback = valid ? UiMessage{} : field == AxisField
+            ? UiMessage(L"Enter an axis limit greater than zero.")
+            : UiMessage(L"Enter a value within the neighbouring points.");
     }
     CustomPageSurface_MarkDirty(w,&st.surface);
 }
@@ -213,7 +420,7 @@ LRESULT CALLBACK NumberFieldProc(HWND edit, UINT msg, WPARAM wp, LPARAM lp, UINT
 
 void BeginField(HWND w, State& st, int field, POINT pointer) {
     const auto profile = Get();
-    auto rect = CustomPageSurface_ContentToClient(&st.surface, Layout(w).Rect(field));
+    auto rect = CustomPageSurface_ContentToClient(&st.surface, st.layout.Rect(field));
     InflateRect(&rect, -S(w, 7), -S(w, 6));
     const auto editor = CreateWindowExW(0, L"EDIT", FieldText(*profile, st.selectedPoint, field).c_str(),
         WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
@@ -227,7 +434,7 @@ void BeginField(HWND w, State& st, int field, POINT pointer) {
     st.editor = editor;
     st.field = field;
     st.editBase = profile;
-    st.feedback.clear();
+    st.feedback = {};
     SendMessageW(editor, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(SYSTEM_FONT)), FALSE);
     SendMessageW(editor, EM_SETLIMITTEXT, 11, 0);
     SetFocus(editor);
@@ -243,11 +450,12 @@ void BeginField(HWND w, State& st, int field, POINT pointer) {
 void Render(HWND w, HDC dc, const RECT&, void* context) {
     auto& st = *static_cast<State*>(context);
     const auto current = Get(); const auto* config = st.draft ? &*st.draft : current.get();
-    const Layout l(w);
+    const auto& l = st.layout;
     Graphics g(dc); g.SetSmoothingMode(SmoothingModeAntiAlias);
-    Text(dc, l.Row(6, 34), L"MIDI velocity curve");
-    CustomPage_DrawButton(g, dc, l.Rect(Reset), UiText(L"Reset curve"), st.hot==Reset, st.pressed==Reset, true);
-    Card(g, l.Row(43, 452));
+    const auto previousFont = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    Text(dc, l.title, UiText(L"MIDI velocity curve"));
+    CustomPage_DrawButton(g, dc, l.reset, UiText(L"Reset curve"), st.hot==Reset, st.pressed==Reset, true);
+    Card(g, l.curveCard);
     const RECT plot=l.Plot();
     const auto axis=CurveAxisMaximum(*config);
     const auto endSpeed = CurveSpeed(*config, 4);
@@ -267,11 +475,11 @@ void Render(HWND w, HDC dc, const RECT&, void* context) {
         g.DrawLine(&grid,x,plot.top,x,plot.bottom);g.DrawLine(&grid,plot.left,y,plot.right,y);
         Text(dc,{l.left+S(w,3),y-S(w,9),plot.left-S(w,6),y+S(w,9)},
             std::to_wstring((127*i+2)/4),true,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
-        Text(dc,{x-S(w,34),S(w,311),x+S(w,34),S(w,330)},
+        Text(dc,{x-S(w,34),l.GraphRow(311,330).top,x+S(w,34),l.GraphRow(311,330).bottom},
             SpeedText(static_cast<unsigned>(std::uint64_t(axis)*i/4)),true,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
-    auto axisLabel=l.Row(49,71);axisLabel.left+=S(w,14);
-    Text(dc,axisLabel,L"Velocity  /  Speed (key travels/s)",true);
+    auto axisLabel=l.GraphRow(49,71);axisLabel.left+=S(w,14);
+    Text(dc,axisLabel,UiText(L"Velocity / Speed (key travels/s)"),true);
     PointF points[8] = {{REAL(plot.left), REAL(plot.bottom)}};
     unsigned count = 1;
     for (unsigned i = 0; i < 5 && CurveSpeed(*config, i) <= axis; ++i) {
@@ -304,9 +512,8 @@ void Render(HWND w, HDC dc, const RECT&, void* context) {
         g.DrawEllipse(&border,point.X-radius,point.Y-radius,REAL(2*radius),REAL(2*radius));
     }
     for(const int field:{SpeedField,VelocityField,AxisField}) {
-        static const wchar_t* labels[]={L"Point speed",L"Point velocity",L"X-axis limit"};
-        RECT r=l.Rect(field),label=r;label.top-=S(w,16);label.bottom=r.top;
-        Text(dc,label,labels[field-SpeedField],true);
+        const auto r = l.Rect(field);
+        Text(dc, l.fieldLabels[field - SpeedField], FieldLabel(field), true, kWrappedText);
         const bool editing = st.field == field;
         DrawNumberField(w, g, dc, r, FieldText(*config, st.selectedPoint, field), st.hot == field, editing);
     }
@@ -315,43 +522,53 @@ void Render(HWND w, HDC dc, const RECT&, void* context) {
         CustomPage_DrawButton(g,dc,l.Rect(action),i==0?UiText(L"Start"):i==4?UiText(L"End"):std::to_wstring(i+1),
             st.hot==action || st.selectedPoint==unsigned(i),st.pressed==action,true);
     }
-    auto helpText=l.Row(418,445);helpText.left+=S(w,14);helpText.right-=S(w,14);
+    auto helpText = l.curveHelp;
     if (curveClipped) {
-        const auto show = l.Rect(ShowFullCurve);
-        helpText.right = show.left - S(w, 8);
-        CustomPage_DrawButton(g, dc, show, UiText(L"Show full curve"), st.hot == ShowFullCurve, st.pressed == ShowFullCurve, true);
+        if (l.show.top == helpText.top) helpText.right = l.show.left - l.Px(8);
+        CustomPage_DrawButton(g, dc, l.show, UiText(L"Show full curve"), st.hot == ShowFullCurve, st.pressed == ShowFullCurve, true);
     }
-    const auto fieldHelp = st.field ? L"Enter to apply  ·  Esc to cancel"
-        : !st.feedback.empty() ? st.feedback.c_str()
-        : curveClipped ? L"Points off-screen" : L"Before Start: silent  ·  After End: capped at End velocity";
-    Text(dc, helpText, fieldHelp, true);
-    Card(g, l.Row(465, 630));
-    RECT heading = l.Row(471, 491); heading.left += S(w, 14);
-    Text(dc, heading, L"When a note starts and stops");
-    RECT help = l.Row(493, 511); help.left += S(w, 14);
-    Text(dc, help, L"Drag the two markers. Lift the key past the blue marker to play it again.", true);
-    CustomPage_DrawCheckbox(g, dc, w, l.Rect(Expression), UiText(L"Depth expression (aftertouch)"), config->depthPressure);
-    CustomPage_DrawButton(g, dc, l.Rect(Advanced), st.advanced ? UiText(L"Hide advanced settings") : UiText(L"Advanced settings..."), st.hot == Advanced, st.pressed == Advanced, true);
-    if (st.advanced) {
-        Card(g, l.Row(684, 773));
-        RECT noiseLabel{l.left + S(w, 14), S(w, 706), l.left + S(w, 128), S(w, 736)};
-        Text(dc, noiseLabel, L"Ignore tiny motion");
-        CustomPage_DrawSlider(g, w, l.Rect(Noise), 0, std::min(50, config->attackMilli - config->releaseMilli - 1), config->noiseMilli);
-        RECT details=l.Row(742,765);details.left+=S(w,14);
-        Text(dc,details,L"Motion filter "+Percent(config->noiseMilli),true);
+    const auto fieldHelp = !st.feedback.empty() ? st.feedback.Resolve() :
+        UiText(st.field ? L"Enter to apply, Esc to cancel" :
+            curveClipped ? L"Points off-screen" : L"Silent before Start, capped at End velocity");
+    Text(dc, helpText, fieldHelp, true, kWrappedText);
+
+    Card(g, l.noteCard);
+    Text(dc, l.InsetRow(l.noteCard.top + l.Px(5), l.noteHelp.top, l.Px(14)),
+        UiText(L"When a note starts and stops"));
+    Text(dc, l.noteHelp, NoteHelp(), true, kWrappedText);
+    Text(dc, l.filterLabel, UiCompose(L"Motion filter: {0}", {Percent(config->noiseMilli)}));
+    CustomPage_DrawSlider(g, w, l.noise, 0,
+        std::min(50, config->attackMilli - config->releaseMilli - 1), config->noiseMilli);
+
+    Card(g, l.expressionCard);
+    CustomPage_DrawCheckbox(g, dc, w, l.expression, AftertouchLabel(), config->depthPressure);
+    Text(dc, l.expressionHelp, AftertouchHelp(), true, kWrappedText);
+    CustomPage_DrawCheckbox(g, dc, w, l.blockKeys, L"", config->blockBoundKeys);
+    Text(dc, l.blockKeysLabel, UiText(L"Block Bound Keys"), false, kWrappedText);
+    if (config->blockBoundKeys && !IsRectEmpty(&l.keepAltTab)) {
+        CustomPage_DrawCheckbox(g, dc, w, l.keepAltTab, L"", blockKeysAllowAltTab.load());
+        Text(dc, l.keepAltTabLabel, UiText(L"Keep Alt and Tab unblocked"), false, kWrappedText);
+        Text(dc, l.shortcutLabel, UiText(L"Toggle shortcut"), true, kWrappedText);
+        const unsigned shortcut = blockKeysShortcut.load();
+        std::wstring caption = shortcut ? ShortcutText(shortcut) : UiText(L"Set shortcut");
+        if (st.blockShortcutCapturing) caption = UiText(L"Press shortcut...");
+        CustomPage_DrawButton(g, dc, l.shortcut, caption,
+            st.hot == BlockShortcut || st.blockShortcutCapturing, st.pressed == BlockShortcut, true);
+        CustomPage_DrawButton(g, dc, l.shortcutClear, UiText(L"Clear"),
+            st.hot == ClearBlockShortcut, st.pressed == ClearBlockShortcut, shortcut != 0);
+        if (!st.blockShortcutError.empty())
+            Text(dc, l.shortcutFeedback, st.blockShortcutError.Resolve(), true, kWrappedText);
     }
+    SelectObject(dc, previousFont);
 }
 void Overlay(HWND w, HDC dc, void* context) {
-    auto& st = *static_cast<State*>(context); const Layout l(w);
+    auto& st = *static_cast<State*>(context); const auto& l = st.layout;
     const auto current = Get(); const auto* config = st.draft ? &*st.draft : current.get();
-    const auto LiveText = [&](RECT r, const std::wstring& text, bool muted = false) {
-        Text(dc, CustomPageSurface_ContentToClient(&st.surface, r), text, muted);
-    };
     RECT visible{}; GetClientRect(w, &visible); OffsetRect(&visible, 0, st.surface.scrollY);
     Graphics g(dc); g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.TranslateTransform(0, REAL(-st.surface.scrollY));
     const RECT plot = l.Plot();
-    if (visible.top < S(w,452) && visible.bottom > plot.top && st.live.touch.attacks) {
+    if (visible.top < l.curveCard.bottom && visible.bottom > l.curveCard.top && st.live.touch.attacks) {
         const auto speed=st.live.touch.speedMilli;
         const auto velocity=st.live.touch.velocity;
         const bool onScale = speed <= CurveAxisMaximum(*config);
@@ -362,14 +579,14 @@ void Overlay(HWND w, HDC dc, void* context) {
             guide.SetDashStyle(DashStyleDash); g.DrawLine(&guide,x,REAL(plot.bottom),x,y);
             g.FillEllipse(&dot,x-S(w,3),y-S(w,3),REAL(S(w,6)),REAL(S(w,6)));
         }
-        auto result=l.Row(49,71);result.left=plot.left;result.right=plot.right;
-        auto text=SpeedText(speed)+L" travels/s  ·  Velocity "+std::to_wstring(velocity);
-        if (!onScale) text += L"  ·  Off scale";
-        if(st.live.touch.quality>=TouchQuality::SparseInterval)text+=L"  ·  Limited samples";
+        auto result=l.GraphRow(70,93);result.left=plot.left;result.right=plot.right;
+        auto text = UiCompose(L"{0} travels/s, velocity {1}", {SpeedText(speed), std::to_wstring(velocity)});
+        if (!onScale) text += UiText(L" · Off scale");
+        if (st.live.touch.quality >= TouchQuality::SparseInterval) text += UiText(L" · Limited samples");
         Text(dc,CustomPageSurface_ContentToClient(&st.surface,result),text,true,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
-    if (visible.top < S(w, 586) && visible.bottom > S(w, 503)) {
-        const auto bar = l.Travel();
+    if (visible.top < l.noteDepth.bottom && visible.bottom > l.travel.top - l.Px(14)) {
+        const auto bar = l.travel;
         SolidBrush rest(C(UiTheme::Color_PanelBg())), depth(C(purple, 105));
         g.FillRectangle(&rest, Rect(bar.left, bar.top, bar.right - bar.left, bar.bottom - bar.top));
         g.FillRectangle(&depth, Rect(bar.left, bar.top, (bar.right - bar.left) * int(st.depth) / 1000, bar.bottom - bar.top));
@@ -381,12 +598,14 @@ void Overlay(HWND w, HDC dc, void* context) {
             const int y = action == Start ? bar.top - S(w, 4) : bar.bottom + S(w, 4), r = S(w, 5);
             SolidBrush knob(C(color)); g.FillEllipse(&knob, x - r, y - r, 2 * r, 2 * r);
         }
-        RECT labels = l.Row(558, 582); labels.left += S(w, 14);
-        LiveText(labels, L"Start " + Percent(config->attackMilli) + L"    Stop " + Percent(config->releaseMilli) + L"    Deepest bound key " + Percent(st.depth), true);
+        Text(dc, CustomPageSurface_ContentToClient(&st.surface, l.noteDepth),
+            UiCompose(L"Start {0}, stop {1}, deepest bound key {2}",
+                {Percent(config->attackMilli), Percent(config->releaseMilli), Percent(st.depth)}),
+            true, kWrappedText);
     }
 }
 int Hit(HWND w, State& st, POINT p) {
-    const Layout l(w); const auto config = Get();
+    const auto& l = st.layout; const auto config = Get();
     const auto plot = l.Plot();
     int closest=None;
     double best=double(S(w,12))*S(w,12);
@@ -397,23 +616,24 @@ int Hit(HWND w, State& st, POINT p) {
         if(distance<best || (distance==best && i==st.selectedPoint)){best=distance;closest=Curve1+i;}
     }
     if(closest)return closest;
-    const auto bar = l.Travel();
+    const auto bar = l.travel;
     if (p.x >= bar.left - S(w, 12) && p.x <= bar.right + S(w, 12) && p.y >= bar.top - S(w, 14) && p.y <= bar.bottom + S(w, 14)) {
         const int start = bar.left + (bar.right - bar.left) * config->attackMilli / 1000;
         const int stop = bar.left + (bar.right - bar.left) * config->releaseMilli / 1000;
         // Upper/lower handles remain individually reachable at close thresholds.
         return std::abs(p.x - start) == std::abs(p.x - stop) ? (p.y < (bar.top + bar.bottom) / 2 ? Start : Stop) : std::abs(p.x - start) < std::abs(p.x - stop) ? Start : Stop;
     }
-    for (int a : std::array<int, 13>{Reset, ShowFullCurve, Expression, Advanced, Noise, SpeedField, VelocityField,
-                                    AxisField, Point1, Point1 + 1, Point1 + 2, Point1 + 3, Point5}) {
-        if (a == Noise && !st.advanced) continue;
+    for (int a : {Reset, ShowFullCurve, Expression, BlockKeys, KeepAltTab, BlockShortcut, ClearBlockShortcut,
+                  Noise, SpeedField, VelocityField, AxisField, Point1, Point2, Point3, Point4, Point5}) {
+        if (!config->blockBoundKeys && (a == KeepAltTab || a == BlockShortcut || a == ClearBlockShortcut)) continue;
+        if (a == ClearBlockShortcut && !blockKeysShortcut.load()) continue;
         if (a == ShowFullCurve && CurveSpeed(*config, 4) <= CurveAxisMaximum(*config)) continue;
         RECT r = l.Rect(a); if (PtInRect(&r, p)) return a;
     }
     return None;
 }
 void Drag(HWND w, State& st, POINT p) {
-    const Layout l(w);
+    const auto& l = st.layout;
     ChangeValue(w, st, [&](Profile& value) {
         if (st.drag >= Curve1 && st.drag <= Curve5) {
             const unsigned i=st.drag-Curve1;
@@ -429,7 +649,7 @@ void Drag(HWND w, State& st, POINT p) {
         }
         else if (st.drag == Noise) value.noiseMilli = CustomPage_SliderValueFromPoint(w, l.Rect(Noise), 0, std::min(50, value.attackMilli - value.releaseMilli - 1), p.x);
         else {
-            const auto bar = l.Travel(); const int milli = int(std::lround(1000.0 * (p.x - bar.left) / std::max(1L, bar.right - bar.left)));
+            const auto bar = l.travel; const int milli = int(std::lround(1000.0 * (p.x - bar.left) / std::max(1L, bar.right - bar.left)));
             if (st.drag == Start) {
                 const bool legacy=value.touchVersion==1;
                 value.attackMilli=std::clamp(milli,std::max(legacy?100:1,value.releaseMilli+value.noiseMilli+1),legacy?800:1000);
@@ -438,11 +658,30 @@ void Drag(HWND w, State& st, POINT p) {
     });
 }
 void Activate(HWND w, State& st, int action) {
-    st.feedback.clear();
-    if (action == Advanced) { st.advanced = !st.advanced; CustomPageSurface_SetContentHeight(w, &st.surface, Layout(w).Height(st.advanced)); }
-    else if(action>=Point1 && action<=Point5)st.selectedPoint=action-Point1;
+    st.feedback = {};
+    switch (action) {
+    case KeepAltTab:
+        blockKeysAllowAltTab.store(!blockKeysAllowAltTab.load(), std::memory_order_release);
+        SaveBlockPreferences(w);
+        CustomPageSurface_MarkDirty(w, &st.surface);
+        return;
+    case BlockShortcut:
+        if (st.blockShortcutCapturing) EndBlockShortcutCapture(w, st);
+        else {
+            st.blockShortcutCapturing = true;
+            st.blockShortcutError = {};
+            App_BeginShortcutCapture(w);
+        }
+        Reflow(w, st);
+        return;
+    case ClearBlockShortcut:
+        CommitBlockShortcut(w, st, 0);
+        return;
+    }
+    if(action>=Point1 && action<=Point5)st.selectedPoint=action-Point1;
     else ChangeValue(w,st,[&](Profile& value) {
         if(action==Expression)value.depthPressure=!value.depthPressure;
+        if (action == BlockKeys) value.blockBoundKeys = !value.blockBoundKeys;
         if (action == ShowFullCurve) value.velocityAxisMaximum = CurveSpeed(value, 4);
         if(action==Reset) {
             const Profile factory;
@@ -452,16 +691,37 @@ void Activate(HWND w, State& st, int action) {
             value.velocityAxisMaximum=factory.velocityAxisMaximum;
         }
     });
+    SyncBlockOptions(w, st);
     Save(w, st); CustomPageSurface_MarkDirty(w, &st.surface);
 }
 LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     auto* st = reinterpret_cast<State*>(GetWindowLongPtrW(w, GWLP_USERDATA));
     if (msg == WM_CREATE) {
-        st = new State; SetWindowLongPtrW(w, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
-        st->displayed = Get(); CustomPageSurface_SetContentHeight(w, &st->surface, Layout(w).Height(false)); return 0;
+        st = new State(w); SetWindowLongPtrW(w, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+        st->displayed = Get(); CustomPageSurface_SetContentHeight(w, &st->surface, st->layout.Height()); return 0;
     }
     if (!st) return DefWindowProcW(w, msg, wp, lp);
+    if (msg == halljoy::shortcuts::kCaptureMessage) {
+        if (st->blockShortcutCapturing) {
+            const auto shortcut = static_cast<unsigned>(lp);
+            if (shortcut && shortcut != halljoy::shortcuts::kCaptureCancelled && Get()->blockBoundKeys)
+                CommitBlockShortcut(w, *st, shortcut);
+            else EndBlockShortcutCapture(w, *st);
+        }
+        return 0;
+    }
+    if (msg == WM_APP_MIDI_SETTINGS_CHANGED) {
+        SyncBlockOptions(w, *st);
+        return 0;
+    }
+    if (msg == UiLanguageChangedMessage() || msg == WM_DPICHANGED_AFTERPARENT) {
+        EndField(w, *st, false);
+        Finish(w, *st);
+        Reflow(w, *st);
+        return 0;
+    }
     if ((msg == WM_SHOWWINDOW && !wp) || msg == WM_CANCELMODE) {
+        EndBlockShortcutCapture(w, *st);
         EndField(w, *st, true);
         Finish(w, *st);
     }
@@ -476,8 +736,8 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         CustomPageSurface_Paint(w, msg, wp, &st->surface, Render, st, st->scroll.draggingThumb, Overlay, st); return 0;
     case WM_SIZE:
         EndField(w, *st, true);
-        Finish(w, *st); CustomPageSurface_SetContentHeight(w, &st->surface, Layout(w).Height(st->advanced));
-        CustomPageSurface_MarkDirty(w, &st->surface); return 0;
+        Finish(w, *st);
+        Reflow(w, *st); return 0;
     case WM_SHOWWINDOW:
         if (wp) { st->displayed = Get(); MidiSettingsPage_Tick(w); CustomPageSurface_MarkDirty(w, &st->surface); } return 0;
     case NumberFieldBlur:
@@ -514,7 +774,7 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (!action) return 0;
         SetFocus(w); st->pressed = action; SetCapture(w);
         if (action == Start || action == Stop || action == Noise || action >= Curve1) {
-            st->drag = action; st->feedback.clear();st->dragOrigin=p;
+            st->drag = action; st->feedback = {};st->dragOrigin=p;
             if(action>=Curve1)st->selectedPoint=action-Curve1;
             st->dragBase = Get(); st->draft = *st->dragBase;
             if (action == Noise) Drag(w, *st, p);
@@ -545,6 +805,7 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_DESTROY:
+        EndBlockShortcutCapture(w, *st);
         EndField(w,*st,false);Finish(w, *st); CustomPageSurface_Destroy(&st->surface); delete st; SetWindowLongPtrW(w, GWLP_USERDATA, 0); return 0;
     }
     return DefWindowProcW(w, msg, wp, lp);
@@ -563,7 +824,11 @@ void MidiSettingsPage_Tick(HWND page) {
     if (!HallJoyUiVisible(page) || !NeedsAnalog()) return;
     auto* st = reinterpret_cast<State*>(GetWindowLongPtrW(page, GWLP_USERDATA)); if (!st) return;
     const auto config = Get();
-    if (st->displayed != config) { st->displayed = config; CustomPageSurface_MarkDirty(page, &st->surface); }
+    if (st->displayed != config) {
+        st->displayed = config;
+        SyncBlockOptions(page, *st);
+        CustomPageSurface_MarkDirty(page, &st->surface);
+    }
     MidiTelemetry live; MidiOutput_GetTelemetry(live);
     unsigned depth = 0;
     for (std::uint16_t hid = 1; hid < config->keys.size(); ++hid)
@@ -571,10 +836,65 @@ void MidiSettingsPage_Tick(HWND page) {
     if (depth == st->depth && live.touch.attacks == st->live.touch.attacks && live.generatedActive == st->live.generatedActive) return;
 
     st->depth = depth; st->live = std::move(live);
-    const Layout l(page);
-    for (RECT r : {l.Row(49, 314), l.Row(503, 586)}) {
+    const auto& l = st->layout;
+    for (RECT r : {l.GraphRow(70, 314), l.Row(l.travel.top - l.Px(14), l.noteDepth.bottom)}) {
         r = CustomPageSurface_ContentToClient(&st->surface, r); InvalidateRect(page, &r, FALSE);
     }
+}
+
+bool MidiSettingsPage_TestLayout() {
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    using namespace halljoy::ui_language;
+    const auto language = halljoy::ui_language::Get();
+    bool ok = true;
+    for (unsigned index = 0; index < count; ++index) {
+        Set(static_cast<Language>(index));
+        for (const unsigned dpi : {96u, 144u, 192u}) {
+            const auto old = SelectObject(dc, MidiTextFont(dpi));
+            for (const int width : {330, 510, 940}) {
+                const Layout layout(MulDiv(width, dpi, 96), dpi, dc, dpi, true,
+                    UiText(L"This shortcut is already used by another command."));
+                const Layout collapsed(MulDiv(width, dpi, 96), dpi, dc, dpi, false);
+                const auto buttonFits = [&](const RECT& rect, const wchar_t* text, int padding) {
+                    const auto size = Measure(dc, text);
+                    return rect.left >= layout.left && rect.right <= layout.right &&
+                        size.cx + layout.Px(padding) <= rect.right - rect.left &&
+                        size.cy <= rect.bottom - rect.top;
+                };
+                const auto wrappedFits = [&](const RECT& rect, const wchar_t* text) {
+                    const auto bounds = WrappedBounds(dc, rect, text);
+                    return bounds.right <= rect.right && bounds.bottom <= rect.bottom;
+                };
+                ok &= buttonFits(layout.reset, UiText(L"Reset curve"), 16) &&
+                    buttonFits(layout.show, UiText(L"Show full curve"), 16) &&
+                    buttonFits(layout.points.front(), UiText(L"Start"), 16) &&
+                    buttonFits(layout.points.back(), UiText(L"End"), 16) &&
+                    buttonFits(layout.expression, AftertouchLabel(), 32) &&
+                    wrappedFits(layout.blockKeysLabel, UiText(L"Block Bound Keys")) &&
+                    wrappedFits(layout.keepAltTabLabel, UiText(L"Keep Alt and Tab unblocked")) &&
+                    wrappedFits(layout.shortcutLabel, UiText(L"Toggle shortcut")) &&
+                    buttonFits(layout.shortcut, UiText(L"Set shortcut"), 16) &&
+                    buttonFits(layout.shortcut, UiText(L"Press shortcut..."), 16) &&
+                    buttonFits(layout.shortcutClear, UiText(L"Clear"), 16) &&
+                    wrappedFits(layout.shortcutFeedback, UiText(L"This shortcut is already used by another command.")) &&
+                    IsRectEmpty(&collapsed.keepAltTab) && IsRectEmpty(&collapsed.shortcut) &&
+                    collapsed.Height() < layout.Height() &&
+                    buttonFits(layout.title, UiText(L"MIDI velocity curve"), 0) &&
+                    wrappedFits(layout.noteHelp, NoteHelp()) && wrappedFits(layout.expressionHelp, AftertouchHelp());
+                const auto filter = UiCompose(L"Motion filter: {0}", {L"5%"});
+                ok &= buttonFits(layout.filterLabel, filter.c_str(), 0) &&
+                    layout.filterLabel.bottom <= layout.noise.top &&
+                    layout.expressionCard.bottom <= layout.Height();
+                for (int field = SpeedField; field <= AxisField; ++field)
+                    ok &= wrappedFits(layout.fieldLabels[field - SpeedField], FieldLabel(field));
+            }
+            SelectObject(dc, old);
+        }
+    }
+    Set(language);
+    DeleteDC(dc);
+    return ok;
 }
 
 #if defined(HALLJOY_ANALOG_SIMULATOR)
@@ -589,7 +909,7 @@ bool MidiSettingsPage_TestInteractions() {
         if (!owner || !page) { if (owner) DestroyWindow(owner); Apply(*original); return false; }
         SetWindowPos(page, nullptr, 0, 0, 650, 520, SWP_NOZORDER);
         auto* st = reinterpret_cast<State*>(GetWindowLongPtrW(page, GWLP_USERDATA));
-        const Layout l(page);
+        const auto l = st->layout;
         auto mouse = [&](UINT msg, int x, int y) { SendMessageW(page, msg, 0, MAKELPARAM(x, y - st->surface.scrollY)); };
         const auto plot = l.Plot();
         auto click = [&](RECT control) {
@@ -626,15 +946,22 @@ bool MidiSettingsPage_TestInteractions() {
             Get()->velocityAxisMaximum==fixture.velocityAxisMaximum && ValidTouch(*Get());
         for(unsigned i:{0u,1u,3u,4u})
             ok &= Get()->velocitySpeed[i]==fixture.velocitySpeed[i] && Get()->velocityCurve[i]==fixture.velocityCurve[i];
-        const auto bar = l.Travel();
+        const auto bar = l.travel;
         const int start = bar.left + (bar.right - bar.left) * Get()->attackMilli / 1000;
         mouse(WM_LBUTTONDOWN, start, bar.top);
         mouse(WM_MOUSEMOVE, bar.left, bar.top); mouse(WM_LBUTTONUP, bar.left, bar.top);
         ok &= Get()->attackMilli==fixture.releaseMilli+fixture.noiseMilli+1 &&
             Get()->releaseMilli==fixture.releaseMilli && ValidTouch(*Get());
-        RECT advanced = l.Rect(Advanced);
-        mouse(WM_LBUTTONDOWN, advanced.left + 4, advanced.top + 4); mouse(WM_LBUTTONUP, advanced.left + 4, advanced.top + 4);
-        ok &= st->advanced && st->surface.contentHeight == l.Height(true);
+        const auto noise = l.Rect(Noise);
+        const auto beforeNoise = Get()->noiseMilli;
+        click(noise);
+        ok &= Get()->noiseMilli != beforeNoise && ValidTouch(*Get());
+        const auto beforeAftertouch = Get()->depthPressure;
+        click(l.Rect(Expression));
+        ok &= Get()->depthPressure != beforeAftertouch && st->surface.contentHeight == l.Height();
+        const auto beforeBlockKeys = Get();
+        click(l.Rect(BlockKeys));
+        ok &= Get()->blockBoundKeys && SamePerformance(*Get(), *beforeBlockKeys);
         // Scrolled client input still edits the intended content-space handle.
         CustomPageSurface_SetScrollY(page, &st->surface, S(page, 90));
         auto first = CurvePoint(plot, 1, *Get());
@@ -710,7 +1037,7 @@ bool MidiSettingsPage_TestInteractions() {
         SendMessageW(page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
         CustomPageSurface_SetScrollY(page, &st->surface, S(page, 140));
         SendMessageW(page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-        ok &= st->surface.contentCache != nullptr && st->surface.cacheRebuilds == builds;
+        ok &= builds > 0 && st->surface.cacheRebuilds == builds;
         SelectObject(dc, old); DeleteObject(bitmap); DeleteDC(dc);
         CustomPageSurface_SetScrollY(page, &st->surface, 0);
         click(l.Rect(Reset));

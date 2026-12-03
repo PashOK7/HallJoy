@@ -78,10 +78,8 @@ def main() -> int:
             "UI distinguishes production pacing from diagnostic unthrottled mode")
     require("uap_poll_pacing_test.cpp" in runner,
             "portable runner includes the deterministic rate/CPU model")
-    require("uap_poll_pacing_static_audit.py" in build and
-            "halljoy_uap_poll_pacing.h" in build and
-            "uap_poll_pacing_test.cpp" in build,
-            "official build requires every V14-11A regression asset")
+    require("build_fixed_plugin.ps1" not in build and "--halljoy-require-no-uap" in build,
+            "production build excludes the retired plugin")
 
     print("UAP_POLL_PACING_STATIC_AUDIT=PASS")
     return 0

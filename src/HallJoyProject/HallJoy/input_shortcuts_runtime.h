@@ -40,6 +40,9 @@ inline Bindings CurrentBindings() noexcept {
     Bindings b{};
     for (unsigned i = 0; i < profileBindings.size(); ++i) b[4 + i] = profileBindings[i].load();
     b[0] = Settings_GetBlockKeysHotkey();
+#ifndef HALLJOY_DISABLE_MIDI
+    b[BindingIndex(Action::MidiBlockToggle)] = halljoy::midi::blockKeysShortcut.load(std::memory_order_acquire);
+#endif
     if (Settings_GetPauseSeparate()) {
         b[2] = Settings_GetPauseShortcut(1);
         b[3] = Settings_GetPauseShortcut(2);
@@ -122,10 +125,15 @@ inline void Analog(ReadMilli&& readMilli) noexcept {
     std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
     if (!lock.owns_lock()) return;
     detail::Fired fired;
+#if defined(HALLJOY_RUST_MAPPING)
+    engine.PollAnalog(bindings, detail::Applicable, detail::IsBound, readMilli,
+        [&](Action a) { if (fired.count < 4) fired.actions[fired.count++] = a; });
+#else
     engine.ForEachAnalogKey(bindings, [&](unsigned hid) {
         engine.Analog(hid, static_cast<unsigned>(readMilli(hid)), bindings, detail::Applicable, detail::IsBound,
             [&](Action a) { if (fired.count < 4) fired.actions[fired.count++] = a; });
     });
+#endif
     const unsigned captureResult = engine.TakeCapture();
     lock.unlock();
     detail::Finish(fired, captureResult);

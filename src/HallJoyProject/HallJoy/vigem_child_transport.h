@@ -1,6 +1,9 @@
 #pragma once
 
 #include "vigem_output_shared.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_vigem_output.h"
+#endif
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -89,13 +92,17 @@ public:
     [[nodiscard]] std::uint32_t TargetCount() const noexcept;
 
 private:
+    [[nodiscard]] bool ApiComplete() const noexcept;
+#if defined(HALLJOY_RUST_MAPPING)
+    const VigemApiV1& api_;
+    rust_vigem::Transport state_{};
+#else
     struct TargetRecord
     {
         PVIGEM_TARGET value = nullptr;
         bool added = false;
     };
 
-    [[nodiscard]] bool ApiComplete() const noexcept;
     [[nodiscard]] VigemTransportResult Cleanup(bool applyNeutral) noexcept;
 
     const VigemApiV1& api_;
@@ -104,6 +111,7 @@ private:
     std::uint32_t targetCount_ = 0;
     bool connected_ = false;
     bool started_ = false;
+#endif
 };
 
 } // namespace halljoy::vigem_output

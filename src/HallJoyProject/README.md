@@ -1,6 +1,6 @@
 # HallJoy source tree
 
-Windows x64 C++ application, tests and project tools. Current product/build
+Windows x64 application with native Rust HID decoding, tests and project tools. Current product/build
 status is maintained in the [root README](../../README.md),
 [hardware table](../../docs/SUPPORTED_HARDWARE.md) and
 [documentation index](../../docs/README.md).
@@ -16,8 +16,7 @@ Compilation and candidate checks precede any closure of the delivered app.
 ## Runtime
 
 HallJoy converts real analogue depth into up to four virtual Xbox controllers.
-Digital key presses do not synthesize analogue travel. Native backends and the
-bundled private analogue runtime supply depth; no separate SDK install is needed.
+The native HID handlers supply measured depth directly to the controller mapping.
 The embedded ViGEmBus installer runs only after user action.
 
 Data defaults to `%LOCALAPPDATA%/HallJoy`. An explicit `HallJoy.portable` marker

@@ -1,6 +1,9 @@
 #include "aula_hero84he_diagnostic_protocol.h"
 
 #include <algorithm>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_aula.h"
+#endif
 
 namespace aula_hero84he_diagnostic
 {
@@ -152,6 +155,12 @@ bool ParseDirectResponse(const Report& report,
         !ResponseRecords(report, 0x94, 0x02, expectedCount) ||
         !CorrelatePositions(report, expectedPositions, expectedCount)) return false;
     samples->fill({});
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<std::array<std::uint16_t, 3>, kMaxPositions> decoded{};
+    halljoy_hero84_depth(report.data(), expectedCount, decoded.data());
+    for (std::size_t i = 0; i < expectedCount; ++i)
+        (*samples)[i] = {expectedPositions[i], decoded[i][0], decoded[i][1], decoded[i][2] != 0};
+#else
     for (std::size_t i = 0; i < expectedCount; ++i)
     {
         const std::size_t offset = kData + i * 6;
@@ -163,6 +172,7 @@ bool ParseDirectResponse(const Report& report,
         (*samples)[i].minimum = static_cast<std::uint16_t>(
             report[offset + 4] << 8 | report[offset + 5]);
     }
+#endif
     return true;
 }
 }

@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_driveall.h"
+#endif
 #include <cwchar>
 
 #include "analog_key_codes.h"
@@ -82,6 +85,16 @@ inline BatchReplyKind ParseBatchReply(const std::uint8_t* report,
                                       std::size_t bytes, const BatchFrame& request,
                                       const std::uint8_t* indices, std::size_t count,
                                       std::array<BatchReading, kBatchKeys>& out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!report || bytes != 65) return BatchReplyKind::Unrelated;
+    std::array<std::array<std::uint16_t, 3>, kBatchKeys> decoded{};
+    const auto kind = static_cast<BatchReplyKind>(halljoy_alumix104_batch(
+        report, request.data(), indices ? count : 0, decoded.data()));
+    if (kind != BatchReplyKind::Candidate) return kind;
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = {indices[i], static_cast<std::uint8_t>(decoded[i][0]), decoded[i][1], decoded[i][2]};
+    return BatchReplyKind::Candidate;
+#else
     if (!report || bytes != 65 || report[0] != 0 || report[1] != 0x55 ||
         report[2] != 0x68) return BatchReplyKind::Unrelated;
     // The vendor decoder calls byte 2 lenOrType and accepts either meaning.
@@ -101,12 +114,26 @@ inline BatchReplyKind ParseBatchReply(const std::uint8_t* report,
     }
     out = next;
     return BatchReplyKind::Candidate;
+#endif
 }
 
 // Windows HID buffers include the report-ID byte. Official UI displays
 // keyStroke/100 mm and maxStroke/10 mm, hence denominator maxStroke*10.
 inline bool ParseTravel(const std::uint8_t* report, std::size_t bytes,
                         TravelSample& out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<std::uint16_t, 4> decoded{};
+    if (!report || bytes != 65 || !halljoy_alumix104_travel(report, decoded.data())) return false;
+    out = {};
+    out.index = static_cast<std::uint8_t>(decoded[0]);
+    out.stroke = decoded[1];
+    out.maximum = decoded[2];
+    out.milli = decoded[3];
+    out.mapped = kFactoryHid[out.index] != 0;
+    out.zeroMaximumPositive = !out.maximum && out.stroke != 0;
+    out.aboveFull = out.maximum && out.stroke > std::uint32_t(out.maximum) * 10u;
+    return true;
+#else
     if (!report || bytes != 65 || report[0] != 0 || report[1] != 0x55 ||
         report[2] != 0xfb || report[3] >= kFactoryHid.size()) return false;
     out = {};
@@ -123,6 +150,7 @@ inline bool ParseTravel(const std::uint8_t* report, std::size_t bytes,
     const auto scaled = std::uint32_t(out.stroke) * 1000u / full;
     out.milli = static_cast<std::uint16_t>(scaled > 1000u ? 1000u : scaled);
     return true;
+#endif
 }
 
 inline bool SelfTest() noexcept {

@@ -34,11 +34,17 @@ using PresentCallback = void (*)();
 
 // Creates the canvas as a child of parent. Returns nullptr on failure; the
 // caller then keeps the classic per-key painting.
-HWND Create(HWND parent, PaintCallback paint, void* context, PresentCallback presented = nullptr);
+HWND Create(HWND parent, PaintCallback paint, void* context, PresentCallback presented = nullptr,
+    bool mergeResizePaint = false);
 void Destroy(HWND canvas);
 
 // Requests one frame. Cheap and safe to call at any rate from the UI thread.
 void RequestFrame(HWND canvas);
+bool UsesRustPacing(HWND canvas);
+#if defined(HALLJOY_RUST_MAPPING)
+void EnableRustPacing(bool enabled);
+bool TestFramePacer();
+#endif
 
 // Places the canvas and keeps it directly above the given input windows
 // (all other siblings stay above it).

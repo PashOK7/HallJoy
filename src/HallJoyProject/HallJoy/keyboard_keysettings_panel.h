@@ -11,6 +11,7 @@ void KeySettingsPanel_SetSelectedHid(uint16_t hid);
 void KeySettingsPanel_EnableCustomControls(bool enabled);
 void KeySettingsPanel_UpdateCustomControlsLayout(HWND parent);
 void KeySettingsPanel_CloseCustomPopups();
+void KeySettingsPanel_CancelComboFacePress();
 int KeySettingsPanel_HeaderOffsetPx(HWND parent);
 int KeySettingsPanel_ButtonThresholdSectionHeightPx(HWND parent);
 float KeySettingsPanel_ButtonThreshold();

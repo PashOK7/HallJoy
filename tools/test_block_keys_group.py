@@ -55,3 +55,13 @@ assert "SetWindowsHookExW(WH_KEYBOARD_LL" not in app
 assert "RegisterHotKey" not in app  # Analog-capable engine replaces WM_HOTKEY.
 assert "halljoy::shortcuts::kCaptureMessage" in page and "App_BeginShortcutCapture" in page
 print("BLOCK_KEYS_INPUT_INTEGRATION_TEST=PASS")
+
+remap = (root / "src/HallJoyProject/HallJoy/remap_panel.cpp").read_text(encoding="utf-8-sig")
+host = (root / "src/HallJoyProject/HallJoy/keyboard_page_main.cpp").read_text(encoding="utf-8-sig")
+assert "REMAP_ID_BLOCK_KEYS_LINK" in body("static int Remap_HitTestContent", remap)
+assert "WM_APP_REVEAL_BLOCK_KEYS" in body("if (id == REMAP_ID_BLOCK_KEYS_LINK)", remap)
+jump = host[host.index("case WM_APP_REVEAL_BLOCK_KEYS:"):].split("return 0;", 1)[0]
+assert jump.index("SendMessageW(g_hPageConfig, WM_APP_REVEAL_BLOCK_KEYS") < jump.index("ShowSubPage(1, true)")
+reveal = body("if (msg == WM_APP_REVEAL_BLOCK_KEYS)", page)
+assert "Config_SetScrollY" in reveal and "highlightBlockKeys" in reveal
+print("BLOCK_KEYS_REMAP_LINK_SOURCE_TEST=PASS")

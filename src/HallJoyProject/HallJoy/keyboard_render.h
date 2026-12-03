@@ -26,12 +26,18 @@ struct KeyboardRenderKey
     bool dropHover = false;
     float v01 = -1.0f;         // < 0 reads the current analog value
 };
-void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& key);
+// Millisecond animation time from a monotonic high-resolution clock.
+DWORD KeyboardRender_AnimationTick();
+void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& key, DWORD now);
+int KeyboardRender_BoundIconHitRects(const RECT& key, POINT notch, UINT dpi, int count, RECT (&out)[4]);
+#if defined(HALLJOY_RUST_MAPPING)
+void KeyboardRender_EnableRustPaint(bool enabled);
+#endif
 // Centered single-line text in the key font family.
 void KeyboardRender_DrawTextD2D(ID2D1RenderTarget* rt, const wchar_t* text, const RECT& area, COLORREF color,
     float sizePx);
 // True while a selection, flash, or gear animation needs further frames.
-bool KeyboardRender_AnyAnimationActive();
+bool KeyboardRender_AnyAnimationActive(DWORD now);
 // Releases brushes and bitmaps created for rt (call before rt is destroyed).
 void KeyboardRender_ReleaseTargetResources(ID2D1RenderTarget* rt);
 

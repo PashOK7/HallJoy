@@ -39,6 +39,9 @@
 
 namespace PremiumCombo
 {
+    enum class FaceAction : uint32_t { None, Activate, Close };
+    FaceAction HandleRetainedFacePress(int& pending, int hit, bool down, bool dropped = false);
+
     enum class ItemButtonKind : int
     {
         None = 0,

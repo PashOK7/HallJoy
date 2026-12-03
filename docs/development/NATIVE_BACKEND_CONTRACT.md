@@ -26,13 +26,28 @@ It does not apply HallJoy curves and does not construct XInput reports.
 `notifyDeviceChange`
 : Schedules reconnect/rediscovery; it must not block the window thread.
 
+`reprobeBeforeUapRestart`
+: Historical callback name. Native discovery passes fingerprints of all present
+  HID interfaces. The backend serializes the callback with stop and requires a
+  fresh capability proof before it starts a dormant route or replaces a vanished
+  path.
+
 ## Ownership boundary
 
-Soup/UAP exclusion is an exact normalized HID interface-path fingerprint, published
-before the child calls `CreateFileW`. The first protocol that completes a valid proof
-owns that interface. A later backend may not steal it, while sibling interfaces with
-the same VID/PID remain available unless independently proved and claimed. Protocol
-catalog order is therefore classification priority.
+The Rust registry owns complete normalized HID interface paths in-process. The
+first protocol to complete a valid proof owns that interface. A later backend
+cannot steal it. Sibling interfaces with the same VID/PID remain available for
+independent proof. Catalog order determines classification priority.
+
+When a route changes paths, the worker finishes the old read, closes the
+handle and clears publication before the route replaces its claim. The registry
+replaces one exact claim atomically and rejects an already claimed destination.
+A draining worker keeps its existing claim. A still-present source keeps its
+original path.
+
+Read-only polled routes serialize their device queries with the existing
+command mutex. A cancelled read from the driver clears
+publication and allows a reconnect. The local stop signal terminates the worker.
 
 Every native enumerator must reject a foreign exact-path claim after SetupAPI returns
 the path and before any `CreateFileW`/metadata open. A claim must include the path that

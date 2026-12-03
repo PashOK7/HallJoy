@@ -7,6 +7,9 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_keychron_depth.h"
+#endif
 
 namespace halljoy::k4_onboard {
 using Packet = std::array<std::uint8_t,32>;
@@ -195,7 +198,11 @@ public:
     bool Depth(std::array<std::uint16_t,HJO_SLOTS>& values) {
         if(sparse_) {
             if(!KeepAlive())return false;
+#if defined(HALLJOY_RUST_MAPPING)
+            HallJoyK4SparseV1 frame{};
+#else
             hjk4_sparse_assembly frame{};
+#endif
             Packet request{},reply{};request[0]=0xa9;request[1]=0x7e;
             hjk4_put32(request.data()+4,token_);
             const auto started=channel_.NowMs();
@@ -205,7 +212,11 @@ public:
                 if(page && !channel_.Read(reply))return false;
                 if(!SkipForeign(reply,0x7e,skipped))return false;
                 if(channel_.Cancelled() || channel_.NowMs()-started>200)return false;
+#if defined(HALLJOY_RUST_MAPPING)
+                const int result = halljoy_k4_sparse_append_v1(&frame, reply.data());
+#else
                 const int result=hjk4_sparse_append(&frame,reply.data());
+#endif
                 if(result<0 || (active_ && frame.session!=token_))return false;
                 if(!result)continue;
                 auto next=receiver_;
@@ -236,7 +247,12 @@ public:
             }
             const auto session=hjk4_u32(frame.data()+4);
             if(!active_ && receiver_.session!=session)receiver_={session,0,0,0};
+#if defined(HALLJOY_RUST_MAPPING)
+            return halljoy_k4_onboard_frame_v1(frame.data(), frame.size(), receiver_.session, &receiver_.sequence,
+                &receiver_.missing_scans, &receiver_.have_sequence, values.data()) != 0;
+#else
             return hjk4_compact_accept(&receiver_,frame.data(),frame.size(),values.data())!=0;
+#endif
         }
 
         std::array<std::uint8_t,HJK4_FRAME_BYTES> frame{};
@@ -251,7 +267,12 @@ public:
         }
         const auto session=hjk4_u32(frame.data()+8);
         if (!active_ && receiver_.session!=session) receiver_={session,0,0,0};
+#if defined(HALLJOY_RUST_MAPPING)
+        return halljoy_k4_onboard_frame_v1(frame.data(), frame.size(), receiver_.session, &receiver_.sequence,
+            &receiver_.missing_scans, &receiver_.have_sequence, values.data()) != 0;
+#else
         return hjk4_accept(&receiver_,frame.data(),frame.size(),values.data())!=0;
+#endif
     }
     bool Pad(std::array<std::uint8_t,20>& report) {
         if (!KeepAlive()) return false;

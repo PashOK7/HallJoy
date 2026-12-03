@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_neo65.h"
+#endif
 namespace halljoy::neo65 {
 constexpr std::uint16_t kVid=0xe560, kAnsi=0xee65, kIso=0xef65;
 using Matrix=std::array<std::uint16_t,80>;
@@ -19,14 +22,25 @@ inline Report Request(unsigned opcode,unsigned start=0,unsigned count=0) {
  p[3]=static_cast<unsigned char>(start);p[4]=static_cast<unsigned char>(count);return p;
 }
 inline bool ParseDepth(const Report& p,unsigned start,unsigned count,Matrix& values) {
+#if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_neo_depth(p.data(), start, count, values.data());
+#else
  if(!count || count>14 || start>=80 || count>80-start || !Echo(p,0xa6,start,count))return false;
  for(unsigned i=0;i<count;++i)if(Be16(&p[5+i*2])>40000)return false;
  for(unsigned i=0;i<count;++i)values[start+i]=static_cast<std::uint16_t>(Be16(&p[5+i*2]));
  return true;
+#endif
 }
+#if defined(HALLJOY_RUST_MAPPING)
+using Range = HallJoyNeoRange;
+#else
 struct Range {std::uint16_t low=0,high=0;};
+#endif
 using Ranges=std::array<Range,80>;
 inline bool ParseRanges(const Report& p,unsigned start,unsigned count,unsigned stride,Ranges& ranges) {
+#if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_neo_ranges(p.data(), start, count, stride, ranges.data());
+#else
  if(stride<9 || stride>28 || !count || count>28/stride || start>=80 || count>80-start || !Echo(p,0xaa,start,count))return false;
  auto next=ranges;
  for(unsigned i=0;i<count;++i) {
@@ -37,10 +51,15 @@ inline bool ParseRanges(const Report& p,unsigned start,unsigned count,unsigned s
   next[start+i]={static_cast<std::uint16_t>(top),static_cast<std::uint16_t>(axis-bottom)};
  }
  ranges=next;return true;
+#endif
 }
 inline std::uint16_t Normalize(unsigned raw,const Range& r) {
+#if defined(HALLJOY_RUST_MAPPING)
+ return halljoy_neo_milli(raw, r.low, r.high);
+#else
  if(r.high<=r.low || raw<=r.low)return 0;
  if(raw>=r.high)return 1000;
  return static_cast<std::uint16_t>(((raw-r.low)*1000+(r.high-r.low)/2)/(r.high-r.low));
+#endif
 }
 }

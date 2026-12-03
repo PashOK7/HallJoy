@@ -61,6 +61,7 @@ static std::wstring MaskToCsvForPad(int padIndex, GameButton b)
 template<class Put>
 static bool WriteMidiProfile(const halljoy::midi::Profile& midi, Put&& put) {
     bool ok = put(L"Midi", L"Enabled", midi.enabled ? L"1" : L"0");
+    ok &= put(L"Midi", L"BlockBoundKeys", midi.blockBoundKeys ? L"1" : L"0");
     ok &= put(L"Midi", L"Octave", std::to_wstring(midi.paletteOctave));
     ok &= put(L"Midi", L"Channel", std::to_wstring(midi.paletteChannel));
     ok &= put(L"Midi", L"PortUtf16", halljoy::midi::EncodePort(midi.port));
@@ -81,8 +82,24 @@ static bool WriteMidiProfile(const halljoy::midi::Profile& midi, Put&& put) {
             ok &= put(L"Midi",(L"VelocityY"+std::to_wstring(i)).c_str(),std::to_wstring(midi.velocityCurve[i]));
         }
     }
-    for (std::size_t hid = 1; hid < midi.keys.size(); ++hid)
-        if (midi.keys[hid]) ok &= put(L"Midi", (L"K" + std::to_wstring(hid)).c_str(), std::to_wstring(midi.keys[hid]));
+    using namespace halljoy::midi;
+    ok &= put(L"Midi", L"ControlBindings", L"1");
+    for (std::size_t hid = 1; hid < midi.keys.size(); ++hid) {
+        const auto code = midi.keys[hid];
+        if (!code) continue;
+        const auto key = (IsControlBinding(code) ? L"ControlK" : L"K") + std::to_wstring(hid);
+        ok &= put(L"Midi", key.c_str(), std::to_wstring(code));
+    }
+    if (midi.qwerty) {
+        ok &= put(L"Midi", L"QwertyLayers", L"1");
+        for (unsigned i = 0; i < halljoy::midi::kQwertyCount; ++i) {
+            const auto suffix = std::to_wstring(i + halljoy::midi::kQwertyFirst);
+            if (const auto code = midi.qwerty->shift[i])
+                ok &= put(L"Midi", (L"ShiftK" + suffix).c_str(), std::to_wstring(code));
+            if (const auto code = midi.qwerty->control[i])
+                ok &= put(L"Midi", (L"CtrlK" + suffix).c_str(), std::to_wstring(code));
+        }
+    }
     return ok;
 }
 
@@ -98,17 +115,19 @@ static bool ReadMidiProfile(const wchar_t* path, halljoy::midi::Profile& midi) {
         if (!halljoy::ini::Unsigned(value, maximum, parsed)) return false;
         out = parsed; return true;
     };
-    unsigned enabled = 0, channel = 0, attack = 200, pressure = 1;
+    unsigned enabled = 0, channel = 0, attack = 200, pressure = 1, blockKeys = 0;
     std::int32_t octave = 4;
     std::wstring encodedPort;
     if (!number(L"Enabled", 1, 0, enabled) || !halljoy::ini::ReadSigned(path, L"Midi", L"Octave", -1, 9, 4, octave) ||
         !number(L"Channel", 15, 0, channel) ||
         !number(L"AttackMilli", 1000, 200, attack) || attack < 1 ||
         !number(L"DepthPressure", 1, 1, pressure) ||
+        !number(L"BlockBoundKeys", 1, 0, blockKeys) ||
         !halljoy::ini::Read(path, L"Midi", L"PortUtf16", encodedPort) ||
         !halljoy::midi::DecodePort(encodedPort, midi.port))
         return false;
     midi.enabled = enabled != 0; midi.paletteOctave = octave;
+    midi.blockBoundKeys = blockKeys != 0;
     midi.paletteChannel = channel; midi.attackMilli = attack; midi.depthPressure = pressure != 0;
     unsigned touchVersion = 1, release = 50, noise = 2;
     if (!number(L"TouchVersion", 2, 1, touchVersion) ||
@@ -143,10 +162,36 @@ static bool ReadMidiProfile(const wchar_t* path, halljoy::midi::Profile& midi) {
         }
     }
     if (!halljoy::midi::ValidTouch(midi)) return false;
+    using namespace halljoy::midi;
+    unsigned controlsPresent = 0;
+    if (!number(L"ControlBindings", 1, 0, controlsPresent)) return false;
     for (std::size_t hid = 1; hid < midi.keys.size(); ++hid) {
-        unsigned value = 0;
-        if (!number((L"K" + std::to_wstring(hid)).c_str(), halljoy::midi::kAddressCount, 0, value)) return false;
-        midi.keys[hid] = static_cast<std::uint16_t>(value);
+        const auto suffix = std::to_wstring(hid);
+        unsigned note = 0, control = 0;
+        if (!number((L"K" + suffix).c_str(), kAddressCount, 0, note)) return false;
+        if (controlsPresent && (!number((L"ControlK" + suffix).c_str(), kLastBinding, 0, control) ||
+            (control && (note || !IsControlBinding(control))))) return false;
+        midi.keys[hid] = static_cast<std::uint16_t>(note ? note : control);
+    }
+    unsigned layersPresent = 0;
+    if (!number(L"QwertyLayers", 1, 0, layersPresent)) return false;
+    midi.qwerty.reset();
+    if (layersPresent) {
+        auto& layers = midi.qwerty.emplace();
+        for (unsigned i = 0; i < kQwertyCount; ++i) {
+            const auto suffix = std::to_wstring(i + kQwertyFirst);
+            unsigned shift = 0, control = 0;
+            if (!number((L"ShiftK" + suffix).c_str(), kSilentLayer, 0, shift) ||
+                !number((L"CtrlK" + suffix).c_str(), kSilentLayer, 0, control)) return false;
+            layers.shift[i] = static_cast<std::uint16_t>(shift);
+            layers.control[i] = static_cast<std::uint16_t>(control);
+        }
+        if (layers == QwertyLayers{}) midi.qwerty.reset();
+        else if (!controlsPresent) {
+            // Legacy Virtual Piano files already encode their actual note channel.
+            const auto firstNote = std::find_if(midi.keys.begin(), midi.keys.end(), IsNoteBinding);
+            if (firstNote != midi.keys.end()) InstallVirtualPianoControls(midi, (*firstNote - 1) / 128);
+        }
     }
     return true;
 }

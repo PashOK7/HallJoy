@@ -121,7 +121,7 @@ Windows CPU budget (2026-11-16)
 ------------------------------
 Compiler trees and the native test runner share one Windows job with a90% CPU
 hard cap and BelowNormal priority. Entry points: BUILD.cmd/full build, ordinary
-build_release.ps1, profile simulator, UAP build and run_native_backend_checks.py.
+build_release.ps1, profile simulator, Rust working build and run_native_backend_checks.py.
 The wrapper joins before starting a compiler; children inherit the same job, so
 nested entries do not multiply caps. A retained job handle preserves the limit
 after the helper exits. An unavailable limit fails explicitly before compiling.

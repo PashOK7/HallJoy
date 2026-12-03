@@ -95,12 +95,12 @@ struct Travel {
     bool Consume(const Report& p, const std::array<bool, 256>& allowed, jet75::Sample& sample) noexcept {
         if (p[0] != 0xa0) return false;
         const auto hid = p[1] == 0xf0 && p[2] == 0xff && p[3] == 1 ? Fn : jet75::Hid(p[1], p[2], p[3]);
-        const unsigned depth = (p[6] << 8) | p[7], maximum = (p[14] << 8) | p[15];
+        const auto [depth, maximum] = jet75::DepthFields(p);
         if (!hid || (hid != Fn && (hid >= allowed.size() || !allowed[hid])) || !maximum || depth > maximum) {
             ++rejected;
             return false;
         }
-        sample = {hid, static_cast<std::uint16_t>((depth * 1000u + maximum / 2) / maximum)};
+        sample = {hid, jet75::DepthMilli(depth, maximum)};
         const auto key = hid == Fn ? 256 : hid;
         ++samples;
         if (!seen[key]) { seen[key] = true; ++distinct; }

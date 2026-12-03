@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_rongyuan.h"
+#endif
 namespace halljoy::rongyuan {
 using Report = std::array<std::uint8_t, 65>;
 using Values = std::array<std::uint16_t, 32>;
@@ -226,14 +229,21 @@ inline const Model *Find(unsigned board) noexcept {
   return nullptr;
 }
 inline unsigned Board(const Report &r) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_board(r.data());
+#else
   return r[0] == 0 && r[1] == 0x8f
              ? unsigned(r[2]) | (unsigned(r[3]) << 8) | (unsigned(r[4]) << 16) |
                    (unsigned(r[5]) << 24)
              : 0;
+#endif
 }
 inline Report Request(std::uint8_t cmd, std::uint8_t a = 0, std::uint8_t b = 0,
                       std::uint8_t page = 0) noexcept {
   Report r{};
+#if defined(HALLJOY_RUST_MAPPING)
+  halljoy_ry_request(cmd, a, b, page, false, true, r.data());
+#else
   r[1] = cmd;
   r[2] = a;
   r[3] = b;
@@ -247,16 +257,24 @@ inline Report Request(std::uint8_t cmd, std::uint8_t a = 0, std::uint8_t b = 0,
   // Invalid initial tail prevents accepting a partially produced snapshot.
   if (cmd == 0xe5 || cmd == 0x8a)
     std::fill(r.begin() + 9, r.end(), std::uint8_t{255});
+#endif
   return r;
 }
 inline unsigned Units(unsigned version, const Report &features) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_units(version, features.data(), 0, 0, 0, false, true);
+#else
   if (features[1] == 0xe6 && features[2] == 0xaa) {
     constexpr unsigned units[] = {100, 200, 1000};
     return features[3] < 3 ? units[features[3]] : 0;
   }
   return version >= 0x500 ? 200 : version >= 0x300 ? 100 : 10;
+#endif
 }
 inline bool ParseTravel(const Report &r, unsigned units, Values &out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_travel(r.data(), units, out.data());
+#else
   if (r[0] != 0 || !units)
     return false;
   Values v{};
@@ -267,21 +285,30 @@ inline bool ParseTravel(const Report &r, unsigned units, Values &out) noexcept {
   }
   out = v;
   return true;
+#endif
 }
 inline bool ValidAssignments(const Report &r) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_valid_assignments(r.data());
+#else
   if (r[0])
     return false;
   for (unsigned i = 1; i < 65; i += 4)
     if (r[i] > 0x20 || r[i + 3] == 255 || (r[i] == 0 && r[i + 3] != 0))
       return false;
   return true;
+#endif
 }
 inline std::uint16_t Normalize(unsigned value, unsigned units,
                                unsigned rangeUm) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_normalize(value, units, rangeUm);
+#else
   if (!units || !rangeUm)
     return 0;
   const auto divisor = std::uint64_t(units) * rangeUm;
   return static_cast<std::uint16_t>(std::min<std::uint64_t>(
       1000, (std::uint64_t(value) * 1000000 + divisor / 2) / divisor));
+#endif
 }
 } // namespace halljoy::rongyuan

@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <span>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_driveall.h"
+#endif
 namespace halljoy::mini60diag {
 // Only commands justified by the archived SDK and the inspected 80A2/80A1 images.
 // Device info length 48 is the Driveall configurator read (AJAZZ 80B1).
@@ -34,17 +37,33 @@ inline std::span<const std::uint8_t> Payload(std::span<const std::uint8_t> r){
     return r;
 }
 struct Sample {unsigned key=0,status=0,high=0,low=0,adc=0,travel=0,stroke=0;};
+#if defined(HALLJOY_RUST_MAPPING)
+inline bool DecodeTravelReport(std::span<const std::uint8_t> report, Sample& sample, bool vendor) {
+    std::array<std::uint32_t, 7> decoded{};
+    if (!halljoy_driveall_event(report.data(), report.size(), vendor, decoded.data())) return false;
+    sample = {decoded[0], decoded[1], decoded[2], decoded[3], decoded[4], decoded[5], decoded[6]};
+    return true;
+}
+#endif
 inline bool Decode(std::span<const std::uint8_t> r,Sample& s){
+#if defined(HALLJOY_RUST_MAPPING)
+    return DecodeTravelReport(r, s, false);
+#else
     r=Payload(r);if(r.empty() || r[1]!=0xfb || r[2]>=126 || r[3]>1)return false;
     s={r[2],r[3],U16(r.data()+4),U16(r.data()+6)&0x7fff,U16(r.data()+8),U16(r.data()+10),U16(r.data()+12)};
     return true; // Preserve unexpected ranges as evidence, without normalising them.
+#endif
 }
 // Driveall decoder (Sd): any calibration status, key index below 128. AK820
 // 0C45:80B1 sends packets that the stricter MINI60 rule above rejects.
 inline bool DecodeVendor(std::span<const std::uint8_t> r,Sample& s){
+#if defined(HALLJOY_RUST_MAPPING)
+    return DecodeTravelReport(r, s, true);
+#else
     r=Payload(r);if(r.empty() || r[1]!=0xfb || r[2]>=128)return false;
     s={r[2],r[3],U16(r.data()+4),U16(r.data()+6)&0x7fff,U16(r.data()+8),U16(r.data()+10),U16(r.data()+12)};
     return true;
+#endif
 }
 inline bool Reply(std::span<const std::uint8_t> p,unsigned c,unsigned n,unsigned offset){
     return p.size()==64 && p[0]==0x55 && p[1]==c && p[2]==n && U16(p.data()+3)==offset;

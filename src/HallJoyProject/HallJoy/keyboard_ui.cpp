@@ -37,6 +37,9 @@
 #include "attackshark_pro_layout_identity.h"
 #include "native_layout_devices.h"
 #include "nuphy_gamepad_mode.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "nuphy_rust_backend.h"
+#endif
 #include "native_analog_routing.h"
 #include "irok_na87_identity.h"
 #include "settings.h"
@@ -207,13 +210,17 @@ static void TickOverrideGearAnim()
     uint16_t hids[halljoy::keycode::kCount]{};
     int n = KeyboardRender_GetAnimatingHids(hids,
         static_cast<int>(halljoy::keycode::kCount));
-    for (int i = 0; i < n; ++i)
+    if (!n) return;
+    if (!KeyboardPageMain_HasSharedPreview())
     {
-        uint16_t hid = hids[i];
-        if (halljoy::keycode::IsSupported(hid) && g_btnByHid[hid])
-            InvalidateRect(g_btnByHid[hid], nullptr, FALSE);
+        for (int i = 0; i < n; ++i)
+        {
+            uint16_t hid = hids[i];
+            if (halljoy::keycode::IsSupported(hid) && g_btnByHid[hid])
+                InvalidateRect(g_btnByHid[hid], nullptr, FALSE);
+        }
     }
-    if (n > 0) KeyboardPageMain_RequestCanvasFrame();
+    KeyboardPageMain_RequestCanvasFrame();
 }
 
 static uint32_t HashGamepadReports()
@@ -267,6 +274,7 @@ void KeyboardUI_OnGamepadTesterFrame()
 
 bool KeyboardUI_SaveBindingsAfterUserChange(HWND sourceWindow)
 {
+    KeyboardPageMain_RequestCanvasFrame();
     if (!GlobalProfiles_Save(GlobalProfiles_GetActiveName()))
         return false;
 
@@ -337,6 +345,7 @@ void KeyboardUI_OnAnalogPreview()
     if (!g_hPageRemap) return;
     const HWND root=GetAncestor(g_hPageRemap,GA_ROOT);
     if (!root || !IsWindowVisible(root) || IsIconic(root)) return;
+    const bool sharedPreview = KeyboardPageMain_HasSharedPreview();
     bool anyDirty = false;
     for (int chunk = 0;
         chunk < static_cast<int>(halljoy::keycode::kMaskChunkCount); ++chunk)
@@ -344,10 +353,9 @@ void KeyboardUI_OnAnalogPreview()
         uint64_t bits = BackendUI_ConsumeDirtyChunk(chunk);
         if (!bits) continue;
 
-        // The keyboard preview lives above the sub-pages and remains visible on
-        // every tab. Consuming backend dirtiness without invalidating its key
-        // windows loses release transitions until another repaint happens.
-        InvalidateDirtyBits(bits, chunk);
+        // The shared canvas reads the latest depth on its scheduled frame.
+        // Only the owner-draw path needs to paint the individual key windows.
+        if (!sharedPreview) InvalidateDirtyBits(bits, chunk);
         anyDirty = true;
         halljoy::perf::Mark("ui.dirty_keys", static_cast<std::uint64_t>(__popcnt64(bits)));
     }
@@ -379,21 +387,37 @@ static halljoy::keyboard_support::NoticeMask NativeSupportNotices(const BackendA
 }
 
 static halljoy::keyboard_support::NoticeMask NuPhyGamepadWarning(const BackendAnalogTelemetry& telemetry,
-    NativeNuPhyGamepadObservation observation) noexcept
+    NativeNuPhyGamepadObservation observation, halljoy::nuphy_gamepad::Mask nativeTravel = 0) noexcept
 {
     using namespace halljoy::nuphy_gamepad;
-    if (!observation.modes || !telemetry.pluginHostReady || !telemetry.pluginDeviceSnapshotValid) return 0;
+    if (!observation.modes) return 0;
+    const bool uapReady = telemetry.pluginHostReady && telemetry.pluginDeviceSnapshotValid;
     Mask sources=0, travel=0;
-    for (int i=0;i<std::clamp(telemetry.pluginDeviceCount,0,kBackendMaxAnalogDevices);++i) {
-        const auto& device=telemetry.pluginDevices[i];
+    if (uapReady) {
+        for (int i=0;i<std::clamp(telemetry.pluginDeviceCount,0,kBackendMaxAnalogDevices);++i) {
+            const auto& device=telemetry.pluginDevices[i];
+            const auto model=Index(device.vendorId,device.productId);
+            if(model>=Models.size()) continue;
+            sources |= Bit(model);
+            if(device.activeKeys!=0 || device.observedDistinctLevels>1) travel |= Bit(model);
+        }
+    }
+    Mask nativeSources=0;
+    for (int i=0;i<std::clamp(telemetry.nativeProtocolCount,0,kBackendMaxNativeProtocols);++i) {
+        const auto& device=telemetry.nativeProtocols[i];
+        if (!device.connected || device.protocol != static_cast<std::uint16_t>(NativeAnalogProtocol::NuPhyStream))
+            continue;
         const auto model=Index(device.vendorId,device.productId);
         if(model>=Models.size()) continue;
-        sources |= Bit(model);
-        if(device.activeKeys!=0 || device.observedDistinctLevels>1) travel |= Bit(model);
+        nativeSources |= Bit(model);
+        if(device.activeKeys) travel |= Bit(model);
     }
+    sources |= nativeSources;
+    travel |= nativeTravel & nativeSources;
     for(std::size_t i=0;i<Models.size();++i) {
         const auto bit=observation.modes & Bit(i);
-        if(bit && MissingTravel(sources & bit,travel & bit,observation.pressed & bit))
+        if(bit && (uapReady || (nativeSources & bit)) &&
+            MissingTravel(sources & bit,travel & bit,observation.pressed & bit))
             return halljoy::keyboard_support::NuPhyVirtualGamepad;
     }
     return 0;
@@ -455,6 +479,21 @@ bool KeyboardUI_TestNativeSupportNotices() noexcept
         if (NuPhyGamepadWarning(telemetry,{bit,bit}) ||
             NuPhyGamepadWarning(telemetry,{bit|Bit((i+1)%Models.size()),bit})!=NuPhyVirtualGamepad) return false;
     }
+    telemetry.pluginHostReady = false;
+    auto& field = telemetry.nativeProtocols[0];
+    field.protocol = static_cast<std::uint16_t>(NativeAnalogProtocol::NuPhyStream);
+    field.vendorId = VendorId;
+    field.productId = 0xfe71;
+    field.present = field.connected = true;
+    const auto fieldBit = Bit(Index(VendorId, field.productId));
+    if (NuPhyGamepadWarning(telemetry,{fieldBit,0}) ||
+        NuPhyGamepadWarning(telemetry,{fieldBit,fieldBit}) != NuPhyVirtualGamepad ||
+        NuPhyGamepadWarning(telemetry,{fieldBit,fieldBit},fieldBit)) return false;
+    telemetry.pluginHostReady = true;
+    telemetry.pluginDeviceCount = 0;
+    const auto haloBit = Bit(Index(VendorId, 0x6113));
+    if (NuPhyGamepadWarning(telemetry,{fieldBit|haloBit,fieldBit},fieldBit) != NuPhyVirtualGamepad)
+        return false;
     return true;
 }
 
@@ -493,8 +532,14 @@ void KeyboardUI_OnTimerTick(HWND)
     const bool publishedAnalogSourceConnected = searchCompleted && analogSourceConnected;
     using halljoy::keyboard_support::NuPhyVirtualGamepad;
     auto frozenModels = NativeLayoutDevices_QueryFrozen();
-    if (searchCompleted)
-        frozenModels |= NuPhyGamepadWarning(telemetry,NativeLayoutDevices_QueryNuPhyGamepads(GetTickCount64()));
+    if (searchCompleted) {
+        const auto observation = NativeLayoutDevices_QueryNuPhyGamepads(GetTickCount64());
+#if defined(HALLJOY_RUST_MAPPING)
+        frozenModels |= NuPhyGamepadWarning(telemetry, observation, halljoy::nuphy_rust::GamepadTravelMask());
+#else
+        frozenModels |= NuPhyGamepadWarning(telemetry, observation);
+#endif
+    }
     if (!analogSourceConnected && RongYuanStream_WomierWaitingForDepth())
         frozenModels |= halljoy::keyboard_support::WomierDepthPending;
     if (!analogSourceConnected && RongYuanStream_UrxWaitingForDepth())

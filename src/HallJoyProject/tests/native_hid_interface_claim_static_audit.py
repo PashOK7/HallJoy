@@ -131,7 +131,7 @@ def main() -> int:
     require("native_hid_interface_claim_test.cpp" in runner,
             "portable runner executes the exact-interface stress test")
     require(all(token in build for token in (
-        "halljoy_native_hid_claim.h", "native_hid_interface_claim_registry.h",
+        "native_hid_interface_claim_registry.h",
         "native_hid_interface_claim_test.cpp", "native_hid_interface_claim_static_audit.py")),
         "official build requires every V14-11D regression asset")
 

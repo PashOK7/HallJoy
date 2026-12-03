@@ -61,10 +61,8 @@ def main() -> int:
     require("stable-identity deadline-paced telemetry" in
             (REPO / "tools" / "check_private_uap_abi.py").read_text(encoding="utf-8-sig"),
             "real ABI gate rejects a stale pre-V11 private plugin")
-    require("halljoy_uap_device_identity.h" in build and
-            "uap_device_identity_static_audit.py" in build and
-            "uap_device_identity_test.cpp" in build,
-            "official build requires every V14-11B regression asset")
+    require("build_fixed_plugin.ps1" not in build and "--halljoy-require-no-uap" in build,
+            "production build excludes the retired plugin")
 
     print("UAP_DEVICE_IDENTITY_STATIC_AUDIT=PASS")
     return 0

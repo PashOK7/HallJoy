@@ -6,6 +6,10 @@
 #include <vector>
 #include <iostream>
 using namespace halljoy;
+namespace {
+std::uint64_t frameTime = 0;
+std::uint64_t FrameNow() noexcept { return frameTime; }
+}
 int main() {
     auto journal=std::make_shared<observation::Journal>();
     observation::current.store(journal);observation::enabled=true;
@@ -75,17 +79,23 @@ int main() {
         auto capture=std::make_shared<observation::Journal>();observation::current.store(capture);
         physical_analog::Publication polled;
         assert(polled.Bind(1,4));
-        polled.Publish(1,0,1,false,1000,0);
-        for(unsigned i=1;i<=22;++i)polled.Publish(1,0,1+i*8,false,1000+i*8000,1000+(i-1)*8000);
+        observation::FullFrameClock frameClock;
+        auto publishFrame = [&](std::uint64_t timeUs, std::uint16_t depth) {
+            frameTime = timeUs;
+            polled.Publish(1,depth,timeUs/1000,frameClock.Sample(FrameNow));
+        };
+        publishFrame(1000,0);
+        for (auto us = 9000u; us < 168001; us += 8000) publishFrame(us,0);
+        publishFrame(168001,0); // Last real zero, 5 ms before the stroke.
         std::array<observation::Event,16> acquired{};
         assert(capture->Drain(acquired.data(),acquired.size())==1); // Initial zero only.
-        polled.Publish(1,959,185,false,185000,177000);
-        polled.Publish(1,0,193,false,193000,185000);
+        publishFrame(173001,987); // Owner trace: 172001 us since the last release.
+        publishFrame(181001,0);
         const auto count=capture->Drain(acquired.data(),acquired.size());
-        assert(count==4 && acquired[0].milli==0 && acquired[0].timeUs==177000 &&
-            acquired[1].milli==959 && acquired[1].timeUs==185000);
+        assert(count==4 && acquired[0].milli==0 && acquired[0].timeUs==168001 &&
+            acquired[1].milli==987 && acquired[1].timeUs==173001);
         midi::Profile touch;touch.enabled=true;touch.depthPressure=false;
-        touch.attackMilli=800;touch.touch=2;touch.keys[4]=61;
+        touch.attackMilli=964;touch.releaseMilli=21;touch.keys[4]=61;
         auto polledEngine=std::make_unique<midi::ObservationEngine>();std::vector<std::uint32_t> out;
         auto send=[&](auto message){out.push_back(message);};
         polledEngine->BeginFrame();
@@ -96,7 +106,7 @@ int main() {
         for(unsigned i=0;i<count;++i)polledEngine->Replay(acquired[i],touch,send);
         polledEngine->EndFrame(touch,send);
         assert(out.size()==2 && ((out[0]>>16)&127)==127 &&
-            polledEngine->Touch().intervalUs==8000 && polledEngine->Touch().speedMilli==119875);
+            polledEngine->Touch().intervalUs==5000 && polledEngine->Touch().speedMilli==197400);
         assert(polledEngine->Touch().quality==midi::TouchQuality::SparseInterval);
         // Missing or invalid preceding timestamps never create a fabricated sample.
         observation::Source delta;
@@ -104,6 +114,17 @@ int main() {
         assert(capture->Drain(acquired.data(),acquired.size())==1);
         delta.Publish(1,4,900,0,true,200000,observation::Timing::HostPublication,true,200001);
         assert(capture->Drain(acquired.data(),acquired.size())==1);
+        frameTime = 210000;
+        const auto oldFrame = frameClock.Sample(FrameNow);
+        auto replacement = std::make_shared<observation::Journal>();
+        observation::current.store(replacement);
+        polled.Publish(1,500,210,oldFrame); // An in-flight frame keeps its original journal.
+        assert(capture->Drain(acquired.data(),acquired.size())==2);
+        assert(replacement->Drain(acquired.data(),acquired.size())==0);
+        frameTime = 220000;
+        const auto firstNew = frameClock.Sample(FrameNow);
+        polled.Publish(1,0,220,firstNew);
+        assert(!firstNew.priorUs && replacement->Drain(acquired.data(),acquired.size())==1);
     }
     // Multiple acquisition owners preserve one global order without overwriting unread data.
     journal=std::make_shared<observation::Journal>();observation::current.store(journal);
@@ -131,7 +152,70 @@ int main() {
         duplicate.Visit({&seen,+[](void* p,const observation::Event& e){if(e.hid!=4)return;auto& s=*static_cast<Seen*>(p);if(!s.a)s.a=e.source;else if(e.source!=s.a)s.b=e.source;}});
         assert(seen.a && seen.b && seen.a!=seen.b);
     }
+    // Two physical contributors sustain a single note and merge aftertouch.
+    {
+        auto layered=std::make_unique<midi::ObservationEngine>();
+        midi::Profile preset;
+        preset.enabled=true;preset.keys[4]=61;
+        std::vector<std::uint32_t> out;
+        auto send=[&](auto message){out.push_back(message);};
+        observation::Event first{};
+        first.kind=observation::Kind::Baseline;
+        first.source=1;first.connection=1;first.physical=1;first.hid=4;
+        auto second=first;second.source=2;
+        auto route=[&] {
+            layered->BeginFrame(preset);
+            layered->Route(first,preset,send);
+            layered->Route(second,preset,send);
+        };
+        route();
+        layered->EndFrame(preset,send);
+        route();
+        first.kind=second.kind=observation::Kind::Sample;
+        first.timeUs=second.timeUs=1000;
+        first.milli=850;second.milli=700;
+        layered->Replay(first,preset,send);
+        layered->Replay(second,preset,send);
+        assert(out.size()==2 && (out[0]&0xf0)==0x90 && out[1]==midi::Message(0xa0,60,108));
+        first.kind=observation::Kind::Disconnect;
+        layered->Replay(first,preset,send);
+        assert(out.size()==3 && out.back()==midi::Message(0xa0,60,89) && layered->Notes()[60].velocity);
+        second.kind=observation::Kind::Disconnect;
+        layered->Replay(second,preset,send);
+        layered->EndFrame(preset,send);
+        assert(out.size()==4 && out.back()==midi::Message(0x80,60,0) && !layered->Notes()[60].velocity);
+    }
+    // A full voice table reports overflow and can reuse slots after sources disappear.
+    {
+        auto bounded=std::make_unique<midi::ObservationEngine>();
+        midi::Profile preset;
+        preset.enabled=true;preset.depthPressure=false;preset.keys[4]=61;
+        std::vector<std::uint32_t> out;
+        auto send=[&](auto message){out.push_back(message);};
+        observation::Event baseline{};
+        baseline.source=1000;baseline.connection=1;baseline.hid=4;
+        baseline.kind=observation::Kind::Baseline;
+        bounded->BeginFrame(preset);
+        for (unsigned i=1;i<=2049;++i) {
+            baseline.physical=static_cast<std::uint16_t>(i);
+            bounded->Route(baseline,preset,send);
+        }
+        assert(bounded->CapacityLoss()==1 && bounded->Covered().test(4));
+        bounded->EndFrame(preset,send);
+        bounded->BeginFrame(preset);
+        baseline.physical=2048;
+        bounded->Route(baseline,preset,send);
+        auto hit=baseline;hit.kind=observation::Kind::Sample;hit.milli=800;hit.timeUs=1000;
+        bounded->Replay(hit,preset,send);
+        bounded->EndFrame(preset,send);
+        assert(out.size()==1 && bounded->Notes()[60].velocity);
+        bounded->BeginFrame(preset);
+        baseline.physical=2049;
+        bounded->Route(baseline,preset,send);
+        bounded->EndFrame(preset,send);
+        assert(bounded->CapacityLoss()==1 && out.size()==2 && out.back()==midi::Message(0x80,60,0));
+    }
     observation::enabled=false;observation::current.store(nullptr);
     sources[0].Publish(1,4,500,0);assert(!observation::current.load());
-    std::cout<<"MIDI_OBSERVATION_TEST=PASS complete_edges physical_alias two_sources quiet reconnect timestamps mpsc overflow snapshot_gaps disabled\n";
+    std::cout<<"MIDI_OBSERVATION_TEST=PASS complete_edges physical_alias two_sources quiet reconnect timestamps mpsc overflow snapshot_gaps voice_capacity_reuse disabled\n";
 }

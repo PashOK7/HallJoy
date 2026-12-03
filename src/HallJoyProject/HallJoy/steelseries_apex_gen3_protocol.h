@@ -55,6 +55,9 @@ inline bool ReadOnlyRequest(const Report& p){
 }
 enum class Refusal : unsigned {None,RequestBounds,Header,Namespace,Count,Hid,RawRange,Padding};
 inline Refusal ParseDepth(const Report& p,unsigned start,unsigned count,Matrix& values){
+#if defined(HALLJOY_RUST_MAPPING)
+ return static_cast<Refusal>(halljoy_apex_gen3_depth(p.data(), start, count, kMap.data(), values.data()));
+#else
  if(!count || count>kDepthCount || start>=68 || count>68-start)return Refusal::RequestBounds;
  if(!Header(p,0xf3))return Refusal::Header;if(p[3]!=0x50)return Refusal::Namespace;
  if(p[4]!=count)return Refusal::Count;
@@ -64,8 +67,12 @@ inline Refusal ParseDepth(const Report& p,unsigned start,unsigned count,Matrix& 
   auto raw=Le16(q+1);if(raw>4095)return Refusal::RawRange;next[start+i]=static_cast<std::uint16_t>(raw);
  }
  if(!ZeroTail(p,5+count*3))return Refusal::Padding;values=next;return Refusal::None;
+#endif
 }
 inline Refusal ParseRanges(const Report& p,unsigned start,unsigned count,Ranges& ranges){
+#if defined(HALLJOY_RUST_MAPPING)
+ return static_cast<Refusal>(halljoy_apex_ranges(p.data(), start, count, true, kMap.data(), ranges.data()));
+#else
  if(!count || count>kRangeCount || start>=68 || count>68-start)return Refusal::RequestBounds;
  if(!Header(p,0xf3))return Refusal::Header;if(p[3]!=0x51 || p[4]!=0)return Refusal::Namespace;
  if(p[5]!=count)return Refusal::Count;
@@ -77,6 +84,7 @@ inline Refusal ParseRanges(const Report& p,unsigned start,unsigned count,Ranges&
   next[start+i]=hi>lo+16?Range{static_cast<std::uint16_t>(lo),static_cast<std::uint16_t>(hi)}:Range{};
  }
  if(!ZeroTail(p,6+count*5))return Refusal::Padding;ranges=next;return Refusal::None;
+#endif
 }
 enum class MappingKind : unsigned char {Keyboard,Unbound,Mouse,Consumer,Fn,Macro,Other,Chord};
 struct Mapping {

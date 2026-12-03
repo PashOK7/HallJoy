@@ -4,6 +4,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -19,6 +21,9 @@
 
 #include "keyboard_render.h"
 #include "keyboard_canvas.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "test_thread_desktop.h"
+#endif
 #include "key_shape_win.h"
 #include "analog_key_codes.h"
 #include "digital_keyboard_state.h"
@@ -33,6 +38,12 @@
 #include "key_settings.h"
 
 static constexpr COLORREF KEY_INNER_BG = RGB(28, 28, 28);
+
+DWORD KeyboardRender_AnimationTick()
+{
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+}
 
 // ---------------- anim helpers ----------------
 static inline float Clamp01(float v) { return (v < 0.0f) ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -357,7 +368,7 @@ int KeyboardRender_GetAnimatingHids(uint16_t* outHids, int cap)
     if (!outHids || cap <= 0) return 0;
     halljoy::digital_keyboard::state.Advance(GetTickCount64());
 
-    DWORD now = GetTickCount();
+    const DWORD now = KeyboardRender_AnimationTick();
 
     // --- Gear wow spin: keep spinning only while the key remains selected and Override is enabled ---
     if (g_gspin.phase != GSPIN_NONE && g_gspin.hid != 0)
@@ -670,6 +681,30 @@ static CachedGlyph* Glyph_GetOrCreate(int iconIdx, int size, int styleVariant)
 // whole pixels are aliased (crisp, and pixels outside a key stay untouched);
 // strokes, text, the gear and the fractional analog edge are anti-aliased.
 
+struct KeyPaintPlan {
+    RECT inner;
+    RECT hover;
+    int innerInset;
+    int hoverInset;
+    float wholeRows;
+    float partialRow;
+    int labelPx;
+    int iconCount;
+    RECT icons[4];
+};
+static_assert(sizeof(KeyPaintPlan) == 120);
+
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" int halljoy_key_icon_rects_v1(const RECT* key, LONG notchX, UINT dpi, int iconPx,
+    int count, RECT (*out)[4]);
+extern "C" void halljoy_key_paint_plan_v1(const RECT* key, LONG notchX, LONG notchY, UINT dpi,
+    int iconPx, int count, float depth, KeyPaintPlan* plan);
+
+static bool g_rustKeyPaint = true;
+
+void KeyboardRender_EnableRustPaint(bool enabled) { g_rustKeyPaint = enabled; }
+#endif
+
 namespace {
 
 D2D1_COLOR_F Rgb(COLORREF c, float alpha = 1.0f)
@@ -870,42 +905,79 @@ void Outline(ID2D1RenderTarget* rt, const RECT& r, const D2D1_COLOR_F& color)
     rt->FillRectangle(D2D1::RectF(rr - 1.0f, t + 1.0f, rr, b - 1.0f), brush);
 }
 
-void DrawBoundIcons(ID2D1RenderTarget* rt, UINT dpi, const RECT& area, uint16_t hid, int iconCount,
-    const BoundIconEntry* entries)
+int LegacyIconRects(const RECT& rc, POINT notch, UINT dpi, int count, RECT (&out)[4])
 {
-    const int iw = area.right - area.left, ih = area.bottom - area.top;
-    if (iw <= 10 || ih <= 10) return;
-    const int baseSize = std::clamp(MulDiv((int)Settings_GetBoundKeyIconSizePx(), (int)dpi, 96), 8, std::min(iw, ih));
+    if (count <= 0) return 0;
+    RECT area = rc;
+    area.left += notch.x;
+    InflateRect(&area, -1, -1);
+    const int width = area.right - area.left, height = area.bottom - area.top;
+    if (width <= 10 || height <= 10) return 0;
+    const int base = std::clamp(MulDiv((int)Settings_GetBoundKeyIconSizePx(), (int)dpi, 96), 8, std::min(width, height));
     const int gap = std::clamp(MulDiv(2, (int)dpi, 96), 1, 5);
-    auto drawAt = [&](const BoundIconEntry& e, int x, int y, int size) {
-        size = std::clamp(size, 8, std::min(iw, ih));
-        if (ID2D1Bitmap* bitmap = GlyphBitmap(rt, e.iconIdx, size, e.styleVariant))
-            rt->DrawBitmap(bitmap, D2D1::RectF((float)x, (float)y, (float)(x + size), (float)(y + size)));
-    };
-    // Same placement as BuildMiniIconRectsForButton (hit testing must agree).
-    if (iconCount == 1) {
-        const int size = std::clamp(baseSize, 8, std::min(iw, ih));
-        drawAt(entries[0], (area.left + area.right - size) / 2, (area.top + area.bottom - size) / 2, size);
-    } else if (iconCount == 2) {
-        const int cellW = std::max(8, (iw - gap) / 2);
-        const int size = std::clamp(baseSize, 8, std::min(cellW, ih));
-        const int y = area.top + (ih - size) / 2;
-        drawAt(entries[0], area.left + (cellW - size) / 2, y, size);
-        drawAt(entries[1], area.left + cellW + gap + (cellW - size) / 2, y, size);
-    } else if (iconCount == 3) {
-        const int rowH = std::max(8, (ih - gap) / 2), topCellW = std::max(8, (iw - gap) / 2);
-        const int size = std::clamp(baseSize, 8, std::min(topCellW, rowH));
-        const int topY = area.top + (rowH - size) / 2;
-        drawAt(entries[0], area.left + (topCellW - size) / 2, topY, size);
-        drawAt(entries[1], area.left + topCellW + gap + (topCellW - size) / 2, topY, size);
-        drawAt(entries[2], area.left + (iw - size) / 2, area.top + rowH + gap + (rowH - size) / 2, size);
+    const auto put = [&](int slot, int x, int y, int size) { out[slot] = {x, y, x + size, y + size}; };
+    if (count == 1) {
+        put(0, (area.left + area.right - base) / 2, (area.top + area.bottom - base) / 2, base);
+    } else if (count == 2) {
+        const int cellW = std::max(8, (width - gap) / 2);
+        const int size = std::clamp(base, 8, std::min(cellW, height));
+        const int y = area.top + (height - size) / 2;
+        put(0, area.left + (cellW - size) / 2, y, size);
+        put(1, area.left + cellW + gap + (cellW - size) / 2, y, size);
+    } else if (count == 3) {
+        const int rowH = std::max(8, (height - gap) / 2), cellW = std::max(8, (width - gap) / 2);
+        const int size = std::clamp(base, 8, std::min(cellW, rowH));
+        const int y = area.top + (rowH - size) / 2;
+        put(0, area.left + (cellW - size) / 2, y, size);
+        put(1, area.left + cellW + gap + (cellW - size) / 2, y, size);
+        put(2, area.left + (width - size) / 2, area.top + rowH + gap + (rowH - size) / 2, size);
     } else {
-        const int cellW = std::max(8, (iw - gap) / 2), cellH = std::max(8, (ih - gap) / 2);
-        const int size = std::clamp(baseSize, 8, std::min(cellW, cellH));
-        for (int i = 0; i < 4 && i < iconCount; ++i) {
-            const int cellX = area.left + (i % 2) * (cellW + gap), cellY = area.top + (i / 2) * (cellH + gap);
-            drawAt(entries[i], cellX + (cellW - size) / 2, cellY + (cellH - size) / 2, size);
+        const int cellW = std::max(8, (width - gap) / 2), cellH = std::max(8, (height - gap) / 2);
+        const int size = std::clamp(base, 8, std::min(cellW, cellH));
+        for (int i = 0; i < 4; ++i) {
+            const int x = area.left + (i % 2) * (cellW + gap) + (cellW - size) / 2;
+            const int y = area.top + (i / 2) * (cellH + gap) + (cellH - size) / 2;
+            put(i, x, y, size);
         }
+    }
+    return count;
+}
+
+KeyPaintPlan PrepareKeyPaint(const RECT& bounds, POINT notch, UINT dpi, int count, float depth)
+{
+    KeyPaintPlan plan{};
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustKeyPaint) {
+        halljoy_key_paint_plan_v1(&bounds, notch.x, notch.y, dpi,
+            (int)Settings_GetBoundKeyIconSizePx(), count, depth, &plan);
+        return plan;
+    }
+#endif
+    plan.innerInset = notch.x ? KeyShape_InnerInset(bounds, notch) : 3;
+    plan.inner = bounds;
+    InflateRect(&plan.inner, -plan.innerInset, -plan.innerInset);
+    if (depth > 0.0f) {
+        const float top = (float)plan.inner.top;
+        const float bottom = top + (plan.inner.bottom - plan.inner.top) * depth;
+        const float rows = bottom - top;
+        plan.wholeRows = std::floor(rows);
+        plan.partialRow = rows - plan.wholeRows;
+    }
+    plan.hoverInset = std::min(2, plan.innerInset);
+    plan.hover = bounds;
+    InflateRect(&plan.hover, -plan.hoverInset, -plan.hoverInset);
+    plan.labelPx = std::clamp(MulDiv(12, (int)dpi, 96), 8, 40);
+    plan.iconCount = LegacyIconRects(bounds, notch, dpi, count, plan.icons);
+    return plan;
+}
+
+void DrawBoundIcons(ID2D1RenderTarget* rt, const KeyPaintPlan& plan, const BoundIconEntry* entries)
+{
+    for (int i = 0; i < plan.iconCount; ++i) {
+        const RECT& rect = plan.icons[i];
+        const auto& entry = entries[i];
+        if (ID2D1Bitmap* bitmap = GlyphBitmap(rt, entry.iconIdx, rect.right - rect.left, entry.styleVariant))
+            rt->DrawBitmap(bitmap, RectF(rect));
     }
 }
 
@@ -920,13 +992,12 @@ void DrawDigitalIndicatorAA(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner)
     rt->DrawEllipse(dot, Brush(rt, D2D1::ColorF(10 / 255.0f, 10 / 255.0f, 10 / 255.0f, 220 / 255.0f)), 1.2f);
 }
 
-void DrawGear(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner, bool selected, uint16_t hid)
+void DrawGear(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner, bool selected, uint16_t hid, DWORD now)
 {
     constexpr int teeth = 6;
     constexpr float toothWidth01 = 0.5f, innerRatio = 0.6f, holeRatio = 0.23f, outlineW = 1.2f;
     constexpr DWORD APPEAR_MS = 180, SPIN_MS = 1000, DISAPPEAR_MS = 160;
     const int d = std::clamp(MulDiv(11, (int)dpi, 96), 7, 24);
-    const DWORD now = GetTickCount();
     float scale = 1.0f, ang = 0.0f;
     if (halljoy::keycode::IsSupported(hid) && g_gearMode[hid] != GEAR_NONE) {
         const DWORD dt = now - g_gearStartTick[hid];
@@ -970,6 +1041,17 @@ void DrawGear(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner, bool selected,
 
 } // namespace
 
+int KeyboardRender_BoundIconHitRects(const RECT& key, POINT notch, UINT dpi, int count, RECT (&out)[4])
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustKeyPaint)
+        return halljoy_key_icon_rects_v1(&key, notch.x, dpi, (int)Settings_GetBoundKeyIconSizePx(), count, &out);
+#else
+    (void)notch;
+#endif
+    return LegacyIconRects(key, {}, dpi, std::clamp(count, 0, 4), out);
+}
+
 void KeyboardRender_ReleaseTargetResources(ID2D1RenderTarget* rt)
 {
     auto found = g_targets.find(rt);
@@ -991,10 +1073,9 @@ void KeyboardRender_DrawTextD2D(ID2D1RenderTarget* rt, const wchar_t* text, cons
             D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
-bool KeyboardRender_AnyAnimationActive()
+bool KeyboardRender_AnyAnimationActive(DWORD now)
 {
     if (g_gspin.phase != GSPIN_NONE) return true;
-    const DWORD now = GetTickCount();
     for (uint16_t hid = 1; hid < halljoy::keycode::kCount; ++hid) {
         if (g_gearMode[hid] != GEAR_NONE || g_selMode[hid] != SEL_NONE) return true;
         if (g_impactActive[hid] && ImpactAnim_GetAlpha(hid, now) > 0.001f) return true;
@@ -1002,7 +1083,7 @@ bool KeyboardRender_AnyAnimationActive()
     return false;
 }
 
-void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& key)
+void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& key, DWORD now)
 {
     if (!rt) return;
     RECT rc = key.rc;
@@ -1012,7 +1093,6 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
     const bool realKey = hid != 0, realActual = actualHid != 0;
     float v01 = key.v01 < 0.0f ? KeyboardRender_ReadAnalog01(hid) : key.v01;
     v01 = std::clamp(v01, 0.0f, 1.0f);
-    const DWORD now = GetTickCount();
     // One DPI query per key (or none when the caller supplies it per frame).
     const UINT dpi = key.dpi ? key.dpi : WinUtil_GetDpiForWindowCompat(key.dpiWindow);
 
@@ -1025,6 +1105,10 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
         ImpactAnim_NotifyValue(actualHid, v01, now);
         flashAlpha = ImpactAnim_GetAlpha(actualHid, now);
     }
+
+    BoundIconEntry entries[4]{};
+    const int iconCount = realKey ? CollectDisplayedIconsByHid(hid, entries) : 0;
+    const auto plan = PrepareKeyPaint(rc, notch, dpi, iconCount, realKey ? v01 : 0.0f);
 
     // Everything for this key stays inside its own contour. Only the selection
     // glow (strokes up to 7 px wide) and compound shapes reach outside the
@@ -1047,6 +1131,7 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
         rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     rt->FillRectangle(RectF(rc), Brush(rt, Rgb(UiTheme::Color_ControlBg())));
 
+    ID2D1PathGeometry* notchBorder = nullptr;
     if (selT > 0.001f) {
         const D2D1_RECT_F r = D2D1::RectF(rc.left + 0.5f, rc.top + 0.5f, rc.right - 0.5f, rc.bottom - 0.5f);
         const float alphas[3] = { 38.0f, 70.0f, 120.0f }, widths[3] = { 7.0f, 4.0f, 2.0f };
@@ -1062,38 +1147,32 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
             if (contour) rt->DrawGeometry(contour, brush, widths[i], RoundJoin());
             else rt->DrawRectangle(r, brush, widths[i], RoundJoin());
         }
+#if defined(HALLJOY_RUST_MAPPING)
+        if (g_rustKeyPaint) {
+            notchBorder = contour;
+            contour = nullptr;
+        }
+#endif
         SafeRelease(contour);
     }
     const COLORREF borderC = selT > 0.0f ? LerpColor(UiTheme::Color_Border(), RGB(255, 170, 90), selT)
                                          : UiTheme::Color_Border();
     if (!notch.x) Outline(rt, rc, Rgb(borderC));
 
-    RECT inner = rc;
-    InflateRect(&inner, -3, -3);
+    RECT inner = plan.inner;
     ID2D1PathGeometry* innerShape = nullptr;
     ID2D1Layer* innerLayer = nullptr;
     if (notch.x) {
-        const int inset = KeyShape_InnerInset(rc, notch);
-        inner = rc;
-        InflateRect(&inner, -inset, -inset);
-        const auto contour = KeyShape_Points(inner, POINT{ notch.x, notch.y - 2 * inset });
+        const auto contour = KeyShape_Points(inner, POINT{ notch.x, notch.y - 2 * plan.innerInset });
         innerShape = Polygon(contour.data(), (int)contour.size(), 0.0f);
         if (innerShape && SUCCEEDED(rt->CreateLayer(&innerLayer)))
             rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), innerShape, D2D1_ANTIALIAS_MODE_ALIASED), innerLayer);
     }
     rt->FillRectangle(RectF(inner), Brush(rt, Rgb(KEY_INNER_BG)));
     if (realKey && v01 > 0.0f) {
-        // Fractional depth: the bottom edge is anti-aliased instead of jumping
-        // a whole pixel, so slow presses move smoothly.
-        const float top = (float)inner.top, bottom = top + (inner.bottom - inner.top) * v01;
-        const D2D1_RECT_F fill = D2D1::RectF((float)inner.left, top, (float)inner.right, bottom);
-        // Same pixels as an anti-aliased fractional rectangle, but only
-        // pixel-aligned primitives (the anti-aliased one was the slowest
-        // operation of a whole frame): whole rows solid, then the partial row
-        // at alpha = its coverage, which is exactly what anti-aliasing produces.
-        const float rows = bottom - top;
-        const float whole = std::floor(rows);
-        const float partial = rows - whole;
+        const float top = (float)inner.top;
+        const auto fill = RectF(inner);
+        const float whole = plan.wholeRows, partial = plan.partialRow;
         if (whole > 0.0f)
             rt->FillRectangle(D2D1::RectF(fill.left, top, fill.right, top + whole), Brush(rt, Rgb(UiTheme::Color_Accent())));
         if (partial > 0.002f)
@@ -1115,26 +1194,24 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
     if (innerLayer) { rt->PopLayer(); innerLayer->Release(); }
     SafeRelease(innerShape);
 
-    RECT iconArea = rc;
     if (notch.x) {
-        RECT border = rc;
-        --border.right; --border.bottom;
-        const auto points = KeyShape_Points(border, notch);
-        if (ID2D1PathGeometry* path = Polygon(points.data(), (int)points.size(), 0.5f)) {
-            rt->DrawGeometry(path, Brush(rt, Rgb(key.selected ? RGB(255, 170, 90) : UiTheme::Color_Border())), 1.0f);
-            path->Release();
+        if (!notchBorder) {
+            RECT border = rc;
+            --border.right; --border.bottom;
+            const auto points = KeyShape_Points(border, notch);
+            notchBorder = Polygon(points.data(), (int)points.size(), 0.5f);
         }
+        if (notchBorder)
+            rt->DrawGeometry(notchBorder, Brush(rt, Rgb(key.selected ? RGB(255, 170, 90) : UiTheme::Color_Border())), 1.0f);
+        SafeRelease(notchBorder);
         inner.left += notch.x;
-        iconArea.left += notch.x;
     }
-    InflateRect(&iconArea, -1, -1);
 
-    BoundIconEntry entries[4]{};
-    const int iconCount = realKey ? CollectDisplayedIconsByHid(hid, entries) : 0;
+    // If the key is too small for an icon, preserve the original empty face.
     if (iconCount > 0) {
-        DrawBoundIcons(rt, dpi, iconArea, hid, iconCount, entries);
+        DrawBoundIcons(rt, plan, entries);
     } else if (key.label && *key.label) {
-        const float size = (float)std::clamp(MulDiv(12, (int)dpi, 96), 8, 40);
+        const float size = (float)plan.labelPx;
         const float w = (float)(inner.right - inner.left), h = (float)(inner.bottom - inner.top);
         if (IDWriteTextLayout* layout = LabelLayout(key.label, size, w, h)) {
             rt->DrawTextLayout(D2D1::Point2F((float)inner.left, (float)inner.top), layout,
@@ -1151,16 +1228,14 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
         const bool overrideOn = KeySettings_GetUseUnique(actualHid);
         GearAnim_NotifyOverrideState(actualHid, overrideOn, now);
         if (overrideOn || g_gearMode[actualHid] == GEAR_DISAPPEAR || g_gearMode[actualHid] == GEAR_APPEAR)
-            DrawGear(rt, dpi, inner, key.selected, actualHid);
+            DrawGear(rt, dpi, inner, key.selected, actualHid, now);
     }
 
     if (key.dropHover) {
-        RECT r = rc;
-        const int inset = notch.x ? std::min(2, KeyShape_InnerInset(rc, notch)) : 2;
-        InflateRect(&r, -inset, -inset);
+        const RECT& r = plan.hover;
         rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
         if (notch.x) {
-            const auto points = KeyShape_Points(r, POINT{ notch.x, notch.y - 2 * inset });
+            const auto points = KeyShape_Points(r, POINT{ notch.x, notch.y - 2 * plan.hoverInset });
             if (ID2D1PathGeometry* path = Polygon(points.data(), (int)points.size(), 0.0f)) {
                 rt->DrawGeometry(path, Brush(rt, Rgb(RGB(60, 200, 120))), 3.0f);
                 path->Release();
@@ -1176,8 +1251,196 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
     if (clipToKey) rt->PopAxisAlignedClip();
 }
 
-// Owner-draw entry point (layout editor and any classic WM_DRAWITEM user):
-// the same Direct2D drawing bound to the item's DC.
+#if defined(HALLJOY_RUST_MAPPING)
+static bool TestKeyPaintPlan()
+{
+    const bool previous = g_rustKeyPaint;
+    bool ok = true;
+    const auto sameRect = [](const RECT& a, const RECT& b) { return EqualRect(&a, &b) != FALSE; };
+    for (const UINT dpi : {96u, 120u, 144u, 192u, 288u}) {
+        for (const RECT bounds : {RECT{4, 8, 12, 16}, RECT{4, 8, 22, 38}, RECT{-9, -4, 57, 82},
+                RECT{4, 8, 188, 46}, RECT{15, 25, 82, 116}}) {
+            for (const POINT notch : {POINT{}, POINT{3, 5}, POINT{7, 12}}) {
+                for (int count = 0; count <= 4; ++count) {
+                    for (const float depth : {0.0f, 0.003f, 0.125f, 0.277f, 0.999f, 1.0f}) {
+                        g_rustKeyPaint = false;
+                        const auto legacy = PrepareKeyPaint(bounds, notch, dpi, count, depth);
+                        g_rustKeyPaint = true;
+                        const auto rust = PrepareKeyPaint(bounds, notch, dpi, count, depth);
+                        RECT hit[4]{};
+                        const int hits = KeyboardRender_BoundIconHitRects(bounds, notch, dpi, count, hit);
+                        ok &= sameRect(legacy.inner, rust.inner) && sameRect(legacy.hover, rust.hover) &&
+                            legacy.innerInset == rust.innerInset && legacy.hoverInset == rust.hoverInset &&
+                            legacy.wholeRows == rust.wholeRows && legacy.partialRow == rust.partialRow &&
+                            legacy.labelPx == rust.labelPx && legacy.iconCount == rust.iconCount && hits == rust.iconCount;
+                        for (int i = 0; i < hits; ++i)
+                            ok &= sameRect(legacy.icons[i], rust.icons[i]) && sameRect(hit[i], rust.icons[i]);
+                    }
+                }
+            }
+        }
+    }
+    g_rustKeyPaint = previous;
+    return ok;
+}
+
+static bool TestKeyPaintPixels()
+{
+    constexpr int width = 90, height = 100;
+    HDC dc = CreateCompatibleDC(nullptr);
+    BITMAPINFO dib{};
+    dib.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    dib.bmiHeader.biWidth = width;
+    dib.bmiHeader.biHeight = -height;
+    dib.bmiHeader.biPlanes = 1;
+    dib.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP image = CreateDIBSection(dc, &dib, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ original = image && dc ? SelectObject(dc, image) : nullptr;
+    ID2D1DCRenderTarget* target = nullptr;
+    const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+    const RECT canvas{0, 0, width, height};
+    auto* factory = halljoy::keyboard_canvas::Factory();
+    bool ok = original && original != HGDI_ERROR && bits && factory &&
+        SUCCEEDED(factory->CreateDCRenderTarget(&props, &target)) && SUCCEEDED(target->BindDC(dc, &canvas));
+    const bool previous = g_rustKeyPaint;
+    std::array<uint32_t, width * height> reference{};
+    const auto paint = [&](const KeyboardRenderKey& key, DWORD now, bool rust) {
+        g_rustKeyPaint = rust;
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(0.13f, 0.14f, 0.15f));
+        KeyboardRender_DrawKeyD2D(target, key, now);
+        const HRESULT result = target->EndDraw();
+        GdiFlush();
+        return SUCCEEDED(result);
+    };
+
+    for (const POINT notch : {POINT{}, POINT{17, 34}}) {
+        if (!ok) break;
+        KeyboardRenderKey key{};
+        key.dpi = 144;
+        key.rc = {9, 8, 74, 91};
+        key.notch = notch;
+        key.label = L"Enter";
+        key.hid = key.actualHid = 40;
+        key.selected = key.dropHover = true;
+        constexpr float depths[] = {0.0f, 0.015f, 0.351f, 1.0f, 0.0f};
+        for (const float depth : depths) {
+            key.v01 = depth;
+            // Each path starts from the same fully specified animation state.
+            for (const bool rust : {false, true}) {
+                g_selLast[key.hid] = 1;
+                g_selMode[key.hid] = SEL_IN;
+                g_selStartTick[key.hid] = 1000;
+                g_impactActive[key.hid] = g_impactWasFull[key.hid] = false;
+                g_impactStartTick[key.hid] = 0;
+                ok &= paint(key, 1031, rust);
+                if (rust) ok &= std::memcmp(reference.data(), bits, sizeof(reference)) == 0;
+                else std::memcpy(reference.data(), bits, sizeof(reference));
+            }
+        }
+        g_selLast[key.hid] = g_selMode[key.hid] = 0;
+        g_selStartTick[key.hid] = g_impactStartTick[key.hid] = 0;
+        g_impactActive[key.hid] = g_impactWasFull[key.hid] = false;
+    }
+    g_rustKeyPaint = previous;
+    if (target) {
+        KeyboardRender_ReleaseTargetResources(target);
+        target->Release();
+    }
+    if (original && original != HGDI_ERROR) SelectObject(dc, original);
+    if (image) DeleteObject(image);
+    if (dc) DeleteDC(dc);
+    return ok;
+}
+
+bool KeyboardRender_TestLivePreviewResize()
+{
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyLivePreview", [] {
+        if (!TestKeyPaintPlan() || !TestKeyPaintPixels()) return false;
+        constexpr uint16_t hid = 4;
+        const DWORD start = 1000;
+        ImpactAnim_NotifyValue(hid, 1.0f, start);
+        const float initial = ImpactAnim_GetAlpha(hid, start);
+        const float after5 = ImpactAnim_GetAlpha(hid, start + 5);
+        const float after10 = ImpactAnim_GetAlpha(hid, start + 10);
+        if (initial != 1.0f || !(initial > after5 && after5 > after10 && after10 > 0) ||
+            ImpactAnim_GetAlpha(hid, start + 250) != 0.0f)
+            return false;
+        ImpactAnim_NotifyValue(hid, 0.0f, start + 251);
+
+        // These depths exist only in this isolated drawing test. Nothing is
+        // injected into the input backend or the output reports.
+        struct Sample {
+            int width;
+            int height;
+            uint16_t milli;
+            bool operator==(const Sample&) const = default;
+        };
+        struct Scene {
+            Sample next{};
+            Sample painted{};
+            unsigned draws = 0;
+        } scene;
+        const HWND root = CreateWindowW(L"STATIC", L"", WS_POPUP | WS_VISIBLE,
+            0, 0, 440, 240, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!root) return false;
+        const HWND canvas = halljoy::keyboard_canvas::Create(root,
+            [](HWND window, ID2D1RenderTarget* target, void* context) {
+                auto& scene = *static_cast<Scene*>(context);
+                RECT bounds{};
+                GetClientRect(window, &bounds);
+                const auto size = target->GetPixelSize();
+                if (size.width != static_cast<UINT32>(bounds.right) ||
+                    size.height != static_cast<UINT32>(bounds.bottom)) return false;
+                const DWORD now = KeyboardRender_AnimationTick();
+                KeyboardRenderKey key{};
+                key.dpi = 96;
+                key.rc = {4, 4, bounds.right - 4, bounds.bottom - 4};
+                key.hid = key.actualHid = hid;
+                key.label = L"A";
+                key.v01 = scene.next.milli / 1000.0f;
+                target->Clear(D2D1::ColorF(0, 0, 0));
+                KeyboardRender_DrawKeyD2D(target, key, now);
+                scene.painted = {bounds.right, bounds.bottom, scene.next.milli};
+                ++scene.draws;
+                return KeyboardRender_AnyAnimationActive(now);
+            }, &scene, nullptr, true);
+
+        constexpr Sample sequence[] = {
+            {30, 26, 0}, {41, 31, 250}, {51, 36, 640}, {60, 42, 1000},
+            {47, 34, 900}, {32, 27, 280}, {26, 24, 0}, {60, 42, 1000}, {30, 26, 0},
+        };
+        bool ok = canvas != nullptr;
+        for (const auto& sample : sequence)
+        {
+            if (!ok) break;
+            scene.next = sample;
+            halljoy::keyboard_canvas::Place(canvas, {0, 0, sample.width, sample.height});
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            while (scene.painted != sample && std::chrono::steady_clock::now() < deadline)
+            {
+                MSG message{};
+                while (scene.painted != sample && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+                    DispatchMessageW(&message);
+                if (scene.painted != sample)
+                    MsgWaitForMultipleObjectsEx(0, nullptr, 10, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+            ok = scene.painted == sample && g_impactWasFull[hid] == (sample.milli == 1000);
+        }
+        halljoy::keyboard_canvas::Destroy(canvas);
+        DestroyWindow(root);
+        g_impactActive[hid] = g_impactWasFull[hid] = false;
+        g_impactStartTick[hid] = 0;
+        std::printf("LIVE_PREVIEW_RESIZE=%s samples=%zu rendered=%u\n",
+            ok ? "PASS" : "FAIL", std::size(sequence), scene.draws);
+        return ok;
+    });
+}
+#endif
+
+// Owner-draw for the layout editor through the same Direct2D renderer.
 void KeyboardRender_DrawKey(const DRAWITEMSTRUCT* dis, uint16_t hid, bool selected, float v01)
 {
     if (!dis) return;
@@ -1216,7 +1479,7 @@ void KeyboardRender_DrawKey(const DRAWITEMSTRUCT* dis, uint16_t hid, bool select
     key.label = text;
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0, 0, 0));
-    KeyboardRender_DrawKeyD2D(target, key);
+    KeyboardRender_DrawKeyD2D(target, key, KeyboardRender_AnimationTick());
     if (target->EndDraw() == D2DERR_RECREATE_TARGET) {
         KeyboardRender_ReleaseTargetResources(target);
         target->Release();
@@ -1234,7 +1497,7 @@ void KeyboardRender_NotifySelectedHid(uint16_t hid)
     // If user leaves the spinning key, begin smooth stop
     if (g_gspin.phase != GSPIN_NONE && g_gspin.hid != 0 && g_gspin.hid != hid)
     {
-        GearSpin_BeginStop(GetTickCount());
+        GearSpin_BeginStop(KeyboardRender_AnimationTick());
     }
 }
 
@@ -1248,5 +1511,5 @@ void KeyboardRender_OnGearClicked(uint16_t hid)
     // Do NOT hard-require g_renderSelectedHid==hid here.
     // UI tries to select the key before calling this, but in some edge cases
     // selection sync may lag by one message/tick. We still want the burst to start.
-    GearSpin_Start(hid, GetTickCount());
+    GearSpin_Start(hid, KeyboardRender_AnimationTick());
 }

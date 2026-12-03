@@ -18,7 +18,7 @@
     <ClCompile Include="app.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="analog_host_client.cpp">
+    <ClCompile Include="native_only_analog_host.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="analog_simulator_backend.cpp">
@@ -77,9 +77,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="debug_log.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="embedded_analog_stack.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="gamepad_render.cpp">
@@ -310,7 +307,7 @@
     <ClCompile Include="win_util.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-  <ClCompile Include="analog_provider_v2.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_data_plane_layout.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_data_plane_windows.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_snapshot_broker.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="uap_parent_snapshot.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_controller_shadow.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_qualification_model.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_qualification_report.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="configured_xusb_builder.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="xusb_output_adapter.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="native_analog_backend_registry.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="runtime_supervisor.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="engine_runtime_owner.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="engine_runtime_ui_bridge.cpp"><Filter>Source Files</Filter></ClCompile></ItemGroup>
+  <ClCompile Include="analog_provider_v2.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_data_plane_layout.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_snapshot_broker.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="uap_parent_snapshot.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_controller_shadow.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_qualification_model.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="provider_v2_qualification_report.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="configured_xusb_builder.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="xusb_output_adapter.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="native_analog_backend_registry.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="runtime_supervisor.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="engine_runtime_owner.cpp"><Filter>Source Files</Filter></ClCompile><ClCompile Include="engine_runtime_ui_bridge.cpp"><Filter>Source Files</Filter></ClCompile></ItemGroup>
   <ItemGroup>
     <ClInclude Include="bounded_ini.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="profile_runtime_gate.h"><Filter>Header Files</Filter></ClInclude>

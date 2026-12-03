@@ -27,7 +27,7 @@ guard = main.index("instanceGuard.AcquireForCurrentUser()")
 for later_startup in (
     "StabilityTrace_Init();",
     "DebugLog_Init();",
-    "EmbeddedAnalogStack_Prepare(hInst)",
+    "InitDpiAwareness();",
     "ProviderV2QualificationReport_Begin()",
 ):
     assert guard < main.index(later_startup), later_startup

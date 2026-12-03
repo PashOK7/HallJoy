@@ -1,5 +1,8 @@
 ﻿#pragma once
 #include <cstdint>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_vigem_output.h"
+#endif
 
 // Per-virtual-pad output scheduler. The first changed report after an idle
 // period is sent immediately. Further changes inside the minimum interval are
@@ -16,6 +19,35 @@ public:
         DeferUntilDeadline,
     };
 
+#if defined(HALLJOY_RUST_MAPPING)
+    void Configure(std::uint64_t interval)
+    {
+        halljoy::rust_vigem::halljoy_vigem_scheduler_configure_v1(&state_, interval);
+    }
+
+    void Reset()
+    {
+        halljoy::rust_vigem::halljoy_vigem_scheduler_reset_v1(&state_);
+    }
+
+    Decision Evaluate(bool changed, std::uint64_t now)
+    {
+        return static_cast<Decision>(
+            halljoy::rust_vigem::halljoy_vigem_scheduler_evaluate_v1(&state_, changed, now));
+    }
+
+    void MarkSent(std::uint64_t tick)
+    {
+        halljoy::rust_vigem::halljoy_vigem_scheduler_sent_v1(&state_, tick);
+    }
+
+    bool HasDeferred() const { return state_.deferred != 0; }
+    std::uint64_t DueTick() const { return HasDeferred() ? state_.due : 0; }
+    std::uint64_t LastSentTick() const { return state_.sentValid ? state_.lastSent : 0; }
+
+private:
+    halljoy::rust_vigem::Scheduler state_{1u, 0u, 0u, 0u, 0u};
+#else
     void Configure(std::uint64_t minimumIntervalTicks)
     {
         minimumIntervalTicks_ = minimumIntervalTicks > 0 ? minimumIntervalTicks : 1;
@@ -77,4 +109,5 @@ private:
     std::uint64_t dueTick_ = 0;
     bool sentValid_ = false;
     bool deferred_ = false;
+#endif
 };

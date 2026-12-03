@@ -13,7 +13,7 @@ are not converted into simulated analog travel. HallJoy includes:
 - global profiles and a visual layout editor with shareable `.ini` presets;
 - a live analog keyboard preview and Gamepad Tester;
 - a browser-based Input Overlay for OBS;
-- multiple native protocols plus an embedded Universal Analog Plugin runtime;
+- native keyboard protocols with analog report decoding in Rust;
 - safe reconnect handling, automatic crash/missing-keyboard reports, and optional
   continuous diagnostic logging (off by default).
 
@@ -53,7 +53,7 @@ file was written by chatgpt and claude completely except for this paragraph 🙂
 5. Assign controls on the **Remap** tab, tune curves and behavior in
    **Configuration**, and verify the result in **Gamepad Tester**.
 
-Wooting Analog SDK and Universal Analog Plugin do not need to be installed separately.
+HallJoy reads supported keyboards directly over HID.
 
 ## Compatible keyboards for gamepad mode
 
@@ -257,10 +257,6 @@ If HallJoy starts but every analog value remains at zero:
 3. Reconnect the keyboard, restart HallJoy, and inspect **Configuration** and
    **Gamepad Tester** for the detected route and live values.
 4. If the problem persists, see [Support](#support).
-
-Do not manually install Wooting Analog SDK or Universal Analog Plugin as a
-troubleshooting step. HallJoy verifies and prepares its own private plugin
-runtime.
 
 ## License
 

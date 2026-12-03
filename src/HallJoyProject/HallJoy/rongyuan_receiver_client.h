@@ -23,7 +23,13 @@ inline bool Identity(unsigned vid,unsigned pid,unsigned page,unsigned usage,
 }
 inline Report Control(unsigned command,unsigned value=0) noexcept {
   // Dongle F6/F7/FC are raw padded controls, not checksummed keyboard commands.
-  Report r{};r[1]=static_cast<std::uint8_t>(command);r[2]=static_cast<std::uint8_t>(value);return r;
+  Report r{};
+#if defined(HALLJOY_RUST_MAPPING)
+  halljoy_ry_request(static_cast<std::uint8_t>(command), static_cast<std::uint8_t>(value), 0, 0, true, false, r.data());
+#else
+  r[1]=static_cast<std::uint8_t>(command);r[2]=static_cast<std::uint8_t>(value);
+#endif
+  return r;
 }
 inline const char* StageName(Stage stage) noexcept {
   constexpr const char* names[]={"none","status_write","status_read","status_shape","offline","bootloader",
@@ -37,8 +43,14 @@ struct Status {
 };
 inline bool ParseStatus(const Report& r,Status& status) noexcept {
   // Native reports include report ID0; vendor payload offsets are one lower.
+#if defined(HALLJOY_RUST_MAPPING)
+  std::array<std::uint8_t, 6> fields{};
+  if (!halljoy_ry_receiver_status(r.data(), fields.data())) return false;
+  status = {fields[0] != 0, fields[1] != 0, fields[2] != 0, fields[3] != 0, fields[4], fields[5]};
+#else
   if(r[0] || r[1]>1 || r[6]>1 || r[9]>1 || r[7]<1 || r[7]>3)return false;
   status={(r[7]&1)!=0 && r[4]==0,r[6]==1,r[1]==1,r[9]==1,r[7],r[4]};
+#endif
   return true;
 }
 inline bool He108Trial(unsigned vid,unsigned pid,unsigned board) noexcept {

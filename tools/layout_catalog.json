@@ -242,7 +242,7 @@
           "variant": "ANSI",
           "count": 61,
           "source": "docs/research/neo-k617-layouts/redragon_k617_he_ansi.json",
-          "sha256": "1abc2d7531665e4c8cfd0abbcb25f8ca281b56bc95a550f6ac979efe7bca9dfc",
+          "sha256": "a78d0aa71f545ac7187cf2004e021d11376f3cd08541b983f75a911ddfd5dfad",
           "products": [
             "7153USHEXYXCPARGB"
           ],
@@ -2599,7 +2599,7 @@
           "variant": "ANSI",
           "count": 67,
           "source": "docs/research/neo-k617-layouts/neo65_sonic_he_ansi.json",
-          "sha256": "5e2a915c68b79f79b8be67d9c02628068ce2d8c6169c8c5cc0261c222f0b5bc2",
+          "sha256": "2ed76f1cdf77c05ea35a897ccc3416bfded251f25ac478cb4210ec3110ffb4b7",
           "products": [
             "ANSI"
           ],

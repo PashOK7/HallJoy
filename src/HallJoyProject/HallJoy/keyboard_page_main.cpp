@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <utility>
 
 #include "keyboard_ui.h"
@@ -47,12 +48,14 @@
 #include "keyboard_support_status.h"
 #include "unsupported_keyboard_catalog.h"
 #include "custom_page_controls.h"
+#include "custom_page_surface.h"
 
 #include "win_util.h"
 #include "app_paths.h"
 #include "ui_font.h"
 #include "ui_theme.h"
 #include "tab_dark.h"
+#include "../../HallJoyRust/include/halljoy_keyboard_window_layout.h"
 #include "profiles_page.h"
 #include "game_profile_service.h"
 #include "tab_transition.h"
@@ -67,6 +70,182 @@
 #include "mouse_bind_codes.h"
 
 #pragma comment(lib, "Comctl32.lib")
+
+#if defined(HALLJOY_RUST_MAPPING)
+static bool TestWrappedTabs()
+{
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const HWND host = CreateWindowW(L"STATIC", L"", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
+        0, 0, 1100, 300, nullptr, nullptr, instance, nullptr);
+    if (!host) return false;
+    const HWND tab = CreateWindowW(WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TabDark::LayoutStyle,
+        0, 0, 1100, 300, host, nullptr, instance, nullptr);
+    const HWND selector = tab ? ProfileSelector_Create(host, instance) : nullptr;
+    if (!tab || !selector)
+    {
+        DestroyWindow(host);
+        return false;
+    }
+    UiTheme::ApplyToControl(tab);
+    TabDark::Apply(tab, true);
+    const HFONT nativeFont = reinterpret_cast<HFONT>(SendMessageW(tab, WM_GETFONT, 0, 0));
+    const auto previousLanguage = halljoy::ui_language::Get();
+    const wchar_t* labels[] = {L"Remap", L"Configuration", L"Gamepad Tester", L"Global settings",
+        L"Input Overlay", L"Profiles", L"MIDI settings"};
+    bool ok = true;
+
+    for (unsigned language = 0; language < halljoy::ui_language::count && ok; ++language)
+    {
+        halljoy::ui_language::Set(static_cast<halljoy::ui_language::Language>(language));
+        UiApplyTabLocaleFont(tab, nativeFont, WinUtil_GetDpiForWindowCompat(tab));
+        TabCtrl_DeleteAllItems(tab);
+        for (const wchar_t* label : labels)
+        {
+            TCITEMW item{TCIF_TEXT};
+            item.pszText = const_cast<LPWSTR>(UiText(label));
+            ok &= TabCtrl_InsertItem(tab, TabCtrl_GetItemCount(tab), &item) >= 0;
+        }
+        for (const int width : {1400, 440, 240, 1400})
+        {
+            SetWindowPos(tab, nullptr, 0, 0, WinUtil_ScalePx(tab, width), 300, SWP_NOZORDER | SWP_NOACTIVATE);
+            ProfileSelector_Place(selector, tab, true);
+            const int rows = TabCtrl_GetRowCount(tab);
+            ok &= width == 440 ? (rows == 1 || rows == 2) : rows == (width == 1400 ? 1 : 2);
+            RECT client{}, profile{};
+            GetClientRect(tab, &client);
+            GetWindowRect(selector, &profile);
+            MapWindowPoints(nullptr, tab, reinterpret_cast<POINT*>(&profile), 2);
+            RECT page = client;
+            TabCtrl_AdjustRect(tab, FALSE, &page);
+            ok &= profile.left >= client.left && profile.right <= client.right && profile.bottom <= page.top;
+            RECT previous{};
+            for (int i = 0; i < static_cast<int>(_countof(labels)); ++i)
+            {
+                RECT item{}, overlap{};
+                ok &= TabCtrl_GetItemRect(tab, i, &item) && !IsRectEmpty(&item);
+                ok &= item.right <= client.right && item.bottom <= page.top &&
+                    !IntersectRect(&overlap, &item, &profile) && item.top >= previous.top &&
+                    (item.top > previous.top || item.left >= previous.right);
+                const POINT point{(item.left + item.right) / 2, (item.top + item.bottom) / 2};
+                TCHITTESTINFO hit{point};
+                ok &= TabCtrl_HitTest(tab, &hit) == i;
+                POINT screen = point;
+                ClientToScreen(tab, &screen);
+                ok &= SendMessageW(tab, WM_NCHITTEST, 0, MAKELPARAM(screen.x, screen.y)) == HTCLIENT;
+                const HWND target = WindowFromPoint(screen);
+                ok &= target == tab;
+                if (target == tab)
+                {
+                    SendMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(point.x, point.y));
+                    SendMessageW(target, WM_LBUTTONUP, 0, MAKELPARAM(point.x, point.y));
+                }
+                RECT clicked{};
+                ok &= TabCtrl_GetCurSel(tab) == i && TabCtrl_GetItemRect(tab, i, &clicked) &&
+                    EqualRect(&item, &clicked);
+                previous = item;
+            }
+        }
+        ok &= TabCtrl_DeleteItem(tab, _countof(labels) - 1) != FALSE;
+        ProfileSelector_Place(selector, tab, true);
+        ok &= TabCtrl_GetItemCount(tab) == _countof(labels) - 1 && TabCtrl_GetRowCount(tab) == 1;
+    }
+
+    halljoy::ui_language::Set(previousLanguage);
+    DestroyWindow(host);
+    std::printf("TAB_STRIP_WRAP=%s languages=%u\n", ok ? "PASS" : "FAIL", halljoy::ui_language::count);
+    return ok;
+}
+
+bool KeyboardPageMain_TestRustTabStrip()
+{
+    halljoy_ui_compositor_set_enabled_v1(1);
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyTabStripPaint", [] {
+        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TAB_CLASSES};
+        if (!InitCommonControlsEx(&controls)) return false;
+        constexpr int width = 412, height = 145;
+        const HWND tab = CreateWindowW(WC_TABCONTROLW, L"", WS_POPUP | TabDark::LayoutStyle,
+            0, 0, width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!tab) return false;
+
+        TabDark::Apply(tab, true);
+        struct Image {
+            HDC dc = CreateCompatibleDC(nullptr);
+            HBITMAP bitmap = nullptr;
+            HGDIOBJ original = nullptr;
+            DWORD* pixels = nullptr;
+            Image() {
+                BITMAPINFO info{};
+                info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+                void* bits = nullptr;
+                if (dc) bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+                if (bitmap) original = SelectObject(dc, bitmap);
+                if (original) pixels = static_cast<DWORD*>(bits);
+            }
+            ~Image() {
+                if (original) SelectObject(dc, original);
+                if (bitmap) DeleteObject(bitmap);
+                if (dc) DeleteDC(dc);
+            }
+        };
+        Image reference, rust;
+        bool ok = reference.pixels && rust.pixels;
+        const wchar_t* labels[] = {L"Layout test", L"\u0412\u043a\u043b\u0430\u0434\u043a\u0430", L"Third"};
+        for (const wchar_t* label : labels) {
+            TCITEMW item{};
+            item.mask = TCIF_TEXT;
+            item.pszText = const_cast<LPWSTR>(label);
+            ok &= TabCtrl_InsertItem(tab, TabCtrl_GetItemCount(tab), &item) >= 0;
+        }
+
+        struct Shot { int selected; float camera; int width; RECT damage; };
+        const RECT client{0, 0, width, height};
+        const RECT narrow{0, 0, 166, height};
+        const Shot shots[] = {
+            {0, -1.f, width, client}, {1, 0.42f, width, client}, {2, 1.72f, width, {42, 3, 240, 33}},
+            {-1, -1.f, width, client}, {0, 0.65f, width, {0, 22, width, height}},
+            {2, 1.25f, narrow.right, narrow}, {2, 1.75f, narrow.right, narrow},
+            {0, -1.f, narrow.right, narrow},
+        };
+        static float testCamera;
+        const auto oldIndicator = TabDark::IndicatorSource;
+        TabDark::IndicatorSource = [] { return testCamera; };
+        if (ok) for (const Shot& shot : shots) {
+            testCamera = shot.camera;
+            SetWindowPos(tab, nullptr, 0, 0, shot.width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            TabCtrl_SetCurSel(tab, shot.selected);
+            ok &= TabCtrl_GetRowCount(tab) == (shot.width == width ? 1 : 2);
+            const auto background = static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
+            FillRect(reference.dc, &client, background);
+            FillRect(rust.dc, &client, background);
+            RECT page{0, 0, shot.width, height};
+            TabCtrl_AdjustRect(tab, FALSE, &page);
+            const int referenceState = SaveDC(reference.dc), rustState = SaveDC(rust.dc);
+            if (!referenceState || !rustState) { ok = false; break; }
+            // The visible page clips the parent tab window's paint DC.
+            ExcludeClipRect(reference.dc, page.left, page.top, page.right, page.bottom);
+            ExcludeClipRect(rust.dc, page.left, page.top, page.right, page.bottom);
+            IntersectClipRect(reference.dc, shot.damage.left, shot.damage.top, shot.damage.right, shot.damage.bottom);
+            TabDark::PaintTabControl(tab, reference.dc);
+            ok &= TabDark::PaintTabControlRust(tab, rust.dc, shot.damage) && GdiFlush();
+            RestoreDC(reference.dc, referenceState);
+            RestoreDC(rust.dc, rustState);
+            if (shot.selected == 0 && shot.camera < 0.f)
+            {
+                RECT last{};
+                ok &= TabCtrl_GetItemRect(tab, TabCtrl_GetItemCount(tab) - 1, &last) != FALSE;
+                const int x = (last.left + last.right) / 2, y = last.bottom - 1;
+                ok &= GetPixel(rust.dc, x, y) == UiTheme::Color_Border() &&
+                    GetPixel(reference.dc, x, y) == UiTheme::Color_Border();
+            }
+            for (int pixel = 0; pixel < width * height && ok; ++pixel)
+                ok = (reference.pixels[pixel] & 0x00ffffff) == (rust.pixels[pixel] & 0x00ffffff);
+        }
+        TabDark::IndicatorSource = oldIndicator;
+        DestroyWindow(tab);
+        return ok && TestWrappedTabs();
+    });
+}
+#endif
 
 static constexpr UINT WM_APP_SYNC_MOUSE_SLOTS = WM_APP + 360;
 static constexpr UINT WM_APP_ANALOG_SOURCE_STATUS_CHANGED = WM_APP + 361;
@@ -239,6 +418,16 @@ static bool g_canvasOrderDirty = true;
 // labels, enable/visibility state, so it is cached instead of five window
 // queries per key per frame; key-window events mark it dirty.
 static bool g_canvasKeysDirty = true;
+static bool g_rustWindowLayoutEnabled = false;
+static bool g_haveKeyTransform = false;
+static HallJoyKeyTransform g_keyTransform{};
+static std::vector<RECT> g_appliedKeyBounds;
+static std::shared_ptr<const KeyboardLayoutSnapshot> g_previewLayout;
+static std::vector<HallJoyKeyboardHitRegion> g_keyHits;
+static bool g_haveHitTransform = false;
+static HallJoyKeyTransform g_hitTransform{};
+static bool g_previewSizing = false;
+static bool g_previewKeyWindowsHidden = false;
 static void MarkCanvasKeysDirty() { g_canvasKeysDirty = true; }
 
 static void RequestKeyboardCanvasFrame()
@@ -249,6 +438,63 @@ static void RequestKeyboardCanvasFrame()
 extern "C" void KeyboardPageMain_RequestCanvasFrame()
 {
     RequestKeyboardCanvasFrame();
+}
+
+bool KeyboardPageMain_HasSharedPreview()
+{
+    return g_rustWindowLayoutEnabled && g_keyboardCanvas;
+}
+
+bool KeyboardPageMain_UsesHitModel(HWND page)
+{
+    return page && KeyboardPageMain_HasSharedPreview() && g_haveHitTransform &&
+        GetParent(g_keyboardCanvas) == page;
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+static size_t PreviewHit(POINT point, int snapPx = -1, bool paletteDrop = false)
+{
+    return halljoy_keyboard_hit_test_v1(g_keyHits.data(), g_keyHits.size(),
+        point.x, point.y, snapPx, paletteDrop ? 1u : 0u);
+}
+#endif
+
+bool KeyboardPageMain_FindModelKey(HWND page, POINT screen, int snapPx, bool paletteDrop,
+    uint16_t& hid, RECT& screenBounds)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!KeyboardPageMain_UsesHitModel(page) || !IsWindowVisible(page)) return false;
+    if (snapPx < 0)
+    {
+        const HWND window = WindowFromPoint(screen);
+        if (window != page && window != g_keyboardCanvas &&
+            std::find(g_keyButtons.begin(), g_keyButtons.end(), window) == g_keyButtons.end() &&
+            std::find(g_mouseButtons.begin(), g_mouseButtons.end(), window) == g_mouseButtons.end())
+            return false;
+    }
+    POINT point = screen;
+    ScreenToClient(page, &point);
+    const auto index = PreviewHit(point, snapPx, paletteDrop);
+    if (index == g_keyHits.size() || g_keyHits[index].hid == 0) return false;
+    hid = static_cast<uint16_t>(g_keyHits[index].hid);
+    screenBounds = g_keyHits[index].bounds;
+    MapWindowPoints(page, nullptr, reinterpret_cast<POINT*>(&screenBounds), 2);
+    return true;
+#else
+    (void)page; (void)screen; (void)snapPx; (void)paletteDrop; (void)hid; (void)screenBounds;
+    return false;
+#endif
+}
+
+bool KeyboardPageMain_GetModelKeyBounds(HWND page, uint16_t hid, RECT& screenBounds)
+{
+    if (!hid || !KeyboardPageMain_UsesHitModel(page) || !IsWindowVisible(page)) return false;
+    const auto key = std::find_if(g_keyHits.rbegin(), g_keyHits.rend(),
+        [hid](const auto& region) { return region.hid == hid; });
+    if (key == g_keyHits.rend()) return false;
+    screenBounds = key->bounds;
+    MapWindowPoints(page, nullptr, reinterpret_cast<POINT*>(&screenBounds), 2);
+    return true;
 }
 
 static bool KeyDrawnByCanvas(HWND button)
@@ -267,7 +513,7 @@ static void ComputeMousePanelRect(HWND hWnd, RECT& outRc);
 static constexpr const char* kDiscordQrRows[] = {
     "11111110100001110001101111111", "10000010101011001000001000001", "10111010010110001011001011101", "10111010111100110000101011101", "10111010011000101010001011101", "10000010001001011101101000001", "11111110101010101010101111111", "00000000101010011100000000000", "10110111001001010011101001011", "01110000011011110111011110001", "10101011001001001000111010110", "01111100100110001001010000001", "10011110001100110101100001100", "11000001101100101100011000111", "10011111000101011011101110111", "01110001001000101011111010010", "10110010101100111111110011010", "00110101011000101100000101110", "10011010011001111100100110100", "00011101101011100101000110100", "01111010010111101101111111100", "00000000101110011000100011111", "11111110110100110111101011010", "10000010111011110010100011011", "10111010001010000100111110101", "10111010111111000101000111010", "10111010100100001000000100101", "10000010000011110000101011010", "11111110111010000101101000010",
 };
-static void ResizeSubUi(HWND hWnd);
+static void ResizeSubUi(HWND hWnd, bool tabSetChanged = false);
 static halljoy::support_banner::Session g_supportBannerSession{GetTickCount64()};
 static constexpr UINT_PTR kSupportDismissTimer = 3;
 enum class SupportBannerAction { None, Join, Copy, Log, Mix87Mode, Dismiss };
@@ -529,7 +775,7 @@ static LRESULT CALLBACK SupportBannerProc(HWND hWnd, UINT msg, WPARAM wParam, LP
             wchar_t error[256]{};
             const DWORD errorCode = SupportLog_LastError();
             if (errorCode) swprintf_s(error, UiText(L"Could not save the support log. Windows error: %lu. Please try again."), errorCode);
-            else wcscpy_s(error, L"Saving the support log timed out. Please try again.");
+            else wcscpy_s(error, UiText(L"Saving the support log timed out. Please try again."));
             MessageBoxW(hWnd, error, L"HallJoy", MB_ICONWARNING);
         }
         return 0;
@@ -739,8 +985,8 @@ struct KeyboardViewMetrics
 
 static void ComputeKeyboardViewMetrics(HWND hWnd, KeyboardViewMetrics& out)
 {
-    const KeyDef* keys = KeyboardLayout_Data();
-    int n = KeyboardLayout_Count();
+    const KeyDef* keys = g_previewLayout ? g_previewLayout->keys.data() : KeyboardLayout_Data();
+    const int n = g_previewLayout ? static_cast<int>(g_previewLayout->keys.size()) : KeyboardLayout_Count();
 
     int maxX = 1;
     int maxBottom = KEYBOARD_KEY_H;
@@ -808,21 +1054,32 @@ static void ComputeMousePanelRect(HWND hWnd, RECT& outRc)
 
 // Covers the keyboard and the mouse panel. The input windows sit directly
 // below it; every other sibling (tabs, banner, pause card) stays above.
-static void LayoutKeyboardCanvas(HWND hWnd)
+static void LayoutKeyboardCanvas(HWND hWnd, const KeyboardViewMetrics& m)
 {
     if (!g_keyboardCanvas) return;
     RECT client{};
     GetClientRect(hWnd, &client);
-    KeyboardViewMetrics m{};
-    ComputeKeyboardViewMetrics(hWnd, m);
-    LONG bottom = m.offsetY + m.scaledH;
-    if (g_mouseSlotsVisible && !g_mouseButtons.empty()) {
-        RECT panel{};
-        ComputeMousePanelRect(hWnd, panel);
-        bottom = std::max(bottom, panel.bottom);
-    }
+    RECT mouse{};
+    if (g_mouseSlotsVisible && !g_mouseButtons.empty())
+        ComputeMousePanelRect(hWnd, mouse);
+    LONG bottom = std::max<LONG>(m.offsetY + m.scaledH, mouse.bottom);
     bottom = std::min<LONG>(client.bottom, bottom + S(hWnd, 4));
-    halljoy::keyboard_canvas::Place(g_keyboardCanvas, RECT{ 0, 0, client.right, bottom });
+    RECT bounds{0, 0, client.right, bottom};
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustWindowLayoutEnabled) {
+        const RECT keys{m.offsetX, m.offsetY, m.offsetX + m.scaledW, m.offsetY + m.scaledH};
+        halljoy_keyboard_canvas_bounds_v1(&client, &keys, &mouse, WinUtil_GetDpiForWindowCompat(hWnd), &bounds);
+        RECT current{};
+        if (!GetWindowRect(g_keyboardCanvas, &current))
+            halljoy::keyboard_canvas::Place(g_keyboardCanvas, bounds);
+        else {
+            MapWindowPoints(nullptr, hWnd, reinterpret_cast<POINT*>(&current), 2);
+            if (!EqualRect(&current, &bounds)) halljoy::keyboard_canvas::Place(g_keyboardCanvas, bounds);
+        }
+    }
+    else
+#endif
+        halljoy::keyboard_canvas::Place(g_keyboardCanvas, bounds);
     if (g_canvasOrderDirty) {
         g_canvasOrderDirty = false;
         halljoy::keyboard_canvas::SendToBottom(g_keyboardCanvas);
@@ -833,6 +1090,12 @@ static void LayoutKeyboardCanvas(HWND hWnd)
 
 static void DestroyKeyboardButtons()
 {
+    g_haveKeyTransform = false;
+    g_haveHitTransform = false;
+    g_previewKeyWindowsHidden = false;
+    g_appliedKeyBounds.clear();
+    g_keyHits.clear();
+    g_previewLayout.reset();
     MarkCanvasKeysDirty();
     for (HWND b : g_keyButtons)
     {
@@ -853,6 +1116,7 @@ static void DestroyMouseButtons()
             DestroyWindow(b);
     }
     g_mouseButtons.clear();
+    if (g_haveHitTransform) g_keyHits.resize(g_keyButtons.size());
     for (uint16_t hid : kMouseSlotHids)
     {
         if (halljoy::keycode::IsSupported(hid))
@@ -899,6 +1163,7 @@ static void EnsureMouseButtons(HWND hWnd)
 static void LayoutMouseButtons(HWND hWnd)
 {
     if (g_mouseButtons.empty()) return;
+    MarkCanvasKeysDirty();
 
     RECT panel{};
     ComputeMousePanelRect(hWnd, panel);
@@ -943,6 +1208,22 @@ static void LayoutMouseButtons(HWND hWnd)
                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
     if (hdwp) EndDeferWindowPos(hdwp);
+
+    if (KeyboardPageMain_UsesHitModel(hWnd))
+    {
+        const size_t keyboardCount = g_keyButtons.size();
+        g_keyHits.resize(keyboardCount + g_mouseButtons.size());
+        for (size_t i = 0; i < g_mouseButtons.size(); ++i)
+        {
+            RECT actual{};
+            auto& hit = g_keyHits[keyboardCount + i];
+            hit = {};
+            if (!GetWindowRect(g_mouseButtons[i], &actual)) continue;
+            MapWindowPoints(nullptr, hWnd, reinterpret_cast<POINT*>(&actual), 2);
+            hit.bounds = actual;
+            hit.hid = kMouseSlotHids[i];
+        }
+    }
 }
 
 static bool SyncMouseButtonsVisibility(HWND hWnd)
@@ -953,12 +1234,14 @@ static bool SyncMouseButtonsVisibility(HWND hWnd)
     {
         EnsureMouseButtons(hWnd);
         RefreshTrackedHids();
+        RequestKeyboardCanvasFrame();
         return true;
     }
     else if (!want && have)
     {
         DestroyMouseButtons();
         RefreshTrackedHids();
+        RequestKeyboardCanvasFrame();
         return true;
     }
     else if (want && have)
@@ -1146,69 +1429,171 @@ static void SyncPausePreview(HWND parent, bool stateChanged = false) {
     else PausePreview_Timer(g_hPausePreview, *state);
 }
 
+static bool SameKeyTransform(const HallJoyKeyTransform& a, const HallJoyKeyTransform& b)
+{
+    return a.dpi == b.dpi && a.scale == b.scale && a.x == b.x && a.y == b.y;
+}
+
+static RECT ComputeKeyBounds(HWND page, const KeyDef& key, const HallJoyKeyTransform& transform)
+{
+    const int x = KEYBOARD_MARGIN_X + key.x;
+    const int y = KEYBOARD_MARGIN_Y + KeyboardLayout_KeyY(key);
+    const int w = std::max(KEYBOARD_KEY_MIN_DIM, key.w);
+    const int h = std::max(KEYBOARD_KEY_MIN_DIM, key.h);
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustWindowLayoutEnabled)
+    {
+        RECT bounds{};
+        halljoy_keyboard_key_rect_v1(&transform, x, y, w, h, &bounds);
+        return bounds;
+    }
+#endif
+    const auto scale = [&](int px) { return static_cast<int>(std::lround(double(S(page, px)) * transform.scale)); };
+    const int left = transform.x + scale(x);
+    const int top = transform.y + scale(y);
+    return {left, top, left + std::max(8, scale(w)), top + std::max(8, scale(h))};
+}
+
+static bool UpdateHitModel(HWND page, const KeyDef* keys, int count, const HallJoyKeyTransform& transform)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!KeyboardPageMain_HasSharedPreview() ||
+        (g_haveHitTransform && SameKeyTransform(g_hitTransform, transform))) return false;
+    g_keyHits.resize(count + g_mouseButtons.size());
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& key = keys[i];
+        const RECT bounds = ComputeKeyBounds(page, key, transform);
+        const uint32_t hid = halljoy::keycode::IsSupported(key.hid) ? key.hid : 0;
+        halljoy_keyboard_hit_region_v1(&bounds, key.w, key.h, key.notchW, key.notchY, hid, &g_keyHits[i]);
+    }
+    g_hitTransform = transform;
+    g_haveHitTransform = true;
+    return true;
+#else
+    (void)page; (void)keys; (void)count; (void)transform;
+    return false;
+#endif
+}
+
+static void SetPreviewKeyWindowsHidden(bool hidden)
+{
+    if (g_previewKeyWindowsHidden == hidden) return;
+    g_previewKeyWindowsHidden = hidden;
+    MarkCanvasKeysDirty();
+    const UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW |
+        (hidden ? SWP_HIDEWINDOW : SWP_SHOWWINDOW);
+    for (HWND button : g_keyButtons)
+        if (button) SetWindowPos(button, nullptr, 0, 0, 0, 0, flags);
+}
+
 static void LayoutKeyboardButtons(HWND hWnd)
 {
-    const KeyDef* keys = KeyboardLayout_Data();
-    int n = KeyboardLayout_Count();
-    MarkCanvasKeysDirty();
-    LayoutKeyboardCanvas(hWnd);
-    if (!keys || n <= 0 || g_keyButtons.empty()) return;
-
+    halljoy::perf::Scope scope("ui.page.layout_keyboard");
+    const KeyDef* keys = g_previewLayout ? g_previewLayout->keys.data() : KeyboardLayout_Data();
+    const int n = g_previewLayout ? static_cast<int>(g_previewLayout->keys.size()) : KeyboardLayout_Count();
     KeyboardViewMetrics m{};
     ComputeKeyboardViewMetrics(hWnd, m);
+    if (!keys || n <= 0 || g_keyButtons.empty())
+    {
+        LayoutKeyboardCanvas(hWnd, m);
+        return;
+    }
 
-    int cnt = std::min(n, (int)g_keyButtons.size());
+    const HallJoyKeyTransform transform{WinUtil_GetDpiForWindowCompat(hWnd), m.scale, m.offsetX, m.offsetY};
+    const int cnt = std::min(n, (int)g_keyButtons.size());
+    const bool useCanvasLayout = KeyboardPageMain_HasSharedPreview();
+    const bool hitModelChanged = UpdateHitModel(hWnd, keys, cnt, transform);
+    const bool sameNative = g_haveKeyTransform && SameKeyTransform(g_keyTransform, transform);
+    const bool deferNative = g_previewSizing && g_haveHitTransform;
+    if (useCanvasLayout && g_haveKeyTransform && (sameNative || deferNative))
+    {
+        // The modal sizing loop owns the pointer. Park stale input windows
+        // while the canvas and its Rust hit model follow the current width.
+        if (deferNative && !sameNative) SetPreviewKeyWindowsHidden(true);
+        LayoutKeyboardCanvas(hWnd, m);
+        if (!deferNative) SetPreviewKeyWindowsHidden(false);
+        SyncPausePreview(hWnd);
+        if (hitModelChanged)
+        {
+            if (!sameNative) halljoy::perf::Mark("ui.page.key_windows_deferred");
+            RequestKeyboardCanvasFrame();
+        }
+        return;
+    }
+    MarkCanvasKeysDirty();
+    const bool haveBounds = useCanvasLayout && g_haveKeyTransform && g_appliedKeyBounds.size() == size_t(cnt);
+    if (useCanvasLayout) g_appliedKeyBounds.resize(cnt);
+    g_haveKeyTransform = false;
+    const UINT positionFlags =
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOCOPYBITS | SWP_NOREDRAW |
+        (g_previewKeyWindowsHidden ? 0u : SWP_SHOWWINDOW);
+
     HDWP hdwp = BeginDeferWindowPos(std::max(1, cnt));
-    bool anyChanged = false;
+    unsigned buttonsMoved = 0;
+    bool positioned = true;
     for (int i = 0; i < cnt; ++i)
     {
         HWND b = g_keyButtons[(size_t)i];
-        if (!b || !IsWindow(b)) continue;
+        if (!b || (!haveBounds && !IsWindow(b)))
+        {
+            positioned = false;
+            continue;
+        }
 
         const auto& k = keys[i];
-        int baseX = S(hWnd, KEYBOARD_MARGIN_X + k.x);
-        int baseY = S(hWnd, KEYBOARD_MARGIN_Y + KeyboardLayout_KeyY(k));
-        int baseW = S(hWnd, std::max(KEYBOARD_KEY_MIN_DIM, k.w));
-        int baseH = S(hWnd, std::max(KEYBOARD_KEY_MIN_DIM, k.h));
+        const RECT next = g_haveHitTransform ? g_keyHits[i].bounds : ComputeKeyBounds(hWnd, k, transform);
+        const int px = next.left, py = next.top, pw = next.right - px, ph = next.bottom - py;
+        RECT current{};
+        if (haveBounds)
+            current = g_appliedKeyBounds[i];
+        else
+        {
+            if (!GetWindowRect(b, &current)) positioned = false;
+            MapWindowPoints(nullptr, hWnd, reinterpret_cast<POINT*>(&current), 2);
+        }
+        // Rectangular key windows are created without an input region. The
+        // notched keys still need their exact native region for hit testing.
+        if (!useCanvasLayout || k.notchW)
+            KeyShape_Set(b, k, pw, ph);
+        if (useCanvasLayout) g_appliedKeyBounds[i] = next;
+        if (EqualRect(&current, &next)) continue;
 
-        int px = m.offsetX + (int)std::lround((double)baseX * m.scale);
-        int py = m.offsetY + (int)std::lround((double)baseY * m.scale);
-        int pw = std::max(8, (int)std::lround((double)baseW * m.scale));
-        int ph = std::max(8, (int)std::lround((double)baseH * m.scale));
-
-        RECT cur{};
-        GetWindowRect(b, &cur);
-        MapWindowPoints(nullptr, hWnd, (LPPOINT)&cur, 2);
-        int cw = cur.right - cur.left;
-        int ch = cur.bottom - cur.top;
-        KeyShape_Set(b, k, pw, ph);
-        if (cur.left == px && cur.top == py && cw == pw && ch == ph)
-            continue;
-
-        anyChanged = true;
+        ++buttonsMoved;
         if (hdwp)
         {
             hdwp = DeferWindowPos(
                 hdwp, b, nullptr, px, py, pw, ph,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOCOPYBITS | SWP_NOREDRAW | SWP_SHOWWINDOW);
+                positionFlags);
+            if (!hdwp) positioned = false;
         }
         else
         {
-            SetWindowPos(
+            if (!SetWindowPos(
                 b, nullptr, px, py, pw, ph,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOCOPYBITS | SWP_NOREDRAW | SWP_SHOWWINDOW);
+                positionFlags))
+                positioned = false;
         }
     }
 
-    if (hdwp)
-        EndDeferWindowPos(hdwp);
+    if (hdwp && !EndDeferWindowPos(hdwp)) positioned = false;
+    g_haveKeyTransform = positioned;
+    g_keyTransform = transform;
 
+    LayoutKeyboardCanvas(hWnd, m);
+    SetPreviewKeyWindowsHidden(false);
     SyncPausePreview(hWnd);
 
-    if (anyChanged)
+    if (buttonsMoved)
     {
-        RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        halljoy::perf::Mark("ui.page.key_windows_moved", buttonsMoved);
+        if (useCanvasLayout)
+            RequestKeyboardCanvasFrame();
+        else
+            RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
     }
+    else if (hitModelChanged)
+        RequestKeyboardCanvasFrame();
 }
 
 static void RebuildKeyboardButtons(HWND hWnd)
@@ -1218,8 +1603,9 @@ static void RebuildKeyboardButtons(HWND hWnd)
 
     DestroyKeyboardButtons();
 
-    const KeyDef* keys = KeyboardLayout_Data();
-    int n = KeyboardLayout_Count();
+    g_previewLayout = KeyboardLayout_GetSnapshot();
+    const KeyDef* keys = g_previewLayout ? g_previewLayout->keys.data() : KeyboardLayout_Data();
+    const int n = g_previewLayout ? static_cast<int>(g_previewLayout->keys.size()) : KeyboardLayout_Count();
     for (int i = 0; i < n; ++i)
     {
         const auto& k = keys[i];
@@ -1245,10 +1631,10 @@ static void RebuildKeyboardButtons(HWND hWnd)
 
     DebugLog_Write(L"[ui.keyboard] rebuild keys=%d tracked=%d", n, (int)g_hids.size());
     SyncMouseButtonsVisibility(hWnd);
-    if (!g_mouseButtons.empty())
-        LayoutMouseButtons(hWnd);
     RefreshTrackedHids();
     LayoutKeyboardButtons(hWnd);
+    if (!g_mouseButtons.empty())
+        LayoutMouseButtons(hWnd);
 
     if (!halljoy::keycode::IsSupported(keepSelected) ||
         g_btnByHid[keepSelected] == nullptr)
@@ -1274,6 +1660,10 @@ static void InvalidateKeyByHid(uint16_t hid)
 // and foreground controls.
 static bool IsKeyboardBackgroundClick(HWND page,POINT point) {
     const HWND child=ChildWindowFromPointEx(page,point,CWP_SKIPINVISIBLE);
+#if defined(HALLJOY_RUST_MAPPING)
+    if (KeyboardPageMain_UsesHitModel(page) && (!child || child == page || child == g_keyboardCanvas))
+        return PreviewHit(point) == g_keyHits.size();
+#endif
     if(!child || child==page)return true;
     if(child!=g_keyboardCanvas)return false;
     auto hitsInput=[&](HWND input) {
@@ -1325,10 +1715,194 @@ static HWND SubPageWindow(int idx)
     return nullptr;
 }
 
+namespace
+{
+constexpr int kMaxSubPages = 8;
+using LayoutPages = std::array<HWND, kMaxSubPages>;
+
+RECT g_subPageBounds{};
+bool g_haveSubPageBounds = false;
+
+HallJoyKeyboardWindowLayout CalculateWindowLayout(const RECT& client, int keyboardBottom,
+    int bannerHeight, UINT dpi, std::uint32_t displayedPages, bool rust)
+{
+    HallJoyKeyboardWindowLayout result{};
+#if defined(HALLJOY_RUST_MAPPING)
+    if (rust)
+    {
+        halljoy_keyboard_window_layout_v1(&client, keyboardBottom, bannerHeight, dpi, displayedPages, &result);
+        return result;
+    }
+#else
+    (void)rust;
+#endif
+    const auto scale = [dpi](int px) { return MulDiv(px, static_cast<int>(dpi), 96); };
+    const int inset = scale(12);
+    const int width = std::max<int>(10, client.right - client.left - scale(24));
+    const int bannerTop = keyboardBottom + scale(8);
+    const int bannerBottom = bannerTop + bannerHeight;
+    const int tabTop = bannerHeight ? bannerBottom + scale(8) : keyboardBottom + inset;
+    const int tabHeight = std::max<int>(10, client.bottom - client.top - tabTop - inset);
+    result.banner = {inset, bannerTop, inset + width, bannerBottom};
+    result.tabs = {inset, tabTop, inset + width, tabTop + tabHeight};
+    result.resize_pages = ~std::uint32_t{0};
+    (void)displayedPages;
+    return result;
+}
+
+void PlaceLayoutWindow(HWND window, const RECT& rect, bool skipIfUnchanged)
+{
+    if (!window) return;
+    if (skipIfUnchanged)
+    {
+        RECT current{};
+        if (GetWindowRect(window, &current))
+        {
+            MapWindowPoints(nullptr, GetParent(window), reinterpret_cast<POINT*>(&current), 2);
+            if (EqualRect(&rect, &current)) return;
+        }
+    }
+    SetWindowPos(window, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+        SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void PlaceLayoutPages(const LayoutPages& pages, const RECT& bounds, std::uint32_t mask, bool skipIfUnchanged)
+{
+    for (int i = 0; i < kMaxSubPages; ++i)
+        if (mask & (std::uint32_t{1} << i)) PlaceLayoutWindow(pages[i], bounds, skipIfUnchanged);
+}
+
+std::uint32_t DisplayedLayoutPages(const LayoutPages& pages)
+{
+    std::uint32_t mask = 0;
+    for (int i = 0; i < kMaxSubPages; ++i)
+        if (pages[i] && (GetWindowLongW(pages[i], GWL_STYLE) & WS_VISIBLE))
+            mask |= std::uint32_t{1} << i;
+    return mask;
+}
+
+void PrepareSubPageLayout(HWND page)
+{
+    if (g_rustWindowLayoutEnabled && g_haveSubPageBounds)
+        PlaceLayoutWindow(page, g_subPageBounds, true);
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+LRESULT CALLBACK CountLayoutSizes(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclass, DWORD_PTR data)
+{
+    if (message == WM_SIZE) ++*reinterpret_cast<unsigned*>(data);
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, CountLayoutSizes, subclass);
+    return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+#endif
+} // namespace
+
+#if defined(HALLJOY_RUST_MAPPING)
+void KeyboardPageMain_EnableRustLayout(bool enabled)
+{
+    g_rustWindowLayoutEnabled = enabled;
+}
+
+static bool TestPreviewBoundsDuringResize();
+
+bool KeyboardPageMain_TestRustResize()
+{
+    for (const UINT dpi : {96u, 120u, 144u, 192u})
+        for (const float ratio : {0.33f, 0.75f, 1.f})
+        {
+            const HallJoyKeyTransform metric{dpi, ratio, 12, 8};
+            const auto px = [=](int value) {
+                return static_cast<int>(std::lround(double(MulDiv(value, dpi, 96)) * ratio));
+            };
+            RECT key{};
+            halljoy_keyboard_key_rect_v1(&metric, -8, 24, 44, 37, &key);
+            const RECT expected{12 + px(-8), 8 + px(24),
+                12 + px(-8) + std::max(8, px(44)), 8 + px(24) + std::max(8, px(37))};
+            if (!EqualRect(&key, &expected)) return false;
+        }
+    for (const UINT dpi : {96u, 120u, 144u, 192u})
+        for (const int bannerHeight : {0, 60})
+            for (const RECT client : {RECT{0, 0, 450, 320}, RECT{0, 0, 1200, 900}})
+            {
+                const auto oldLayout = CalculateWindowLayout(client, 190, bannerHeight, dpi, 2, false);
+                const auto rust = CalculateWindowLayout(client, 190, bannerHeight, dpi, 2, true);
+                if (!EqualRect(&oldLayout.tabs, &rust.tabs) || !EqualRect(&oldLayout.banner, &rust.banner) ||
+                    rust.resize_pages != 2) return false;
+            }
+
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyWindowLayout", [] {
+        constexpr int count = 6, steps = 64;
+        const HINSTANCE instance = GetModuleHandleW(nullptr);
+        const HWND root = CreateWindowW(L"STATIC", L"", WS_POPUP | WS_CLIPCHILDREN,
+            0, 0, 1000, 500, nullptr, nullptr, instance, nullptr);
+        if (!root) return false;
+        LayoutPages pages{};
+        unsigned messages[kMaxSubPages]{};
+        unsigned delivered[2]{};
+        uint64_t elapsedUs[2]{};
+        bool ok = true;
+        for (int i = 0; i < count; ++i)
+        {
+            const DWORD style = WS_CHILD | (i == 1 ? WS_VISIBLE : 0);
+            pages[i] = CreateWindowW(L"STATIC", L"", style,
+                0, 0, 100, 100, root, nullptr, instance, nullptr);
+            if (!pages[i] || !SetWindowSubclass(pages[i], CountLayoutSizes, 1, reinterpret_cast<DWORD_PTR>(&messages[i])))
+            {
+                ok = false;
+                break;
+            }
+        }
+
+        RECT expected{};
+        if (ok) for (int path = 0; path < 2; ++path)
+        {
+            const bool rust = path != 0;
+            const RECT initial{4, 24, 500, 300};
+            PlaceLayoutPages(pages, initial, ~std::uint32_t{0}, false);
+            std::fill(std::begin(messages), std::end(messages), 0);
+            const auto start = CustomPageSurface_QpcNow();
+            for (int i = 0; i < steps; ++i)
+            {
+                const RECT client{0, 0, 650 + i, 450};
+                const auto layout = CalculateWindowLayout(client, 160, 0, 96, DisplayedLayoutPages(pages), rust);
+                expected = {4, 24, layout.tabs.right - layout.tabs.left - 4, 300};
+                PlaceLayoutPages(pages, expected, layout.resize_pages, rust);
+            }
+            elapsedUs[path] = CustomPageSurface_QpcToUs(CustomPageSurface_QpcNow() - start);
+            for (unsigned value : messages) delivered[path] += value;
+        }
+        ok &= delivered[0] == count * steps && delivered[1] == steps;
+
+        if (ok)
+        {
+            // A hidden destination receives the latest bounds once, before
+            // its show/capture path, including any geometry-dependent layout.
+            RECT hidden{};
+            GetClientRect(pages[4], &hidden);
+            ok &= hidden.right == 496 && messages[4] == 0;
+            PlaceLayoutWindow(pages[4], expected, true);
+            PlaceLayoutWindow(pages[4], expected, true);
+            GetClientRect(pages[4], &hidden);
+            ok &= hidden.right == expected.right - expected.left && messages[4] == 1;
+            ShowWindow(pages[1], SW_HIDE);
+            ShowWindow(pages[4], SW_SHOWNA);
+            ok &= DisplayedLayoutPages(pages) == (std::uint32_t{1} << 4);
+        }
+        DestroyWindow(root);
+        std::printf("KEYBOARD_WINDOW_RESIZE=%s steps=%d pages=%d legacy_size_messages=%u rust_size_messages=%u "
+            "legacy_us=%llu rust_us=%llu\n", ok ? "PASS" : "FAIL", steps, count, delivered[0], delivered[1],
+            static_cast<unsigned long long>(elapsedUs[0]), static_cast<unsigned long long>(elapsedUs[1]));
+        return ok && TestPreviewBoundsDuringResize();
+    });
+}
+#endif
+
 // Shows exactly the page of tab idx (instant switch, end of a transition).
 static void ApplySubPageVisibility(int idx)
 {
     g_shownSubTab = idx;
+    PrepareSubPageLayout(SubPageWindow(idx));
     if (g_hPageRemap)  ShowWindow(g_hPageRemap, idx == 0 ? SW_SHOW : SW_HIDE);
     if (g_hPageConfig) ShowWindow(g_hPageConfig, idx == 1 ? SW_SHOW : SW_HIDE);
     if (g_hPageTester) ShowWindow(g_hPageTester, idx == 2 ? SW_SHOW : SW_HIDE);
@@ -1365,72 +1939,59 @@ static void ShowSubPage(int idx, bool animate = false)
     if (g_hSubTab) InvalidateRect(g_hSubTab, nullptr, FALSE);
 }
 
-static void ResizeSubUi(HWND hWnd)
+static void ResizeSubUi(HWND hWnd, bool tabSetChanged)
 {
     if (!g_hSubTab) return;
 
     RECT rc{};
     GetClientRect(hWnd, &rc);
 
-    int kbBottom = KeyboardBottomPx(hWnd);
-    int x = S(hWnd, 12);
+    halljoy::perf::Scope resizeScope("ui.page.resize_subpages");
+    const int kbBottom = KeyboardBottomPx(hWnd);
+    const UINT dpi = WinUtil_GetDpiForWindowCompat(hWnd);
+    const bool rust = g_rustWindowLayoutEnabled;
+    LayoutPages pages{};
+    for (int i = 0; i < kMaxSubPages; ++i) pages[i] = SubPageWindow(i);
+    const auto displayedPages = rust ? DisplayedLayoutPages(pages) : ~std::uint32_t{0};
+    auto layout = CalculateWindowLayout(rc, kbBottom, 0, dpi, displayedPages, rust);
     const auto supportStatus = halljoy::keyboard_support::GetStatusSnapshot();
     const bool showBanner = g_supportBannerSession.Visible(supportStatus);
     static bool previousBanner = false;
     if (showBanner && !previousBanner && halljoy::keyboard_support::ShouldAutoSaveSupportLog(supportStatus)) SupportLog_ReportMissingSource();
     previousBanner = showBanner;
-    const int bannerY = kbBottom + S(hWnd, 8);
-    const int bannerWidth = std::max(10, static_cast<int>(rc.right - rc.left) - S(hWnd, 24));
-    int bannerHeight = 0;
     if (g_hSupportBanner)
     {
-        ShowWindow(g_hSupportBanner, showBanner ? SW_SHOW : SW_HIDE);
+        halljoy::perf::Scope bannerScope("ui.page.resize_banner");
+        if (!rust || showBanner != ((GetWindowLongW(g_hSupportBanner, GWL_STYLE) & WS_VISIBLE) != 0))
+            ShowWindow(g_hSupportBanner, showBanner ? SW_SHOW : SW_HIDE);
         if (showBanner)
         {
-            bannerHeight = SupportBanner_GetLayout(g_hSupportBanner, bannerWidth).height;
-            SetWindowPos(g_hSupportBanner, nullptr, x, bannerY, bannerWidth, bannerHeight, SWP_NOZORDER);
+            const int bannerWidth = layout.banner.right - layout.banner.left;
+            const int bannerHeight = SupportBanner_GetLayout(g_hSupportBanner, bannerWidth).height;
+            layout = CalculateWindowLayout(rc, kbBottom, bannerHeight, dpi, displayedPages, rust);
+            PlaceLayoutWindow(g_hSupportBanner, layout.banner, rust);
         }
     }
-    int y = bannerHeight ? bannerY + bannerHeight + S(hWnd, 8) : kbBottom + S(hWnd, 12);
 
-    int w = (rc.right - rc.left) - S(hWnd, 24);
-    int h = (rc.bottom - rc.top) - y - S(hWnd, 12);
-    if (w < 10) w = 10;
-    if (h < 10) h = 10;
-
-    SetWindowPos(g_hSubTab, nullptr, x, y, w, h, SWP_NOZORDER);
+    {
+        halljoy::perf::Scope tabsScope("ui.page.resize_tab_window");
+        PlaceLayoutWindow(g_hSubTab, layout.tabs, rust);
+    }
 
     RECT tabRc{};
     GetClientRect(g_hSubTab, &tabRc);
     TabCtrl_AdjustRect(g_hSubTab, FALSE, &tabRc);
 
-    int pw = tabRc.right - tabRc.left;
-    int ph = tabRc.bottom - tabRc.top;
-
-    if (g_hPageRemap)
-        SetWindowPos(g_hPageRemap, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-
-    if (g_hPageConfig)
-        SetWindowPos(g_hPageConfig, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-
-    if (g_hPageTester)
-        SetWindowPos(g_hPageTester, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-
-    if (g_hPageGlobal)
-        SetWindowPos(g_hPageGlobal, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-
-    if (g_hPageInputOverlay)
-        SetWindowPos(g_hPageInputOverlay, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-
-    if (HWND profiles = ProfilesPage_Window())
-        SetWindowPos(profiles, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-    ProfileSelector_Place(g_hProfileSelector, g_hSubTab);
-    if (g_hPageMouse)
-        SetWindowPos(g_hPageMouse, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-#ifndef HALLJOY_DISABLE_MIDI
-    if (g_hPageMidi)
-        SetWindowPos(g_hPageMidi, nullptr, tabRc.left, tabRc.top, pw, ph, SWP_NOZORDER);
-#endif
+    g_subPageBounds = tabRc;
+    g_haveSubPageBounds = true;
+    {
+        halljoy::perf::Scope pageScope("ui.page.resize_visible_content");
+        PlaceLayoutPages(pages, tabRc, layout.resize_pages, rust);
+    }
+    {
+        halljoy::perf::Scope profileScope("ui.page.resize_profile_selector");
+        ProfileSelector_Place(g_hProfileSelector, g_hSubTab, tabSetChanged);
+    }
     halljoy::tab_transition::OnLayout();
 }
 
@@ -1447,7 +2008,7 @@ static void SyncMidiSettingsTab(HWND hWnd)
     halljoy::tab_transition::JumpTo(g_activeSubTab);
     halljoy::tab_transition::Shutdown();
     if (enabled) {
-        TCITEMW item{}; item.mask = TCIF_TEXT; item.pszText = const_cast<LPWSTR>(L"MIDI settings");
+        TCITEMW item{}; item.mask = TCIF_TEXT; item.pszText = const_cast<LPWSTR>(UiText(L"MIDI settings"));
         TabCtrl_InsertItem(g_hSubTab, index, &item);
         g_hPageMidi = MidiSettingsPage_Create(g_hSubTab, GetModuleHandleW(nullptr));
     } else {
@@ -1457,9 +2018,10 @@ static void SyncMidiSettingsTab(HWND hWnd)
     }
     halljoy::tab_transition::Host host{};
     host.parent = hWnd; host.tab = g_hSubTab; host.count = TabCtrl_GetItemCount(g_hSubTab);
-    host.page = SubPageWindow; host.commit = ApplySubPageVisibility;
+    host.page = SubPageWindow; host.prepare = PrepareSubPageLayout; host.commit = ApplySubPageVisibility;
     halljoy::tab_transition::Initialize(host);
-    ResizeSubUi(hWnd); ApplySubPageVisibility(g_activeSubTab);
+    ResizeSubUi(hWnd, true);
+    ApplySubPageVisibility(g_activeSubTab);
 }
 
 #endif
@@ -1585,80 +2147,6 @@ static bool FindDisplayedActionByHid(uint16_t hid, BindAction& outAction, int& o
     return true;
 }
 
-static int BuildMiniIconRectsForButton(HWND hBtn, int iconCount, RECT outRects[4])
-{
-    if (!hBtn || !outRects) return 0;
-    iconCount = std::clamp(iconCount, 0, 4);
-    if (iconCount <= 0) return 0;
-
-    RECT rc{};
-    GetClientRect(hBtn, &rc);
-    RECT iconArea = rc;
-    InflateRect(&iconArea, -1, -1);
-
-    int iw = iconArea.right - iconArea.left;
-    int ih = iconArea.bottom - iconArea.top;
-    if (iw <= 10 || ih <= 10) return 0;
-
-    int baseSize = WinUtil_ScalePx(hBtn, (int)Settings_GetBoundKeyIconSizePx());
-    baseSize = std::clamp(baseSize, 8, std::min(iw, ih));
-    int gap = std::clamp(WinUtil_ScalePx(hBtn, 2), 1, 5);
-
-    for (int i = 0; i < 4; ++i) outRects[i] = RECT{};
-
-    if (iconCount == 1)
-    {
-        int size = std::clamp(baseSize, 8, std::min(iw, ih));
-        int x = (iconArea.left + iconArea.right - size) / 2;
-        int y = (iconArea.top + iconArea.bottom - size) / 2;
-        outRects[0] = RECT{ x, y, x + size, y + size };
-        return 1;
-    }
-
-    if (iconCount == 2)
-    {
-        int cellW = std::max(8, (iw - gap) / 2);
-        int size = std::clamp(baseSize, 8, std::min(cellW, ih));
-        int y = iconArea.top + (ih - size) / 2;
-        int x0 = iconArea.left + (cellW - size) / 2;
-        int x1 = iconArea.left + cellW + gap + (cellW - size) / 2;
-        outRects[0] = RECT{ x0, y, x0 + size, y + size };
-        outRects[1] = RECT{ x1, y, x1 + size, y + size };
-        return 2;
-    }
-
-    if (iconCount == 3)
-    {
-        int rowH = std::max(8, (ih - gap) / 2);
-        int topCellW = std::max(8, (iw - gap) / 2);
-        int size = std::clamp(baseSize, 8, std::min(topCellW, rowH));
-        int topY = iconArea.top + (rowH - size) / 2;
-        int x0 = iconArea.left + (topCellW - size) / 2;
-        int x1 = iconArea.left + topCellW + gap + (topCellW - size) / 2;
-        int botY = iconArea.top + rowH + gap + (rowH - size) / 2;
-        int x2 = iconArea.left + (iw - size) / 2;
-        outRects[0] = RECT{ x0, topY, x0 + size, topY + size };
-        outRects[1] = RECT{ x1, topY, x1 + size, topY + size };
-        outRects[2] = RECT{ x2, botY, x2 + size, botY + size };
-        return 3;
-    }
-
-    int cellW = std::max(8, (iw - gap) / 2);
-    int cellH = std::max(8, (ih - gap) / 2);
-    int size = std::clamp(baseSize, 8, std::min(cellW, cellH));
-    for (int i = 0; i < 4; ++i)
-    {
-        int col = i % 2;
-        int row = i / 2;
-        int cellX = iconArea.left + col * (cellW + gap);
-        int cellY = iconArea.top + row * (cellH + gap);
-        int x = cellX + (cellW - size) / 2;
-        int y = cellY + (cellH - size) / 2;
-        outRects[i] = RECT{ x, y, x + size, y + size };
-    }
-    return 4;
-}
-
 static bool HitTestDisplayedIconOnButton(HWND hBtn, uint16_t hid, POINT ptClient, DisplayedKeyIconEntry& outEntry, RECT& outRect)
 {
     outEntry = DisplayedKeyIconEntry{};
@@ -1669,7 +2157,10 @@ static bool HitTestDisplayedIconOnButton(HWND hBtn, uint16_t hid, POINT ptClient
     if (count <= 0) return false;
 
     RECT rects[4]{};
-    int rectCount = BuildMiniIconRectsForButton(hBtn, count, rects);
+    RECT key{};
+    if (!GetClientRect(hBtn, &key)) return false;
+    const int rectCount = KeyboardRender_BoundIconHitRects(key, KeyShape_Get(hBtn),
+        WinUtil_GetDpiForWindowCompat(hBtn), count, rects);
     if (rectCount <= 0) return false;
 
     for (int i = 0; i < rectCount && i < count; ++i)
@@ -2383,6 +2874,9 @@ static bool KeyDrag_TryPickTargetKey(HWND hPage, POINT ptScreen, uint16_t& outHi
 {
     outHid = 0;
     outRc = RECT{};
+    if (KeyboardPageMain_UsesHitModel(hPage))
+        return KeyboardPageMain_FindModelKey(hPage, ptScreen, -1, false, outHid, outRc) ||
+            KeyboardPageMain_FindModelKey(hPage, ptScreen, S(hPage, 42), false, outHid, outRc);
 
     HWND w = WindowFromPoint(ptScreen);
     if (w)
@@ -3041,6 +3535,7 @@ static void DrawDropHoverOutline(const DRAWITEMSTRUCT* dis)
 struct CanvasKey
 {
     HWND button = nullptr;
+    int modelIndex = -1;
     RECT rc{};          // page coordinates
     POINT notch{};
     UINT dpi = 96;
@@ -3057,8 +3552,8 @@ static std::array<uint16_t, halljoy::keycode::kCount> g_canvasDrawnMilli = [] {
     values.fill(0xFFFF);
     return values;
 }();
-static ULONGLONG g_canvasLastValueChange = 0;
-static constexpr ULONGLONG kCanvasLiveHoldMs = 150;
+static DWORD g_canvasLastValueChange = 0;
+static constexpr DWORD kCanvasLiveHoldMs = 150;
 
 static void RefreshCanvasKeys(HWND page)
 {
@@ -3066,26 +3561,113 @@ static void RefreshCanvasKeys(HWND page)
     g_canvasKeysDirty = false;
     g_canvasKeys.clear();
     g_canvasKeys.reserve(g_keyButtons.size() + g_mouseButtons.size());
-    const auto add = [&](HWND button) {
+    const auto add = [&](HWND button, int modelIndex) {
         // Own WS_VISIBLE only: the canvas is not drawn while the page is hidden.
-        if (!button || !IsWindow(button) || !(GetWindowLongPtrW(button, GWL_STYLE) & WS_VISIBLE)) return;
+        const bool drawsFromModel = modelIndex >= 0 && g_previewKeyWindowsHidden;
+        if (!button || !IsWindow(button) ||
+            (!drawsFromModel && !(GetWindowLongPtrW(button, GWL_STYLE) & WS_VISIBLE))) return;
         CanvasKey key{};
         key.button = button;
-        GetWindowRect(button, &key.rc);
-        MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&key.rc), 2);
-        key.notch = KeyShape_Get(button);
+        key.modelIndex = modelIndex;
+        if (modelIndex < 0)
+        {
+            GetWindowRect(button, &key.rc);
+            MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&key.rc), 2);
+            key.notch = KeyShape_Get(button);
+        }
         key.dpi = WinUtil_GetDpiForWindowCompat(button);
         key.hid = (uint16_t)GetWindowLongPtrW(button, GWLP_USERDATA);
         key.enabled = IsWindowEnabled(button) != FALSE;
         GetWindowTextW(button, key.label, 63);
         g_canvasKeys.push_back(key);
     };
-    for (HWND b : g_keyButtons) add(b);
-    for (HWND b : g_mouseButtons) add(b);
+    const bool haveModel = KeyboardPageMain_UsesHitModel(page);
+    for (size_t i = 0; i < g_keyButtons.size(); ++i)
+        add(g_keyButtons[i], haveModel && i < g_keyHits.size() ? static_cast<int>(i) : -1);
+    for (HWND b : g_mouseButtons) add(b, -1);
 }
 
+#if defined(HALLJOY_RUST_MAPPING)
+static bool TestPreviewBoundsDuringResize()
+{
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const HWND host = CreateWindowW(L"STATIC", L"", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
+        0, 0, 1100, 720, nullptr, nullptr, instance, nullptr);
+    if (!host) return false;
+
+    const bool previousRustLayout = std::exchange(g_rustWindowLayoutEnabled, true);
+    auto layout = std::make_shared<KeyboardLayoutSnapshot>();
+    layout->keys = {{L"A", 4, 0, 0, 40}, {L"Enter", 40, 4, 900, 70, 90, -1, 25, 45}};
+    g_previewLayout = layout;
+    g_keyboardCanvas = halljoy::keyboard_canvas::Create(host, nullptr, nullptr);
+    for (const KeyDef& key : layout->keys)
+        g_keyButtons.push_back(CreateWindowW(L"BUTTON", key.label, WS_CHILD | BS_OWNERDRAW,
+            0, 0, 0, 0, host, nullptr, instance, nullptr));
+    g_canvasOrderDirty = true;
+
+    const auto setWidth = [&](int width) {
+        SetWindowPos(host, nullptr, 0, 0, width, 720, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        LayoutKeyboardButtons(host);
+    };
+    const auto bounds = [host](HWND window) {
+        RECT rect{};
+        GetWindowRect(window, &rect);
+        MapWindowPoints(nullptr, host, reinterpret_cast<POINT*>(&rect), 2);
+        return rect;
+    };
+    const HWND enter = g_keyButtons.back();
+    bool ok = g_keyboardCanvas && g_keyButtons.front() && enter;
+    if (ok)
+    {
+        setWidth(600);
+        const RECT narrowCanvas = bounds(g_keyboardCanvas);
+        const RECT narrowKey = bounds(enter);
+        setWidth(1100);
+        const RECT wideKey = bounds(enter);
+        ok &= wideKey.bottom > narrowCanvas.bottom;
+
+        g_previewSizing = true;
+        setWidth(600);
+        const RECT liveCanvas = bounds(g_keyboardCanvas);
+        const RECT liveKey = bounds(enter);
+        RECT client{};
+        GetClientRect(host, &client);
+        const auto pageLayout = CalculateWindowLayout(
+            client, KeyboardBottomPx(host), 0, WinUtil_GetDpiForWindowCompat(host), 0, true);
+        ok &= EqualRect(&liveCanvas, &narrowCanvas) && liveCanvas.bottom <= pageLayout.tabs.top;
+        ok &= EqualRect(&liveKey, &wideKey) && !IsWindowVisible(enter);
+        RefreshCanvasKeys(host);
+        ok &= g_canvasKeys.size() == layout->keys.size();
+
+        // Returning to the original width also has to restore native input.
+        setWidth(1100);
+        g_previewSizing = false;
+        LayoutKeyboardButtons(host);
+        const RECT restoredKey = bounds(enter);
+        ok &= IsWindowVisible(enter) && EqualRect(&restoredKey, &wideKey);
+
+        g_previewSizing = true;
+        setWidth(600);
+        g_previewSizing = false;
+        LayoutKeyboardButtons(host);
+        const RECT committedKey = bounds(enter);
+        ok &= IsWindowVisible(enter) && EqualRect(&committedKey, &narrowKey);
+    }
+
+    DestroyKeyboardButtons();
+    DestroyWindow(host);
+    g_keyboardCanvas = nullptr;
+    g_hPausePreview = nullptr;
+    g_canvasKeys.clear();
+    g_canvasOrderDirty = true;
+    g_rustWindowLayoutEnabled = previousRustLayout;
+    std::printf("KEYBOARD_PREVIEW_RESIZE_BOUNDS=%s\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+#endif
+
 // Returns true when the key's displayed analog value changed since it was last drawn.
-static bool DrawCanvasButton(ID2D1RenderTarget* rt, const CanvasKey& cached)
+static bool DrawCanvasButton(ID2D1RenderTarget* rt, const CanvasKey& cached, DWORD now)
 {
     const uint16_t hid = cached.hid;
     const uint16_t milli = halljoy::keycode::IsSupported(hid) ? BackendUI_GetAnalogMilli(hid) : 0;
@@ -3110,6 +3692,13 @@ static bool DrawCanvasButton(ID2D1RenderTarget* rt, const CanvasKey& cached)
     key.dpi = cached.dpi;
     key.rc = cached.rc;
     key.notch = cached.notch;
+    if (cached.modelIndex >= 0)
+    {
+        const auto& region = g_keyHits[static_cast<size_t>(cached.modelIndex)];
+        key.rc = region.bounds;
+        key.notch = {region.notch_x, region.notch_y};
+        key.dpi = g_hitTransform.dpi;
+    }
     key.hid = hid;
     key.actualHid = hid;
     key.label = cached.label;
@@ -3118,7 +3707,7 @@ static bool DrawCanvasButton(ID2D1RenderTarget* rt, const CanvasKey& cached)
     key.disabled = !cached.enabled;
     key.dropHover = hid != 0 && hid == g_dragHoverHid;
     key.v01 = hid != 0 ? static_cast<float>(milli) / 1000.0f : 0.0f; // same value as KeyboardRender_ReadAnalog01
-    KeyboardRender_DrawKeyD2D(rt, key);
+    KeyboardRender_DrawKeyD2D(rt, key, now);
     if (suppressDraggedMiniIcon) KeyboardRender_ClearSuppressedBinding();
     return valueChanged;
 }
@@ -3126,6 +3715,7 @@ static bool DrawCanvasButton(ID2D1RenderTarget* rt, const CanvasKey& cached)
 // Whole keyboard view in page coordinates: background, mouse panel, keys.
 static bool PaintKeyboardCanvas(HWND canvas, ID2D1RenderTarget* rt, void*)
 {
+    const DWORD now = KeyboardRender_AnimationTick();
     HWND page = GetParent(canvas);
     RECT bounds{};
     GetWindowRect(canvas, &bounds);
@@ -3157,15 +3747,15 @@ static bool PaintKeyboardCanvas(HWND canvas, ID2D1RenderTarget* rt, void*)
         halljoy::perf::Scope keysScope("canvas.keys");
         RefreshCanvasKeys(page);
         bool valuesChanged = false;
-        for (const auto& key : g_canvasKeys) valuesChanged |= DrawCanvasButton(rt, key);
-        if (valuesChanged) g_canvasLastValueChange = GetTickCount64();
+        for (const auto& key : g_canvasKeys) valuesChanged |= DrawCanvasButton(rt, key, now);
+        if (valuesChanged) g_canvasLastValueChange = now;
     }
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
     // Keep drawing at display rate while values move (and shortly after, so a
     // pause between two mouse moves does not drop back to timer pacing).
     const bool liveValues = g_canvasLastValueChange != 0 &&
-        GetTickCount64() - g_canvasLastValueChange < kCanvasLiveHoldMs;
-    return KeyboardRender_AnyAnimationActive() || liveValues;
+        now - g_canvasLastValueChange < kCanvasLiveHoldMs;
+    return KeyboardRender_AnyAnimationActive(now) || liveValues;
 }
 
 static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -3200,14 +3790,24 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         const wchar_t* captions[] = {L"Remap", L"Configuration", L"Gamepad Tester", L"Global settings",
             L"Input Overlay", kProfilesPageEnabled ? L"Profiles" : L"Mouse settings", L"Mouse settings"};
         UiApplyTabLocaleFont(g_hSubTab, g_nativeSubTabFont, WinUtil_GetDpiForWindowCompat(g_hSubTab));
-        for (int i = 0; g_hSubTab && i < TabCtrl_GetItemCount(g_hSubTab) && i < _countof(captions); ++i) {
+        for (int i = 0; g_hSubTab && i < TabCtrl_GetItemCount(g_hSubTab) &&
+             i < 5 + int(kProfilesPageEnabled) + int(kMouseSettingsPageEnabled); ++i) {
             TCITEMW item{}; item.mask = TCIF_TEXT;
             item.pszText = const_cast<wchar_t*>(UiText(captions[i]));
             TabCtrl_SetItem(g_hSubTab, i, &item);
         }
+#ifndef HALLJOY_DISABLE_MIDI
+        if (g_hSubTab && g_hPageMidi) {
+            TCITEMW item{};
+            item.mask = TCIF_TEXT;
+            item.pszText = const_cast<LPWSTR>(UiText(L"MIDI settings"));
+            TabCtrl_SetItem(g_hSubTab, 5 + int(kProfilesPageEnabled) + int(kMouseSettingsPageEnabled), &item);
+        }
+#endif
         halljoy::tab_transition::InvalidateCache();
         if (g_hSupportBanner) InvalidateRect(g_hSupportBanner, nullptr, FALSE);
         ResizeSubUi(hWnd);
+        RequestKeyboardCanvasFrame();
         return 0;
     }
     switch (msg)
@@ -3221,9 +3821,10 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         RECT rc{};
         GetClientRect(hWnd, &rc);
         FillRect(hdc, &rc, UiTheme::Brush_PanelBg());
-        // The canvas covers this area; a page repaint (theme, panel change)
-        // must also refresh it.
-        RequestKeyboardCanvasFrame();
+        // The Rust-paced canvas owns its paint and content invalidation.
+        // Repainting the parent background does not change canvas pixels.
+        if (!halljoy::keyboard_canvas::UsesRustPacing(g_keyboardCanvas))
+            RequestKeyboardCanvasFrame();
         if (!g_keyboardCanvas && g_mouseSlotsVisible && !g_mouseButtons.empty())
         {
             RECT mr{};
@@ -3256,7 +3857,8 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         halljoy::perf::Mark("ui.page.canvas.begin");
         // Perf A/B only: --halljoy-perf-no-canvas keeps the owner-draw path.
         const bool perfNoCanvas = halljoy::perf::Enabled() && wcsstr(GetCommandLineW(), L"--halljoy-perf-no-canvas");
-        g_keyboardCanvas = perfNoCanvas ? nullptr : halljoy::keyboard_canvas::Create(hWnd, PaintKeyboardCanvas, nullptr, KeyboardUI_OnGamepadTesterFrame);
+        g_keyboardCanvas = perfNoCanvas ? nullptr : halljoy::keyboard_canvas::Create(
+            hWnd, PaintKeyboardCanvas, nullptr, KeyboardUI_OnGamepadTesterFrame, g_rustWindowLayoutEnabled);
         halljoy::perf::Mark("ui.page.keys.begin");
         g_canvasOrderDirty = true;
         DebugLog_Write(L"[ui.keyboard] canvas=%ls", g_keyboardCanvas ? L"direct2d" : L"owner-draw fallback");
@@ -3279,12 +3881,12 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 
         halljoy::perf::Mark("ui.page.subtabs.begin");
         g_hSubTab = CreateWindowW(WC_TABCONTROLW, L"",
-            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | TabDark::LayoutStyle,
             0, 0, 100, 100,
             hWnd, (HMENU)9001, hInst, nullptr);
 
         UiTheme::ApplyToControl(g_hSubTab);
-        TabDark::Apply(g_hSubTab);
+        TabDark::Apply(g_hSubTab, kProfilesPageEnabled);
         g_nativeSubTabFont = reinterpret_cast<HFONT>(SendMessageW(g_hSubTab, WM_GETFONT, 0, 0));
         UiApplyTabLocaleFont(g_hSubTab, g_nativeSubTabFont, WinUtil_GetDpiForWindowCompat(g_hSubTab));
 
@@ -3424,6 +4026,7 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
             host.tab = g_hSubTab;
             host.count = TabCtrl_GetItemCount(g_hSubTab);
             host.page = SubPageWindow;
+            host.prepare = PrepareSubPageLayout;
             host.commit = ApplySubPageVisibility;
             halljoy::tab_transition::Initialize(host);
             // The highlight shows the page that is actually displayed (or the
@@ -3444,6 +4047,20 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
             InvalidateRect(g_btnByHid[hid2], nullptr, FALSE);
         return 0;
     }
+
+    case WM_ENTERSIZEMOVE:
+        g_previewSizing = KeyboardPageMain_HasSharedPreview();
+        return 0;
+
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+        RequestKeyboardCanvasFrame();
+        break;
+
+    case WM_EXITSIZEMOVE:
+        if (std::exchange(g_previewSizing, false) && g_previewKeyWindowsHidden)
+            LayoutKeyboardButtons(hWnd);
+        return 0;
 
     case WM_SIZE:
     {
@@ -3489,6 +4106,16 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
         return 0;
 
 #endif
+    case WM_APP_REVEAL_BLOCK_KEYS:
+        if (g_hSubTab && g_hPageConfig) {
+            // Prepare the destination before it calculates the scroll target.
+            PrepareSubPageLayout(g_hPageConfig);
+            SendMessageW(g_hPageConfig, WM_APP_REVEAL_BLOCK_KEYS, 0, 0);
+            TabCtrl_SetCurSel(g_hSubTab, 1);
+            ShowSubPage(1, true);
+        }
+        return 0;
+
     case WM_APP_ANALOG_SOURCE_STATUS_CHANGED:
         if (g_hSupportBanner) InvalidateRect(g_hSupportBanner, nullptr, FALSE);
         ResizeSubUi(hWnd);
@@ -3814,6 +4441,8 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     }
 
     case WM_DESTROY:
+        g_previewSizing = false;
+        g_haveSubPageBounds = false;
         TabDark::IndicatorSource = nullptr;
         g_nativeSubTabFont = nullptr;
         halljoy::tab_transition::Shutdown();

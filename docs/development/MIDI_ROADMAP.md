@@ -10,9 +10,9 @@ The owner requested a gamepad-only build for review before the next release on
 2026-11-15. Normal MSBuild, BUILD.cmd and build_release.ps1 compile without the
 MIDI owner, WinMM MIDI calls, settings tab, remap palette or tester card. Existing
 MIDI profile fields remain inert compatibility data, including on profile save.
-An explicit MSBuild property (/p:HallJoyMidi=true) enables the feature for MIDI
-development. It stays out of the ordinary release build and its exact-image
-check verifies that MIDI imports and user-facing controls are absent.
+The [Rust working build](../current/MIDI_RUST_DELIVERY_2026-12-02.md) sets
+/p:HallJoyMidi=true for MIDI development. The ordinary release check verifies
+that MIDI imports and user-facing controls are absent.
 
 The ordinary portable review EXE is 11,845,632 bytes (SHA-256
 d9ed546b4c42fb138276d0d0780b6cf545dcc474371ad896ca75810c67edae96). Its bytes match
@@ -52,17 +52,17 @@ The earlier baseline findings below are updated as milestones are delivered.
 | Area | Confirmed current implementation | Remaining work |
 | --- | --- | --- |
 | MIDI disabled | M0: arming creates no worker/session; disabled Tick/Panic fast paths; conditional port enumeration and tester construction | Keep this invariant through later features; lightweight profile/status checks remain |
-| Input | M1 adds source/connection-qualified normalized publication history, position/code namespaces, captured timestamps and opt-in ordered UAP child-to-parent history | SDK-internal coalescing and already-collapsed provider aliases remain explicit fidelity limits; history transport failures retain a visible snapshot fallback |
-| Velocity | M2: versioned motion estimator, captured host timestamps, documented units/anchors, editable five-knot curve, preset/custom full-velocity speed and optional last-stroke setup; explicit timing quality | Physical musical response measurement; upstream cadence and unobserved motion remain limitations |
+| Input | Native source/connection-qualified observations with position/code namespaces and captured timestamps. M1 also documented the historical UAP transport | SDK-internal coalescing and already-collapsed provider aliases remain fidelity limits |
+| Velocity | Rust executes the M2 motion estimator, versioned velocity curves and note transitions from captured host timestamps, with explicit timing quality | Physical musical response measurement; upstream cadence and unobserved motion remain limitations |
 | Note reset | M2: separate trigger, release and noise; partial-release retrigger; no timer before a note edge | Physical playability validation; compatible live edits remain M5 |
 | Output | WinMM sends to an existing named output; no HallJoy-owned DAW endpoint | Native endpoint capability assessment and supported connection paths; stable identity where the API permits |
 | Port identity | Exact name; duplicate names refused | Preserve safe ambiguity handling; distinguish endpoints by stable identity where supported, guide legacy selection |
 | Backend startup | M0: gamepad-only keeps dependency guidance; explicitly enabled MIDI survives gamepad failure, and MIDI failure does not veto gamepad | Maintain output-local health/cleanup as more routes are added |
 | 0/4 | Pads disabled separately; configured pad count retained >=1; disabled output runtime does NOT launch a ViGEm child | Preserve this valid behavior and add integrated no-bus/0-pad verification; do not claim ViGEm is always required |
-| Queue | Ordered FIFO includes every changed aftertouch value; overflow releases/rearms | Coalesce continuous expression safely, preserve ordered note edges; measure queue age and congestion |
+| Queue | Ordered note edges, adjacent per-note pressure coalescing, peak age and expiration counters. Overflow and stale generations release and rearm | Extend expression handling for future controls and verify timing with a real receiver |
 | Editing | Any SamePerformance change triggers global Panic/reset, including touch/pressure edits | Defined live-edit rules and immutable sounding-voice identity; avoid unnecessary chord cuts |
 | Bindings | One logical MIDI setup, one note/channel per key; palette channel/octave affect future drops | Full control palette, layers, transpose, multiple actions/routes and explicit semantics |
-| Tester | Computed/sent note state, last attacks, M2 speed/interval/timing quality, sparse/error/overflow counters | Further queue timing and external receive verification; API success is not DAW receipt |
+| Tester | Computed/sent note state, last attacks, M2 speed/interval/timing quality, sparse/error/overflow counters and output-queue diagnostics | Verify external receive in a DAW |
 | Validation | Engine tests and production output owner with fake MIDI driver | End-to-end provider/output tests, real receiver/DAW matrix and measured musical response |
 
 Source anchors: midi_engine.h, midi_profile.h, midi_output.cpp, midi_event_queue.h,
@@ -198,19 +198,48 @@ do not establish the size of the licensed driver-only module. Keep any
 licensed installer separate from the ordinary portable EXE.
 [Vendor SDK and distribution terms](https://www.tobias-erichsen.de/software/virtualmidi/virtualmidi-sdk.html).
 
-Other Windows 10 options reviewed from publisher documentation:
-[LoopBe1](https://www.nerds.de/en/loopbe1.html) exposes an installed fixed
-WinMM port and has separately licensed bundling and branding. Its public
-installer is listed at about 1 MB. [SBVMIDI](https://springbeats.com/sbvmidi/)
-provides eight installed ports and requires a bundling license.
-[Bome BMIDI](https://www.bome.com/products/bmidi) provides an SDK for HallJoy-owned
-named ports, a signed driver and commercial licensing. Its public standalone
-driver installer 2.1.0.44 is 669,056 bytes per the vendor's HTTP response;
-that is not a measurement of a licensed HallJoy package.
-[Virtual MIDI Cables](https://github.com/tarekwasfy01/Virtual-MIDI-Cables)
-is a BSD-2-Clause USB/IP proof of concept requiring usbip-win2 and target DAW
-validation. These are options, with no HallJoy integration or LMMS test result
-established by the documentation review.
+Windows 10 alternatives reviewed on 2026-12-02:
+
+- [SBVMIDI](https://springbeats.com/sbvmidi/) exposes eight static MIDI cables
+  and requires a bundling license for the vendor installer. The
+  [driver source](https://bitbucket.org/springbeats/sbvmidi/src/115afe591b2dcc8e64aecabf7469f3a48d511a6b/README.md)
+  separately offers GPL-2.0-or-later or AGPL-3.0. It is the candidate for a
+  small, separately installable HallJoy MIDI driver. A release needs
+  corresponding source, a modern WDK build and a
+  [Microsoft-signed driver package](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later-).
+  [OSSign](https://github.com/ossign) is a possible signing route for open
+  drivers. [New applications](https://ossign.org/) were suspended when checked.
+  A fresh fork also has to meet the program's activity requirements.
+- [Virtual MIDI Cables](https://github.com/tarekwasfy01/Virtual-MIDI-Cables)
+  is a BSD-2-Clause USB MIDI loopback proof of concept. Its x64 installer is
+  5,375,401 bytes. It depends on [usbip-win2](https://github.com/vadimgrn/usbip-win2),
+  a BSD-2-Clause USB/IP transport with signed driver releases and support for
+  Windows 10 x64 build 18362 and later. The
+  [0.9.8.1 x64 installer](https://github.com/vadimgrn/usbip-win2/releases/tag/v.0.9.8.1)
+  is 26,083,632 bytes. The [installer manifest](https://github.com/vadimgrn/usbip-win2/blob/v.0.9.8.1/userspace/innosetup/setup.iss)
+  includes the Visual C++ redistributable, GUI, SDK and debug symbols. The
+  size of a minimal package containing the signed drivers and client remains
+  unmeasured. The MIDI
+  project still requires target-system enumeration tests and a production USB
+  identity.
+- [LoopBe1](https://www.nerds.de/en/loopbe1.html) exposes one fixed WinMM
+  port and licenses bundling and branding separately. Its public installer
+  is listed at about 1 MB.
+  [Bome BMIDI](https://www.bome.com/products/bmidi) provides an SDK for
+  HallJoy-owned named ports, a signed driver and commercial licensing. Its
+  standalone installer 2.1.0.44 is 669,056 bytes. The licensed package size
+  remains unknown.
+
+[DrunkdeerMidiAdapter](https://github.com/wolf109909/DrunkdeerMidiAdapter/blob/6b9f7b45f2b718272a3861cdc52d6757de69df15/main.cpp#L50-L64)
+uses libremidi to find and open an existing MIDI output named `DDMidiPort`.
+Its HID polling and velocity calculation send MIDI to that port. The adapter
+does not create a system endpoint and needs an external loopback to reach a DAW.
+
+A Windows 10 candidate needs to appear in
+[FL Studio MIDI Settings > Input](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/envsettings_midi.htm)
+on a clean x64 22H2 system. Verify that HallJoy sends note on/off with varying
+velocity and polyphonic pressure, and that reconnect and shutdown release
+notes cleanly. The review did not install a driver or perform a DAW test.
 
 References: [minimum requirements](https://microsoft.github.io/MIDI/kb/minimum-requirements/),
 [app-hosted devices](https://microsoft.github.io/MIDI/kb/virtual-device-app/),
@@ -230,6 +259,22 @@ References: [minimum requirements](https://microsoft.github.io/MIDI/kb/minimum-r
 - Gate: protocol encoding boundaries, controller neutral/reset, pedal semantics,
   simultaneous notes/controllers, transpose/layer changes while voices are held,
   profile import/export and old profiles. Verify in a real receiver and instrument.
+
+The user-provided F68 MIDI archive from Heker defines a QWERTY layout across
+36 physical keys in `midi_keymap.h`. Plain and Shift cover 61 notes C2–C7.
+Ctrl takes priority over Shift and adds 26 notes in A0–B1 and C♯7–B7.
+Enumerating the map yields 87 distinct notes. C8 (108) is the only missing
+note, which the archive's `midi_1619_test.cpp` confirms. The analog route
+stores the note at the strike and releases that same note when the key rises.
+The digital fallback resolves the current modifier layer before release and
+can return early when the new combination is unmapped. A HallJoy preset
+needs stable note ownership through modifier changes, repeats and release.
+
+The working HallJoy preset uses Ctrl+J for C8 and retains the attack's note
+through modifier changes and release. See [Virtual Piano usage and profile
+behavior](../current/MIDI_RUST_DELIVERY_2026-12-02.md#virtual-piano-88-notes).
+The MIDI palette also provides movable layer controls and CC64 sustain.
+See [assignable MIDI controls](../current/MIDI_RUST_DELIVERY_2026-12-02.md#assignable-midi-controls).
 
 ### M5 — multiple routes and predictable live edits
 
@@ -314,8 +359,9 @@ publication history and software acceptance are complete; final ordinary-build
 provenance and source capabilities are recorded in its
 [report](../current/MIDI_M1_OBSERVATIONS_2026-11-08.md). M2 implementation and software
 acceptance are recorded in its [report](../current/MIDI_M2_TOUCH_2026-11-15.md).
-M2 physical musical response still needs measurement; software traces cannot close
-that gate. Next engineering stage is M3 delivery/DAW connection. M3..M8 remain open.
+M2 physical musical response still needs measurement. M3 queue recovery and pressure
+coalescing are implemented in the [Rust working build](../current/MIDI_RUST_DELIVERY_2026-12-02.md).
+M3 DAW connection, real receiver validation and M4 through M8 remain open.
 Hardware response and DAW evidence are not implied by software history tests.
 The initial roadmap-only task is backed up under
 .local/backups/midi-roadmap-20261108/; M0 source originals are under

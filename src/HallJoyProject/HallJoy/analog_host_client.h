@@ -11,6 +11,7 @@
 
 // Starts and supervises the crash-isolated analog host. All plugin/Soup/HID code
 // runs in a child process; these functions never load the SDK into HallJoy.
+bool AnalogHostClient_NativeOnly() noexcept;
 int AnalogHostClient_Initialise();
 bool AnalogHostClient_IsInitialised();
 // Control/lifecycle notification only; creates no thread, mapping or input work.

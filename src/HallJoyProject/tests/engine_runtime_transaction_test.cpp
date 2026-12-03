@@ -13,6 +13,7 @@ struct FakeOperations
     const char* fail = nullptr;
     bool inFlightTick = false;
     bool lastReportActive = false;
+    bool failResumeRelease = false;
     std::uint32_t error = 88u;
     std::vector<halljoy::runtime_command::State> observedStates;
 
@@ -52,7 +53,13 @@ struct FakeOperations
     bool PublishNeutralGeneration(std::uint32_t& e) noexcept { return Step("publish-neutral", e); }
     bool RestoreUiInput(std::uint32_t& e) noexcept { return Step("ui-restore", e); }
     bool OpenAdmission(std::uint32_t& e) noexcept { inFlightTick = true; return Step("open", e); }
-    bool ReleaseFailedResume(std::uint32_t& e) noexcept { return Step("resume-release", e); }
+    bool ReleaseFailedResume(std::uint32_t& e) noexcept {
+        log += "resume-release;";
+        if (failResumeRelease) { e = 99u; return false; }
+        inFlightTick = false;
+        e = 0;
+        return true;
+    }
     void StateChanged(const halljoy::runtime_command::SnapshotV1& snapshot) noexcept
     {
         observedStates.push_back(snapshot.state);
@@ -99,7 +106,27 @@ int main()
     assert((ops.observedStates == std::vector<State>{
         State::ResumeRequested, State::Enumerating, State::Paused }));
 
-    ops.fail = nullptr;
+    for (const char* failingStep : {"enumerate", "prove", "start", "publish-neutral", "ui-restore", "open"}) {
+        Controller retry;
+        FakeOperations failure;
+        failure.fail = failingStep;
+        assert(ExecuteResume(retry, failure, error) == TransactionResult::RetryableResumeFailure);
+        assert(retry.Snapshot().state == State::Paused && !retry.Snapshot().opensAdmitted);
+        assert(retry.Snapshot().lastNativeError == failure.error && error == failure.error);
+        assert(!failure.inFlightTick && failure.log.ends_with("resume-release;"));
+        failure.fail = nullptr;
+        assert(ExecuteResume(retry, failure, error) == TransactionResult::Completed);
+        assert(retry.Snapshot().commandGeneration == 2 && retry.Snapshot().opensAdmitted);
+    }
+    Controller retained;
+    FakeOperations failedResume;
+    failedResume.fail = "open";
+    failedResume.failResumeRelease = true;
+    assert(ExecuteResume(retained, failedResume, error) == TransactionResult::Faulted);
+    assert(retained.Snapshot().state == State::PauseFaulted && !retained.Snapshot().opensAdmitted);
+    assert(retained.Snapshot().lastNativeError == 99u && error == 99u);
+    assert(ExecuteResume(retained, failedResume, error) == TransactionResult::Rejected);
+
     ops.fail = "leases";
     ops.log.clear();
     assert(ExecuteResume(controller, ops, error) == TransactionResult::Completed);

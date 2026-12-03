@@ -1,6 +1,9 @@
 #include "hex80_protocol.h"
 
 #include <algorithm>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_hex80.h"
+#endif
 
 namespace hex80
 {
@@ -52,6 +55,9 @@ bool EncodeOutputReport(const std::array<std::uint8_t, kPayloadBytes>& payload,
 std::uint16_t NormalizeTravelToMilli(std::uint16_t travel, std::uint16_t travelMax,
     std::uint16_t deadzone) noexcept
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_hex80_milli(travel, travelMax, deadzone);
+#else
     if (travel <= deadzone || travelMax <= deadzone)
         return 0;
     if (travel >= travelMax)
@@ -62,6 +68,7 @@ std::uint16_t NormalizeTravelToMilli(std::uint16_t travel, std::uint16_t travelM
         static_cast<std::uint32_t>(travelMax - deadzone);
     const std::uint32_t milli = (numerator + denominator / 2u) / denominator;
     return static_cast<std::uint16_t>(std::min<std::uint32_t>(milli, 1000u));
+#endif
 }
 
 const std::uint8_t* FindPayload(
@@ -70,6 +77,12 @@ const std::uint8_t* FindPayload(
     std::size_t* outPayloadBytes) noexcept
 {
     if (outPayloadBytes) *outPayloadBytes = 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto offset = halljoy_hex80_payload(data, bytes, operation, subcommand);
+    if (offset < 0) return nullptr;
+    if (outPayloadBytes) *outPayloadBytes = bytes - offset;
+    return data + offset;
+#else
     if (!data || bytes < 3) return nullptr;
 
     if (data[0] == operation && data[1] == kCustomCommand && data[2] == subcommand)
@@ -84,6 +97,7 @@ const std::uint8_t* FindPayload(
         return data + 1u;
     }
     return nullptr;
+#endif
 }
 
 bool MatchesRequest(const std::array<std::uint8_t, kPayloadBytes>& request,
@@ -145,6 +159,20 @@ bool DecodeTravelChunk(const Model& model,
     const auto* payload = FindPayload(data, bytes, kGetValue, kTravelBuffer, &payloadBytes);
     if (!payload || payloadBytes < 8) return false;
 
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<HallJoyHexReading, kChunkSize> decoded{};
+    if (!halljoy_hex80_chunk(payload, payloadBytes, expectedOffset, expectedSize,
+                             travelMax, model.rawDeadzone, decoded.data())) return false;
+    for (std::uint16_t i = 0; i < expectedSize; ++i)
+    {
+        const auto slot = static_cast<std::uint16_t>(expectedOffset + i);
+        const auto& sample = decoded[i];
+        outEntries[i] = {slot, model.slotToHid[slot], sample.adc, sample.travel,
+                         static_cast<std::uint8_t>(sample.status), sample.milli};
+    }
+    outCount = expectedSize;
+    return true;
+#else
     const std::uint16_t returnedOffset = static_cast<std::uint16_t>(
         (static_cast<std::uint16_t>(payload[5]) << 8) | payload[6]);
     const std::uint8_t returnedSize = payload[7];
@@ -176,5 +204,6 @@ bool DecodeTravelChunk(const Model& model,
     outEntries = staged;
     outCount = returnedSize;
     return true;
+#endif
 }
 }

@@ -41,6 +41,32 @@ again. If Sheet access fails, explicitly retain and report a pending sync item.
 No physical test per model is required solely to award Supported when the known
 protocol and implemented compatibility are established. Do not invent testing.
 
+## Rust protocol migration (owner decision, 2026-12-02)
+
+Carry forward every existing Supported status, including its scope, labels,
+layouts and restrictions. Qualify the replacement per protocol and distinct
+transport or firmware variant using existing evidence and parity tests. A
+working Rust build tries every migrated route by default. Software parity and
+existing evidence qualify it for default use without a new hardware test or
+a local enable marker. Live HID proof still decides interface ownership.
+The owner retired the UAP runtime on 2026-12-02. Working builds and release
+packaging require native HID input without UAP. Preserve confirmed support
+scope and qualify any missing revision in its native handler. See the
+[Rust migration plan](docs/development/RUST_MIGRATION_PLAN.md#удаление-uap-из-сборок).
+
+Use one working Rust build at `build/bin/RustMapping/Release/x64/HallJoy.exe`.
+`tools/build_rust_mapping.ps1` closes the running copy, builds and checks this
+path, and restores the previous window when it was open. Keep rollback copies
+in backups. Use the same working folder for test flags and hardware checks.
+
+## Rust UI migration (owner decision, 2026-12-03)
+
+Preserve the original HallJoy design, layout, and functions when moving the UI
+to Rust. Change the appearance only to fix a specific visual defect. The
+ordinary working build opens the full application. Keep prototype windows in
+isolated checks and use `--legacy-ui` to compare with the previous rendering path.
+See [UI architecture](docs/development/CUSTOM_UI_ARCHITECTURE.md).
+
 ## Repository organization
 
 Keep versioned patch notes in `docs/releases/`, detailed compatibility in

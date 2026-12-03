@@ -1,5 +1,10 @@
 #include "perf_trace.h"
 #include "keychron_onboard_identity.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "drunkdeer_rust_backend.h"
+#include "keychron_far_backend.h"
+#include "nuphy_rust_backend.h"
+#endif
 #include "keyboard_layout.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -1140,9 +1145,9 @@ namespace
         }
     }
 
-    static void EnsureInit()
+    static void EnsureInit(bool includeUserPresets = true)
     {
-        std::call_once(g_initOnce, []()
+        std::call_once(g_initOnce, [includeUserPresets]()
         {
             const ULONGLONG started = GetTickCount64();
             // Built-ins live in memory. Existing files are optional overrides.
@@ -1153,6 +1158,7 @@ namespace
                 halljoy::perf::Scope builtins("layout.catalog.builtins");
                 AddBuiltinDefaults();
             }
+            if (includeUserPresets)
             {
                 halljoy::perf::Scope files("layout.catalog.user_files");
                 LoadPresetsFromDir();
@@ -1176,6 +1182,14 @@ int KeyboardLayout_Count()
     EnsureInit();
     return (int)g_activeKeys.size();
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool KeyboardLayout_InitOverlayTestPresets()
+{
+    EnsureInit(false);
+    return g_renderSnapshot.load(std::memory_order_acquire) != nullptr;
+}
+#endif
 
 std::shared_ptr<const KeyboardLayoutSnapshot> KeyboardLayout_GetOverlaySnapshot()
 {
@@ -2007,6 +2021,11 @@ bool KeyboardLayout_UpdateAutomatic(bool searchCompleted, const BackendAnalogTel
                 if(const auto* hero=halljoy::hero_family::Match(token))name=hero;
                 if(const auto* rm=halljoy::aula_rm_family::Match(token))name=rm;
                 if(token==halljoy::k4_onboard::kLayoutToken) name=halljoy::k4_onboard::kPreset;
+#if defined(HALLJOY_RUST_MAPPING)
+                if(const auto* farPreset=halljoy::keychron_far::MatchLayout(token)) name=farPreset;
+                if(const auto* drunkDeerPreset=halljoy::drunkdeer_rust::MatchLayout(token)) name=drunkDeerPreset;
+                if(const auto* nuphyPreset=halljoy::nuphy_rust::MatchLayout(token)) name=nuphyPreset;
+#endif
                 if(const auto* shark=halljoy::sharklayout::Match(token))name=shark;
 #if defined(HALLJOY_AULA_MINI60_NATIVE)
                 if(token==halljoy::mini60::LayoutToken)name=halljoy::mini60::Preset;
@@ -2582,6 +2601,11 @@ bool KeyboardLayout_TryFirstRunSelection(bool searchCompleted, const BackendAnal
                 if(const auto* hero=halljoy::hero_family::Match(token))preset=hero;
                 if(const auto* rm=halljoy::aula_rm_family::Match(token))preset=rm;
                 if(token==halljoy::k4_onboard::kLayoutToken) preset=halljoy::k4_onboard::kPreset;
+#if defined(HALLJOY_RUST_MAPPING)
+                if(const auto* farPreset=halljoy::keychron_far::MatchLayout(token)) preset=farPreset;
+                if(const auto* drunkDeerPreset=halljoy::drunkdeer_rust::MatchLayout(token)) preset=drunkDeerPreset;
+                if(const auto* nuphyPreset=halljoy::nuphy_rust::MatchLayout(token)) preset=nuphyPreset;
+#endif
                 if(const auto* shark=halljoy::sharklayout::Match(token))preset=shark;
 #if defined(HALLJOY_AULA_MINI60_NATIVE)
                 if(token==halljoy::mini60::LayoutToken)preset=halljoy::mini60::Preset;

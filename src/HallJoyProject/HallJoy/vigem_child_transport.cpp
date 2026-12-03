@@ -18,6 +18,42 @@ XUSB_REPORT ToNativeReport(const XusbReportV1& source) noexcept
     return report;
 }
 
+#if defined(HALLJOY_RUST_MAPPING)
+const VigemApiV1& Sdk(const void* context) noexcept
+{
+    return *static_cast<const VigemApiV1*>(context);
+}
+
+const rust_vigem::Api kSdkBridge{
+    [](const void* ctx) -> void* { return Sdk(ctx).clientAllocate(); },
+    [](const void* ctx, void* client) { Sdk(ctx).clientFree(static_cast<PVIGEM_CLIENT>(client)); },
+    [](const void* ctx, void* client) {
+        return static_cast<std::uint32_t>(Sdk(ctx).clientConnect(static_cast<PVIGEM_CLIENT>(client)));
+    },
+    [](const void* ctx, void* client) { Sdk(ctx).clientDisconnect(static_cast<PVIGEM_CLIENT>(client)); },
+    [](const void* ctx) -> void* { return Sdk(ctx).targetAllocate(); },
+    [](const void* ctx, void* target) { Sdk(ctx).targetFree(static_cast<PVIGEM_TARGET>(target)); },
+    [](const void* ctx, void* client, void* target) {
+        return static_cast<std::uint32_t>(Sdk(ctx).targetAdd(
+            static_cast<PVIGEM_CLIENT>(client), static_cast<PVIGEM_TARGET>(target)));
+    },
+    [](const void* ctx, void* client, void* target) {
+        return static_cast<std::uint32_t>(Sdk(ctx).targetRemove(
+            static_cast<PVIGEM_CLIENT>(client), static_cast<PVIGEM_TARGET>(target)));
+    },
+    [](const void* ctx, void* client, void* target, const XusbReportV1* report) {
+        return static_cast<std::uint32_t>(Sdk(ctx).targetUpdate(
+            static_cast<PVIGEM_CLIENT>(client), static_cast<PVIGEM_TARGET>(target), ToNativeReport(*report)));
+    },
+};
+
+VigemTransportResult FromRust(const rust_vigem::Result& result) noexcept
+{
+    return { static_cast<VIGEM_ERROR>(result.error),
+        static_cast<VigemTransportPhase>(result.phase), result.pad,
+        result.neutralApplied != 0, result.targetsRemoved != 0 };
+}
+#else
 void RecordFirstFailure(VigemTransportResult& result, VIGEM_ERROR error,
     VigemTransportPhase phase, std::uint32_t padIndex) noexcept
 {
@@ -28,6 +64,7 @@ void RecordFirstFailure(VigemTransportResult& result, VIGEM_ERROR error,
         result.padIndex = padIndex;
     }
 }
+#endif
 
 } // namespace
 
@@ -68,8 +105,12 @@ VigemChildTransport::VigemChildTransport(const VigemApiV1& api) noexcept
 
 VigemChildTransport::~VigemChildTransport() noexcept
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    rust_vigem::halljoy_vigem_drop_v1(&state_, &kSdkBridge, &api_);
+#else
     if (client_)
         (void)Cleanup(true);
+#endif
 }
 
 bool VigemChildTransport::ApiComplete() const noexcept
@@ -79,6 +120,32 @@ bool VigemChildTransport::ApiComplete() const noexcept
         api_.targetAdd && api_.targetRemove && api_.targetUpdate;
 }
 
+#if defined(HALLJOY_RUST_MAPPING)
+VigemTransportResult VigemChildTransport::Start(std::uint32_t padCount) noexcept
+{
+    rust_vigem::Result result{};
+    rust_vigem::halljoy_vigem_start_v1(&state_, &kSdkBridge, &api_, ApiComplete(), padCount, &result);
+    return FromRust(result);
+}
+
+VigemTransportResult VigemChildTransport::Apply(const SnapshotPayloadV1& snapshot) noexcept
+{
+    rust_vigem::Result result{};
+    rust_vigem::halljoy_vigem_apply_v1(&state_, &kSdkBridge, &api_,
+        snapshot.padCount, snapshot.validMask, snapshot.reports, &result);
+    return FromRust(result);
+}
+
+VigemTransportResult VigemChildTransport::Stop() noexcept
+{
+    rust_vigem::Result result{};
+    rust_vigem::halljoy_vigem_stop_v1(&state_, &kSdkBridge, &api_, &result);
+    return FromRust(result);
+}
+
+bool VigemChildTransport::IsStarted() const noexcept { return state_.started != 0; }
+std::uint32_t VigemChildTransport::TargetCount() const noexcept { return state_.count; }
+#else
 VigemTransportResult VigemChildTransport::Start(
     std::uint32_t padCount) noexcept
 {
@@ -273,5 +340,6 @@ std::uint32_t VigemChildTransport::TargetCount() const noexcept
 {
     return targetCount_;
 }
+#endif
 
 } // namespace halljoy::vigem_output

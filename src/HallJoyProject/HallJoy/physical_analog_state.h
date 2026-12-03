@@ -4,8 +4,9 @@
 #include <algorithm>
 #include <cstdint>
 #include "analog_observation.h"
+#include "analog_key_codes.h"
 namespace halljoy::physical_analog {
-constexpr std::size_t kHidCount = 0x410;
+constexpr std::size_t kHidCount = halljoy::keycode::kCount;
 // Physical-key publication prevents one remapped alias from releasing another.
 // Each HID walks only its own short alias chain; no full-keyboard scan on reads.
 class Publication {
@@ -32,7 +33,8 @@ public:
     }
     bool Publish(std::uint8_t id, std::uint16_t milli, std::uint64_t now,
                  bool retainWhileOnline = false, std::uint64_t observedUs = 0,
-                 std::uint64_t previousObservedUs = 0) noexcept {
+                 std::uint64_t previousObservedUs = 0,
+                 halljoy::observation::Journal* frameJournal = nullptr) noexcept {
         if (!id || !bound_[id].load(std::memory_order_relaxed)) return false;
         milli = std::min<std::uint16_t>(milli, 1000);
         const auto old = values_[id].exchange(milli, std::memory_order_acq_rel);
@@ -42,8 +44,12 @@ public:
         // Explicit timestamps are valid only for consecutive acquired frames
         // from the same source and capture session. Delta publishers leave them zero.
         if(capture) history_.Publish(id,hids_[id].load(std::memory_order_relaxed),milli,old,prior,
-            observedUs,halljoy::observation::Timing::HostPublication,true,previousObservedUs);
+            observedUs,halljoy::observation::Timing::HostPublication,true,previousObservedUs,frameJournal);
         return old != milli;
+    }
+    bool Publish(std::uint8_t id, std::uint16_t milli, std::uint64_t now,
+                 const halljoy::observation::FrameTiming& frame) noexcept {
+        return Publish(id,milli,now,false,frame.observedUs,frame.priorUs,frame.journal.get());
     }
     void Observations(halljoy::observation::Sink sink) const {
         for(unsigned id=1;id<256;++id) {

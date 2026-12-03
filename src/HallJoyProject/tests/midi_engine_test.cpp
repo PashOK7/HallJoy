@@ -53,6 +53,58 @@ int main() {
         assert((events[i] & 0xF0) == (i % 2 ? 0x80 : 0x90)); assert(Address(events[i]) == 2047);
         if (!(i % 2)) assert(((events[i] >> 16) & 127) >= 1);
     }
+    // All 88 consecutive notes are unique, on the selected channel.
+    Profile qwerty;
+    qwerty.enabled = true;
+    qwerty.paletteChannel = 5;
+    VirtualPianoPreset(qwerty);
+    std::array<unsigned, kNoteCount> coverage{};
+    for (auto mask : {0, int(Shift), int(Control)}) {
+        for (std::uint16_t hid = kQwertyFirst; hid < kQwertyFirst + kQwertyCount; ++hid) {
+            if (const auto code = NoteForModifiers(qwerty, hid, mask)) {
+                assert((code - 1) / 128 == 5);
+                ++coverage[(code - 1) % 128];
+            }
+            assert(NoteForModifiers(qwerty, hid, Shift | Control) ==
+                   NoteForModifiers(qwerty, hid, Control));
+        }
+    }
+    for (unsigned note = 0; note < coverage.size(); ++note)
+        assert(coverage[note] == (note >= 21 && note <= 108 ? 1u : 0u));
+    constexpr std::uint16_t keyJ = 13;
+    assert(NoteForModifiers(qwerty, keyJ, Control) == 5 * 128 + 109);
+    assert(NoteForModifiers(qwerty, 32, Shift) == 0); // Shift+3 has no note.
+    for (std::uint16_t hid : {4, 9, 21, 27, 32}) {
+        assert(NoteForModifiers(qwerty, hid, Shift) == 0);
+        assert(IsBound(qwerty, hid)); // MIDI blocking is per physical binding.
+    }
+    Apply(qwerty);
+    Bind(keyJ, 67);
+    assert(NoteForModifiers(*Get(), keyJ, Control) == 67);
+    assert(NoteForModifiers(*Get(), 30, Control) == 5 * 128 + 22);
+    Bind(keyJ, 0);
+    assert(NoteForModifiers(*Get(), keyJ, Shift) == 0);
+    assert(!SamePerformance(qwerty, *Get()));
+    Apply(Profile{});
+
+    reset();
+    profile = qwerty;
+    profile.depthPressure = true;
+    input.fill({});
+    input[keyJ].available = true;
+    auto pianoTick = [&](unsigned time, int depth, std::uint8_t modifiers) {
+        input[keyJ].milli = depth;
+        engine.Tick(profile, time, [&](std::uint16_t hid) { return input[hid]; },
+            [&](std::uint32_t message) { events.push_back(message); }, {}, modifiers);
+    };
+    events.clear();
+    pianoTick(1000, 0, Control); pianoTick(3000, 500, Control);
+    pianoTick(4000, 800, Shift); pianoTick(5000, 0, 0);
+    assert(events.size() == 4 && (events[0] & 0xF0) == 0x90 && (events.back() & 0xF0) == 0x80);
+    for (auto message : events) assert(Address(message) == 5 * 128 + 108);
+    PianoPreset(qwerty);
+    assert(!qwerty.qwerty && NoteForModifiers(qwerty, keyJ, Control) == qwerty.keys[keyJ]);
+
     // Full queue refuses overwrite and preserves FIFO, including under concurrent wraparound.
     EventQueue<unsigned, 4> small; unsigned value = 0;
     assert(small.Push(1) && small.Push(2) && small.Push(3) && !small.Push(4));
@@ -62,5 +114,5 @@ int main() {
     std::thread producer([&] { for (unsigned i = 1; i <= 100000; ++i) while (!queue.Push(i)) std::this_thread::yield(); });
     for (unsigned i = 1; i <= 100000; ++i) { while (!queue.Pop(value)) std::this_thread::yield(); assert(value == i); }
     producer.join();
-    std::cout << "MIDI_ENGINE_TEST=PASS velocity chord hysteresis alias disconnect panic repeat pressure ordered_queue\n";
+    std::cout << "MIDI_ENGINE_TEST=PASS velocity chord hysteresis alias disconnect panic repeat pressure qwerty_88_note_latching ordered_queue\n";
 }

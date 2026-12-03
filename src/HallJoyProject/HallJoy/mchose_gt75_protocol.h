@@ -5,6 +5,9 @@
 #include <string>
 #include <vector>
 #include "mchose_gt75_factory.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_mchose.h"
+#endif
 #include "generated/layout_pipeline/identities.h"
 namespace halljoy::gt75 {
 constexpr unsigned kSlots=128,kPhysical=81;
@@ -31,6 +34,10 @@ inline Report Flag(unsigned p,unsigned prior,bool on){auto r=Request(6,1,p*64+7)
 inline std::vector<unsigned> Positions(){std::vector<unsigned> p;for(unsigned i=0;i<96;++i)if(Factory[i])p.push_back(i);return p;}
 struct Sample {unsigned slot=0,raw=0,maximum=0;};
 inline unsigned Hid(unsigned type,unsigned modifier,unsigned code){
+#if defined(HALLJOY_RUST_MAPPING)
+    if (type <= 255 && modifier <= 255 && code <= 255)
+        return halljoy_mhub_hid(std::uint8_t(type), std::uint8_t(modifier), std::uint8_t(code), true);
+#endif
     if(type==0xf0 && modifier==0xff && code==1)return 0x409;
     if(type!=0x10)return 0;
     if(!modifier)return code>=4 && code<=0xa4?code:0;
@@ -41,10 +48,22 @@ inline unsigned Hid(unsigned type,unsigned modifier,unsigned code){
 inline bool Decode(const Report& r,unsigned bytes,Sample& s){
     if(bytes!=65 || r[0] || r[1]!=0xa0)return false;
     const auto hid=Hid(r[2],r[3],r[4]);if(!hid)return false;
+    #if defined(HALLJOY_RUST_MAPPING)
+    std::array<std::uint16_t, 2> fields{};
+    halljoy_mhub_fields(r.data() + 1, fields.data());
+    const auto [raw, max] = fields;
+#else
     const unsigned raw=(unsigned(r[7])<<8)|r[8],max=(unsigned(r[15])<<8)|r[16];
+#endif
     if(!max || raw>max)return false;
     for(unsigned slot=0;slot<96;++slot)if(Factory[slot]==hid){s={slot,raw,max};return true;}
     return false;
 }
-inline unsigned Milli(unsigned raw,unsigned maximum){return maximum?(raw*1000u+maximum/2)/maximum:0;}
+inline unsigned Milli(unsigned raw,unsigned maximum){
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_mhub_milli(raw, maximum);
+#else
+    return maximum?(raw*1000u+maximum/2)/maximum:0;
+#endif
+}
 } // namespace halljoy::gt75

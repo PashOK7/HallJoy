@@ -20,7 +20,8 @@ namespace HallJoyBuild {
     uint owner; GetWindowThreadProcessId(window, out owner);
     if (owner != pid) return true;
     var name = new StringBuilder(256); GetClassName(window, name, name.Capacity);
-    if (name.ToString() != "WootingVigemGui") return true;
+    string windowClass = name.ToString();
+    if (windowClass != "WootingVigemGui" && windowClass != "HallJoyRustPreview") return true;
     result = window; return false;
    }, IntPtr.Zero);
    return result;

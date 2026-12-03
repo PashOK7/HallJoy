@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <string>
 
 enum class NativeAnalogProtocol : std::uint8_t
 {
@@ -40,13 +42,19 @@ enum class NativeAnalogProtocol : std::uint8_t
     CorsairK70Tkl = 34,
     AulaF75 = 35,
     MchoseGt75 = 36,
+    KeychronDepth = 37,
+    KeychronTravel = 38,
+    WootingStream = 39,
+    RazerHuntsmanStream = 40,
+    NuPhyStream = 41,
+    MadlionsTravel = 42,
     Simulator = 250,
 };
 
 // Central startup-time ownership registry for native analogue protocols.
 // A concrete HID interface path enters the registry only after the corresponding
-// backend has completed its protocol-specific capability proof. Compact exact
-// path fingerprints are published before the isolated UAP enumerates HID paths.
+// backend has completed its protocol-specific capability proof. The Rust build
+// keeps exact normalized paths process-local.
 void NativeAnalogRouting_Reset();
 bool NativeAnalogRouting_Claim(
     std::uint16_t vendorId,
@@ -54,7 +62,16 @@ bool NativeAnalogRouting_Claim(
     const wchar_t* interfacePath,
     NativeAnalogProtocol protocol);
 bool NativeAnalogRouting_IsClaimed(const wchar_t* interfacePath);
+// The caller must have closed and quiesced the previous stream before moving it.
+bool NativeAnalogRouting_ReplaceClaim(std::uint16_t vendorId, std::uint16_t productId,
+    const wchar_t* oldPath, const wchar_t* newPath, NativeAnalogProtocol protocol);
+bool NativeAnalogRouting_ReleaseClaim(const wchar_t* interfacePath, NativeAnalogProtocol protocol);
 bool NativeAnalogRouting_IsClaimedBy(
     const wchar_t* interfacePath,
     NativeAnalogProtocol protocol);
 bool NativeAnalogRouting_ProtocolHasClaims(NativeAnalogProtocol protocol);
+#if !defined(HALLJOY_RUST_MAPPING)
+// Historical launcher used the same exclusions as the supervisor.
+bool NativeAnalogRouting_CreateUapChild(std::string& exclusions,
+    const std::function<bool()>& createChild);
+#endif

@@ -8,6 +8,11 @@
 #include "keyboard_render.h"
 #include "perf_trace.h"
 #include <dwrite.h>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_frame_pacer.h"
+#include "test_thread_desktop.h"
+#include <cstdio>
+#endif
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -111,14 +116,22 @@ struct VBlankGrid {
     }
 };
 
-VBlankGrid CompositorGrid()
+std::int64_t QpcFrequency()
+{
+    static const std::int64_t frequency = [] {
+        LARGE_INTEGER value{};
+        QueryPerformanceFrequency(&value);
+        return value.QuadPart;
+    }();
+    return frequency;
+}
+
+VBlankGrid CompositorGrid(std::int64_t now)
 {
     static VBlankGrid grid{};
     static std::int64_t checkedAt = 0;
-    LARGE_INTEGER frequency{};
-    QueryPerformanceFrequency(&frequency);
-    const auto now = Qpc();
-    if (!grid.period || now - checkedAt > frequency.QuadPart / 4) {
+    const auto frequency = QpcFrequency();
+    if (!grid.period || now - checkedAt > frequency / 4) {
         checkedAt = now;
         DWM_TIMING_INFO timing{};
         timing.cbSize = sizeof(timing);
@@ -126,12 +139,16 @@ VBlankGrid CompositorGrid()
             grid.period = static_cast<std::int64_t>(timing.qpcRefreshPeriod);
             grid.vblank = static_cast<std::int64_t>(timing.qpcVBlank);
         } else {
-            grid.period = frequency.QuadPart / 60;
+            grid.period = frequency / 60;
             grid.vblank = now;
         }
     }
     return grid;
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool g_rustFramePacing = true;
+#endif
 
 struct State {
     HWND hwnd = nullptr;
@@ -139,6 +156,11 @@ struct State {
     PresentCallback presented = nullptr;
     void* context = nullptr;
     ID2D1HwndRenderTarget* target = nullptr;
+    bool mergeResizePaint = false;
+    bool resizeFrameOwed = false;
+#if defined(HALLJOY_RUST_MAPPING)
+    void* rustPacer = nullptr;
+#endif
     std::atomic<std::int64_t> lastRender{ 0 };
     std::atomic<std::int64_t> dueQpc{ 0 };   // when the owed frame may be posted
     std::atomic<bool> posted{ false };   // a frame message is queued
@@ -152,6 +174,14 @@ struct State {
 State* Get(HWND hwnd)
 {
     return hwnd ? reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) : nullptr;
+}
+
+bool HasFrame(const State& st)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (st.rustPacer) return frame_pacer::halljoy_frame_pacer_pending_v1(st.rustPacer);
+#endif
+    return st.posted.load() || st.pending.load();
 }
 
 void Post(State& st)
@@ -216,9 +246,17 @@ void Render(State& st)
         }
     } else {
         const auto size = st.target->GetPixelSize();
-        if (size.width != width || size.height != height) st.target->Resize(D2D1::SizeU(width, height));
+        if (size.width != width || size.height != height) {
+            halljoy::perf::Scope resize("ui.canvas.target_resize");
+            st.target->Resize(D2D1::SizeU(width, height));
+        }
     }
-    st.lastRender.store(Qpc());
+    const auto now = Qpc();
+#if defined(HALLJOY_RUST_MAPPING)
+    if (st.rustPacer) frame_pacer::halljoy_frame_pacer_begin_render_v1(st.rustPacer, now);
+    else
+#endif
+        st.lastRender.store(now);
     halljoy::perf::Scope frameScope("ui.canvas.frame");
     st.target->BeginDraw();
     const bool animating = st.paint ? st.paint(st.hwnd, st.target, st.context) : false;
@@ -238,7 +276,22 @@ LRESULT CALLBACK CanvasProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     State* st = Get(hwnd);
     if (msg == kFrameMessage && st) {
-        st->posted.store(false);
+#if defined(HALLJOY_RUST_MAPPING)
+        if (st->rustPacer) {
+            if (!frame_pacer::halljoy_frame_pacer_consume_v1(st->rustPacer, wParam)) {
+                halljoy::perf::Mark("canvas.request.satisfied_by_paint");
+                return 0;
+            }
+        }
+        else
+#endif
+            st->posted.store(false);
+        if (st->resizeFrameOwed) {
+            // The scheduled draw paints the complete canvas in the new size.
+            // Satisfy the native resize invalidation with that same frame.
+            ValidateRect(hwnd, nullptr);
+            st->resizeFrameOwed = false;
+        }
         Render(*st);
         return 0;
     }
@@ -251,25 +304,42 @@ LRESULT CALLBACK CanvasProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         PAINTSTRUCT ps{};
         BeginPaint(hwnd, &ps);
         EndPaint(hwnd, &ps);
-        if (st) Render(*st);
+        if (st) {
+            if (st->resizeFrameOwed && HasFrame(*st)) {
+                halljoy::perf::Mark("canvas.resize.paint_merged");
+                return 0;
+            }
+            st->resizeFrameOwed = false;
+            Render(*st);
+        }
         return 0;
     }
     case WM_SIZE:
-        if (st) RequestFrame(hwnd);
+        if (st) {
+            st->resizeFrameOwed = st->mergeResizePaint && st->target;
+            RequestFrame(hwnd);
+        }
         return 0;
     case WM_DISPLAYCHANGE:
         if (st) ReleaseTarget(*st), RequestFrame(hwnd);
         return 0;
     case WM_NCDESTROY:
         if (st) {
-            st->stop.store(true);
-            SetEvent(st->kick);
-            if (st->thread) {
-                WaitForSingleObject(st->thread, 2000);
-                CloseHandle(st->thread);
+#if defined(HALLJOY_RUST_MAPPING)
+            if (st->rustPacer)
+                frame_pacer::halljoy_frame_pacer_destroy_v1(st->rustPacer);
+            else
+#endif
+            {
+                st->stop.store(true);
+                if (st->kick) SetEvent(st->kick);
+                if (st->thread) {
+                    WaitForSingleObject(st->thread, 2000);
+                    CloseHandle(st->thread);
+                }
+                if (st->kick) CloseHandle(st->kick);
+                if (st->timer) CloseHandle(st->timer);
             }
-            if (st->kick) CloseHandle(st->kick);
-            if (st->timer) CloseHandle(st->timer);
             ReleaseTarget(*st);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             delete st;
@@ -329,7 +399,7 @@ void JoinWarmUp()
     g_warmUpThread = nullptr;
 }
 
-HWND Create(HWND parent, PaintCallback paint, void* context, PresentCallback presented)
+HWND Create(HWND parent, PaintCallback paint, void* context, PresentCallback presented, bool mergeResizePaint)
 {
     if (!parent || !Factory()) return nullptr;
     auto instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(parent, GWLP_HINSTANCE));
@@ -342,13 +412,18 @@ HWND Create(HWND parent, PaintCallback paint, void* context, PresentCallback pre
     st->paint = paint;
     st->presented = presented;
     st->context = context;
-    st->kick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    // High-resolution waitable timer (Windows 10 1803+); the default timer
-    // resolution would round every wait up to ~16 ms.
-    st->timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    if (!st->timer) st->timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
-    if (st->kick)
-        st->thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, PacingThread, st, 0, nullptr));
+    st->mergeResizePaint = mergeResizePaint;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustFramePacing) st->rustPacer = frame_pacer::halljoy_frame_pacer_create_v1(hwnd, kFrameMessage);
+    else
+#endif
+    {
+        st->kick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        st->timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (!st->timer) st->timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+        if (st->kick)
+            st->thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, PacingThread, st, 0, nullptr));
+    }
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
     SendToBottom(hwnd);
     return hwnd;
@@ -359,18 +434,39 @@ void Destroy(HWND canvas)
     if (canvas && IsWindow(canvas)) DestroyWindow(canvas);
 }
 
+bool UsesRustPacing(HWND canvas)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    const State* st = Get(canvas);
+    return st && st->rustPacer;
+#else
+    (void)canvas;
+    return false;
+#endif
+}
+
 void RequestFrame(HWND canvas)
 {
     State* st = Get(canvas);
     if (!st) return;
-    if (st->posted.load() || st->pending.load()) return; // coalesced into the owed frame
+#if defined(HALLJOY_RUST_MAPPING)
+    if (st->rustPacer) {
+        const auto now = Qpc();
+        const auto grid = CompositorGrid(now);
+        const auto scheduled = frame_pacer::halljoy_frame_pacer_request_v1(st->rustPacer, now, grid.vblank, grid.period, QpcFrequency());
+        if (scheduled == 1) halljoy::perf::Mark("canvas.request.immediate");
+        if (scheduled == 2) halljoy::perf::Mark("canvas.request.paced");
+        return;
+    }
+#endif
+    if (HasFrame(*st)) return;
     // One frame per refresh interval, locked to the compositor's vblank grid:
     // render at once when this interval has no frame yet, otherwise just after
     // the next vblank. Scheduling "previous frame + period" instead let every
     // frame start slightly late, so the frame rate settled below the refresh
     // rate and some refreshes showed no new frame (visible as stutter).
-    const VBlankGrid grid = CompositorGrid();
-    const std::int64_t now = Qpc();
+    const auto now = Qpc();
+    const auto grid = CompositorGrid(now);
     const std::int64_t last = st->lastRender.load();
     const std::int64_t slot = grid.SlotStart(now);
     if (!st->thread || !last || grid.SlotStart(last) < slot) {
@@ -383,6 +479,54 @@ void RequestFrame(HWND canvas)
     st->pending.store(true);
     SetEvent(st->kick);
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+void EnableRustPacing(bool enabled) { g_rustFramePacing = enabled; }
+
+bool TestFramePacer()
+{
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyFramePacer", [] {
+        const HWND window = CreateWindowW(L"STATIC", L"", WS_POPUP,
+            0, 0, 100, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!window) return false;
+
+        bool ok = true;
+        void* pacer = frame_pacer::halljoy_frame_pacer_create_v1(window, kFrameMessage);
+        const auto frequency = QpcFrequency();
+        const auto period = frequency / 50;
+        const auto origin = Qpc();
+        const auto request = [&](std::int64_t now) {
+            return frame_pacer::halljoy_frame_pacer_request_v1(pacer, now, origin, period, frequency);
+        };
+        const auto take = [&](DWORD timeout, MSG& message) {
+            const ULONGLONG deadline = GetTickCount64() + timeout;
+            do {
+                if (PeekMessageW(&message, window, kFrameMessage, kFrameMessage, PM_REMOVE)) return true;
+                if (GetTickCount64() >= deadline) break;
+                MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_POSTMESSAGE, MWMO_INPUTAVAILABLE);
+            } while (true);
+            return false;
+        };
+
+        MSG message{};
+        ok &= request(origin) == 1u && request(origin) == 0u && take(0, message);
+        // Model the synchronous paint while the first post still awaits dispatch.
+        frame_pacer::halljoy_frame_pacer_begin_render_v1(pacer, origin);
+        ok &= !frame_pacer::halljoy_frame_pacer_consume_v1(pacer, message.wParam);
+        ok &= request(origin) == 2u && request(origin) == 0u;
+        ok &= take(500, message) && frame_pacer::halljoy_frame_pacer_consume_v1(pacer, message.wParam);
+        ok &= !frame_pacer::halljoy_frame_pacer_pending_v1(pacer);
+        frame_pacer::halljoy_frame_pacer_begin_render_v1(pacer, origin + period);
+        ok &= frame_pacer::halljoy_frame_pacer_request_v1(pacer, origin + period, origin, frequency / 8, frequency) == 2u;
+        frame_pacer::halljoy_frame_pacer_destroy_v1(pacer);
+        // The outstanding wait was cancelled and its callback was joined.
+        ok &= !take(180, message);
+        DestroyWindow(window);
+        std::printf("CANVAS_FRAME_PACER=%s\n", ok ? "PASS" : "FAIL");
+        return ok;
+    });
+}
+#endif
 
 void Place(HWND canvas, const RECT& bounds)
 {

@@ -9,6 +9,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "ui_language.h"
 #include "keyboard_keysettings_panel_internal.h"
 #include "keyboard_keysettings_panel.h"
 #include "settings.h"
@@ -538,13 +539,13 @@ void Ksp_SyncUI()
 
     wchar_t buf[256]{};
     if (!Ksp_IsKeySelected())
-        swprintf_s(buf, L"Global | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%",
+        swprintf_s(buf, UiText(L"Global | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%"),
             pct(ks.low), pct(ks.high), pct(shownAnti), pct(shownCap));
     else if (!Ksp_EditingUniqueKey())
-        swprintf_s(buf, L"Editing Global via Key 0x%02X | Min: %.1f%% | Max: %.1f%%",
+        swprintf_s(buf, UiText(L"Editing Global via Key 0x%02X | Min: %.1f%% | Max: %.1f%%"),
             g_kspSelectedHid, pct(shownAnti), pct(shownCap));
     else
-        swprintf_s(buf, L"Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%",
+        swprintf_s(buf, UiText(L"Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%"),
             g_kspSelectedHid, pct(ks.low), pct(ks.high), pct(shownAnti), pct(shownCap));
 
     if (g_kspTxtInfo)

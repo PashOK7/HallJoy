@@ -6,9 +6,18 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <windowsx.h>
+#include <algorithm>
+#include <array>
 
 #include "ui_theme.h"
 #include "ui_paint_audit.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_profile_strip.h"
+#include "halljoy_tab_strip.h"
+#include "win_util.h"
+#include "halljoy_ui_compositor.h"
+#endif
 
 // Dark painter for WC_TABCONTROL on Win10.
 // Key properties:
@@ -17,6 +26,89 @@
 
 namespace TabDark
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    // The native control still stores labels and selection. Its multiline
+    // style omits the native scrolling arrows.
+    inline constexpr DWORD LayoutStyle = TCS_MULTILINE | TCS_RAGGEDRIGHT;
+
+    struct Layout
+    {
+        static constexpr int Capacity = 16;
+        std::array<int, Capacity> widths{};
+        std::array<RECT, Capacity> tabs{};
+        int count = 0;
+        int rows = 0;
+        int rowHeight = 0;
+        UINT dpi = 96;
+        int width = -1;
+        bool metricsDirty = true;
+        bool reserveProfile = false;
+
+        int Px(int units) const { return MulDiv(units, dpi, 96); }
+
+        void Measure(HWND tab)
+        {
+            dpi = WinUtil_GetDpiForWindowCompat(tab);
+            count = std::clamp(static_cast<int>(TabCtrl_GetItemCount(tab)), 0, Capacity);
+            HDC dc = GetDC(tab);
+            HFONT font = reinterpret_cast<HFONT>(SendMessageW(tab, WM_GETFONT, 0, 0));
+            if (!font) font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+            HGDIOBJ original = dc ? SelectObject(dc, font) : nullptr;
+            TEXTMETRICW metrics{};
+            if (dc) GetTextMetricsW(dc, &metrics);
+            rowHeight = std::max(Px(24), static_cast<int>(metrics.tmHeight) + Px(8));
+            for (int i = 0; i < count; ++i)
+            {
+                wchar_t title[128]{};
+                TCITEMW item{TCIF_TEXT};
+                item.pszText = title;
+                item.cchTextMax = static_cast<int>(_countof(title));
+                TabCtrl_GetItem(tab, i, &item);
+                const int length = lstrlenW(title);
+                SIZE text{length * Px(8), 0};
+                if (dc) GetTextExtentPoint32W(dc, title, length, &text);
+                widths[i] = text.cx + Px(12);
+            }
+            if (original) SelectObject(dc, original);
+            if (dc) ReleaseDC(tab, dc);
+        }
+
+        void Update(HWND tab)
+        {
+            if (width >= 0 && !metricsDirty) return;
+            if (metricsDirty)
+            {
+                Measure(tab);
+                metricsDirty = false;
+            }
+            RECT client{};
+            GetClientRect(tab, &client);
+            width = client.right;
+            rows = halljoy_tabs_layout_v1(
+                width, rowHeight, dpi, reserveProfile, widths.data(), tabs.data(), count);
+        }
+
+        int Hit(POINT point) const
+        {
+            for (int i = 0; i < count; ++i)
+                if (PtInRect(&tabs[i], point)) return i;
+            return -1;
+        }
+
+        void Adjust(RECT& rect, bool larger) const
+        {
+            const LONG sign = larger ? -1 : 1;
+            const LONG frame = Px(4) * sign;
+            const LONG header = (rows ? tabs[count - 1].bottom : Px(4)) * sign;
+            rect.left += frame;
+            rect.top += header;
+            rect.right -= frame;
+            rect.bottom -= frame;
+        }
+    };
+#else
+    inline constexpr DWORD LayoutStyle = 0;
+#endif
     inline UINT MsgSelChanged()
     {
         static UINT msg = RegisterWindowMessageW(L"TabDark_SelChanged");
@@ -97,7 +189,9 @@ namespace TabDark
         if (havePill)
         {
             auto lerp = [frac](LONG x, LONG y) { return (LONG)(x + (y - x) * frac + (x <= y ? 0.5f : -0.5f)); };
-            pill = RECT{ lerp(ra.left, rb.left), lerp(ra.top, rb.top), lerp(ra.right, rb.right), lerp(ra.bottom, rb.bottom) };
+            pill = ra.top != rb.top ? (frac < 0.5f ? ra : rb) : RECT{
+                lerp(ra.left, rb.left), lerp(ra.top, rb.top), lerp(ra.right, rb.right), lerp(ra.bottom, rb.bottom)
+            };
         }
 
         for (int i = 0; i < count; ++i)
@@ -130,7 +224,7 @@ namespace TabDark
 
             const float distance = (float)i > pos ? (float)i - pos : pos - (float)i;
             SetTextColor(hdc, Blend(UiTheme::Color_TextMuted(), UiTheme::Color_Text(), 1.f - distance));
-            DrawTextW(hdc, text, -1, &rci, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            DrawTextW(hdc, text, -1, &rci, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
 
         // accent underline
@@ -181,6 +275,58 @@ namespace TabDark
         DeleteDC(memDC);
     }
 
+#if defined(HALLJOY_RUST_MAPPING)
+    static bool PaintTabControlRust(HWND tab, HDC target, const RECT& damage)
+    {
+        if (IsRectEmpty(&damage)) return true;
+        HallJoyTabStripFrame frame{};
+        HallJoyTabStripItem items[16]{};
+        const int count = TabCtrl_GetItemCount(tab);
+        if (count < 0 || count > static_cast<int>(_countof(items))) return false;
+        GetClientRect(tab, &frame.client);
+        const int targetState = SaveDC(target);
+        if (!targetState) return false;
+        HDC buffer = nullptr;
+        const auto token = halljoy_ui_compositor_acquire_v1(
+            target, frame.client.right, frame.client.bottom, &damage, &buffer);
+        if (!token)
+        {
+            RestoreDC(target, targetState);
+            return false;
+        }
+
+        frame.page = frame.client;
+        TabCtrl_AdjustRect(tab, FALSE, &frame.page);
+        frame.selected = TabCtrl_GetCurSel(tab);
+        frame.camera = IndicatorSource ? IndicatorSource() : -1.f;
+        frame.font = reinterpret_cast<HFONT>(SendMessageW(tab, WM_GETFONT, 0, 0));
+        if (!frame.font) frame.font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+        frame.background = UiTheme::Brush_PanelBg();
+        frame.highlight = UiTheme::Brush_ControlBg();
+        frame.border = PenBorder();
+        frame.accent = PenAccent();
+        frame.text = UiTheme::Color_Text();
+        frame.muted = UiTheme::Color_TextMuted();
+        for (int i = 0; i < count; ++i)
+        {
+            if (!TabCtrl_GetItemRect(tab, i, &items[i].bounds)) continue;
+            TCITEMW item{};
+            item.mask = TCIF_TEXT;
+            item.pszText = items[i].title;
+            item.cchTextMax = static_cast<int>(_countof(items[i].title));
+            TabCtrl_GetItem(tab, i, &item);
+        }
+        halljoy_tab_strip_draw_v1(buffer, &frame, items, count);
+        // The tab painter owns the border but not the page interior. The
+        // reusable buffer can contain a previous page, so exclude it from the copy.
+        if (frame.page.right - frame.page.left > 2 && frame.page.bottom - frame.page.top > 2)
+            ExcludeClipRect(target, frame.page.left + 1, frame.page.top + 1, frame.page.right - 1, frame.page.bottom - 1);
+        halljoy_ui_compositor_present_v1(token, target, &damage);
+        RestoreDC(target, targetState);
+        return true;
+    }
+#endif
+
     static void PostSelChangedIfNeeded(HWND hTab, int oldSel)
     {
         int newSel = TabCtrl_GetCurSel(hTab);
@@ -193,8 +339,91 @@ namespace TabDark
     }
 
     static LRESULT CALLBACK TabSubclassProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam,
-        UINT_PTR, DWORD_PTR)
+        UINT_PTR, DWORD_PTR data)
     {
+#if defined(HALLJOY_RUST_MAPPING)
+        auto* layout = reinterpret_cast<Layout*>(data);
+        switch (msg)
+        {
+        case WM_SIZE:
+            if (layout->width != LOWORD(lParam))
+            {
+                layout->width = -1;
+                const RECT header{0, 0, LOWORD(lParam), layout->rowHeight * 2 + layout->Px(4)};
+                InvalidateRect(hWnd, &header, FALSE);
+            }
+            break;
+        case TCM_INSERTITEMW:
+        case TCM_INSERTITEMA:
+        case TCM_SETITEMW:
+        case TCM_SETITEMA:
+        case TCM_DELETEITEM:
+        case TCM_DELETEALLITEMS:
+        case WM_SETFONT:
+        case WM_DPICHANGED_AFTERPARENT:
+        {
+            const auto result = DefSubclassProc(hWnd, msg, wParam, lParam);
+            layout->metricsDirty = true;
+            InvalidateRect(hWnd, nullptr, FALSE);
+            return result;
+        }
+        case TCM_GETROWCOUNT:
+            layout->Update(hWnd);
+            return layout->rows;
+        case TCM_GETITEMRECT:
+            layout->Update(hWnd);
+            if (!lParam || wParam >= static_cast<WPARAM>(layout->count)) return FALSE;
+            *reinterpret_cast<RECT*>(lParam) = layout->tabs[wParam];
+            return TRUE;
+        case TCM_ADJUSTRECT:
+            layout->Update(hWnd);
+            if (lParam) layout->Adjust(*reinterpret_cast<RECT*>(lParam), wParam != FALSE);
+            return 0;
+        case TCM_HITTEST:
+            if (auto* hit = reinterpret_cast<TCHITTESTINFO*>(lParam))
+            {
+                layout->Update(hWnd);
+                const int index = layout->Hit(hit->pt);
+                hit->flags = index >= 0 ? TCHT_ONITEMLABEL : TCHT_NOWHERE;
+                return index;
+            }
+            return -1;
+        case WM_NCHITTEST:
+        {
+            POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hWnd, &point);
+            layout->Update(hWnd);
+            // The native control may treat the custom tab rectangles as transparent.
+            if (layout->Hit(point) >= 0) return HTCLIENT;
+            break;
+        }
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        {
+            layout->Update(hWnd);
+            const int index = layout->Hit({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+            if (index >= 0)
+            {
+                SetFocus(hWnd);
+                const int oldSel = TabCtrl_GetCurSel(hWnd);
+                if (index != oldSel)
+                {
+                    TabCtrl_SetCurSel(hWnd, index);
+                    PostSelChangedIfNeeded(hWnd, oldSel);
+                }
+                InvalidateRect(hWnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP:
+            return 0;
+        case WM_NCDESTROY:
+            delete layout;
+            break;
+        }
+#else
+        (void)data;
+#endif
         static UiPaintAuditCounter paintAudit(L"tab_row");
         switch (msg)
         {
@@ -218,7 +447,10 @@ namespace TabDark
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hWnd, &ps);
             paintAudit.Event(WM_PAINT, &ps.rcPaint);
-            PaintTabControlBuffered(hWnd, hdc);
+#if defined(HALLJOY_RUST_MAPPING)
+            if (!PaintTabControlRust(hWnd, hdc, ps.rcPaint))
+#endif
+                PaintTabControlBuffered(hWnd, hdc);
             EndPaint(hWnd, &ps);
             return 0;
         }
@@ -253,7 +485,7 @@ namespace TabDark
         return DefSubclassProc(hWnd, msg, wParam, lParam);
     }
 
-    inline void Apply(HWND hTab)
+    inline void Apply(HWND hTab, bool reserveProfile)
     {
         if (!hTab) return;
 
@@ -264,7 +496,19 @@ namespace TabDark
         SetWindowPos(hTab, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
 
+#if defined(HALLJOY_RUST_MAPPING)
+        // The single-row control supplies the system font by default.
+        // Multiline controls need it explicitly to preserve the same labels.
+        if (!SendMessageW(hTab, WM_GETFONT, 0, 0))
+            SendMessageW(hTab, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(SYSTEM_FONT)), FALSE);
+        auto* layout = new Layout{};
+        layout->reserveProfile = reserveProfile;
+        if (!SetWindowSubclass(hTab, TabSubclassProc, 1, reinterpret_cast<DWORD_PTR>(layout)))
+            delete layout;
+#else
+        (void)reserveProfile;
         SetWindowSubclass(hTab, TabSubclassProc, 1, 0);
+#endif
 
         InvalidateRect(hTab, nullptr, TRUE);
     }

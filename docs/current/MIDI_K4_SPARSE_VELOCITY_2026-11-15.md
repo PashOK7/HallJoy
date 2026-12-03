@@ -39,7 +39,27 @@ independent release, and absence of per-frame idle traffic. Missing or invalid
 preceding timestamps retain the existing source limitations.
 
 The physical trace identifies the bug. Confirmation of the corrected playing
-response awaits the owner's next session.
+response awaited the owner's next session.
+
+## Rust depth-route regression, 2026-12-02
+
+The active K4 route was keychron-k4-depth-rust. It published changed depths
+without the timestamp of the immediately previous accepted full frame.
+Attack 1786 in the owner's report jumped from 0 to 987/1000 at a trigger of
+964/1000. The fallback used the previous release 172.001 ms earlier, giving
+5.738 full travels/s and velocity 10. The driver received that exact value.
+The adjacent trace shows zero history losses, queue expirations and send errors.
+
+Both K4 HJO1 full-frame routes now use FullFrameClock to carry the immediately
+previous receipt timestamp within the same device session and journal. Changed
+keys still publish only the necessary prior sample and new depth. Stationary
+frames do not add journal entries. Polling, the owner's thresholds and the
+velocity curve are unchanged. The Rust-linked observation regression reproduces
+the 172.001 ms release-to-attack gap and supplies a real preceding stationary
+frame in the fixture. The engine selects the resulting 5 ms sample interval,
+computes 197.4 full travels/s and emits velocity 127 with the saved curve.
+The test also checks that timestamps cannot leak into a replacement capture
+journal. A real strike after the update remains the physical acceptance check.
 
 The native suite passed with normal caching, including the acquired-frame
 regression. The release wrapper passed all 12 exact-image tester checks,

@@ -4,6 +4,10 @@
 
 #include <cstdint>
 
+#if defined(HALLJOY_RUST_MAPPING)
+struct HallJoyPageCache;
+#endif
+
 struct CustomPageSurface
 {
     int scrollY = 0;
@@ -11,6 +15,11 @@ struct CustomPageSurface
     int cacheWidth = 0;
     int cacheHeight = 0;
     HBITMAP contentCache = nullptr;
+#if defined(HALLJOY_RUST_MAPPING)
+    HallJoyPageCache* rustPageCache = nullptr;
+#endif
+    // Opt in only with a renderer that accepts a clipped band in content coordinates.
+    bool cacheViewportBands = false;
     bool cacheDirty = true;
     unsigned languageRevision = 0;
 
@@ -34,6 +43,13 @@ struct CustomPageScrollController
     int thumbHeight = 0;
     int maxScrollAtDragStart = 0;
     int wheelRemainder = 0;
+};
+
+// Pages that still mirror their offset receive the actual presented position.
+struct CustomPageScrollSync
+{
+    int* offset = nullptr;
+    const wchar_t* windowProperty = nullptr;
 };
 
 enum class CustomPageScrollResult
@@ -66,7 +82,7 @@ CustomPageScrollResult CustomPageSurface_HandleScrollMessage(
     UINT msg,
     WPARAM wParam,
     LPARAM lParam,
-    int wheelStepPx = 44);
+    int wheelStepPx = 44, CustomPageScrollSync sync = {});
 
 uint64_t CustomPageSurface_QpcNow();
 uint64_t CustomPageSurface_QpcToUs(uint64_t ticks);
@@ -122,6 +138,9 @@ private:
     HDC target_ = nullptr;
     HGDIOBJ oldBmp_ = nullptr;
     int buffer_ = -1;
+#if defined(HALLJOY_RUST_MAPPING)
+    uint32_t rustBuffer_ = 0;
+#endif
     int savedDc_ = 0;
 };
 

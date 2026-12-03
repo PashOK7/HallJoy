@@ -100,6 +100,10 @@ public:
             const auto received = exchange(StmPage(0xb1, offset, count, transport_), reply, layoutMayBePending);
             const auto checked = CheckReply(received, reply, Stage::Calibration, offset);
             if (!checked) return checked;
+#if defined(HALLJOY_RUST_MAPPING)
+            const unsigned mismatch = halljoy_apex_mini_ranges(reply.data(), offset, count, ranges_.data());
+            if (mismatch) return {Stage::Calibration, Error::CalibrationEnvelope, offset, mismatch};
+#else
             const unsigned mismatch = (reply[0] != 0 ? 1u : 0u) |
                                       (reply[1] != 0xb1 ? 2u : 0u) |
                                       (reply[2] != count ? 4u : 0u) |
@@ -112,6 +116,7 @@ public:
                 if (high > low && high <= kAdcMax)
                     ranges_[offset + i] = {static_cast<std::uint16_t>(low), static_cast<std::uint16_t>(high)};
             }
+#endif
         }
         const auto first = ReadFrame(exchange, Stage::FirstFrame);
         if (!first) return first;
@@ -132,6 +137,13 @@ public:
             const auto received = exchange(StmPage(0xa2, offset, count, transport_), reply);
             const auto checked = CheckReply(received, reply, stage, offset);
             if (!checked) return checked;
+#if defined(HALLJOY_RUST_MAPPING)
+            std::uint32_t physical = 0;
+            for (unsigned i = 0; i < count; ++i)
+                if (Hid(offset + i)) physical |= std::uint32_t{1} << i;
+            if (const auto envelope = halljoy_apex_mini_depth(reply.data(), offset, count, physical, next.data()))
+                return {stage, Error::SensorEnvelope, offset, envelope};
+#else
             if (reply[0]) return {stage, Error::SensorEnvelope, offset, 1};
             for (unsigned i = 0; i < count; ++i) {
                 const unsigned raw = Le16(reply.data() + 1 + 2 * i);
@@ -139,6 +151,7 @@ public:
                     return {stage, Error::SensorEnvelope, offset, 2};
                 next[offset + i] = static_cast<std::uint16_t>(raw);
             }
+#endif
         }
         raw_ = next;
         return {stage};

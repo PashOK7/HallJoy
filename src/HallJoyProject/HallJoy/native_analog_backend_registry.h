@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 #include "native_analog_backend.h"
 #include "native_backend_lifecycle_registry.h"
@@ -44,6 +45,9 @@ struct NativeAnalogPhaseStartResult
 bool NativeAnalogBackends_CatalogIsValid();
 bool NativeAnalogBackends_Reset();
 bool NativeAnalogBackends_PrepareRouting();
+void NativeAnalogBackends_ReprobeBeforeUapRestart(std::span<const std::string> presentHidPaths);
+std::unique_lock<std::mutex> NativeAnalogBackends_LockDiscoveryForFallback();
+void NativeAnalogBackends_RequestDiscovery();
 NativeAnalogPhaseStartResult NativeAnalogBackends_StartPhase(NativeAnalogStartPhase phase);
 bool NativeAnalogBackends_StopPhase(NativeAnalogStartPhase phase);
 bool NativeAnalogBackends_StopAll();

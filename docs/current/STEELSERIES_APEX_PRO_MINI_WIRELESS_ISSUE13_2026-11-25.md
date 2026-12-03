@@ -281,3 +281,11 @@ Internal device entries 272111142 keyboard and 272111140 receiver.
 The receiver internal window starts at 23000. Its external window maps file
 offsets starting at 1A000 by adding 7F3000. USB descriptor file offsets: keyboard
 29078, receiver 2BF38. Private logs and firmware stay under .local/research/.
+
+## Public test requested 2026-12-02
+
+The [issue reply](https://github.com/PashOK7/HallJoy/issues/13#issuecomment-7344736520)
+points to the published [v1.6.19 release](https://github.com/PashOK7/HallJoy/releases/tag/v1.6.19).
+It asks for separate USB and 2.4 GHz tests with GG closed, ANSI autoselection,
+independent LT and RT travel and release, and one HallJoy.log per transport.
+Issue #13 stays open for physical test feedback.

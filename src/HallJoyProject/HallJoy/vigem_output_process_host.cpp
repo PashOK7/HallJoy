@@ -183,9 +183,8 @@ bool SnapshotMayApply(const SnapshotPayloadV1& snapshot,
     const ProducerLeaseViewV1& lease, ProducerLeaseState state,
     std::uint64_t lastNeutralizedLeaseSequence) noexcept
 {
-    return state == ProducerLeaseState::Fresh &&
-        snapshot.producerLeaseSequence > lastNeutralizedLeaseSequence &&
-        snapshot.producerLeaseSequence <= lease.sequence;
+    return SnapshotLeaseMayApply(state, snapshot.producerLeaseSequence,
+        lease.sequence, lastNeutralizedLeaseSequence);
 }
 
 SnapshotPayloadV1 MakeNeutralSnapshot(std::uint64_t generation,

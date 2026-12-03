@@ -1,9 +1,13 @@
 #include "xusb_output_adapter.h"
 
 #include <array>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_vigem_output.h"
+#endif
 
 namespace halljoy::xusb_output
 {
+#if !defined(HALLJOY_RUST_MAPPING)
 namespace
 {
 struct ButtonTranslation final
@@ -30,11 +34,16 @@ constexpr std::array<ButtonTranslation, 15> kButtons{
     ButtonTranslation{ controller::ButtonV1::DpadRight, 0x0008u },
 };
 }
+#endif
 
 vigem_output::XusbReportV1 ToReport(
     const controller::VirtualControllerFrameV1& frame) noexcept
 {
     vigem_output::XusbReportV1 report{};
+#if defined(HALLJOY_RUST_MAPPING)
+    rust_vigem::halljoy_xusb_encode_v1(frame.buttons, frame.leftTrigger, frame.rightTrigger,
+        frame.leftStickX, frame.leftStickY, frame.rightStickX, frame.rightStickY, &report);
+#else
     for (const ButtonTranslation& button : kButtons)
     {
         if ((frame.buttons & controller::ButtonMask(button.source)) != 0)
@@ -46,6 +55,7 @@ vigem_output::XusbReportV1 ToReport(
     report.thumbLY = frame.leftStickY;
     report.thumbRX = frame.rightStickX;
     report.thumbRY = frame.rightStickY;
+#endif
     return report;
 }
 

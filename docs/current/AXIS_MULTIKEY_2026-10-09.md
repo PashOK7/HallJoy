@@ -7,7 +7,31 @@ design: allow several keys per axis direction; the virtual stick takes the most
 pressed key; each key's own curve maps its part of the range (for example 0–50
 and 50–100). Ranges come from the existing per-key curve, not from a new field.
 
-## Behaviour
+## Compound stick bindings (2026-12-04)
+
+Drop a stick direction onto its first key. Hold Ctrl when dropping the same
+direction onto another key to make them share the range. Each group member
+contributes its curved value divided by the number of keys in the group,
+including keys at rest. With two keys, each can contribute up to 50%. Hold
+Shift when dropping the direction onto a key to add a full-range binding
+alongside the group. The largest of the group output and the independent key
+outputs drives that direction. Each direction has its own group and shares the
+existing eight-key limit with independent bindings. A plain drop resets the
+direction to a single key. Ctrl-dragging an already bound keyboard key still
+copies that binding.
+
+Shift-drop also adds an independent LT or RT binding for the software pad.
+Gamepad drops use the release event's modifier flags and hit-test the release
+position so a quick drop does not depend on the drag animation's last frame.
+The current K4 HE onboard firmware cannot render a compound stick group or
+multiple keys on a trigger. The software gamepad handles both mappings.
+
+An optional per-direction INI mask preserves compound membership without changing
+the existing HID entries. For older profiles, the first key can seed a future
+Ctrl group and all other keys remain independent. Existing profiles keep the
+same output until a group is created.
+
+## Original behaviour (2026-10-09)
 
 - Each stick direction (left, right, up, down) holds up to 8 keys, unique,
   kept in order. Triggers and buttons are unchanged (buttons already allowed

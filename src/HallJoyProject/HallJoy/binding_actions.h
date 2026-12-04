@@ -23,6 +23,10 @@ enum class BindAction : uint32_t
     Btn_DU, Btn_DD, Btn_DL, Btn_DR,
 };
 
+constexpr bool BindingAction_IsStickDirection(BindAction action) noexcept {
+    return action <= BindAction::Axis_RY_Plus;
+}
+
 // MIDI actions occupy a separate domain and coexist with gamepad bindings.
 constexpr bool BindingAction_IsMidi(BindAction action) noexcept {
     return static_cast<uint32_t>(action) >= 0x1000 && static_cast<uint32_t>(action) < 0x1000 + halljoy::midi::kLastBinding;
@@ -40,7 +44,9 @@ void BindingActions_ApplyForPad(int padIndex, BindAction a, uint16_t hid);
 
 // Applies the binding without clearing other actions already assigned to this HID.
 // Used for intentional same-key multi-action binds on one gamepad.
-void BindingActions_AppendForPad(int padIndex, BindAction a, uint16_t hid);
+void BindingActions_AppendForPad(int padIndex, BindAction a, uint16_t hid, bool compound = false);
+bool BindingActions_IsCompoundForPad(int padIndex, BindAction a, uint16_t hid);
+void BindingActions_MoveStickForPad(int padIndex, BindAction a, uint16_t from, uint16_t to);
 
 // Removes this exact action from this HID on one gamepad.
 void BindingActions_RemoveFromPad(int padIndex, BindAction a, uint16_t hid);

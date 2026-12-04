@@ -83,6 +83,37 @@ int main()
         BuilderState state{};
         assert(stick(BuildReport(configuration, input, state)) == 0);
     }
+    // A group of two gives one key half range and both together full range.
+    // The highest independent key still has its whole range.
+    {
+        PadConfiguration configuration{};
+        auto& axis = configuration.axes[2];
+        axis.plusHids = {kD, kF, kG, kRightA};
+        axis.plusCompound = 0b0011;
+        InputValues input{};
+        BuilderState state{};
+        const auto output = [&] { return BuildReport(configuration, input, state).rightStickX; };
+        input.filtered[kD] = 1.0f;
+        assert(output() == 16384);
+        input.filtered[kG] = 0.75f;
+        assert(output() == 24575);
+        input.filtered[kF] = 1.0f;
+        assert(output() == 32767);
+        input.filtered[kD] = input.filtered[kF] = 0.0f;
+        assert(output() == 24575);
+
+        // A later Ctrl-drop adds a third member, leaving G independent.
+        axis.plusCompound = 0b1011;
+        input.filtered[kG] = 0.0f;
+        std::array<float, halljoy::keycode::kCount> curved{};
+        input.actionFiltered[5] = curved.data();
+        input.filtered[kD] = input.filtered[kF] = input.filtered[kRightA] = 1.0f;
+        curved[kD] = 1.0f;
+        curved[kF] = 0.5f;
+        assert(output() == 16384);
+        curved[kD] = curved[kF] = 0.0f;
+        assert(output() == 0);
+    }
     // LT and RT resolve their own action curves, independently of each other.
     {
         PadConfiguration configuration{};

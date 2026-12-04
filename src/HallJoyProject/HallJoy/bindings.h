@@ -1,12 +1,13 @@
 #pragma once
 #include <array>
+#include <bit>
 #include <cstdint>
 #include "midi_profile.h"
 
 // NOTE: We support "many keys per GAMEPAD BUTTON" for the complete HallJoy
 // key-code space, including Soup/UAP extended Fn/OEM codes.
-// Stick directions and triggers support several keys. Each takes the
-// greatest value after applying the individual binding curves.
+// Stick directions and triggers support several keys. Independent keys compete
+// with each other and with the average of any compound stick bindings.
 
 enum class Axis
 {
@@ -22,6 +23,15 @@ struct AxisBinding
 {
     AxisKeys minusHids{};
     AxisKeys plusHids{};
+    // Each bit marks a slot in the corresponding HID array.
+    std::uint8_t minusCompound = 0;
+    std::uint8_t plusCompound = 0;
+
+    static bool IsCompoundGroup(std::uint8_t slots) noexcept { return std::popcount(slots) > 1; }
+    bool HasCompoundGroup() const noexcept
+    {
+        return IsCompoundGroup(minusCompound) || IsCompoundGroup(plusCompound);
+    }
 
     // First key of each side, or 0. Kept for single-key call sites.
     std::uint16_t minusHid() const noexcept { return minusHids[0]; }
@@ -33,6 +43,8 @@ struct AxisBinding
         AxisBinding binding{};
         binding.minusHids[0] = minus;
         binding.plusHids[0] = plus;
+        binding.minusCompound = minus != 0;
+        binding.plusCompound = plus != 0;
         return binding;
     }
 };
@@ -59,9 +71,12 @@ constexpr int BINDINGS_MAX_GAMEPADS = 4;
 void Bindings_SetAxisMinusForPad(int padIndex, Axis a, std::uint16_t hid);
 void Bindings_SetAxisPlusForPad(int padIndex, Axis a, std::uint16_t hid);
 // Add* appends one key to a direction; false when the key is 0, the direction
-// is full or the pad/axis is invalid. Adding an existing key is a no-op success.
-bool Bindings_AddAxisMinusForPad(int padIndex, Axis a, std::uint16_t hid);
-bool Bindings_AddAxisPlusForPad(int padIndex, Axis a, std::uint16_t hid);
+// is full or the pad/axis is invalid. An existing key can join the group in place.
+bool Bindings_AddAxisMinusForPad(int padIndex, Axis a, std::uint16_t hid, bool compound = false);
+bool Bindings_AddAxisPlusForPad(int padIndex, Axis a, std::uint16_t hid, bool compound = false);
+// Moves a source into the destination slot without changing its group membership.
+bool Bindings_MoveAxisKeyForPad(int padIndex, Axis a, bool minusSide,
+    std::uint16_t source, std::uint16_t destination);
 // Removes one key from one direction (minus/plus) or from both directions.
 void Bindings_RemoveAxisMinusForPad(int padIndex, Axis a, std::uint16_t hid);
 void Bindings_RemoveAxisPlusForPad(int padIndex, Axis a, std::uint16_t hid);

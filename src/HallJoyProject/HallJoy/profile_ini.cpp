@@ -71,6 +71,7 @@ static bool WriteMidiProfile(const halljoy::midi::Profile& midi, Put&& put) {
     ok &= put(L"Midi", L"TouchVersion", std::to_wstring(midi.touchVersion));
     ok &= put(L"Midi", L"ReleaseMilli", std::to_wstring(midi.releaseMilli));
     ok &= put(L"Midi", L"NoiseMilli", std::to_wstring(midi.noiseMilli));
+    ok &= put(L"Midi", L"LimitedSampleVelocity", std::to_wstring(midi.limitedSampleVelocity));
     ok &= put(L"Midi",L"VelocityAxisMaximum",std::to_wstring(midi.velocityAxisMaximum));
     if(midi.touchVersion==1) {
         ok &= put(L"Midi", L"FullSpeedMilli", std::to_wstring(midi.fullSpeedMilli));
@@ -133,6 +134,7 @@ static bool ReadMidiProfile(const wchar_t* path, halljoy::midi::Profile& midi) {
     if (!number(L"TouchVersion", 2, 1, touchVersion) ||
         !number(L"ReleaseMilli", 999, 50, release) ||
         !number(L"NoiseMilli", 50, 2, noise) ||
+        !number(L"LimitedSampleVelocity", 127, 0, midi.limitedSampleVelocity) ||
         !number(L"VelocityAxisMaximum", 1000000000,
             halljoy::midi::kDefaultVelocityAxisMaximum, midi.velocityAxisMaximum)) return false;
     midi.touchVersion = touchVersion;

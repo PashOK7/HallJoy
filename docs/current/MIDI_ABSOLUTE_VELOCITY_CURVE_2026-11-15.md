@@ -33,6 +33,12 @@ rounding can change a velocity by one step on a converted portion. Saving
 version 2 records each point and the view limit explicitly. Note bindings,
 output port and aftertouch remain part of the same profile.
 
+In MIDI Settings, **Limited samples velocity** overrides the velocity of a note
+whose strike telemetry says **Limited samples**. Use **0** for the usual
+speed-to-velocity curve, or enter a fixed MIDI velocity from **1 to 127**.
+The override is saved with the MIDI profile and applies to sparse intervals
+and unresolved timing. Strikes with sufficient samples use the curve.
+
 The depth controls below the graph set note start and release independently.
 An edit clamps against the other depth marker and noise threshold.
 

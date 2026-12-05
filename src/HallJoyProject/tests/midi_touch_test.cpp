@@ -117,6 +117,21 @@ int main() {
     assert(single.touch.quality == TouchQuality::SparseInterval && single.touch.sparse == 1);
     auto unknown = Replay({Event(500, 10001), Event(0, 20001)}, 2);
     assert(unknown.touch.quality == TouchQuality::UnresolvedTiming && unknown.touch.intervalUs == 0);
+
+    // The opt-in override follows the same quality flag shown as Limited samples.
+    config = {};
+    config.limitedSampleVelocity = 109;
+    const auto fixed = Replay({Event(0, 1), Event(500, 10001), Event(0, 20001)}, 3, config);
+    assert(fixed.touch.quality == single.touch.quality && fixed.touch.speedMilli == single.touch.speedMilli);
+    assert(fixed.touch.intervalUs == single.touch.intervalUs && fixed.touch.velocity == 109 && Velocity(fixed) == 109);
+    assert(fixed.messages.size() == 2 && fixed.messages.back() == single.messages.back());
+    const auto unresolved = Replay({Event(500, 10001), Event(0, 20001)}, 2, config);
+    assert(unresolved.touch.quality == TouchQuality::UnresolvedTiming && Velocity(unresolved) == 109);
+    assert(Replay(base, 1, config).messages == Replay(base, 1).messages);
+    assert(Replay(snapshots, 2, config).messages == Replay(snapshots, 2).messages);
+    config.limitedSampleVelocity = 128;
+    assert(!ValidTouch(config));
+    config = {};
     auto equal = Replay({Event(0, 1), Event(100, 1001), Event(200, 1001), Event(0, 2001)}, 1);
     assert(equal.touch.quality == TouchQuality::UnresolvedTiming);
     auto gap = Replay({Event(0, 1), Event(100, 1001), Event(200, 101001), Event(0, 102001)}, 1);

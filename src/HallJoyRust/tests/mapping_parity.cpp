@@ -139,7 +139,8 @@ int main(int argc, char** argv)
             axis.minusCompound = 0b0011;
             axis.plusCompound = 0b1010;
         }
-        replay.config.triggers = {AxisKeys{63, 255}, AxisKeys{64, 0x409}};
+        replay.config.triggers = {AxisKeys{63, 255, 7}, AxisKeys{64, 0x409, 4}};
+        replay.config.triggerCompound = {0b011, 0b101};
         for (std::size_t button = 0; button < kButtonCount; ++button)
         {
             const auto key = keys[button % 8];

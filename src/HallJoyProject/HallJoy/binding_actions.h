@@ -27,6 +27,10 @@ constexpr bool BindingAction_IsStickDirection(BindAction action) noexcept {
     return action <= BindAction::Axis_RY_Plus;
 }
 
+constexpr bool BindingAction_IsAnalog(BindAction action) noexcept {
+    return action <= BindAction::Trigger_RT;
+}
+
 // MIDI actions occupy a separate domain and coexist with gamepad bindings.
 constexpr bool BindingAction_IsMidi(BindAction action) noexcept {
     return static_cast<uint32_t>(action) >= 0x1000 && static_cast<uint32_t>(action) < 0x1000 + halljoy::midi::kLastBinding;
@@ -46,7 +50,7 @@ void BindingActions_ApplyForPad(int padIndex, BindAction a, uint16_t hid);
 // Used for intentional same-key multi-action binds on one gamepad.
 void BindingActions_AppendForPad(int padIndex, BindAction a, uint16_t hid, bool compound = false);
 bool BindingActions_IsCompoundForPad(int padIndex, BindAction a, uint16_t hid);
-void BindingActions_MoveStickForPad(int padIndex, BindAction a, uint16_t from, uint16_t to);
+void BindingActions_MoveAnalogForPad(int padIndex, BindAction a, uint16_t from, uint16_t to);
 
 // Removes this exact action from this HID on one gamepad.
 void BindingActions_RemoveFromPad(int padIndex, BindAction a, uint16_t hid);

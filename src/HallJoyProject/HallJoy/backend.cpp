@@ -2098,7 +2098,7 @@ static PadFramePair BuildReportFramesForPad(int padIndex, HidCache& cache,
     for (std::size_t trigger = 0; trigger < kTriggerCount; ++trigger)
     {
         configuration.triggers[trigger] = Bindings_GetTriggerKeysForPad(
-            boundedPad, static_cast<::Trigger>(trigger));
+            boundedPad, static_cast<::Trigger>(trigger), &configuration.triggerCompound[trigger]);
         for (const std::uint16_t hid : configuration.triggers[trigger])
             readIntoInput(hid, 8u + static_cast<unsigned>(trigger));
     }

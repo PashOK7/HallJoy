@@ -136,6 +136,19 @@ int main()
         left[kD] = right[kG] = 0.0f;
         frame = BuildReport(configuration, input, state);
         assert(frame.leftTrigger == 0 && frame.rightTrigger == 0);
+
+        configuration.triggers[0] = { kD, kF, kG };
+        configuration.triggerCompound = {0b011, 0b11};
+        left[kD] = right[kD] = 1.0f;
+        frame = BuildReport(configuration, input, state);
+        assert(frame.leftTrigger == 128 && frame.rightTrigger == 128);
+        left[kG] = 0.75f;
+        right[kG] = 1.0f;
+        frame = BuildReport(configuration, input, state);
+        assert(frame.leftTrigger == 191 && frame.rightTrigger == 255);
+        left[kF] = 1.0f;
+        frame = BuildReport(configuration, input, state);
+        assert(frame.leftTrigger == 255 && frame.rightTrigger == 255);
     }
     return 0;
 }

@@ -7,7 +7,7 @@
 // NOTE: We support "many keys per GAMEPAD BUTTON" for the complete HallJoy
 // key-code space, including Soup/UAP extended Fn/OEM codes.
 // Stick directions and triggers support several keys. Independent keys compete
-// with each other and with the average of any compound stick bindings.
+// with each other and with the average of any compound group.
 
 enum class Axis
 {
@@ -85,10 +85,11 @@ AxisBinding Bindings_GetAxisForPad(int padIndex, Axis a);
 
 // Set replaces all keys (0 clears), Add appends, Remove unbinds just one key.
 void Bindings_SetTriggerForPad(int padIndex, Trigger t, uint16_t hid);
-bool Bindings_AddTriggerForPad(int padIndex, Trigger t, uint16_t hid);
+bool Bindings_AddTriggerForPad(int padIndex, Trigger t, uint16_t hid, bool compound = false);
+bool Bindings_MoveTriggerKeyForPad(int padIndex, Trigger t, uint16_t source, uint16_t destination);
 void Bindings_RemoveTriggerKeyForPad(int padIndex, Trigger t, uint16_t hid);
 bool Bindings_TriggerHasHidForPad(int padIndex, Trigger t, uint16_t hid);
-AxisKeys Bindings_GetTriggerKeysForPad(int padIndex, Trigger t);
+AxisKeys Bindings_GetTriggerKeysForPad(int padIndex, Trigger t, std::uint8_t* compound = nullptr);
 uint16_t Bindings_GetTriggerForPad(int padIndex, Trigger t); // first key or 0
 
 void Bindings_AddButtonHidForPad(int padIndex, GameButton b, uint16_t hid);
@@ -158,6 +159,7 @@ struct BindingsSnapshot {
     std::shared_ptr<const halljoy::midi::Profile> midi = halljoy::midi::defaults;
     std::array<std::array<AxisBinding, 4>, BINDINGS_MAX_GAMEPADS> axes{};
     std::array<std::array<AxisKeys, 2>, BINDINGS_MAX_GAMEPADS> triggers{};
+    std::array<std::array<std::uint8_t, 2>, BINDINGS_MAX_GAMEPADS> triggerCompound{};
     std::array<std::array<std::array<uint64_t, halljoy::keycode::kMaskChunkCount>, 15>,
         BINDINGS_MAX_GAMEPADS> buttons{};
 };

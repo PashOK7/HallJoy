@@ -4186,7 +4186,7 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
 
             const bool copy = (wParam & MK_CONTROL) != 0;
             const bool appendDrop = (wParam & MK_SHIFT) != 0;
-            const bool stick = BindingAction_IsStickDirection(srcAct);
+            const bool analog = BindingAction_IsAnalog(srcAct);
             const bool sourceCompound = BindingActions_IsCompoundForPad(srcPadIndex, srcAct, src);
 
             BindAction dstAct{};
@@ -4234,8 +4234,8 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
             {
                 if (appendDrop)
                 {
-                    if (!copy && stick)
-                        BindingActions_MoveStickForPad(srcPadIndex, srcAct, src, dst);
+                    if (!copy && analog)
+                        BindingActions_MoveAnalogForPad(srcPadIndex, srcAct, src, dst);
                     else
                     {
                         if (!copy)
@@ -4253,8 +4253,8 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
                     const bool destinationCompound = BindingActions_IsCompoundForPad(srcPadIndex, dstAct, dst);
                     BindingActions_RemoveFromPad(srcPadIndex, dstAct, dst);
 
-                    if (stick)
-                        BindingActions_MoveStickForPad(srcPadIndex, srcAct, src, dst);
+                    if (analog)
+                        BindingActions_MoveAnalogForPad(srcPadIndex, srcAct, src, dst);
                     else
                     {
                         BindingActions_RemoveFromPad(srcPadIndex, srcAct, src);
@@ -4304,22 +4304,16 @@ static LRESULT CALLBACK PageMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
                         KeyboardUI_SaveBindingsAfterUserChange(hWnd);
                     }
                 }
-                else if (srcAct == BindAction::Trigger_LT || srcAct == BindAction::Trigger_RT)
-                {
-                    if (!copy)
-                    {
-                        BindingActions_RemoveFromPad(srcPadIndex, srcAct, src);
-                        Bindings_ClearHidForPad(srcPadIndex, dst);
-                    }
-                    BindingActions_AppendForPad(srcPadIndex, srcAct, dst);
-                    KeyboardUI_SaveBindingsAfterUserChange(hWnd);
-                }
-                else if (stick)
+                else if (analog)
                 {
                     if (copy)
                         BindingActions_AppendForPad(srcPadIndex, srcAct, dst, sourceCompound);
                     else
-                        BindingActions_MoveStickForPad(srcPadIndex, srcAct, src, dst);
+                    {
+                        if (!BindingAction_IsStickDirection(srcAct))
+                            Bindings_ClearHidForPad(srcPadIndex, dst);
+                        BindingActions_MoveAnalogForPad(srcPadIndex, srcAct, src, dst);
+                    }
                     KeyboardUI_SaveBindingsAfterUserChange(hWnd);
                 }
 

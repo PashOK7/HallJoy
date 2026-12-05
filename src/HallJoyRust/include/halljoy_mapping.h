@@ -19,7 +19,7 @@ enum {
 };
 
 typedef struct HallJoyMappingConfigV1 {
-    // A stick side may OR HALLJOY_MAPPING_COMPOUND_KEY into each group member.
+    // A stick direction or trigger may OR HALLJOY_MAPPING_COMPOUND_KEY into each group member.
     uint16_t sides[HALLJOY_MAPPING_SIDES][HALLJOY_MAPPING_SIDE_CAPACITY];
     uint64_t button_masks[HALLJOY_MAPPING_BUTTONS][HALLJOY_MAPPING_MASK_CHUNKS];
     uint8_t snappy_joystick;

@@ -96,7 +96,7 @@ pub type Depths = [f32; KEY_COUNT];
 #[repr(C)]
 pub struct Configuration {
     /// Axis sides in LX, LY, RX, RY order, minus then plus, followed by LT and RT.
-    /// A stick side may set bit 15 on each member of its compound group.
+    /// A stick direction or trigger may set bit 15 on each compound group member.
     pub sides: [[u16; SIDE_CAPACITY]; SIDE_COUNT],
     pub button_masks: [[u64; MASK_CHUNKS]; BUTTON_COUNT],
     pub snappy_joystick: u8,
@@ -150,7 +150,7 @@ impl Input<'_> {
         self.action_filtered[action].unwrap_or(self.filtered)[key]
     }
 
-    fn stick_side(&self, keys: &[u16; SIDE_CAPACITY], action: usize) -> f32 {
+    fn analog_side(&self, keys: &[u16; SIDE_CAPACITY], action: usize) -> f32 {
         const COMPOUND_KEY: u16 = 0x8000;
         let mut strongest = None;
         let mut sum = 0.0;
@@ -179,26 +179,12 @@ impl Input<'_> {
         }
     }
 
-    fn strongest(&self, keys: &[u16; SIDE_CAPACITY], action: usize) -> f32 {
-        let mut depths = keys
-            .iter()
-            .copied()
-            .filter(|&key| key != 0)
-            .map(|key| self.depth(usize::from(key), action));
-        let first = depths.next().unwrap_or(0.0);
-        depths.fold(
-            first,
-            |strongest, depth| {
-                if strongest < depth { depth } else { strongest }
-            },
-        )
-    }
 }
 
 pub fn build_frame(config: &Configuration, input: &Input<'_>, state: &mut State) -> Frame {
     let mut axes = core::array::from_fn(|axis| {
-        let minus = input.stick_side(&config.sides[axis * 2], axis * 2);
-        let plus = input.stick_side(&config.sides[axis * 2 + 1], axis * 2 + 1);
+        let minus = input.analog_side(&config.sides[axis * 2], axis * 2);
+        let plus = input.analog_side(&config.sides[axis * 2 + 1], axis * 2 + 1);
         stick(resolve_axis(axis, minus, plus, config, state))
     });
     if let Some(mouse) = &input.mouse {
@@ -210,7 +196,7 @@ pub fn build_frame(config: &Configuration, input: &Input<'_>, state: &mut State)
 
     let triggers = core::array::from_fn(|trigger| {
         let side = AXIS_COUNT * 2 + trigger;
-        (finite_or_zero(input.strongest(&config.sides[side], side)).clamp(0.0, 1.0) * 255.0).round()
+        (finite_or_zero(input.analog_side(&config.sides[side], side)).clamp(0.0, 1.0) * 255.0).round()
             as u8
     });
     let mut buttons = 0;

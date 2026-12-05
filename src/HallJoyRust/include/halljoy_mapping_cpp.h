@@ -24,20 +24,20 @@ inline bool TryBuild(const PadConfiguration& configuration, const InputValues& i
     BuilderState& state, controller::VirtualControllerFrameV1& output) noexcept
 {
     HallJoyMappingConfigV1 config{};
+    const auto copySide = [](const AxisKeys& keys, std::uint8_t compound, auto& side) {
+        std::ranges::copy(keys, side);
+        if (!AxisBinding::IsCompoundGroup(compound)) return;
+        for (std::size_t i = 0; i < keys.size(); ++i)
+            if ((compound & (1u << i)) && keycode::IsSupported(keys[i]))
+                side[i] |= HALLJOY_MAPPING_COMPOUND_KEY;
+    };
     for (std::size_t axis = 0; axis < configured_xusb::kAxisCount; ++axis) {
-        const auto copySide = [](const AxisKeys& keys, std::uint8_t compound, auto& side) {
-            std::ranges::copy(keys, side);
-            if (!AxisBinding::IsCompoundGroup(compound)) return;
-            for (std::size_t i = 0; i < keys.size(); ++i)
-                if ((compound & (1u << i)) && keycode::IsSupported(keys[i]))
-                    side[i] |= HALLJOY_MAPPING_COMPOUND_KEY;
-        };
         const auto& binding = configuration.axes[axis];
         copySide(binding.minusHids, binding.minusCompound, config.sides[axis * 2]);
         copySide(binding.plusHids, binding.plusCompound, config.sides[axis * 2 + 1]);
     }
     for (std::size_t trigger = 0; trigger < configured_xusb::kTriggerCount; ++trigger)
-        std::ranges::copy(configuration.triggers[trigger],
+        copySide(configuration.triggers[trigger], configuration.triggerCompound[trigger],
             config.sides[configured_xusb::kAxisCount * 2 + trigger]);
     for (std::size_t button = 0; button < configured_xusb::kButtonCount; ++button)
         std::ranges::copy(configuration.buttonMasks[button], config.button_masks[button]);

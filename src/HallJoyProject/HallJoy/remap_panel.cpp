@@ -71,11 +71,11 @@ static constexpr int REMAP_ID_BLOCK_KEYS_LINK = 1905;
 static const wchar_t* RemapHelp() {
 #ifdef HALLJOY_DISABLE_MIDI
     return UiText(L"Drag a gamepad control onto a keyboard key to bind.\n"
-        L"Shift-drop to add. Ctrl-drop to combine stick keys.\n"
+        L"Shift-drop to add. Ctrl-drop to combine stick or trigger keys.\n"
         L"Right click a key on the keyboard to unbind.");
 #else
     return UiText(L"Drag a gamepad control or MIDI note onto a keyboard key to bind.\n"
-        L"Shift-drop to add. Ctrl-drop to combine stick keys.\n"
+        L"Shift-drop to add. Ctrl-drop to combine stick or trigger keys.\n"
         L"Right click a key on the keyboard to unbind.");
 #endif
 }
@@ -2491,7 +2491,7 @@ static void ApplyBindingNow(HWND hWnd, RemapPanelState* st, uint16_t newHid, WPA
     BindAction act = st->dragAction;
     const auto oldHids = GetOldHidsForAction(st->dragPadIndex, act);
 
-    const bool compound = (modifiers & MK_CONTROL) && BindingAction_IsStickDirection(act);
+    const bool compound = (modifiers & MK_CONTROL) && BindingAction_IsAnalog(act);
     if (compound || (modifiers & MK_SHIFT))
         BindingActions_AppendForPad(st->dragPadIndex, act, newHid, compound);
     else
@@ -3358,12 +3358,15 @@ bool RemapPanel_TestGamepadOnly() {
                 const auto rt = BindAction::Trigger_RT;
                 passed = drop(rx, 7, 0) && drop(rx, 9, MK_CONTROL) &&
                     drop(rx, 10, MK_SHIFT) && drop(rx, 11, MK_CONTROL) &&
-                    drop(lt, 12, 0) && drop(lt, 13, MK_SHIFT) &&
-                    drop(rt, 14, 0) && drop(rt, 15, MK_SHIFT);
+                    drop(lt, 12, 0) && drop(lt, 13, MK_SHIFT) && drop(lt, 16, MK_CONTROL) &&
+                    drop(rt, 14, 0) && drop(rt, 15, MK_SHIFT) && drop(rt, 17, MK_CONTROL);
                 const auto axis = Bindings_GetAxis(Axis::RX);
+                std::uint8_t leftCompound = 0, rightCompound = 0;
+                const auto left = Bindings_GetTriggerKeysForPad(0, Trigger::LT, &leftCompound);
+                const auto right = Bindings_GetTriggerKeysForPad(0, Trigger::RT, &rightCompound);
                 passed = passed && axis.plusHids == AxisKeys{7, 9, 10, 11} && axis.plusCompound == 0b1011 &&
-                    Bindings_GetTriggerKeysForPad(0, Trigger::LT) == AxisKeys{12, 13} &&
-                    Bindings_GetTriggerKeysForPad(0, Trigger::RT) == AxisKeys{14, 15};
+                    left == AxisKeys{12, 13, 16} && leftCompound == 0b101 &&
+                    right == AxisKeys{14, 15, 17} && rightCompound == 0b101;
                 Bindings_Apply(before);
                 KeyboardUI_SaveBindingsAfterUserChange(panel);
             }

@@ -18,7 +18,7 @@ float Read(const InputValues& input, std::uint16_t key, std::size_t action) noex
 
 // The strongest independent key competes with the average of the compound group.
 float ReadSide(const InputValues& input, const AxisKeys& keys, std::size_t action,
-    std::uint8_t compound = 0) noexcept
+    std::uint8_t compound) noexcept
 {
     if (!AxisBinding::IsCompoundGroup(compound)) compound = 0;
     float most = 0.0f;
@@ -222,8 +222,8 @@ controller::VirtualControllerFrameV1 BuildReport(
         }
     }
 
-    report.leftTrigger = Trigger(ReadSide(input, configuration.triggers[0], 8));
-    report.rightTrigger = Trigger(ReadSide(input, configuration.triggers[1], 9));
+    report.leftTrigger = Trigger(ReadSide(input, configuration.triggers[0], 8, configuration.triggerCompound[0]));
+    report.rightTrigger = Trigger(ReadSide(input, configuration.triggers[1], 9, configuration.triggerCompound[1]));
     for (std::size_t button = 0; button < kButtonCount; ++button)
     {
         if (ButtonPressed(configuration, input, button))

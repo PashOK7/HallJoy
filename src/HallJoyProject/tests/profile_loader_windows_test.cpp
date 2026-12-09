@@ -35,7 +35,7 @@ int main() {
         midi.enabled = true; midi.paletteChannel = 15; midi.paletteOctave = -1;
         midi.keys[halljoy::keycode::kFn] = 2048; midi.keys[4] = 1;
         midi.port = L"HallJoy \u041C\u0443\u0437\u044B\u043A\u0430"; midi.touchVersion=1; midi.touch = 2; midi.attackMilli = 350; midi.depthPressure = false;
-        midi.releaseMilli = 120; midi.noiseMilli = 5; midi.fullSpeedMilli = 42000; midi.limitedSampleVelocity = 99;
+        midi.releaseMilli = 120; midi.noiseMilli = 5; midi.fullSpeedMilli = 42000; midi.limitedSampleVelocity = 99; midi.limitedSampleVelocityFollowsCurve = false;
         midi.velocityCurve = {0, 200, 500, 900, 1000};
     });
     BindingsSnapshot snapshot;
@@ -50,8 +50,9 @@ int main() {
     assert(parsed.midi->releaseMilli == 120 && parsed.midi->noiseMilli == 5);
     assert(parsed.midi->fullSpeedMilli == 42000 && parsed.midi->touchVersion == 1);
     assert(parsed.midi->velocityCurve == snapshot.midi->velocityCurve && parsed.midi->limitedSampleVelocity == 99);
+    assert(!parsed.midi->limitedSampleVelocityFollowsCurve);
     // Malformed metadata refuses the complete profile without changing live state.
-    for (const auto invalid : {"Enabled=2", "Octave=-2", "Octave=10", "Channel=16", "K4=2049", "K4=-1", "K4=7junk", "TouchVersion=0", "TouchVersion=3", "ReleaseMilli=200", "NoiseMilli=51", "LimitedSampleVelocity=128", "LimitedSampleVelocity=-1", "FullSpeedMilli=1000000001", "Velocity25=1001", "Velocity25=800", "Touch=3", "AttackMilli=50", "AttackMilli=801", "DepthPressure=2", "PortUtf16=000A", "PortUtf16=00FFx"}) {
+    for (const auto invalid : {"Enabled=2", "Octave=-2", "Octave=10", "Channel=16", "K4=2049", "K4=-1", "K4=7junk", "TouchVersion=0", "TouchVersion=3", "ReleaseMilli=200", "NoiseMilli=51", "LimitedSampleVelocity=128", "LimitedSampleVelocity=-1", "LimitedSampleVelocityFollowsCurve=2", "FullSpeedMilli=1000000001", "Velocity25=1001", "Velocity25=800", "Touch=3", "AttackMilli=50", "AttackMilli=801", "DepthPressure=2", "PortUtf16=000A", "PortUtf16=00FFx"}) {
         { std::ofstream file(path); file << "[Pad1_Axes]\nLX_Plus=26\n[Midi]\n" << invalid << "\n"; }
         assert(!Profile_LoadIni(path.c_str()));
         assert(halljoy::midi::Binding(4) == 1 && halljoy::midi::Get()->enabled);
@@ -59,6 +60,7 @@ int main() {
     { std::ofstream file(path); file << "[Pad1_Axes]\nLX_Plus=26\n[Midi]\nEnabled=1\nK4=61\nTouch=2\n"; }
     assert(Profile_PrepareIni(path.c_str(), parsed));
     assert(parsed.midi->touch == 2 && parsed.midi->fullSpeedMilli == 0 && parsed.midi->limitedSampleVelocity == 0);
+    assert(parsed.midi->limitedSampleVelocityFollowsCurve);
     assert(parsed.midi->releaseMilli == 50 && parsed.midi->noiseMilli == 2 && parsed.midi->touchVersion == 1);
     assert(parsed.midi->velocityAxisMaximum == 70000);
     auto editable=std::make_shared<halljoy::midi::Profile>(*snapshot.midi);

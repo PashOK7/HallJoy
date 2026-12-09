@@ -90,7 +90,7 @@ extern "C" bool halljoy_midi_observe(AttackState* key, const RustTouchConfig* co
     std::uint64_t timeUs, const Input* input, std::uint64_t* sparse, MotionTrace* trace) noexcept;
 inline RustTouchConfig ToRustTouchConfig(const Profile& config) noexcept {
     return {config.touchVersion,config.attackMilli,config.releaseMilli,config.noiseMilli,
-        FullVelocitySpeed(config),config.velocitySpeed,config.velocityCurve,config.limitedSampleVelocity};
+        FullVelocitySpeed(config),config.velocitySpeed,config.velocityCurve,EffectiveLimitedSampleVelocity(config)};
 }
 inline std::uint8_t VelocityForSpeed(unsigned speedMilli, const Profile& config) noexcept {
     const auto value=ToRustTouchConfig(config);
@@ -245,8 +245,9 @@ inline bool ObserveAttack(AttackState& key, const Profile& config, std::uint64_t
             input.snapshot ? TouchQuality::SnapshotMotion : TouchQuality::CapturedMotion;
         const bool limited = key.last.quality >= TouchQuality::SparseInterval;
         if (limited) ++sparseAttacks;
-        key.velocity = limited && config.limitedSampleVelocity
-            ? static_cast<std::uint8_t>(config.limitedSampleVelocity)
+        const auto fallback = limited ? EffectiveLimitedSampleVelocity(config) : 0u;
+        key.velocity = fallback
+            ? static_cast<std::uint8_t>(fallback)
             : VelocityForSpeed(key.last.speedMilli, config);
         key.last.velocity = key.velocity;
         key.down = true;

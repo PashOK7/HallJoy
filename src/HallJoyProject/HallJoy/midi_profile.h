@@ -43,7 +43,8 @@ struct Profile {
     unsigned touchVersion = 2;
     int releaseMilli = 50;
     int noiseMilli = 2;
-    unsigned limitedSampleVelocity = 0; // 0 uses the curve; 1–127 overrides limited-sample attacks.
+    unsigned limitedSampleVelocity = 0; // Manual fallback. Zero uses the curve.
+    bool limitedSampleVelocityFollowsCurve = true;
     unsigned fullSpeedMilli = 0; // Version 1 profile compatibility only.
     // Version 2 stores independent absolute X coordinates and normalized Y values.
     std::array<unsigned, 5> velocitySpeed{0, kDefaultVelocityAxisMaximum / 4,
@@ -118,6 +119,10 @@ inline int CurveLevel(const Profile& value,unsigned point) noexcept {
     if(value.touchVersion==2)return value.velocityCurve[point];
     return static_cast<int>((1000+126*LegacyCurveMilli(CurveSpeed(value,point),value)+63)/127);
 }
+inline unsigned EffectiveLimitedSampleVelocity(const Profile& value) noexcept {
+    if (!value.limitedSampleVelocityFollowsCurve) return value.limitedSampleVelocity;
+    return static_cast<unsigned>((CurveLevel(value, 4) * 127 + 500) / 1000);
+}
 inline unsigned CurveAxisMaximum(const Profile& value) noexcept {
     return value.velocityAxisMaximum;
 }
@@ -152,7 +157,8 @@ inline bool SamePerformance(const Profile& a, const Profile& b) noexcept {
     return curve && a.enabled==b.enabled && a.port==b.port && a.keys==b.keys && a.qwerty==b.qwerty &&
         a.attackMilli==b.attackMilli && a.depthPressure==b.depthPressure &&
         a.releaseMilli==b.releaseMilli && a.noiseMilli==b.noiseMilli &&
-        a.limitedSampleVelocity==b.limitedSampleVelocity;
+        a.limitedSampleVelocity==b.limitedSampleVelocity &&
+        a.limitedSampleVelocityFollowsCurve==b.limitedSampleVelocityFollowsCurve;
 }
 #ifdef HALLJOY_DISABLE_MIDI
 constexpr bool NeedsAnalog() noexcept { return false; }

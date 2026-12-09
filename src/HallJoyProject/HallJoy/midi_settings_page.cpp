@@ -26,7 +26,7 @@ using namespace Gdiplus;
 using namespace halljoy::midi;
 constexpr COLORREF purple = RGB(177, 146, 241), blue = RGB(100, 190, 228);
 enum Action { None, Reset, ShowFullCurve, Start, Stop, Expression, BlockKeys, KeepAltTab, BlockShortcut, ClearBlockShortcut, Noise,
-    SpeedField, VelocityField, AxisField, LimitedVelocityField, Point1, Point2, Point3, Point4, Point5, Curve1, Curve5 = Curve1 + 4 };
+    MatchCurvePeak, SpeedField, VelocityField, AxisField, LimitedVelocityField, Point1, Point2, Point3, Point4, Point5, Curve1, Curve5 = Curve1 + 4 };
 int S(HWND w, int value) { return WinUtil_ScalePx(w, value); }
 Color C(COLORREF color, BYTE alpha = 255) { return Color(alpha, GetRValue(color), GetGValue(color), GetBValue(color)); }
 std::wstring Percent(int milli) {
@@ -37,6 +37,7 @@ const wchar_t* FieldLabel(int field) {
     return labels[field - SpeedField];
 }
 const wchar_t* LimitedVelocityLabel() { return UiText(L"Limited samples velocity"); }
+const wchar_t* MatchCurvePeakLabel() { return UiText(L"Match curve peak"); }
 const wchar_t* LimitedVelocityHelp() { return UiText(L"0 uses the curve. 1 to 127 sets a fixed velocity."); }
 const wchar_t* NoteHelp() { return UiText(L"Drag the markers. Lift past blue to play the note again."); }
 const wchar_t* AftertouchLabel() { return UiText(L"Send polyphonic aftertouch"); }
@@ -64,7 +65,7 @@ struct Layout {
     unsigned dpi = 96;
     int left = 0, right = 0, graphShift = 0;
     RECT title{}, reset{}, show{}, curveHelp{}, curveCard{}, noteCard{}, noteHelp{}, travel{}, noteDepth{};
-    RECT limitedVelocityLabel{}, limitedVelocity{}, limitedVelocityHelp{};
+    RECT limitedVelocityLabel{}, limitedVelocity{}, limitedVelocityHelp{}, matchCurvePeak{}, matchCurvePeakLabel{};
     RECT filterLabel{}, noise{}, expression{}, expressionHelp{}, blockKeys{}, blockKeysLabel{}, expressionCard{};
     RECT keepAltTab{}, keepAltTabLabel{}, shortcutLabel{}, shortcut{}, shortcutClear{}, shortcutFeedback{};
     std::array<RECT,3> fieldLabels{}, fields{};
@@ -82,6 +83,7 @@ struct Layout {
         case Reset: return reset;
         case ShowFullCurve: return show;
         case LimitedVelocityField: return limitedVelocity;
+        case MatchCurvePeak: return matchCurvePeak;
         case Expression: return expression;
         case BlockKeys: return blockKeys;
         case KeepAltTab: return keepAltTab;
@@ -105,6 +107,14 @@ struct Layout {
         const int gap = Px(8);
         const auto buttonWidth = [&](const wchar_t* caption, int minimum) {
             return std::max(Px(minimum), int(Measure(dc, caption).cx) + 2 * gap);
+        };
+        const auto checkbox = [&](int top, int leftInset, const wchar_t* caption, RECT& box, RECT& label) {
+            const int textInset = Px(28);
+            const int labelHeight = TextHeight(dc, contentWidth - leftInset - inset - textInset, caption);
+            const int height = std::max(Px(30), labelHeight + Px(6));
+            box = {left + leftInset, top, right - inset, top + height};
+            const int labelTop = top + (height - labelHeight) / 2;
+            label = {box.left + textInset, labelTop, box.right, labelTop + labelHeight};
         };
         const int resetWidth = buttonWidth(UiText(L"Reset curve"), 94);
         const bool stackTitle = Measure(dc, UiText(L"MIDI velocity curve")).cx + resetWidth + gap > contentWidth;
@@ -160,7 +170,8 @@ struct Layout {
         limitedVelocityLabel = InsetRow(limitedTop, limitedTop + limitedLabelHeight, inset);
         const int limitedValueTop = limitedTop + limitedLabelHeight + Px(3);
         limitedVelocity = {left + inset, limitedValueTop, left + inset + Px(100), limitedValueTop + Px(30)};
-        const int limitedHelpTop = int(limitedVelocity.bottom) + Px(5);
+        checkbox(limitedValueTop, inset + Px(100) + gap, MatchCurvePeakLabel(), matchCurvePeak, matchCurvePeakLabel);
+        const int limitedHelpTop = std::max(limitedVelocity.bottom, matchCurvePeak.bottom) + Px(5);
         limitedVelocityHelp = InsetRow(limitedHelpTop,
             limitedHelpTop + TextHeight(dc, innerWidth, LimitedVelocityHelp()), inset);
         curveCard = GraphRow(43, 43);
@@ -185,14 +196,6 @@ struct Layout {
         const int expressionHelpTop = expressionTop + Px(37);
         expressionHelp = InsetRow(expressionHelpTop, expressionHelpTop + TextHeight(dc, innerWidth, AftertouchHelp()), inset);
         const int blockTop = int(expressionHelp.bottom) + gap;
-        const auto checkbox = [&](int top, int leftInset, const wchar_t* caption, RECT& box, RECT& label) {
-            const int textInset = Px(28);
-            const int labelHeight = TextHeight(dc, contentWidth - leftInset - inset - textInset, caption);
-            const int height = std::max(Px(30), labelHeight + Px(6));
-            box = {left + leftInset, top, right - inset, top + height};
-            const int labelTop = top + (height - labelHeight) / 2;
-            label = {box.left + textInset, labelTop, box.right, labelTop + labelHeight};
-        };
         checkbox(blockTop, inset, UiText(L"Block Bound Keys"), blockKeys, blockKeysLabel);
         int bottom = blockKeys.bottom;
         if (showBlockOptions) {
@@ -259,11 +262,11 @@ void Text(HDC dc, RECT r, const std::wstring& text, bool muted = false, UINT for
     SelectObject(dc, previous);
 }
 void DrawNumberField(HWND w, Graphics& g, HDC dc, RECT field,
-                     const std::wstring& text, bool hot, bool editing) {
+                     const std::wstring& text, bool hot, bool editing, bool readOnly = false) {
     CustomPage_DrawRoundRect(g, field, UiTheme::Color_PanelBg(),
         editing ? blue : hot ? UiTheme::Color_TextMuted() : UiTheme::Color_Border(), REAL(S(w, 3)));
     InflateRect(&field, -S(w, 9), 0);
-    if (!editing) Text(dc, field, text);
+    if (!editing) Text(dc, field, text, readOnly);
 }
 void Card(Graphics& g, RECT r) { CustomPage_DrawRoundRect(g, r, UiTheme::Color_ControlBg(), UiTheme::Color_Border(), 10); }
 void Reflow(HWND w, State& st) {
@@ -368,7 +371,7 @@ PointF CurvePoint(const RECT& plot, unsigned point, const Profile& config) {
         REAL(plot.bottom-(plot.bottom-plot.top)*CurveLevel(config,point)/1000.0)};
 }
 std::wstring FieldText(const Profile& config,unsigned point,int field) {
-    if(field==LimitedVelocityField)return std::to_wstring(config.limitedSampleVelocity);
+    if(field==LimitedVelocityField)return std::to_wstring(EffectiveLimitedSampleVelocity(config));
     if(field==VelocityField)return std::to_wstring((CurveLevel(config,point)*127+500)/1000);
     return SpeedText(field==AxisField?CurveAxisMaximum(config):CurveSpeed(config,point));
 }
@@ -550,8 +553,11 @@ void Render(HWND w, HDC dc, const RECT&, void* context) {
     Text(dc, helpText, fieldHelp, true, kWrappedText);
     Text(dc, l.limitedVelocityLabel, LimitedVelocityLabel(), true, kWrappedText);
     DrawNumberField(w, g, dc, l.limitedVelocity, FieldText(*config, st.selectedPoint, LimitedVelocityField),
-        st.hot == LimitedVelocityField, st.field == LimitedVelocityField);
-    Text(dc, l.limitedVelocityHelp, LimitedVelocityHelp(), true, kWrappedText);
+        st.hot == LimitedVelocityField, st.field == LimitedVelocityField, config->limitedSampleVelocityFollowsCurve);
+    CustomPage_DrawCheckbox(g, dc, w, l.matchCurvePeak, L"", config->limitedSampleVelocityFollowsCurve);
+    Text(dc, l.matchCurvePeakLabel, MatchCurvePeakLabel(), false, kWrappedText);
+    if (!config->limitedSampleVelocityFollowsCurve)
+        Text(dc, l.limitedVelocityHelp, LimitedVelocityHelp(), true, kWrappedText);
 
     Card(g, l.noteCard);
     Text(dc, l.InsetRow(l.noteCard.top + l.Px(5), l.noteHelp.top, l.Px(14)),
@@ -645,7 +651,8 @@ int Hit(HWND w, State& st, POINT p) {
         return std::abs(p.x - start) == std::abs(p.x - stop) ? (p.y < (bar.top + bar.bottom) / 2 ? Start : Stop) : std::abs(p.x - start) < std::abs(p.x - stop) ? Start : Stop;
     }
     for (int a : {Reset, ShowFullCurve, Expression, BlockKeys, KeepAltTab, BlockShortcut, ClearBlockShortcut,
-                  Noise, SpeedField, VelocityField, AxisField, LimitedVelocityField, Point1, Point2, Point3, Point4, Point5}) {
+                  Noise, MatchCurvePeak, SpeedField, VelocityField, AxisField, LimitedVelocityField, Point1, Point2, Point3, Point4, Point5}) {
+        if (a == LimitedVelocityField && config->limitedSampleVelocityFollowsCurve) continue;
         if (!config->blockBoundKeys && (a == KeepAltTab || a == BlockShortcut || a == ClearBlockShortcut)) continue;
         if (a == ClearBlockShortcut && !blockKeysShortcut.load()) continue;
         if (a == ShowFullCurve && CurveSpeed(*config, 4) <= CurveAxisMaximum(*config)) continue;
@@ -702,6 +709,7 @@ void Activate(HWND w, State& st, int action) {
     if(action>=Point1 && action<=Point5)st.selectedPoint=action-Point1;
     else ChangeValue(w,st,[&](Profile& value) {
         if(action==Expression)value.depthPressure=!value.depthPressure;
+        if (action == MatchCurvePeak) value.limitedSampleVelocityFollowsCurve = !value.limitedSampleVelocityFollowsCurve;
         if (action == BlockKeys) value.blockBoundKeys = !value.blockBoundKeys;
         if (action == ShowFullCurve) value.velocityAxisMaximum = CurveSpeed(value, 4);
         if(action==Reset) {
@@ -908,6 +916,8 @@ bool MidiSettingsPage_TestLayout() {
                     layout.filterLabel.bottom <= layout.noise.top &&
                     wrappedFits(layout.limitedVelocityLabel, LimitedVelocityLabel()) &&
                     wrappedFits(layout.limitedVelocityHelp, LimitedVelocityHelp()) &&
+                    wrappedFits(layout.matchCurvePeakLabel, MatchCurvePeakLabel()) &&
+                    layout.limitedVelocity.right < layout.matchCurvePeak.left &&
                     layout.expressionCard.bottom <= layout.Height();
                 for (int field = SpeedField; field <= AxisField; ++field)
                     ok &= wrappedFits(layout.fieldLabels[field - SpeedField], FieldLabel(field));

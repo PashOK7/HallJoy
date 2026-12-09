@@ -43,6 +43,8 @@ struct Profile {
     unsigned touchVersion = 2;
     int releaseMilli = 50;
     int noiseMilli = 2;
+    unsigned limitedSampleVelocity = 0; // Manual fallback. Zero uses the curve.
+    bool limitedSampleVelocityFollowsCurve = true;
     unsigned fullSpeedMilli = 0; // Version 1 profile compatibility only.
     // Version 2 stores independent absolute X coordinates and normalized Y values.
     std::array<unsigned, 5> velocitySpeed{0, kDefaultVelocityAxisMaximum / 4,
@@ -117,6 +119,10 @@ inline int CurveLevel(const Profile& value,unsigned point) noexcept {
     if(value.touchVersion==2)return value.velocityCurve[point];
     return static_cast<int>((1000+126*LegacyCurveMilli(CurveSpeed(value,point),value)+63)/127);
 }
+inline unsigned EffectiveLimitedSampleVelocity(const Profile& value) noexcept {
+    if (!value.limitedSampleVelocityFollowsCurve) return value.limitedSampleVelocity;
+    return static_cast<unsigned>((CurveLevel(value, 4) * 127 + 500) / 1000);
+}
 inline unsigned CurveAxisMaximum(const Profile& value) noexcept {
     return value.velocityAxisMaximum;
 }
@@ -132,7 +138,7 @@ inline bool ValidTouch(const Profile& value) noexcept {
     if ((value.touchVersion!=1 && value.touchVersion!=2) || value.attackMilli<1 ||
         value.attackMilli>1000 || value.releaseMilli<0 || value.releaseMilli>=value.attackMilli ||
         value.noiseMilli<0 || value.noiseMilli>50 ||
-        value.noiseMilli>=value.attackMilli-value.releaseMilli) return false;
+        value.noiseMilli>=value.attackMilli-value.releaseMilli || value.limitedSampleVelocity > 127) return false;
     if(value.touchVersion==1 && (value.fullSpeedMilli>1000000000u ||
         value.velocityCurve.front()!=0 || value.velocityCurve.back()!=1000))return false;
     for(unsigned i=0;i<5;++i) {
@@ -150,7 +156,9 @@ inline bool SamePerformance(const Profile& a, const Profile& b) noexcept {
                           : a.velocitySpeed==b.velocitySpeed);
     return curve && a.enabled==b.enabled && a.port==b.port && a.keys==b.keys && a.qwerty==b.qwerty &&
         a.attackMilli==b.attackMilli && a.depthPressure==b.depthPressure &&
-        a.releaseMilli==b.releaseMilli && a.noiseMilli==b.noiseMilli;
+        a.releaseMilli==b.releaseMilli && a.noiseMilli==b.noiseMilli &&
+        a.limitedSampleVelocity==b.limitedSampleVelocity &&
+        a.limitedSampleVelocityFollowsCurve==b.limitedSampleVelocityFollowsCurve;
 }
 #ifdef HALLJOY_DISABLE_MIDI
 constexpr bool NeedsAnalog() noexcept { return false; }

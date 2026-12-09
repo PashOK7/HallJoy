@@ -649,7 +649,7 @@ unsafe extern "C" fn halljoy_midi_observed_view(engine: *const Engine, out: *mut
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::size_of::<Event>() == 48 && std::mem::offset_of!(Event, kind) == 40);
-    assert!(std::mem::size_of::<Config>() == 88 && std::mem::offset_of!(Config, keys) == 64);
+    assert!(std::mem::size_of::<Config>() == 96 && std::mem::offset_of!(Config, keys) == 72);
     assert!(
         std::mem::size_of::<AttackContext>() == 32
             && std::mem::offset_of!(AttackContext, physical) == 24

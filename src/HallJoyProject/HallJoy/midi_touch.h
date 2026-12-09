@@ -80,8 +80,9 @@ struct RustTouchConfig {
     unsigned fullSpeed;
     std::array<unsigned,5> speed;
     std::array<int,5> level;
+    unsigned limitedSampleVelocity;
 };
-static_assert(sizeof(RustTouchConfig)==60 && sizeof(Input)==8);
+static_assert(sizeof(RustTouchConfig)==64 && sizeof(Input)==8);
 static_assert(sizeof(AttackState)==96 && offsetof(AttackState,last)==56);
 static_assert(sizeof(MotionTrace)==352 && offsetof(MotionTrace,onsetUs)==328);
 extern "C" std::uint8_t halljoy_midi_velocity(unsigned speed, const RustTouchConfig* config) noexcept;
@@ -89,7 +90,7 @@ extern "C" bool halljoy_midi_observe(AttackState* key, const RustTouchConfig* co
     std::uint64_t timeUs, const Input* input, std::uint64_t* sparse, MotionTrace* trace) noexcept;
 inline RustTouchConfig ToRustTouchConfig(const Profile& config) noexcept {
     return {config.touchVersion,config.attackMilli,config.releaseMilli,config.noiseMilli,
-        FullVelocitySpeed(config),config.velocitySpeed,config.velocityCurve};
+        FullVelocitySpeed(config),config.velocitySpeed,config.velocityCurve,EffectiveLimitedSampleVelocity(config)};
 }
 inline std::uint8_t VelocityForSpeed(unsigned speedMilli, const Profile& config) noexcept {
     const auto value=ToRustTouchConfig(config);
@@ -242,8 +243,12 @@ inline bool ObserveAttack(AttackState& key, const Profile& config, std::uint64_t
         key.last.quality = !intervalKnown ? TouchQuality::UnresolvedTiming :
             !measured || gap ? TouchQuality::SparseInterval :
             input.snapshot ? TouchQuality::SnapshotMotion : TouchQuality::CapturedMotion;
-        if (key.last.quality >= TouchQuality::SparseInterval) ++sparseAttacks;
-        key.velocity = VelocityForSpeed(key.last.speedMilli, config);
+        const bool limited = key.last.quality >= TouchQuality::SparseInterval;
+        if (limited) ++sparseAttacks;
+        const auto fallback = limited ? EffectiveLimitedSampleVelocity(config) : 0u;
+        key.velocity = fallback
+            ? static_cast<std::uint8_t>(fallback)
+            : VelocityForSpeed(key.last.speedMilli, config);
         key.last.velocity = key.velocity;
         key.down = true;
     }

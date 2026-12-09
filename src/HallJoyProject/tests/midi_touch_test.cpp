@@ -115,8 +115,37 @@ int main() {
     assert(Replay(snapshots, 2).touch.quality == TouchQuality::SnapshotMotion);
     auto single = Replay({Event(0, 1), Event(500, 10001), Event(0, 20001)}, 3);
     assert(single.touch.quality == TouchQuality::SparseInterval && single.touch.sparse == 1);
+    assert(single.touch.velocity == 127 && Velocity(single) == 127);
     auto unknown = Replay({Event(500, 10001), Event(0, 20001)}, 2);
     assert(unknown.touch.quality == TouchQuality::UnresolvedTiming && unknown.touch.intervalUs == 0);
+
+    // Limited samples follow the saved curve peak, including edits and manual overrides.
+    config = {};
+    config.limitedSampleVelocity = 109;
+    config.velocityCurve = {0, 100, 300, 450, 600};
+    const auto atPeak = Replay({Event(0, 1), Event(500, 10001), Event(0, 20001)}, 3, config);
+    assert(atPeak.touch.quality == TouchQuality::SparseInterval && Velocity(atPeak) == 76);
+    config.velocityCurve.back() = 800;
+    assert(Velocity(Replay({Event(0, 1), Event(500, 10001), Event(0, 20001)}, 3, config)) == 102);
+    assert(Velocity(Replay({Event(500, 10001), Event(0, 20001)}, 2, config)) == 102);
+    config.limitedSampleVelocityFollowsCurve = false;
+    const auto fixed = Replay({Event(0, 1), Event(500, 10001), Event(0, 20001)}, 3, config);
+    assert(fixed.touch.quality == single.touch.quality && fixed.touch.speedMilli == single.touch.speedMilli);
+    assert(fixed.touch.intervalUs == single.touch.intervalUs && fixed.touch.velocity == 109 && Velocity(fixed) == 109);
+    assert(fixed.messages.size() == 2 && fixed.messages.back() == single.messages.back());
+    const auto unresolved = Replay({Event(500, 10001), Event(0, 20001)}, 2, config);
+    assert(unresolved.touch.quality == TouchQuality::UnresolvedTiming && Velocity(unresolved) == 109);
+    config.limitedSampleVelocity = 0;
+    assert(Velocity(Replay({Event(0, 1), Event(500, 10001), Event(0, 20001)}, 3, config)) ==
+        VelocityForSpeed(single.touch.speedMilli, config));
+    const auto measuredWithManual = Replay(base, 1, config).messages;
+    const auto snapshotsWithManual = Replay(snapshots, 2, config).messages;
+    config.limitedSampleVelocityFollowsCurve = true;
+    assert(Replay(base, 1, config).messages == measuredWithManual);
+    assert(Replay(snapshots, 2, config).messages == snapshotsWithManual);
+    config.limitedSampleVelocity = 128;
+    assert(!ValidTouch(config));
+    config = {};
     auto equal = Replay({Event(0, 1), Event(100, 1001), Event(200, 1001), Event(0, 2001)}, 1);
     assert(equal.touch.quality == TouchQuality::UnresolvedTiming);
     auto gap = Replay({Event(0, 1), Event(100, 1001), Event(200, 101001), Event(0, 102001)}, 1);
@@ -149,7 +178,7 @@ int main() {
     const auto& sparse=traced.attacks[1];
     assert(sparse.touch.quality==TouchQuality::SparseInterval && sparse.motion.gap &&
         sparse.motion.priorUs==3001 && sparse.motion.startDepth==0 &&
-        sparse.touch.intervalUs==1000000 && sparse.velocity==VelocityForSpeed(500,Profile{}));
+        sparse.touch.intervalUs==1000000 && sparse.velocity==127);
     assert(sparse.motion.count==2 && sparse.motion.Point(0).depth==0 &&
         sparse.motion.Point(1).depth==500 && sparse.context.hid==4 &&
         sparse.context.source==1 && sparse.context.code==61);
@@ -161,6 +190,8 @@ int main() {
         points.Point(4).depth==189 && points.Point(15).depth==200);
     // Bottom clipping must not discard the wider, faster acquired onset.
     Profile firm;firm.touchVersion=1;firm.touch=2;firm.attackMilli=800;
+    assert(EffectiveLimitedSampleVelocity(firm) == 127);
+    firm.limitedSampleVelocityFollowsCurve = false;
     firm.velocityCurve={0,500,707,866,1000};
     auto confirmedZero=Event(0,1000);confirmedZero.previousValid=true;
     for(unsigned first:{670u,754u,761u,749u,792u,782u}) {

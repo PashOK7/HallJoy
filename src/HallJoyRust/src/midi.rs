@@ -16,6 +16,7 @@ struct TouchConfig {
     full_speed: u32,
     speed: [u32; 5],
     level: [i32; 5],
+    limited_sample_velocity: u32,
 }
 
 #[repr(C)]
@@ -307,10 +308,15 @@ fn observe(
         } else {
             1
         };
-        if quality >= SPARSE {
+        let limited = quality >= SPARSE;
+        if limited {
             *sparse += 1;
         }
-        key.velocity = velocity_for_speed(speed, config);
+        key.velocity = if limited && config.limited_sample_velocity != 0 {
+            config.limited_sample_velocity as u8
+        } else {
+            velocity_for_speed(speed, config)
+        };
         key.last = Report {
             speed,
             travel: distance,
@@ -417,7 +423,7 @@ unsafe extern "C" fn halljoy_midi_render_note(
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    assert!(std::mem::size_of::<TouchConfig>() == 60);
+    assert!(std::mem::size_of::<TouchConfig>() == 64);
     assert!(std::mem::size_of::<Input>() == 8);
     assert!(std::mem::size_of::<AttackState>() == 96);
     assert!(std::mem::offset_of!(AttackState, last) == 56);

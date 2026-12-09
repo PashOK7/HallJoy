@@ -33,6 +33,13 @@ rounding can change a velocity by one step on a converted portion. Saving
 version 2 records each point and the view limit explicitly. Note bindings,
 output port and aftertouch remain part of the same profile.
 
+In MIDI Settings, **Match curve peak** is checked by default. It sets
+**Limited samples velocity** to the highest velocity on the curve, including
+when the End point lies outside the visible graph. Uncheck it to use the
+saved manual value. A manual value of **0** uses the usual speed-to-velocity
+curve, and **1 to 127** sets a fixed velocity. Both settings are saved with the
+MIDI profile. The fallback applies to sparse intervals and unresolved timing.
+
 The depth controls below the graph set note start and release independently.
 An edit clamps against the other depth marker and noise threshold.
 

@@ -6,23 +6,12 @@
 #include "debug_log.h"
 #include "realtime_loop.h"
 
-// Replace mode (drop): the direction becomes exactly this key.
-// Append mode (Shift-drop): the key is added to the direction's key list.
-static void ApplyAxisKey(int padIndex, Axis axis, bool minusSide, uint16_t hid, bool replace)
-{
-    if (replace)
-    {
-        if (minusSide) Bindings_SetAxisMinusForPad(padIndex, axis, hid);
-        else Bindings_SetAxisPlusForPad(padIndex, axis, hid);
-    }
-    else
-    {
-        if (minusSide) Bindings_AddAxisMinusForPad(padIndex, axis, hid);
-        else Bindings_AddAxisPlusForPad(padIndex, axis, hid);
-    }
-}
+// Stick directions are ordered by axis, minus then plus.
+static Axis StickAxis(BindAction a) { return static_cast<Axis>(static_cast<unsigned>(a) / 2); }
+static bool StickMinus(BindAction a) { return static_cast<unsigned>(a) % 2 == 0; }
+static Trigger TriggerForAction(BindAction a) { return a == BindAction::Trigger_LT ? Trigger::LT : Trigger::RT; }
 
-static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint16_t hid, bool clearExistingForHid)
+static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint16_t hid, bool clearExistingForHid, bool compound = false)
 {
     if (!hid) return;
     if (BindingAction_IsMidi(a)) {
@@ -42,24 +31,28 @@ static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint1
         Bindings_ClearHidForPad(padIndex, hid);
     }
 
-    switch (a)
+    if (BindingAction_IsStickDirection(a))
     {
-        // ---- Axes (several keys per direction; drop replaces, Shift adds) ----
-    case BindAction::Axis_LX_Minus: ApplyAxisKey(padIndex, Axis::LX, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_LX_Plus:  ApplyAxisKey(padIndex, Axis::LX, false, hid, clearExistingForHid); break;
-    case BindAction::Axis_LY_Minus: ApplyAxisKey(padIndex, Axis::LY, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_LY_Plus:  ApplyAxisKey(padIndex, Axis::LY, false, hid, clearExistingForHid); break;
-    case BindAction::Axis_RX_Minus: ApplyAxisKey(padIndex, Axis::RX, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_RX_Plus:  ApplyAxisKey(padIndex, Axis::RX, false, hid, clearExistingForHid); break;
-    case BindAction::Axis_RY_Minus: ApplyAxisKey(padIndex, Axis::RY, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_RY_Plus:  ApplyAxisKey(padIndex, Axis::RY, false, hid, clearExistingForHid); break;
-
-        // ---- Triggers (drop replaces, Shift adds) ----
+        const auto axis = StickAxis(a);
+        if (StickMinus(a))
+        {
+            if (clearExistingForHid) Bindings_SetAxisMinusForPad(padIndex, axis, hid);
+            else Bindings_AddAxisMinusForPad(padIndex, axis, hid, compound);
+        }
+        else
+        {
+            if (clearExistingForHid) Bindings_SetAxisPlusForPad(padIndex, axis, hid);
+            else Bindings_AddAxisPlusForPad(padIndex, axis, hid, compound);
+        }
+    }
+    else switch (a)
+    {
+        // ---- Triggers (drop replaces, Shift or Ctrl adds) ----
     case BindAction::Trigger_LT:
     case BindAction::Trigger_RT: {
-        const auto trigger = a == BindAction::Trigger_LT ? Trigger::LT : Trigger::RT;
+        const auto trigger = TriggerForAction(a);
         if (clearExistingForHid) Bindings_SetTriggerForPad(padIndex, trigger, hid);
-        else Bindings_AddTriggerForPad(padIndex, trigger, hid);
+        else Bindings_AddTriggerForPad(padIndex, trigger, hid, compound);
         break;
     }
 
@@ -83,6 +76,7 @@ static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint1
     case BindAction::Btn_DD: Bindings_AddButtonHidForPad(padIndex, GameButton::DpadDown, hid); break;
     case BindAction::Btn_DL: Bindings_AddButtonHidForPad(padIndex, GameButton::DpadLeft, hid); break;
     case BindAction::Btn_DR: Bindings_AddButtonHidForPad(padIndex, GameButton::DpadRight, hid); break;
+    default: break;
     }
 
     DebugLog_Write(
@@ -99,9 +93,36 @@ void BindingActions_ApplyForPad(int padIndex, BindAction a, uint16_t hid)
     BindingActions_ApplyForPadInternal(padIndex, a, hid, true);
 }
 
-void BindingActions_AppendForPad(int padIndex, BindAction a, uint16_t hid)
+void BindingActions_AppendForPad(int padIndex, BindAction a, uint16_t hid, bool compound)
 {
-    BindingActions_ApplyForPadInternal(padIndex, a, hid, false);
+    BindingActions_ApplyForPadInternal(padIndex, a, hid, false, compound);
+}
+
+bool BindingActions_IsCompoundForPad(int padIndex, BindAction a, uint16_t hid)
+{
+    if (!hid || !BindingAction_IsAnalog(a)) return false;
+    AxisKeys keys;
+    std::uint8_t mask;
+    if (BindingAction_IsStickDirection(a))
+    {
+        const auto binding = Bindings_GetAxisForPad(padIndex, StickAxis(a));
+        const bool minus = StickMinus(a);
+        keys = minus ? binding.minusHids : binding.plusHids;
+        mask = minus ? binding.minusCompound : binding.plusCompound;
+    }
+    else
+        keys = Bindings_GetTriggerKeysForPad(padIndex, TriggerForAction(a), &mask);
+    const auto found = std::find(keys.begin(), keys.end(), hid);
+    return found != keys.end() && (mask & (1u << (found - keys.begin())));
+}
+
+void BindingActions_MoveAnalogForPad(int padIndex, BindAction a, uint16_t from, uint16_t to)
+{
+    if (!BindingAction_IsAnalog(a)) return;
+    const bool moved = BindingAction_IsStickDirection(a)
+        ? Bindings_MoveAxisKeyForPad(padIndex, StickAxis(a), StickMinus(a), from, to)
+        : Bindings_MoveTriggerKeyForPad(padIndex, TriggerForAction(a), from, to);
+    if (moved) RealtimeLoop_NotifyInputChanged();
 }
 
 void BindingActions_Apply(BindAction a, uint16_t hid)

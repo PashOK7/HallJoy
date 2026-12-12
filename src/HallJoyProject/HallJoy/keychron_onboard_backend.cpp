@@ -223,6 +223,9 @@ unsigned Body() {
                 if(captured==ProfileResult::Ready && hjo_profile_has_binding_curves(&profile) && K4FirmwareBindingCurves().load()==0) {
                     if(client.Active()){healthy=client.Close();ClearPad();}
                     if(state.exchange(18)!=18)SupportLog_Event("k4.binding_curves_firmware_required",4);
+                } else if(captured==ProfileResult::CompoundStickKeys) {
+                    if(client.Active()){healthy=client.Close();ClearPad();}
+                    if(state.exchange(21)!=21)SupportLog_Event("k4.compound_stick_keys_unsupported",0);
                 } else if(captured==ProfileResult::MultipleTriggerKeys) {
                     if(client.Active()){healthy=client.Close();ClearPad();}
                     if(state.exchange(20)!=20)SupportLog_Event("k4.multiple_trigger_keys_unsupported",0);
@@ -425,6 +428,7 @@ bool KeychronOnboard_WorkerHealthy() noexcept {return state.load()!=6;}
 
 const wchar_t* KeychronOnboard_ProfileNotice() noexcept {
     const auto current=state.load();
+    if (current==21) return L"K4 onboard mode cannot combine stick keys. Use software gamepad mode.";
     return current==20?L"K4 onboard mode needs one key per trigger; controller is off.":
         current==19?L"K4 action curves exceed profile RAM; reduce distinct curves to restore output.":
         current==18?L"Update K4 firmware to use distinct action curves; controller is off.":

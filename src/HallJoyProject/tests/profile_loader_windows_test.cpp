@@ -84,6 +84,21 @@ int main() {
     assert(Profile_WriteBindingsSnapshot(path.c_str(), snapshot));
     assert(Profile_PrepareIni(path.c_str(), parsed));
     assert(!parsed.midi->enabled && !parsed.midi->keys[4] && !parsed.midi->keys[halljoy::keycode::kFn]);
+
+    // Compound triggers round-trip with the usual key fields and their slot masks.
+    snapshot.triggers[0] = {AxisKeys{12, 13, 16}, AxisKeys{14, 15, 17}};
+    snapshot.triggerCompound[0] = {0b101, 0b101};
+    assert(Profile_WriteBindingsSnapshot(path.c_str(), snapshot));
+    assert(Profile_PrepareIni(path.c_str(), parsed));
+    assert(parsed.triggers[0] == snapshot.triggers[0] && parsed.triggerCompound[0] == snapshot.triggerCompound[0]);
+    assert(WritePrivateProfileStringW(L"Pad1_Triggers", L"RT_Compound", L"8", path.c_str()));
+    assert(!Profile_PrepareIni(path.c_str(), parsed));
+    assert(parsed.triggerCompound[0] == snapshot.triggerCompound[0]);
+    { std::ofstream file(path); file << "[Pad1_Triggers]\nLT=12\nLT2=13\nRT=14\nRT2=15\n"; }
+    assert(Profile_PrepareIni(path.c_str(), parsed));
+    assert((parsed.triggers[0][0] == AxisKeys{12, 13}) && (parsed.triggers[0][1] == AxisKeys{14, 15}));
+    assert(parsed.triggerCompound[0][0] == 1 && parsed.triggerCompound[0][1] == 1);
+
     { std::ofstream file(path); file << "[Pad1_Axes]\nLX_Plus=26\n"; }
     assert(Profile_LoadIni(path.c_str()));
     const auto withoutMidi = halljoy::midi::Get();

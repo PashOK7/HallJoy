@@ -198,6 +198,18 @@ static bool ReadMidiProfile(const wchar_t* path, halljoy::midi::Profile& midi) {
 
 static constexpr const wchar_t* kAxes[] = {L"LX", L"LY", L"RX", L"RY"};
 
+static std::uint8_t LegacyCompoundSlots(const AxisKeys& keys)
+{
+    // Legacy profiles have no modifier metadata. The first key seeds a future
+    // Ctrl binding, while the other existing keys stay independent.
+    return keys[0] != 0;
+}
+
+static std::wstring CompoundSlotValue(const AxisKeys& keys, std::uint8_t compound)
+{
+    return compound == LegacyCompoundSlots(keys) ? std::wstring{} : std::to_wstring(compound);
+}
+
 // NEW: Optimized saving using streams instead of slow WritePrivateProfileString
 static bool Profile_SaveIni_Internal(const wchar_t* path)
 {
@@ -215,23 +227,28 @@ static bool Profile_SaveIni_Internal(const wchar_t* path)
     {
         const int padNum = pad + 1;
 
-        const auto writeKeys = [&](const std::wstring& base, const AxisKeys& keys) {
+        const auto writeSide = [&](const std::wstring& base, const AxisKeys& keys, std::uint8_t compound) {
             f << base << L"=" << keys[0] << L"\n";
             for (std::size_t i = 1; i < keys.size(); ++i)
                 if (keys[i]) f << base << (i + 1) << L"=" << keys[i] << L"\n";
+            const auto value = CompoundSlotValue(keys, compound);
+            if (!value.empty()) f << base << L"_Compound=" << value << L"\n";
         };
         f << L"[Pad" << padNum << L"_Axes]\n";
         for (int a = 0; a < 4; ++a) {
             const auto axis = Bindings_GetAxisForPad(pad, static_cast<Axis>(a));
             const std::wstring name(kAxes[a]);
-            writeKeys(name + L"_Minus", axis.minusHids);
-            writeKeys(name + L"_Plus", axis.plusHids);
+            writeSide(name + L"_Minus", axis.minusHids, axis.minusCompound);
+            writeSide(name + L"_Plus", axis.plusHids, axis.plusCompound);
         }
         f << L"\n";
 
         f << L"[Pad" << padNum << L"_Triggers]\n";
-        writeKeys(L"LT", Bindings_GetTriggerKeysForPad(pad, Trigger::LT));
-        writeKeys(L"RT", Bindings_GetTriggerKeysForPad(pad, Trigger::RT));
+        std::uint8_t compound = 0;
+        const auto left = Bindings_GetTriggerKeysForPad(pad, Trigger::LT, &compound);
+        writeSide(L"LT", left, compound);
+        const auto right = Bindings_GetTriggerKeysForPad(pad, Trigger::RT, &compound);
+        writeSide(L"RT", right, compound);
         f << L"\n";
 
         // [PadN_Buttons]
@@ -368,6 +385,25 @@ bool ReadAnalogKeys(const wchar_t* path, const wchar_t* section, const std::wstr
     return true;
 }
 
+bool ReadAnalogSide(const wchar_t* path, const wchar_t* section, const std::wstring& base,
+    bool required, bool& recognized, AxisKeys& keys, std::uint8_t& compound) {
+    if (!ReadAnalogKeys(path, section, base, required, recognized, keys)) return false;
+    std::wstring value;
+    if (!halljoy::ini::Read(path, section, (base + L"_Compound").c_str(), value)) return false;
+    if (value.empty()) {
+        compound = LegacyCompoundSlots(keys);
+        return true;
+    }
+
+    std::uint32_t slots = 0;
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        if (keys[i]) slots |= 1u << i;
+    std::uint32_t parsed = 0;
+    if (!halljoy::ini::Unsigned(value, slots, parsed) || (parsed & ~slots)) return false;
+    compound = static_cast<std::uint8_t>(parsed);
+    return true;
+}
+
 // Writes every key slot of the action; unused extra slots are written empty
 // so a stale extra key from an earlier file can never survive.
 template <class Put>
@@ -376,6 +412,14 @@ bool PutAnalogKeys(const std::wstring& section, const std::wstring& base, const 
     for (std::size_t i = 1; i < keys.size(); ++i)
         ok &= put(section, base + std::to_wstring(i + 1), keys[i] ? std::to_wstring(keys[i]) : std::wstring{});
     return ok;
+}
+
+template <class Put>
+bool PutAnalogSide(const std::wstring& section, const std::wstring& base,
+    const AxisKeys& keys, std::uint8_t compound, const Put& put) {
+    const bool keysOk = PutAnalogKeys(section, base, keys, put);
+    const bool groupOk = put(section, base + L"_Compound", CompoundSlotValue(keys, compound));
+    return keysOk && groupOk;
 }
 
 bool ParseCodes(const std::wstring& text,
@@ -423,11 +467,15 @@ bool Profile_PrepareIni(const wchar_t* path, BindingsSnapshot& out) {
             if (bundled && !present) return false;
         }
         for (int a=0; a<4; ++a) {
-            if (!ReadAnalogKeys(path, axes.c_str(), std::wstring(kAxes[a])+L"_Minus", bundled, recognized, candidate.axes[p][a].minusHids) ||
-                !ReadAnalogKeys(path, axes.c_str(), std::wstring(kAxes[a])+L"_Plus", bundled, recognized, candidate.axes[p][a].plusHids)) return false;
+            auto& binding = candidate.axes[p][a];
+            const std::wstring name(kAxes[a]);
+            if (!ReadAnalogSide(path, axes.c_str(), name + L"_Minus", bundled, recognized, binding.minusHids, binding.minusCompound) ||
+                !ReadAnalogSide(path, axes.c_str(), name + L"_Plus", bundled, recognized, binding.plusHids, binding.plusCompound)) return false;
         }
-        if (!ReadAnalogKeys(path, triggers.c_str(), L"LT", bundled, recognized, candidate.triggers[p][0]) ||
-            !ReadAnalogKeys(path, triggers.c_str(), L"RT", bundled, recognized, candidate.triggers[p][1])) return false;
+        if (!ReadAnalogSide(path, triggers.c_str(), L"LT", bundled, recognized,
+                candidate.triggers[p][0], candidate.triggerCompound[p][0]) ||
+            !ReadAnalogSide(path, triggers.c_str(), L"RT", bundled, recognized,
+                candidate.triggers[p][1], candidate.triggerCompound[p][1])) return false;
         for (int b=0; b<15; ++b) {
             wchar_t presence[32]{};
             GetPrivateProfileStringW(buttons.c_str(), kButtons[b], L"{missing}", presence, 32, path);
@@ -474,11 +522,15 @@ bool Profile_WriteBindingsSections(const wchar_t* path) {
         };
         for (int a=0; a<4; ++a) {
             const auto binding = Bindings_GetAxisForPad(p, static_cast<Axis>(a));
-            ok &= PutAnalogKeys(axes, std::wstring(kAxes[a])+L"_Minus", binding.minusHids, put);
-            ok &= PutAnalogKeys(axes, std::wstring(kAxes[a])+L"_Plus", binding.plusHids, put);
+            const std::wstring name(kAxes[a]);
+            ok &= PutAnalogSide(axes, name + L"_Minus", binding.minusHids, binding.minusCompound, put);
+            ok &= PutAnalogSide(axes, name + L"_Plus", binding.plusHids, binding.plusCompound, put);
         }
-        ok &= PutAnalogKeys(triggers, L"LT", Bindings_GetTriggerKeysForPad(p, Trigger::LT), put);
-        ok &= PutAnalogKeys(triggers, L"RT", Bindings_GetTriggerKeysForPad(p, Trigger::RT), put);
+        std::uint8_t compound = 0;
+        const auto left = Bindings_GetTriggerKeysForPad(p, Trigger::LT, &compound);
+        ok &= PutAnalogSide(triggers, L"LT", left, compound, put);
+        const auto right = Bindings_GetTriggerKeysForPad(p, Trigger::RT, &compound);
+        ok &= PutAnalogSide(triggers, L"RT", right, compound, put);
         for (int b=0; b<15; ++b)
             ok &= halljoy::ini::WriteBatch::Put(buttons.c_str(), kButtons[b],
                 MaskToCsvForPad(p, static_cast<GameButton>(b)).c_str(), path) != FALSE;
@@ -503,11 +555,13 @@ bool Profile_WriteBindingsSnapshot(const wchar_t* path, const BindingsSnapshot& 
             return put(section, key.c_str(), value);
         };
         for (int a=0; a<4; ++a) {
-            ok &= PutAnalogKeys(axes, std::wstring(kAxes[a])+L"_Minus", snapshot.axes[p][a].minusHids, write);
-            ok &= PutAnalogKeys(axes, std::wstring(kAxes[a])+L"_Plus", snapshot.axes[p][a].plusHids, write);
+            const auto& binding = snapshot.axes[p][a];
+            const std::wstring name(kAxes[a]);
+            ok &= PutAnalogSide(axes, name + L"_Minus", binding.minusHids, binding.minusCompound, write);
+            ok &= PutAnalogSide(axes, name + L"_Plus", binding.plusHids, binding.plusCompound, write);
         }
-        ok &= PutAnalogKeys(triggers, L"LT", snapshot.triggers[p][0], write);
-        ok &= PutAnalogKeys(triggers, L"RT", snapshot.triggers[p][1], write);
+        ok &= PutAnalogSide(triggers, L"LT", snapshot.triggers[p][0], snapshot.triggerCompound[p][0], write);
+        ok &= PutAnalogSide(triggers, L"RT", snapshot.triggers[p][1], snapshot.triggerCompound[p][1], write);
         for (int b=0; b<15; ++b) {
             std::wstring csv;
             const auto& mask = snapshot.buttons[p][b];

@@ -28,8 +28,10 @@ ProfileResult CaptureProfile(hjo_profile& destination) {
     // slot. Empty entries are HJO_UNBOUND; the firmware combines them as the most
     // pressed key, exactly like the host builder.
     for (unsigned a=0;a<4;++a) {
+        const auto& axis = bindings.axes[0][a];
+        if (axis.HasCompoundGroup()) return ProfileResult::CompoundStickKeys;
         for (unsigned side=0;side<2;++side) {
-            const auto& keys = side==0 ? bindings.axes[0][a].minusHids : bindings.axes[0][a].plusHids;
+            const auto& keys = side==0 ? axis.minusHids : axis.plusHids;
             for (unsigned k=0;k<HJO_AXIS_KEYS;++k) {
                 const int slot=SlotForHid(keys[k]);
                 if (slot<0) return ProfileResult::UnknownKey;

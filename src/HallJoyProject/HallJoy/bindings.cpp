@@ -22,6 +22,10 @@ static bool IsValidPadIndex(int padIndex)
 
 // Thread-safe storage (backend thread reads, UI thread writes).
 // Axis keys: one slot per key, per pad, per axis, per side (0 = minus, 1 = plus).
+// Store the membership with its HID so a reader cannot pair the group flag
+// with a different key when the UI changes the slot.
+constexpr std::uint16_t kCompoundSlot = 0x8000;
+static_assert(halljoy::keycode::kCount <= kCompoundSlot);
 using AnalogKeySlots = std::array<std::atomic<std::uint16_t>, BINDINGS_MAX_AXIS_KEYS>;
 static std::array<std::array<std::array<AnalogKeySlots, 2>, 4>, BINDINGS_MAX_GAMEPADS> g_axisKeys{};
 static std::array<std::array<AnalogKeySlots, 2>, BINDINGS_MAX_GAMEPADS> g_triggers{}; // LT,RT
@@ -36,18 +40,27 @@ static std::array<int, BINDINGS_MAX_GAMEPADS> g_padStyle{ 1, 2, 3, 4 };
 static int ClampStyleVariant(int v) { return std::clamp(v, 1, BINDINGS_MAX_GAMEPADS); }
 
 // ---- Axis keys (ordered, compact, unique per side) ----
-static AxisKeys LoadSide(const AnalogKeySlots& slots)
+static AxisKeys LoadSide(const AnalogKeySlots& slots, std::uint8_t* compound = nullptr)
 {
     AxisKeys keys{};
+    if (compound) *compound = 0;
     for (std::size_t i = 0; i < keys.size(); ++i)
-        keys[i] = slots[i].load(std::memory_order_acquire);
+    {
+        const auto slot = slots[i].load(std::memory_order_acquire);
+        keys[i] = slot & ~kCompoundSlot;
+        if (compound && (slot & kCompoundSlot))
+            *compound |= static_cast<std::uint8_t>(1u << i);
+    }
     return keys;
 }
 
-static void StoreSide(AnalogKeySlots& slots, const AxisKeys& keys)
+static void StoreSide(AnalogKeySlots& slots, const AxisKeys& keys, std::uint8_t compound = 0)
 {
     for (std::size_t i = 0; i < keys.size(); ++i)
-        slots[i].store(keys[i], std::memory_order_release);
+    {
+        const auto flag = keys[i] && (compound & (1u << i)) ? kCompoundSlot : 0;
+        slots[i].store(keys[i] | flag, std::memory_order_release);
+    }
 }
 
 static bool Contains(const AxisKeys& keys, std::uint16_t hid)
@@ -55,49 +68,80 @@ static bool Contains(const AxisKeys& keys, std::uint16_t hid)
     return std::find(keys.begin(), keys.end(), hid) != keys.end();
 }
 
-static bool AddKey(AnalogKeySlots& slots, std::uint16_t hid)
+static bool AddKey(AnalogKeySlots& slots, std::uint16_t hid, bool compound = false)
 {
-    if (!hid) return false;
-    AxisKeys keys = LoadSide(slots);
-    if (Contains(keys, hid)) return true;
+    if (!halljoy::keycode::IsSupported(hid)) return false;
+    const auto keys = LoadSide(slots);
+    const auto existing = std::find(keys.begin(), keys.end(), hid);
+    if (existing != keys.end())
+    {
+        if (compound)
+            slots[existing - keys.begin()].fetch_or(kCompoundSlot, std::memory_order_release);
+        return true;
+    }
     const auto free = std::find(keys.begin(), keys.end(), std::uint16_t{ 0 });
     if (free == keys.end()) return false;
-    *free = hid;
-    StoreSide(slots, keys);
+    slots[free - keys.begin()].store(hid | (compound ? kCompoundSlot : 0), std::memory_order_release);
     return true;
 }
 
 static void RemoveSide(AnalogKeySlots& slots, std::uint16_t hid)
 {
-    AxisKeys keys = LoadSide(slots);
+    if (!hid) return;
+    const auto keys = LoadSide(slots);
     const auto found = std::find(keys.begin(), keys.end(), hid);
-    if (!hid || found == keys.end()) return;
-    std::rotate(found, found + 1, keys.end());
-    keys.back() = 0;
-    StoreSide(slots, keys);
+    if (found == keys.end()) return;
+    for (std::size_t i = found - keys.begin(); i + 1 < slots.size(); ++i)
+        slots[i].store(slots[i + 1].load(std::memory_order_acquire), std::memory_order_release);
+    slots.back().store(0, std::memory_order_release);
 }
 
 // ---- Axes ----
 void Bindings_SetAxisMinusForPad(int padIndex, Axis a, uint16_t hid)
 {
     if (!IsValidPadIndex(padIndex)) return;
-    StoreSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][0], AxisKeys{hid});
+    StoreSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][0], AxisKeys{hid}, 1);
 }
 
 void Bindings_SetAxisPlusForPad(int padIndex, Axis a, uint16_t hid)
 {
     if (!IsValidPadIndex(padIndex)) return;
-    StoreSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][1], AxisKeys{hid});
+    StoreSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][1], AxisKeys{hid}, 1);
 }
 
-bool Bindings_AddAxisMinusForPad(int padIndex, Axis a, uint16_t hid)
+bool Bindings_AddAxisMinusForPad(int padIndex, Axis a, uint16_t hid, bool compound)
 {
-    return IsValidPadIndex(padIndex) && AddKey(g_axisKeys[(size_t)padIndex][AxisIdx(a)][0], hid);
+    return IsValidPadIndex(padIndex) && AddKey(g_axisKeys[(size_t)padIndex][AxisIdx(a)][0], hid, compound);
 }
 
-bool Bindings_AddAxisPlusForPad(int padIndex, Axis a, uint16_t hid)
+bool Bindings_AddAxisPlusForPad(int padIndex, Axis a, uint16_t hid, bool compound)
 {
-    return IsValidPadIndex(padIndex) && AddKey(g_axisKeys[(size_t)padIndex][AxisIdx(a)][1], hid);
+    return IsValidPadIndex(padIndex) && AddKey(g_axisKeys[(size_t)padIndex][AxisIdx(a)][1], hid, compound);
+}
+
+static bool MoveKey(AnalogKeySlots& slots, std::uint16_t source, std::uint16_t destination)
+{
+    if (!source || !halljoy::keycode::IsSupported(destination)) return false;
+    const auto keys = LoadSide(slots);
+    const auto found = std::find(keys.begin(), keys.end(), source);
+    if (found == keys.end()) return false;
+    if (source == destination) return true;
+    if (Contains(keys, destination))
+        RemoveSide(slots, source);
+    else
+    {
+        auto& slot = slots[found - keys.begin()];
+        const auto flag = slot.load(std::memory_order_acquire) & kCompoundSlot;
+        slot.store(destination | flag, std::memory_order_release);
+    }
+    return true;
+}
+
+bool Bindings_MoveAxisKeyForPad(int padIndex, Axis a, bool minusSide,
+    std::uint16_t source, std::uint16_t destination)
+{
+    return IsValidPadIndex(padIndex) &&
+        MoveKey(g_axisKeys[padIndex][AxisIdx(a)][minusSide ? 0 : 1], source, destination);
 }
 
 void Bindings_RemoveAxisMinusForPad(int padIndex, Axis a, uint16_t hid)
@@ -122,8 +166,8 @@ AxisBinding Bindings_GetAxisForPad(int padIndex, Axis a)
 {
     if (!IsValidPadIndex(padIndex)) return AxisBinding{};
     AxisBinding binding{};
-    binding.minusHids = LoadSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][0]);
-    binding.plusHids = LoadSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][1]);
+    binding.minusHids = LoadSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][0], &binding.minusCompound);
+    binding.plusHids = LoadSide(g_axisKeys[(size_t)padIndex][AxisIdx(a)][1], &binding.plusCompound);
     return binding;
 }
 
@@ -135,12 +179,17 @@ AxisBinding Bindings_GetAxis(Axis a) { return Bindings_GetAxisForPad(0, a); }
 void Bindings_SetTriggerForPad(int padIndex, Trigger t, uint16_t hid)
 {
     if (!IsValidPadIndex(padIndex)) return;
-    StoreSide(g_triggers[(size_t)padIndex][TrigIdx(t)], AxisKeys{hid});
+    StoreSide(g_triggers[(size_t)padIndex][TrigIdx(t)], AxisKeys{hid}, 1);
 }
 
-bool Bindings_AddTriggerForPad(int padIndex, Trigger t, uint16_t hid)
+bool Bindings_AddTriggerForPad(int padIndex, Trigger t, uint16_t hid, bool compound)
 {
-    return IsValidPadIndex(padIndex) && AddKey(g_triggers[(size_t)padIndex][TrigIdx(t)], hid);
+    return IsValidPadIndex(padIndex) && AddKey(g_triggers[(size_t)padIndex][TrigIdx(t)], hid, compound);
+}
+
+bool Bindings_MoveTriggerKeyForPad(int padIndex, Trigger t, uint16_t source, uint16_t destination)
+{
+    return IsValidPadIndex(padIndex) && MoveKey(g_triggers[(size_t)padIndex][TrigIdx(t)], source, destination);
 }
 
 void Bindings_RemoveTriggerKeyForPad(int padIndex, Trigger t, uint16_t hid)
@@ -154,16 +203,17 @@ bool Bindings_TriggerHasHidForPad(int padIndex, Trigger t, uint16_t hid)
     return hid && Contains(Bindings_GetTriggerKeysForPad(padIndex, t), hid);
 }
 
-AxisKeys Bindings_GetTriggerKeysForPad(int padIndex, Trigger t)
+AxisKeys Bindings_GetTriggerKeysForPad(int padIndex, Trigger t, std::uint8_t* compound)
 {
-    if (!IsValidPadIndex(padIndex)) return {};
-    return LoadSide(g_triggers[(size_t)padIndex][TrigIdx(t)]);
+    if (IsValidPadIndex(padIndex)) return LoadSide(g_triggers[(size_t)padIndex][TrigIdx(t)], compound);
+    if (compound) *compound = 0;
+    return {};
 }
 
 uint16_t Bindings_GetTriggerForPad(int padIndex, Trigger t)
 {
     if (!IsValidPadIndex(padIndex)) return 0;
-    return g_triggers[(size_t)padIndex][TrigIdx(t)][0].load(std::memory_order_acquire);
+    return g_triggers[(size_t)padIndex][TrigIdx(t)][0].load(std::memory_order_acquire) & ~kCompoundSlot;
 }
 
 void Bindings_SetTrigger(Trigger t, uint16_t hid) { Bindings_SetTriggerForPad(0, t, hid); }
@@ -342,11 +392,18 @@ static void CopyPadBindingsAtomic(int dstPad, int srcPad)
 
     for (int a = 0; a < 4; ++a)
         for (int side = 0; side < 2; ++side)
-            StoreSide(g_axisKeys[(size_t)dstPad][(size_t)a][(size_t)side],
-                LoadSide(g_axisKeys[(size_t)srcPad][(size_t)a][(size_t)side]));
+        {
+            std::uint8_t compound = 0;
+            const auto keys = LoadSide(g_axisKeys[srcPad][a][side], &compound);
+            StoreSide(g_axisKeys[dstPad][a][side], keys, compound);
+        }
 
     for (int t = 0; t < 2; ++t)
-        StoreSide(g_triggers[(size_t)dstPad][(size_t)t], LoadSide(g_triggers[(size_t)srcPad][(size_t)t]));
+    {
+        std::uint8_t compound = 0;
+        const auto keys = LoadSide(g_triggers[srcPad][t], &compound);
+        StoreSide(g_triggers[dstPad][t], keys, compound);
+    }
 
     for (int b = 0; b < 15; ++b)
     {
@@ -434,7 +491,8 @@ void Bindings_Capture(BindingsSnapshot& out) noexcept {
     out.midi = halljoy::midi::Get();
     for (int p=0; p<BINDINGS_MAX_GAMEPADS; ++p) {
         for (int a=0; a<4; ++a) out.axes[p][a] = Bindings_GetAxisForPad(p, static_cast<Axis>(a));
-        for (int t=0; t<2; ++t) out.triggers[p][t] = Bindings_GetTriggerKeysForPad(p, static_cast<Trigger>(t));
+        for (int t=0; t<2; ++t)
+            out.triggers[p][t] = Bindings_GetTriggerKeysForPad(p, static_cast<Trigger>(t), &out.triggerCompound[p][t]);
         for (int b=0; b<15; ++b)
             for (std::size_t c=0; c<halljoy::keycode::kMaskChunkCount; ++c)
                 out.buttons[p][b][c] = g_btnMask[p][b][c].load(std::memory_order_acquire);
@@ -444,10 +502,10 @@ void Bindings_Apply(const BindingsSnapshot& snapshot) noexcept {
     halljoy::midi::Publish(snapshot.midi);
     for (int p=0; p<BINDINGS_MAX_GAMEPADS; ++p) {
         for (int a=0; a<4; ++a) {
-            StoreSide(g_axisKeys[p][a][0], snapshot.axes[p][a].minusHids);
-            StoreSide(g_axisKeys[p][a][1], snapshot.axes[p][a].plusHids);
+            StoreSide(g_axisKeys[p][a][0], snapshot.axes[p][a].minusHids, snapshot.axes[p][a].minusCompound);
+            StoreSide(g_axisKeys[p][a][1], snapshot.axes[p][a].plusHids, snapshot.axes[p][a].plusCompound);
         }
-        for (int t=0; t<2; ++t) StoreSide(g_triggers[p][t], snapshot.triggers[p][t]);
+        for (int t=0; t<2; ++t) StoreSide(g_triggers[p][t], snapshot.triggers[p][t], snapshot.triggerCompound[p][t]);
         for (int b=0; b<15; ++b)
             for (std::size_t c=0; c<halljoy::keycode::kMaskChunkCount; ++c)
                 g_btnMask[p][b][c].store(snapshot.buttons[p][b][c], std::memory_order_release);

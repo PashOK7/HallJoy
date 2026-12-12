@@ -16,23 +16,32 @@ float Read(const InputValues& input, std::uint16_t key, std::size_t action) noex
     return input.actionFiltered[action]?input.actionFiltered[action][key]:input.filtered[key];
 }
 
-// A stick direction or trigger takes the strongest key. Values are already curved,
-// so per-key curves decide each key's output range.
-float ReadSide(const InputValues& input, const AxisKeys& keys, std::size_t action) noexcept
+// The strongest independent key competes with the average of the compound group.
+float ReadSide(const InputValues& input, const AxisKeys& keys, std::size_t action,
+    std::uint8_t compound) noexcept
 {
-    // Only bound keys count; a single key returns exactly its own value.
+    if (!AxisBinding::IsCompoundGroup(compound)) compound = 0;
     float most = 0.0f;
     bool any = false;
-    for (const std::uint16_t key : keys)
+    float sum = 0.0f;
+    unsigned members = 0;
+    for (std::size_t i = 0; i < keys.size(); ++i)
     {
-        if (!key)
-            continue;
+        const auto key = keys[i];
+        if (!key) continue;
         const float value = Read(input, key, action);
-        if (!any || value > most)
-            most = value;
-        any = true;
+        if ((compound & (1u << i)) && keycode::IsSupported(key))
+        {
+            sum += std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+            ++members;
+        }
+        else
+        {
+            if (!any || value > most) most = value;
+            any = true;
+        }
     }
-    return most;
+    return members ? std::max(sum / members, most) : most;
 }
 
 bool Pressed(float value) noexcept
@@ -193,8 +202,10 @@ controller::VirtualControllerFrameV1 BuildReport(
     for (std::size_t axis = 0; axis < kAxisCount; ++axis)
     {
         const AxisBinding& binding = configuration.axes[axis];
-        *outputs[axis] = Stick(ResolveAxis(axis, ReadSide(input, binding.minusHids,axis*2),
-            ReadSide(input, binding.plusHids,axis*2+1), configuration, state));
+        *outputs[axis] = Stick(ResolveAxis(axis,
+            ReadSide(input, binding.minusHids, axis * 2, binding.minusCompound),
+            ReadSide(input, binding.plusHids, axis * 2 + 1, binding.plusCompound),
+            configuration, state));
     }
 
     if (input.mouseEnabled)
@@ -211,8 +222,8 @@ controller::VirtualControllerFrameV1 BuildReport(
         }
     }
 
-    report.leftTrigger = Trigger(ReadSide(input, configuration.triggers[0], 8));
-    report.rightTrigger = Trigger(ReadSide(input, configuration.triggers[1], 9));
+    report.leftTrigger = Trigger(ReadSide(input, configuration.triggers[0], 8, configuration.triggerCompound[0]));
+    report.rightTrigger = Trigger(ReadSide(input, configuration.triggers[1], 9, configuration.triggerCompound[1]));
     for (std::size_t button = 0; button < kButtonCount; ++button)
     {
         if (ButtonPressed(configuration, input, button))

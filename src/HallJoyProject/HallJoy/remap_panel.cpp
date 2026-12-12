@@ -71,11 +71,11 @@ static constexpr int REMAP_ID_BLOCK_KEYS_LINK = 1905;
 static const wchar_t* RemapHelp() {
 #ifdef HALLJOY_DISABLE_MIDI
     return UiText(L"Drag a gamepad control onto a keyboard key to bind.\n"
-        L"Shift-drop a control from the gamepad to keep existing bindings.\n"
+        L"Shift-drop to add. Ctrl-drop to combine stick or trigger keys.\n"
         L"Right click a key on the keyboard to unbind.");
 #else
     return UiText(L"Drag a gamepad control or MIDI note onto a keyboard key to bind.\n"
-        L"Shift-drop a control from the gamepad to keep existing bindings.\n"
+        L"Shift-drop to add. Ctrl-drop to combine stick or trigger keys.\n"
         L"Right click a key on the keyboard to unbind.");
 #endif
 }
@@ -1413,6 +1413,12 @@ static bool TryGetKeyUnderCursor(RemapPanelState* st, POINT ptScreen, uint16_t& 
     return false;
 }
 
+static void FindDropKey(HWND panel, RemapPanelState* st, POINT screenPoint, uint16_t& hid, RECT& rect)
+{
+    if (!TryGetKeyUnderCursor(st, screenPoint, hid, rect))
+        FindNearestKey(st, screenPoint, S(panel, 42), hid, rect);
+}
+
 // ---------------- Layout / sizing ----------------
 static void Remap_RequestSettingsSave(HWND hWnd)
 {
@@ -2138,11 +2144,7 @@ static void DragTick(HWND hPanel, RemapPanelState* st, float dt)
     uint16_t hid = 0;
     RECT rcKey{};
 
-    if (!TryGetKeyUnderCursor(st, pt, hid, rcKey))
-    {
-        int thr = S(hPanel, 42);
-        FindNearestKey(st, pt, thr, hid, rcKey);
-    }
+    FindDropKey(hPanel, st, pt, hid, rcKey);
 
     if (hid != 0)
     {
@@ -2482,15 +2484,16 @@ static AxisKeys GetOldHidsForAction(int padIndex, BindAction act)
     return out;
 }
 
-static void ApplyBindingNow(HWND hWnd, RemapPanelState* st, uint16_t newHid, bool appendToExistingHid = false)
+static void ApplyBindingNow(HWND hWnd, RemapPanelState* st, uint16_t newHid, WPARAM modifiers = 0)
 {
     if (!st || newHid == 0) return;
 
     BindAction act = st->dragAction;
     const auto oldHids = GetOldHidsForAction(st->dragPadIndex, act);
 
-    if (appendToExistingHid)
-        BindingActions_AppendForPad(st->dragPadIndex, act, newHid);
+    const bool compound = (modifiers & MK_CONTROL) && BindingAction_IsAnalog(act);
+    if (compound || (modifiers & MK_SHIFT))
+        BindingActions_AppendForPad(st->dragPadIndex, act, newHid, compound);
     else
         BindingActions_ApplyForPad(st->dragPadIndex, act, newHid);
     KeyboardUI_SaveBindingsAfterUserChange(hWnd);
@@ -3154,17 +3157,21 @@ static LRESULT CALLBACK RemapPanelProc(HWND hWnd, UINT msg, WPARAM wParam, LPARA
 
         if (st && st->dragging)
         {
-            uint16_t newHid = st->hoverHid;
-            const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-            bool appendToExistingHid = shiftDown && newHid != 0;
-            if (newHid == 0 && shiftDown)
+            // A drop can arrive before the next animation frame updates the hover.
+            POINT release{ (short)LOWORD(lParam), (short)HIWORD(lParam) };
+            ClientToScreen(hWnd, &release);
+            uint16_t newHid = 0;
+            RECT keyRect{};
+            FindDropKey(hWnd, st, release, newHid, keyRect);
+            const WPARAM modifiers = newHid ? wParam : 0;
+            if (!newHid && (wParam & MK_SHIFT))
                 newHid = kMouseBindHidLButton;
 
             bool bound = (newHid != 0);
 
             if (bound)
             {
-                ApplyBindingNow(hWnd, st, newHid, appendToExistingHid);
+                ApplyBindingNow(hWnd, st, newHid, modifiers);
                 return 0;
             }
 
@@ -3324,6 +3331,45 @@ bool RemapPanel_TestGamepadOnly() {
             passed = state && Remap_HitTestContent(panel, state, {S(panel, 250), S(panel, 80)}) == 0 &&
                 (state->gamepadPacks == REMAP_MAX_GAMEPADS ||
                  Remap_HitTestContent(panel, state, {S(panel, 80), S(panel, 80)}) == REMAP_ID_ADD_GAMEPAD);
+            if (passed)
+            {
+                BindingsSnapshot before;
+                Bindings_Capture(before);
+                const auto drop = [&](BindAction action, std::uint16_t hid, WPARAM modifiers) {
+                    const auto key = CreateWindowW(L"STATIC", L"", WS_CHILD, 0, 0, 40, 30,
+                        owner, nullptr, instance, nullptr);
+                    if (!key) return false;
+                    SetWindowLongPtrW(key, GWLP_USERDATA, hid);
+                    RECT bounds{};
+                    GetWindowRect(key, &bounds);
+                    POINT release{bounds.left + 10, bounds.top + 10};
+                    ScreenToClient(panel, &release);
+                    state->keyBtns = {key};
+                    state->dragging = true;
+                    state->dragAction = action;
+                    state->dragPadIndex = 0;
+                    state->hoverHid = 0; // Release before the animation frame.
+                    SendMessageW(panel, WM_LBUTTONUP, modifiers, MAKELPARAM(release.x, release.y));
+                    DestroyWindow(key);
+                    return !state->dragging;
+                };
+                const auto rx = BindAction::Axis_RX_Plus;
+                const auto lt = BindAction::Trigger_LT;
+                const auto rt = BindAction::Trigger_RT;
+                passed = drop(rx, 7, 0) && drop(rx, 9, MK_CONTROL) &&
+                    drop(rx, 10, MK_SHIFT) && drop(rx, 11, MK_CONTROL) &&
+                    drop(lt, 12, 0) && drop(lt, 13, MK_SHIFT) && drop(lt, 16, MK_CONTROL) &&
+                    drop(rt, 14, 0) && drop(rt, 15, MK_SHIFT) && drop(rt, 17, MK_CONTROL);
+                const auto axis = Bindings_GetAxis(Axis::RX);
+                std::uint8_t leftCompound = 0, rightCompound = 0;
+                const auto left = Bindings_GetTriggerKeysForPad(0, Trigger::LT, &leftCompound);
+                const auto right = Bindings_GetTriggerKeysForPad(0, Trigger::RT, &rightCompound);
+                passed = passed && axis.plusHids == AxisKeys{7, 9, 10, 11} && axis.plusCompound == 0b1011 &&
+                    left == AxisKeys{12, 13, 16} && leftCompound == 0b101 &&
+                    right == AxisKeys{14, 15, 17} && rightCompound == 0b101;
+                Bindings_Apply(before);
+                KeyboardUI_SaveBindingsAfterUserChange(panel);
+            }
         }
         DestroyWindow(owner);
         return passed;

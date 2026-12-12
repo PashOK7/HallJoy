@@ -135,9 +135,12 @@ int main(int argc, char** argv)
         for (auto& axis : replay.config.axes)
         {
             axis.minusHids = {4, 0x483, 0, 0x484};
-            axis.plusHids = {7, 64, 0xffff};
+            axis.plusHids = {7, 64, 0xffff, 63};
+            axis.minusCompound = 0b0011;
+            axis.plusCompound = 0b1010;
         }
-        replay.config.triggers = {AxisKeys{63, 255}, AxisKeys{64, 0x409}};
+        replay.config.triggers = {AxisKeys{63, 255, 7}, AxisKeys{64, 0x409, 4}};
+        replay.config.triggerCompound = {0b011, 0b101};
         for (std::size_t button = 0; button < kButtonCount; ++button)
         {
             const auto key = keys[button % 8];

@@ -117,8 +117,8 @@
 
 ## Текущий baseline и отложенные направления
 
-Публикация по локальной записи: [1.6.19.1](RELEASE_1.6.19.1_PUBLICATION_2026-12-02.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
-2026-12-16 [1.7.0 prep](RELEASE_1.7.0_PREPARATION_2026-12-16.md) MIDI optional. Owner reviewed the latest Windows build.
+Публикация по локальной записи: [1.7.0](RELEASE_1.7.0_PUBLICATION_2026-12-16.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
+2026-12-16 [1.7.0](RELEASE_1.7.0_PUBLICATION_2026-12-16.md): published; EXE 4c7e0896; CPU90%.
 [CritHit C-LAVA 81 PRO](CRITHIT_C_LAVA_81_PRO_2026-12-16.md) USB 19F5:9054 Supported, подтверждена в игре.
 1.7 includes [Ctrl groups](AXIS_MULTIKEY_2026-10-09.md) from #18. Leave #15, #17 and #18 open.
 

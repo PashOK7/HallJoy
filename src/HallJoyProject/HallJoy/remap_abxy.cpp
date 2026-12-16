@@ -35,9 +35,6 @@ static constexpr COLORREF kLetterColor = RGB(255, 255, 255);
 static constexpr float kPadMin = 0.06f;
 static constexpr float kPadMax = 0.20f;
 
-static constexpr float kLetterEmRatio = 0.62f;
-static constexpr float kLetterEmMinPx = 11.0f;
-static constexpr float kLetterEmMaxPx = 20.0f;
 
 static int Clamp255(int v) { return (v < 0) ? 0 : (v > 255) ? 255 : v; }
 
@@ -151,6 +148,6 @@ void RemapABXY_DrawGlyphAA(HDC hdc, const RECT& rc,
     g.FillEllipse(&fill, circle);
     g.DrawEllipse(&border, circle);
 
-    float em = ClampF(circle.Height * kLetterEmRatio, kLetterEmMinPx, kLetterEmMaxPx);
+    float em = circle.Height * 0.62f;
     DrawLetterNoOutline(g, letter, tile, em);
 }

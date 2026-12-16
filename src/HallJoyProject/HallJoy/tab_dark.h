@@ -17,6 +17,7 @@
 #include "halljoy_tab_strip.h"
 #include "win_util.h"
 #include "halljoy_ui_compositor.h"
+#include "ui_font.h"
 #endif
 
 // Dark painter for WC_TABCONTROL on Win10.
@@ -52,7 +53,7 @@ namespace TabDark
             count = std::clamp(static_cast<int>(TabCtrl_GetItemCount(tab)), 0, Capacity);
             HDC dc = GetDC(tab);
             HFONT font = reinterpret_cast<HFONT>(SendMessageW(tab, WM_GETFONT, 0, 0));
-            if (!font) font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+            if (!font) font = static_cast<HFONT>(GetStockObject(SYSTEM_FONT));
             HGDIOBJ original = dc ? SelectObject(dc, font) : nullptr;
             TEXTMETRICW metrics{};
             if (dc) GetTextMetricsW(dc, &metrics);
@@ -168,7 +169,7 @@ namespace TabDark
         FillSafe(hdc, rcBottom, UiTheme::Brush_PanelBg());
 
         HFONT f = (HFONT)SendMessageW(hTab, WM_GETFONT, 0, 0);
-        if (!f) f = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        if (!f) f = (HFONT)GetStockObject(SYSTEM_FONT);
         HGDIOBJ oldFont = SelectObject(hdc, f);
 
         SetBkMode(hdc, TRANSPARENT);
@@ -300,11 +301,18 @@ namespace TabDark
         frame.selected = TabCtrl_GetCurSel(tab);
         frame.camera = IndicatorSource ? IndicatorSource() : -1.f;
         frame.font = reinterpret_cast<HFONT>(SendMessageW(tab, WM_GETFONT, 0, 0));
-        if (!frame.font) frame.font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
-        frame.background = UiTheme::Brush_PanelBg();
-        frame.highlight = UiTheme::Brush_ControlBg();
-        frame.border = PenBorder();
-        frame.accent = PenAccent();
+        if (!frame.font) frame.font = static_cast<HFONT>(GetStockObject(SYSTEM_FONT));
+        const auto previousFont = SelectObject(buffer, frame.font);
+        if (previousFont && previousFont != HGDI_ERROR) {
+            const auto caption = UiRustCaptionFont(buffer);
+            frame.caption_em = caption.em;
+            frame.caption_weight = caption.weight;
+            SelectObject(buffer, previousFont);
+        }
+        frame.background = UiTheme::Color_PanelBg();
+        frame.highlight = UiTheme::Color_ControlBg();
+        frame.border = UiTheme::Color_Border();
+        frame.accent = UiTheme::Color_Accent();
         frame.text = UiTheme::Color_Text();
         frame.muted = UiTheme::Color_TextMuted();
         for (int i = 0; i < count; ++i)
@@ -316,7 +324,12 @@ namespace TabDark
             item.cchTextMax = static_cast<int>(_countof(items[i].title));
             TabCtrl_GetItem(tab, i, &item);
         }
-        halljoy_tab_strip_draw_v1(buffer, &frame, items, count);
+        if (!halljoy_tab_strip_draw_v2(token, &damage, &frame, items, count))
+        {
+            halljoy_ui_compositor_present_v1(token, nullptr, &damage);
+            RestoreDC(target, targetState);
+            return false;
+        }
         // The tab painter owns the border but not the page interior. The
         // reusable buffer can contain a previous page, so exclude it from the copy.
         if (frame.page.right - frame.page.left > 2 && frame.page.bottom - frame.page.top > 2)
@@ -436,7 +449,11 @@ namespace TabDark
             HDC hdc = (HDC)wParam;
             if (hdc)
             {
-                PaintTabControlBuffered(hWnd, hdc);
+#if defined(HALLJOY_RUST_MAPPING)
+                RECT client{}; GetClientRect(hWnd, &client);
+                if (!PaintTabControlRust(hWnd, hdc, client))
+#endif
+                    PaintTabControlBuffered(hWnd, hdc);
                 return 0;
             }
             break;

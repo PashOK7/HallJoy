@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -94,7 +95,7 @@ std::atomic<bool> g_mapReady{false};
 std::atomic<std::uint32_t> g_mappedKeys{0}, g_maxRaw{4095};
 std::array<std::atomic<std::uint8_t>, 256> g_hidAtKeyIndex{};
 std::array<std::atomic<bool>, 256> g_hasHid{};
-std::array<std::atomic<std::uint16_t>, 256> g_milli{};
+std::array<std::atomic<float>, 256> g_depth{};
 std::mutex g_serviceMutex, g_handleMutex, g_rawMutex;
 HANDLE g_thread = nullptr, g_wake = nullptr, g_activeHandle = INVALID_HANDLE_VALUE;
 std::unordered_map<std::uintptr_t, bool> g_rawTargets;
@@ -360,7 +361,7 @@ void ClearVisualAnalog()
     {
         g_hidAtKeyIndex[i].store(0, std::memory_order_relaxed);
         g_hasHid[i].store(false, std::memory_order_relaxed);
-        g_milli[i].store(0, std::memory_order_relaxed);
+        g_depth[i].store(0, std::memory_order_relaxed);
     }
 }
 
@@ -417,8 +418,8 @@ void PublishVisualAnalog(std::uint8_t keyIndex, std::uint16_t raw12)
     const auto hid = g_hidAtKeyIndex[keyIndex].load(std::memory_order_relaxed);
     const auto maxRaw = g_maxRaw.load(std::memory_order_acquire);
     if (!hid || !maxRaw) return;
-    const auto milli = static_cast<std::uint16_t>(std::min<std::uint32_t>(1000, (static_cast<std::uint32_t>(raw12) * 1000u + maxRaw / 2u) / maxRaw));
-    g_milli[hid].store(milli, std::memory_order_release);
+    const auto depth = halljoy_depth_ratio(raw12, maxRaw);
+    g_depth[hid].store(depth, std::memory_order_release);
 }
 
 void ProcessStreamReport(const StreamReport& report, DWORD bytes, Stats* stats)
@@ -573,7 +574,8 @@ void Notify() { if (g_wake) SetEvent(g_wake); }
 bool Present() { return g_present.load(std::memory_order_acquire); }
 bool Connected() { return g_connected.load(std::memory_order_acquire) && g_mapReady.load(std::memory_order_acquire); }
 bool Owns(std::uint16_t hid) { return hid && hid < 256 && Connected() && g_hasHid[hid].load(std::memory_order_acquire); }
-std::uint16_t Get(std::uint16_t hid) { return Owns(hid) ? g_milli[hid].load(std::memory_order_acquire) : 0; }
+float GetDepth(std::uint16_t hid) { return Owns(hid) ? g_depth[hid].load(std::memory_order_acquire) : 0.0f; }
+std::uint16_t Get(std::uint16_t hid) { return static_cast<std::uint16_t>(GetDepth(hid)*1000.0f+0.5f); }
 void Telemetry(NativeAnalogBackendTelemetry* out)
 {
     if (!out) return; *out = {}; out->present = Present(); out->connected = Connected(); out->vendorId = kVendorId; out->productId = kProductId; out->usagePage = kControlUsagePage; out->usage = kControlUsage; out->mappedKeys = g_mappedKeys.load(); out->inputReportBytes = g_inputBytes.load(); out->outputReportBytes = g_outputBytes.load(); out->successfulUpdates = g_pairs.load(); out->failedUpdates = g_failures.load();
@@ -596,6 +598,6 @@ void Titan68TurboDiagnostic_NotifyRawInputReady(bool registered)
 
 const NativeAnalogBackendDescriptor& Titan68TurboDiagnostic_GetNativeBackendDescriptor()
 {
-    static const NativeAnalogBackendDescriptor descriptor{kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor), "titan68-turbo-diagnostic", L"Madlions Titan68 Turbo visual analogue diagnostic", NativeAnalogProtocol::Titan68TurboDiagnostic, NativeAnalogStartPhase::BeforeUap, NativeAnalogBackendFlag_StreamTransport | NativeAnalogBackendFlag_ReversibleControlProbe, &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry};
+    static const NativeAnalogBackendDescriptor descriptor{kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor), "titan68-turbo-diagnostic", L"Madlions Titan68 Turbo visual analogue diagnostic", NativeAnalogProtocol::Titan68TurboDiagnostic, NativeAnalogStartPhase::BeforeUap, NativeAnalogBackendFlag_StreamTransport | NativeAnalogBackendFlag_ReversibleControlProbe, &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, nullptr, nullptr, &GetDepth};
     return descriptor;
 }

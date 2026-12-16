@@ -65,7 +65,12 @@ static std::atomic<int> g_overlayEdgeStrengthPercent{ 50 };
 static std::atomic<int> g_overlayScaleStrengthPercent{ 50 };
 static std::atomic<int> g_overlayLabelStrengthPercent{ 0 };
 static std::atomic<int> g_overlayGlassRimStrengthPercent{ 50 };
-static std::atomic<int> g_overlayRefreshIntervalMs{ 8 };
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" int halljoy_overlay_refresh_interval_v1(int requested);
+static std::atomic<int> g_overlayRefreshIntervalMs{halljoy_overlay_refresh_interval_v1(0)};
+#else
+static std::atomic<int> g_overlayRefreshIntervalMs{8};
+#endif
 static std::atomic<bool> g_overlayAutoStart{ false };
 static std::atomic<bool> g_overlayUseRawDepth{ true };
 static std::atomic<int> g_overlayLabelFontIndex{ 0 };
@@ -75,6 +80,10 @@ static std::atomic<uint32_t> g_overlayLabelColor{ 0xffffffu };
 static HANDLE g_overlayThread = nullptr;
 static SOCKET g_overlayListenSocket = INVALID_SOCKET;
 static constexpr size_t kOverlayMaxConcurrentClients = 16;
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" unsigned halljoy_overlay_slot_v1(unsigned, unsigned);
+extern "C" unsigned halljoy_overlay_idle_ms_v1();
+#endif
 struct OverlayClientSlot
 {
     SOCKET socket = INVALID_SOCKET;
@@ -534,7 +543,7 @@ const ctx=canvas.getContext('2d',{alpha:true,desynchronized:true});
 const displayed=new Map();
 let latest=null,layoutKey='',visualStyleKey='',lastRefreshMs=1;
 let dpr=1,cw=0,ch=0,boardW=1,boardH=1,scale=1,ox=0,oy=0;
-let polling=false;
+let polling=false,nextPollAt=0;
 let perfFrames=0,perfFetches=0,perfFetch=0,perfRender=0,perfLayout=0,lastPerfReport=performance.now();
 let perfSpriteHits=0,perfSpriteMisses=0,perfLabelMisses=0,lastRenderTime=performance.now();
 let perfSpriteBuild=0,perfLabelBuild=0;
@@ -941,7 +950,9 @@ function drawBloomAura(k,v,c,stg){
   ctx.restore();
 }
 function render(){
-  const start=performance.now();let redraw=resize();
+  const start=performance.now();
+  if(start>=nextPollAt)poll(start);
+  let redraw=resize();
   const dt=Math.max(1,Math.min(100,start-lastRenderTime));lastRenderTime=start;
   if(syntheticMode&&latest)syntheticApply(latest,start);
   const s=latest;
@@ -982,11 +993,10 @@ function render(){
   if(now-lastPerfReport>5000){fetch('/client_perf?frames='+perfFrames+'&fetches='+perfFetches+'&fetch_us='+Math.round(perfFetch)+'&render_us='+Math.round(perfRender)+'&layout_us='+Math.round(perfLayout)+'&sprite_hits='+perfSpriteHits+'&sprite_misses='+perfSpriteMisses+'&label_misses='+perfLabelMisses+'&sprite_build_us='+Math.round(perfSpriteBuild)+'&label_build_us='+Math.round(perfLabelBuild),{cache:'no-store'}).catch(()=>{});perfFrames=0;perfFetches=0;perfFetch=0;perfRender=0;perfLayout=0;perfSpriteHits=0;perfSpriteMisses=0;perfLabelMisses=0;perfSpriteBuild=0;perfLabelBuild=0;lastPerfReport=now;}
   requestAnimationFrame(render);
 }
-async function poll(){
-  if(polling)return;polling=true;
+async function poll(fetchStart){
+  if(polling||(syntheticMode&&latest))return;
+  polling=true;
   try{
-    if(syntheticMode&&latest){polling=false;setTimeout(poll,1000);return;}
-    const fetchStart=performance.now();
     const response=await fetch('/state',{cache:'no-store'});
     if(response.status===401){await fetch('/',{cache:'no-store'});throw new Error('session refreshed');}
     if(!response.ok)throw new Error('state fetch failed');
@@ -994,11 +1004,13 @@ async function poll(){
     if(syntheticMode&&latest&&latest.settings)latest.settings.refreshMs=1;
     lastRefreshMs=Math.max(1,Math.min(250,((latest.settings||{}).refreshMs||1)));
     perfFetch+=(performance.now()-fetchStart)*1000;perfFetches++;
-  }catch(e){}
-  polling=false;setTimeout(poll,Math.max(1,Math.min(250,lastRefreshMs||1)));
+    nextPollAt=fetchStart+lastRefreshMs;
+  }catch(e){
+    nextPollAt=performance.now()+Math.max(250,lastRefreshMs);
+  }finally{polling=false;}
 }
 addEventListener('resize',()=>{resize();layoutKey='';});
-resize();poll();requestAnimationFrame(render);
+resize();requestAnimationFrame(render);
 </script>
 </body>
 </html>)HTML";
@@ -1711,17 +1723,32 @@ static void OverlayReapCompletedClientWorkers()
 
 static bool OverlayStartClientWorker(SOCKET client)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    DWORD timeoutMs = halljoy_overlay_idle_ms_v1();
+#else
     DWORD timeoutMs = 5000;
+#endif
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs),
         sizeof(timeoutMs));
     setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeoutMs),
         sizeof(timeoutMs));
 
     std::lock_guard<std::mutex> lock(g_overlaySocketMutex);
+#if defined(HALLJOY_RUST_MAPPING)
+    unsigned occupied = 0;
+    for (unsigned i = 0; i < g_overlayClients.size(); ++i)
+        if (g_overlayClients[i].thread || g_overlayClients[i].socket != INVALID_SOCKET)
+            occupied |= 1u << i;
+    const auto index = halljoy_overlay_slot_v1(occupied, !g_overlayRunning.load(std::memory_order_acquire));
+    if (index < g_overlayClients.size())
+    {
+        auto& slot = g_overlayClients[index];
+#else
     for (OverlayClientSlot& slot : g_overlayClients)
     {
         if (slot.thread || slot.socket != INVALID_SOCKET)
             continue;
+#endif
         slot.socket = client;
         slot.thread = CreateThread(nullptr, 0, OverlayClientThreadProc, &slot, 0, nullptr);
         if (!slot.thread)
@@ -2388,12 +2415,17 @@ void OverlayServer_SetEffectStrengthPercent(uint32_t flag, int percent)
 
 int OverlayServer_GetRefreshIntervalMs()
 {
-    return std::clamp(g_overlayRefreshIntervalMs.load(std::memory_order_acquire), 1, 250);
+    return g_overlayRefreshIntervalMs.load(std::memory_order_acquire);
 }
 
 void OverlayServer_SetRefreshIntervalMs(int ms)
 {
-    g_overlayRefreshIntervalMs.store(std::clamp(ms, 1, 250), std::memory_order_release);
+#if defined(HALLJOY_RUST_MAPPING)
+    const int interval = halljoy_overlay_refresh_interval_v1(ms);
+#else
+    const int interval = std::clamp(ms, 1, 250);
+#endif
+    g_overlayRefreshIntervalMs.store(interval, std::memory_order_release);
 }
 
 bool OverlayServer_GetAutoStart()

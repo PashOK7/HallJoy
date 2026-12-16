@@ -1,4 +1,7 @@
 #pragma once
+
+inline constexpr float kBoundGlyphPadding = 0.075f;
+inline constexpr float kDragGlyphPadding = 0.135f;
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>

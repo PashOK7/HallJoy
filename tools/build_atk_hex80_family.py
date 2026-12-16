@@ -146,6 +146,8 @@ MODELS = [
     dict(id='rs6cube', path='atk_68_v4', hid=('same', 'atk_68'), product='ATK-RS6CUBE', name='ATK RS6 Cube', model='RS6 Cube'),
     dict(id='68rx', path='atk68_rx', hid='keymap', product='ATK-68RX', name='ATK68 RX', model='68 RX'),
     dict(id='rs6air', path='rs6_air', hid='keymap', product='ATK-RS6AIR', name='ATK RS6 Air', model='RS6 Air'),
+    dict(id='rs6v2', path='rs6_v2', hid='keymap', product='ATK-RS6V2', name='ATK RS6 V2', model='RS6 V2',
+         facts='hub-rs6-v2-facts.json', hub='https://bpcdn.atkgear.com/hub-v3/production/3.2.35/'),
     dict(id='edge75', path='edge75', extra_paths=['edge75_v2'], hid=('template', standard_75(True, True)),
          product='ATK-EDGE75', name='ATK EDGE 75 HE', model='EDGE 75 HE'),
     dict(id='rs7v2', path='rs7_v2', hid=('template', standard_75(True, False)), product='ATK-RS7V2',
@@ -252,7 +254,8 @@ def build():
     facts, facts_src = read('hub-facts.json')
     reports, models = [], []
     for spec in MODELS:
-        fact = facts['models'][spec['path']]
+        fact, fact_source = (read(spec['facts']) if 'facts' in spec else
+                             (facts['models'][spec['path']], facts_src))
         pids = list(fact['pids'])
         for extra in spec.get('extra_paths', []):
             other = facts['models'][extra]
@@ -269,17 +272,19 @@ def build():
             slots[r * cols + c] = hid
         keys, omitted = layout(spec, hids)
         variant = spec.get('variant', 'ANSI')
-        sources = [dict(read(f'keymap-{p}.json')[1], url=f'{HUB}keymaps/{p}.json')
+        sources = [dict(read(f'keymap-{p}.json')[1], url=f'{spec.get("hub", HUB)}keymaps/{p}.json')
                    for p in [spec['path']] + spec.get('extra_paths', [])]
         if spec['hid'] == 'demo':
             sources.append(dict(read('demo-rs6.json')[1], url=HUB + 'demo/rs6.json'))
         if isinstance(spec['hid'], tuple) and spec['hid'][0] == 'same':
             sources.append(dict(read(f'keymap-{spec["hid"][1]}.json')[1], url=f'{HUB}keymaps/{spec["hid"][1]}.json'))
-        sources.append(dict(facts_src, url=facts['source']))
+        sources.append(dict(fact_source, url=fact.get('source', facts['source'])))
         method = {'keymap': 'hub factory defaults (consistent with geometry)', 'demo': 'RS6 device dump'}.get(
             spec['hid'] if isinstance(spec['hid'], str) else '',
             'sibling keymap with identical geometry' if isinstance(spec['hid'], tuple) and spec['hid'][0] == 'same'
             else 'standard position in the official geometry (hub defaults are a shifted 68% template)')
+        if 'facts' in spec:
+            method = 'factory assignments from the official firmware and geometry from the published keymap'
         report = dict(schema=1, id=f'atk_{spec["id"]}_{variant.lower()}', brand='ATK', model=spec['model'],
                       variant=variant, name=f'ATK {spec["model"]} {variant}', status='ready', unresolved=[], keys=keys,
                       omitted=omitted, sources=sources, identity=dict(protocol='hex80', products=[spec['product']]),
@@ -288,7 +293,8 @@ def build():
                              'Implemented; awaiting hardware testing. No device was used.'])
         pipeline.validate_report(report)
         reports.append(report)
-        models.append(dict(spec=spec, pids=sorted(set(pids)), slots=slots, provider=fact['provider']))
+        models.append(dict(spec=spec, pids=sorted(set(pids)), slots=slots, provider=fact['provider'],
+                           fallback=fact.get('fallbackTravelMax', 0)))
     return merge_identical(reports), models
 
 
@@ -303,7 +309,11 @@ def merge_identical(reports):
         first = dict(members[0])
         if len(members) > 1:
             first['model'] = ' + '.join(m['model'] for m in members)
-            first['name'] = f'ATK {first["model"]} {first["variant"]}'
+            # Keep the saved preset name stable when a verified alias shares its exact geometry.
+            if first['id'] == 'atk_rs6_ansi':
+                first['name'] = 'ATK RS6 + RS6 Ultra + RS6 Air ANSI'
+            else:
+                first['name'] = f'ATK {first["model"]} {first["variant"]}'
             first['identity'] = dict(protocol='hex80', products=[p for m in members for p in m['identity']['products']])
             seen, sources = set(), []
             for m in members:
@@ -335,8 +345,9 @@ def header(models):
         out.append(f'inline constexpr std::array<std::uint16_t, {len(m["slots"])}> {sym}SlotToHid{{{{ {values} }}}};')
         fixed = FIXED_TRAVEL.get(spec['id'], 0)
         deadzone = 3 if fixed else 8
+        fallback = f', {m["fallback"]}' if m['fallback'] else ''
         out.append(f'inline constexpr Model {sym}Model{{ L"{spec["name"]}", "{spec["product"]}", {sym}Pids.data(), '
-                   f'{sym}Pids.size(), {len(m["slots"])}, {sym}SlotToHid.data(), {fixed}, {deadzone}, false }};')
+                   f'{sym}Pids.size(), {len(m["slots"])}, {sym}SlotToHid.data(), {fixed}, {deadzone}, false{fallback} }};')
         out.append('')
     out.append(f'inline constexpr std::array<const Model*, {len(names)}> kAtkFamilyModels{{{{')
     out += [f'    &{n},' for n in names]
@@ -357,7 +368,14 @@ def main():
     for path, data in outputs.items():
         if args.write:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+            before = path.read_bytes() if path.exists() else None
+            if before != data:
+                if before is None:
+                    with path.open('xb') as output:
+                        output.write(data)
+                else:
+                    common.require(path.read_bytes() == before, f'Changed before writing: {path}')
+                    path.write_bytes(data)
         else:
             common.require(path.exists() and path.read_bytes() == data, 'Generated output differs: ' + path.name)
     for m in models:

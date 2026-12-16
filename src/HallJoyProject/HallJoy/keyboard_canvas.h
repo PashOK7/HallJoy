@@ -27,6 +27,12 @@ void WarmUpAsync();
 bool WaitForWarmUp(DWORD timeoutMs, HWND serveWindow = nullptr, UINT serveMessage = 0);
 void JoinWarmUp();
 
+// Finish visible native damage before the first posted preview frame.
+void PaintVisibleWindow(HWND root);
+
+// GetMessage semantics with a bounded input/timer turn after each present.
+BOOL NextUiMessage(MSG& msg);
+
 // Draws the full scene. rt is in canvas client coordinates (DIPs == pixels).
 // Returns true while an animation still needs the next frame.
 using PaintCallback = bool (*)(HWND canvas, ID2D1RenderTarget* rt, void* context);
@@ -41,6 +47,11 @@ void Destroy(HWND canvas);
 // Requests one frame. Cheap and safe to call at any rate from the UI thread.
 void RequestFrame(HWND canvas);
 bool UsesRustPacing(HWND canvas);
+
+// A monitor-paced owner can lay out and paint in the same display callback.
+// Its display frames also satisfy regular invalidations until it releases ownership.
+void SetExternalDisplayFrames(HWND canvas, bool enabled);
+void PaintDisplayFrame(HWND canvas);
 #if defined(HALLJOY_RUST_MAPPING)
 void EnableRustPacing(bool enabled);
 bool TestFramePacer();

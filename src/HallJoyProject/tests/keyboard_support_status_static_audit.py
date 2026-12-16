@@ -53,7 +53,7 @@ def main() -> int:
     require('#include "community_links.h"' in ui and 'GLOB_ID_DISCORD, &st->rcDiscord' in ui and
             'L"HallJoy on Discord"' in ui and 'ShellExecuteW(hWnd, L"open", kDiscordInviteUrl' in ui,
             "Global settings has a permanent retained Discord card sharing the banner invite")
-    require('std::min(x + sliderW + gap + chipW, x + S(hWnd, 480))' in ui and
+    require('std::min(right, x + S(hWnd, 480))' in ui and
             'communityRight - x < S(hWnd, 440)' in ui,
             "community card has a DPI-scaled width cap and preserves narrow-window stacking")
     require(ui.index('st->rcCommunity = RECT{') < ui.index('st->rcGlobalProfile = RECT{'),

@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -284,7 +285,7 @@ void Run(const std::wstring& path) {
             if (!hid) continue;
             const auto stroke = proto::SlotStroke(depth.data(), slot);
             const auto milli = proto::ToMilli(stroke);
-            g_depth.Publish(static_cast<std::uint8_t>(slot + 1), milli, now);
+            g_depth.PublishDepth(static_cast<std::uint8_t>(slot + 1), halljoy_depth_ratio(stroke,proto::kFullScaleStroke), now);
             if (InputTrace_IsBound(hid))
                 InputTrace_Source("alumix68", static_cast<unsigned>(slot), 0, stroke, milli, hid);
         }
@@ -353,6 +354,9 @@ void Notify() {
 bool Present() { return g_present.load(); }
 bool Connected() { return g_connected.load(); }
 bool Owns(std::uint16_t hid) { return Connected() && g_depth.Owns(hid); }
+float GetDepth(std::uint16_t hid) {
+    return Owns(hid) ? g_depth.ReadDepth(hid, GetTickCount64(), kRetentionMs).value : 0.0f;
+}
 std::uint16_t Get(std::uint16_t hid) {
     if (!Owns(hid)) return 0;
     return g_depth.Read(hid, GetTickCount64(), kRetentionMs).milli;
@@ -395,6 +399,6 @@ const NativeAnalogBackendDescriptor& RedSquareAlumix68_GetNativeBackendDescripto
         NativeAnalogProtocol::RedSquareAlumix68,
         NativeAnalogStartPhase::AfterRealtime,
         NativeAnalogBackendFlag_PolledTransport,
-        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_depth.Observations(sink); }};
+        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_depth.Observations(sink); }, nullptr, &GetDepth};
     return d;
 }

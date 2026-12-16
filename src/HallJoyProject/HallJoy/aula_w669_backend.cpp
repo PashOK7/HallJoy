@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -18,6 +19,7 @@
 #include "physical_analog_state.h"
 #include "stability_trace.h"
 #include "support_log.h"
+#include "support_notice_catalog.h"
 #include "worker_join_policy.h"
 #include "worker_exception_barrier.h"
 
@@ -35,6 +37,17 @@
 
 #pragma comment(lib, "setupapi.lib")
 #pragma comment(lib, "hid.lib")
+
+#if defined(HALLJOY_RUST_MAPPING)
+struct W669Port {
+    void* port;
+    bool (*cancelled)();
+    bool (*send)(void*, const uint8_t*);
+    int32_t (*read)(void*, uint8_t*, uint32_t);
+};
+extern "C" bool halljoy_w669_stream_v1(W669Port*, const uint8_t*, bool, uint16_t, void*,
+    bool (*)(void*, uint32_t, const uint16_t*));
+#endif
 
 namespace
 {
@@ -341,10 +354,17 @@ private:
     Candidate candidate_; bool exclusive_ = false, control_ = false; Handle handle_{};
 };
 
+bool UsesWin68PhysicalMap(const Candidate& candidate, const Proof& proof)
+{
+    return IsStandardUsb(candidate.attributes) && HasW669Shape(candidate.caps) &&
+        proof.factoryProfile == aula_w669::FactoryLayoutProfile::Si2828Win68;
+}
+
 template<class Transport>
 bool ReceiveTravel(Transport& s, const Candidate& candidate, Proof& proof)
 {
-    if (!s.Send(aula_w669::BuildTravelInfoRequest()))
+    const auto request = aula_w669::BuildTravelInfoRequest(proof.win68Physical);
+    if (!s.Send(request))
     {
         LogAttempt(candidate, proof, "travel_query", "write_failed", GetLastError());
         return false;
@@ -367,7 +387,18 @@ bool ReceiveTravel(Transport& s, const Candidate& candidate, Proof& proof)
             LogAttempt(candidate, proof, "travel_query", "read_failed", error);
             return false;
         }
-        if (aula_w669::DecodeTravelInfo(r.data(), r.size(), &proof.travel))
+        const bool valid = aula_w669::DecodeTravelInfo(r.data(), r.size(), &proof.travel,
+            proof.win68Physical);
+        if (proof.win68Physical && (valid || !invalidDescriptorLogged) &&
+            r[0] == 1 && r[1] == 0x21 && r[6] == 0x04)
+        {
+            char line[160]{};
+            sprintf_s(line, "trace.w669.win68_travel request_length=%u declared_length=%u maximum=%u unit=%u format=%u valid=%u",
+                unsigned(request[5]), unsigned(r[5]), unsigned(r[7]) | (unsigned(r[10]) << 8),
+                unsigned(r[8]), unsigned(r[11]), unsigned(valid));
+            SupportLog_Trace(line);
+        }
+        if (valid)
         {
             LogAttempt(candidate, proof, "travel_query", "valid");
             return true;
@@ -481,16 +512,9 @@ bool ReceiveMap(Transport& s, aula_w669::FactoryLayoutProfile profile,
     return false;
 }
 
-bool UsesWin68PhysicalMap(const Candidate& candidate, const Proof& proof)
-{
-    return IsStandardUsb(candidate.attributes) && HasW669Shape(candidate.caps) &&
-        proof.factoryProfile == aula_w669::FactoryLayoutProfile::Si2828Win68;
-}
-
 template<class Transport>
 bool PrepareMap(Transport& s, const Candidate& candidate, Proof& proof)
 {
-    proof.win68Physical = UsesWin68PhysicalMap(candidate, proof);
     if (proof.win68Physical)
     {
         proof.map = aula_w669::FactoryMap(proof.factoryProfile);
@@ -545,6 +569,7 @@ bool ProveTransport(Transport& s, const Candidate& c, Proof& proof)
     }
     LogAttempt(c, proof, "identity", proof.firmwareIdentity ? "firmware_reply" :
         proof.factoryProfile == aula_w669::FactoryLayoutProfile::Unknown ? "unresolved" : "usb_product_fallback");
+    proof.win68Physical = UsesWin68PhysicalMap(c, proof);
     if (!ReceiveTravel(s, c, proof) || !PrepareMap(s, c, proof)) return false;
     proof.mapped = aula_w669::MappedKeyCount(proof.map);
     return true;
@@ -576,8 +601,8 @@ void Publish(std::uint8_t row, std::uint8_t column, std::uint16_t travel,
     const std::size_t position = std::size_t(row) * aula_w669::kColumns + column;
     const std::uint8_t hid = proof.map[position];
     if (hid == 0) return;
-    g_physical.Publish(static_cast<std::uint8_t>(position+1),
-        aula_w669::ToMilli(travel, proof.travel.maximum),GetTickCount64());
+    const bool changed = g_physical.PublishDepth(static_cast<std::uint8_t>(position+1),
+        halljoy_depth_ratio(travel, proof.travel.maximum),GetTickCount64());
     const auto milli=g_physical.Read(hid,GetTickCount64(),~std::uint64_t{0}).milli;
     const auto old = g_milli[hid].exchange(milli, std::memory_order_relaxed);
     g_owned[hid].store(1, std::memory_order_relaxed);
@@ -587,7 +612,7 @@ void Publish(std::uint8_t row, std::uint8_t column, std::uint16_t travel,
         else g_active.fetch_sub(1, std::memory_order_relaxed);
     }
     g_updates.fetch_add(1, std::memory_order_relaxed); g_lastMs.store(GetTickCount64(), std::memory_order_relaxed);
-    if (old != milli) RealtimeLoop_NotifyInputChangedAt(qpc);
+    if (changed) RealtimeLoop_NotifyInputChangedAt(qpc);
 }
 
 void Clear()
@@ -637,6 +662,7 @@ bool RunSession(const Candidate& c, Proof proof, Transport& s)
     }
     proof.deviceInfo = sessionInfo;
     proof.firmwareIdentity = sessionFirmwareIdentity;
+    proof.win68Physical = UsesWin68PhysicalMap(c, proof);
     if (!ReceiveTravel(s, c, proof) || !PrepareMap(s, c, proof)) return false;
     { std::lock_guard<std::mutex> lock(g_handleMutex); g_activeHandle = s.Native(); }
     // Unregister before `s` closes the handle on every return path, so Stop()
@@ -653,9 +679,11 @@ bool RunSession(const Candidate& c, Proof proof, Transport& s)
     g_inputBytes.store(c.caps.InputReportByteLength); g_outputBytes.store(c.caps.OutputReportByteLength);
     g_mapped.store(static_cast<std::uint32_t>(aula_w669::MappedKeyCount(proof.map)));
     QueryPollRate(s);
+#if !defined(HALLJOY_RUST_MAPPING)
     std::array<std::uint8_t, aula_w669::kColumns> mask{};
     for (std::size_t pos = 0; pos < proof.map.size(); ++pos)
         if (proof.map[pos]) mask[pos % aula_w669::kColumns] |= static_cast<std::uint8_t>(1u << (pos / aula_w669::kColumns));
+#endif
     Clear();
     for(std::size_t pos=0;pos<proof.map.size();++pos)
     {
@@ -670,26 +698,38 @@ bool RunSession(const Candidate& c, Proof proof, Transport& s)
         LogAttempt(c, proof, "subscribe", "cancelled");
         return false;
     }
+    const auto announce = [&]() {
+        LogAttempt(c, proof, "subscribe", "enabled");
+        if (proof.win68Physical)
+        {
+            LogAttempt(c, proof, "stream_read", "waiting_for_first_sample");
+        }
+        else
+        {
+            g_verifiedLayoutToken.store(LayoutToken(proof), std::memory_order_release);
+            g_connected.store(true, std::memory_order_release);
+        }
+        DebugLog_Write(L"[aula.w669.session] subscribed vid=%04X pid=%04X firmware_product=%hs profile=%ls max=%u mapped=%u mode=%ls exclusive=%d strategy=live_subscription_only snapshot_publish=disabled",
+            c.attributes.VendorID, c.attributes.ProductID,
+            proof.deviceInfo.product.data(), ProfileName(proof.factoryProfile),
+            proof.travel.maximum, g_mapped.load(),
+            proof.useControlWrite ? L"control" : L"write", proof.exclusive ? 1 : 0);
+        {
+            char line[200]{};
+            _snprintf_s(line, _TRUNCATE, "trace.session w669 vid=%04X pid=%04X product=%s profile=%ls max=%u floor=%u mapped=%u",
+                c.attributes.VendorID, c.attributes.ProductID, proof.deviceInfo.product.data(),
+                ProfileName(proof.factoryProfile), proof.travel.maximum, aula_w669::ReleaseFloor(proof.travel), g_mapped.load());
+            SupportLog_Trace(line);
+        }
+    };
+#if !defined(HALLJOY_RUST_MAPPING)
     if (!s.Send(aula_w669::BuildSubscriptionRequest(mask)))
     {
         LogAttempt(c, proof, "subscribe", "write_failed", GetLastError());
         return false;
     }
-    LogAttempt(c, proof, "subscribe", "enabled");
-    g_verifiedLayoutToken.store(LayoutToken(proof), std::memory_order_release);
-    g_connected.store(true, std::memory_order_release);
-    DebugLog_Write(L"[aula.w669.session] connected vid=%04X pid=%04X firmware_product=%hs profile=%ls max=%u mapped=%u mode=%ls exclusive=%d strategy=live_subscription_only snapshot_publish=disabled",
-        c.attributes.VendorID, c.attributes.ProductID,
-        proof.deviceInfo.product.data(), ProfileName(proof.factoryProfile),
-        proof.travel.maximum, g_mapped.load(),
-        proof.useControlWrite ? L"control" : L"write", proof.exclusive ? 1 : 0);
-    {
-        char line[200]{};
-        _snprintf_s(line, _TRUNCATE, "trace.session w669 vid=%04X pid=%04X product=%s profile=%ls max=%u floor=%u mapped=%u",
-            c.attributes.VendorID, c.attributes.ProductID, proof.deviceInfo.product.data(),
-            ProfileName(proof.factoryProfile), proof.travel.maximum, aula_w669::ReleaseFloor(proof.travel), g_mapped.load());
-        SupportLog_Trace(line);
-    }
+    announce();
+#endif
     std::uint64_t previousUs = 0, intervalSum = 0, intervalCount = 0, maxInterval = 0;
     std::uint64_t lastRollup = GetTickCount64(), lastRollupLive = g_liveEvents.load();
     // Release evidence for the support log (aggregate counts only): presses
@@ -732,10 +772,183 @@ bool RunSession(const Candidate& c, Proof proof, Transport& s)
     const auto diagnosticStartedMs = GetTickCount64();
     const auto diagnosticStartedLive = g_liveEvents.load(std::memory_order_relaxed);
 #endif
-    unsigned consecutiveReadFailures = 0;
     bool sampled = false;
     bool invalidStreamLogged = false;
     unsigned peakActive = 0;
+    const auto onSample = [&](const aula_w669::LiveEvent& event, std::uint16_t travel) {
+        const auto nowUs = NowUs();
+        if (previousUs && nowUs > previousUs) { const auto d = nowUs - previousUs; intervalSum += d; ++intervalCount; maxInterval = std::max(maxInterval, d); }
+        previousUs = nowUs; LARGE_INTEGER qpc{}; QueryPerformanceCounter(&qpc);
+#if defined(HALLJOY_DIAGNOSTIC)
+        const std::size_t position = std::size_t(event.row) * aula_w669::kColumns + event.column;
+        const std::uint8_t diagnosticHid = proof.map[position];
+        const std::uint16_t diagnosticOld = diagnosticHid ?
+            g_milli[diagnosticHid].load(std::memory_order_relaxed) : 0;
+#endif
+        const std::size_t eventPosition = std::size_t(event.row) * aula_w669::kColumns + event.column;
+        if (travel != event.travel) ++flooredEvents;
+        if (proof.map[eventPosition])
+        {
+            if (!lastRaw[eventPosition] && travel) ++pressEdges;
+            const bool released = lastRaw[eventPosition] && !travel;
+            if (released) ++releaseEdges;
+            lastRaw[eventPosition] = travel;
+            lastEventMs[eventPosition] = GetTickCount64();
+            if (proof.win68Physical && released && releaseEdges <= 2)
+                reportRelease(lastEventMs[eventPosition]);
+        }
+        Publish(event.row, event.column, travel, proof, qpc.QuadPart);
+        if (!sampled && proof.map[eventPosition])
+        {
+            if (proof.win68Physical)
+            {
+                g_verifiedLayoutToken.store(LayoutToken(proof), std::memory_order_release);
+                g_connected.store(true, std::memory_order_release);
+                RealtimeLoop_NotifyInputChangedAt(qpc.QuadPart);
+            }
+            LogAttempt(c, proof, "stream_read", "first_valid_sample");
+            sampled = true;
+        }
+        if (proof.win68Physical)
+        {
+            const auto active = g_active.load(std::memory_order_relaxed);
+            if (active > peakActive)
+            {
+                peakActive = active;
+                SupportLog_Event("w669.peak_simultaneous", peakActive);
+            }
+        }
+        InputTrace_Source("w669", event.row, event.column, event.travel,
+            aula_w669::ToMilli(travel, proof.travel.maximum), proof.map[eventPosition]);
+        g_liveEvents.fetch_add(1, std::memory_order_relaxed);
+#if defined(HALLJOY_DIAGNOSTIC)
+        if (diagnosticHid)
+        {
+            const auto diagnosticMilli = aula_w669::ToMilli(event.travel, proof.travel.maximum);
+            ++diagnosticEvents[diagnosticHid];
+            if (event.travel && diagnosticMax[diagnosticHid] == 0) ++diagnosticUnique;
+            diagnosticMin[diagnosticHid] = std::min(diagnosticMin[diagnosticHid], event.travel);
+            diagnosticMax[diagnosticHid] = std::max(diagnosticMax[diagnosticHid], event.travel);
+            diagnosticMaxRaw = std::max(diagnosticMaxRaw, event.travel);
+            if (event.travel)
+                diagnosticMinPositiveRaw = std::min(diagnosticMinPositiveRaw, event.travel);
+            if (diagnosticOld == 0 && diagnosticMilli != 0) ++diagnosticPositiveEdges;
+            if (diagnosticOld != 0 && diagnosticMilli == 0)
+            {
+                ++diagnosticZeroEdges;
+                ++diagnosticReleases[diagnosticHid];
+            }
+            diagnosticPeakActive = std::max(diagnosticPeakActive, g_active.load(std::memory_order_relaxed));
+        }
+#endif
+    };
+    const auto onMalformed = [&]() {
+        if (IsStandardUsb(c.attributes) && !invalidStreamLogged) {
+            LogAttempt(c, proof, "stream_read", "malformed_live_report");
+            invalidStreamLogged = true;
+        }
+    };
+    const auto onTick = [&]() {
+        const auto nowMs = GetTickCount64();
+        if (nowMs - lastRollup >= 1000)
+        {
+            const auto total = g_updates.load(); const auto live = g_liveEvents.load();
+            const auto delta = live - lastRollupLive;
+            g_hz10.store(static_cast<std::uint32_t>(delta * 10000ull / std::max<ULONGLONG>(1, nowMs - lastRollup)));
+            if (intervalCount) { g_avgUs.store(static_cast<std::uint32_t>(intervalSum / intervalCount)); g_maxUs.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(maxInterval, 0xffffffffull))); }
+            DebugLog_WriteBuffered(L"[aula.w669.telemetry] live_event_hz=%.1f live_events=%llu publications=%llu active=%u mapped=%u avg_event_interval_us=%u max_event_interval_us=%u failures=%llu last_age_ms=%llu",
+                g_hz10.load() / 10.0, static_cast<unsigned long long>(live),
+                static_cast<unsigned long long>(total), g_active.load(), g_mapped.load(),
+                g_avgUs.load(), g_maxUs.load(), static_cast<unsigned long long>(g_failures.load()),
+                static_cast<unsigned long long>(g_lastMs.load() ? nowMs - g_lastMs.load() : 0));
+#if defined(HALLJOY_DIAGNOSTIC)
+            DebugLog_WriteBuffered(L"[aula.w669.diagnostic] elapsed_ms=%llu unique_pressed_keys=%u peak_simultaneous=%u positive_edges=%llu release_to_zero_edges=%llu min_positive_raw=%u max_raw=%u active_now=%u",
+                static_cast<unsigned long long>(nowMs - diagnosticStartedMs), diagnosticUnique,
+                diagnosticPeakActive, static_cast<unsigned long long>(diagnosticPositiveEdges),
+                static_cast<unsigned long long>(diagnosticZeroEdges),
+                diagnosticMinPositiveRaw == 0xffff ? 0 : diagnosticMinPositiveRaw,
+                diagnosticMaxRaw, g_active.load(std::memory_order_relaxed));
+#endif
+            lastRollup = nowMs; lastRollupLive = live;
+        }
+        if (nowMs - lastReleaseLog >= 10000)
+        {
+            reportRelease(nowMs);
+            lastReleaseLog = nowMs;
+        }
+    };
+#if defined(HALLJOY_RUST_MAPPING)
+    struct Adapter {
+        Transport* session;
+        DWORD readError{}, writeError{}, unsubscribeError{};
+        unsigned consecutive{};
+    } state{ &s };
+    W669Port port{
+        &state,
+        [] { return g_stop.load(std::memory_order_acquire); },
+        [](void* opaque, const uint8_t* bytes) -> bool {
+            auto& host = *static_cast<Adapter*>(opaque);
+            aula_w669::Report command{};
+            std::memcpy(command.data(), bytes, command.size());
+            const bool sent = host.session->Send(command);
+            auto& error = command[6] == 2 ? host.writeError : host.unsubscribeError;
+            error = sent ? ERROR_SUCCESS : GetLastError();
+            return sent;
+        },
+        [](void* opaque, uint8_t* bytes, uint32_t timeout) -> int32_t {
+            auto& host = *static_cast<Adapter*>(opaque);
+            aula_w669::Report reply{};
+            if (host.session->Read(&reply, timeout)) {
+                std::memcpy(bytes, reply.data(), reply.size());
+                host.consecutive = 0;
+                host.readError = 0;
+                return 1;
+            }
+            const auto e = GetLastError();
+            if (e == WAIT_TIMEOUT || g_stop.load(std::memory_order_acquire)) return 0;
+            g_failures.fetch_add(1, std::memory_order_relaxed);
+            host.readError = e;
+            ++host.consecutive;
+            return e == ERROR_DEVICE_NOT_CONNECTED || e == ERROR_INVALID_HANDLE ||
+                e == ERROR_BAD_COMMAND || e == ERROR_GEN_FAILURE || e == ERROR_FILE_NOT_FOUND ||
+                e == ERROR_OPERATION_ABORTED ? -2 : -1;
+        }
+    };
+    bool enabled = false;
+    auto observe = [&](uint32_t kind, const uint16_t* data) -> bool {
+        switch (kind) {
+        case 0:
+            enabled = true;
+            announce();
+            return true;
+        case 1:
+            onSample({ static_cast<uint8_t>(data[0]), static_cast<uint8_t>(data[1]), data[2], 0 }, data[3]);
+            break;
+        case 2: onMalformed(); break;
+        case 3: break;
+        case 4:
+            g_connected.store(false, std::memory_order_release);
+            Clear();
+            return true;
+        default: return false;
+        }
+        onTick();
+        return true;
+    };
+    const bool clean = halljoy_w669_stream_v1(&port, proof.map.data(), proof.win68Physical,
+        releaseFloor, &observe, [](void* context, uint32_t kind, const uint16_t* data) -> bool {
+            try { return (*static_cast<decltype(observe)*>(context))(kind, data); }
+            catch (...) { return false; }
+        });
+    if (!enabled) LogAttempt(c, proof, "subscribe", "write_failed", state.writeError);
+    if (!clean && state.readError) {
+        LogAttempt(c, proof, "stream_read", "failed", state.readError);
+        StabilityTrace_Write(L"WARN", L"aula-w669", L"session.read_failed",
+            L"win32=%lu consecutive=%u action=reconnect", state.readError, state.consecutive);
+    }
+    LogAttempt(c, proof, "unsubscribe", state.unsubscribeError ? "write_failed" : "ok", state.unsubscribeError);
+#else
+    unsigned consecutiveReadFailures = 0;
     while (!g_stop.load(std::memory_order_acquire))
     {
         aula_w669::Report r{};
@@ -778,102 +991,12 @@ bool RunSession(const Candidate& c, Proof proof, Transport& s)
         }
         aula_w669::LiveEvent event{};
         if (received && aula_w669::DecodeLiveEvent(r.data(), r.size(), &event))
-        {
-            const auto nowUs = NowUs();
-            if (previousUs && nowUs > previousUs) { const auto d = nowUs - previousUs; intervalSum += d; ++intervalCount; maxInterval = std::max(maxInterval, d); }
-            previousUs = nowUs; LARGE_INTEGER qpc{}; QueryPerformanceCounter(&qpc);
-#if defined(HALLJOY_DIAGNOSTIC)
-            const std::size_t position = std::size_t(event.row) * aula_w669::kColumns + event.column;
-            const std::uint8_t diagnosticHid = proof.map[position];
-            const std::uint16_t diagnosticOld = diagnosticHid ?
-                g_milli[diagnosticHid].load(std::memory_order_relaxed) : 0;
-#endif
-            const std::size_t eventPosition = std::size_t(event.row) * aula_w669::kColumns + event.column;
-            const std::uint16_t travel = aula_w669::ApplyReleaseFloor(event.travel, releaseFloor);
-            if (!sampled && proof.map[eventPosition])
-            {
-                LogAttempt(c, proof, "stream_read", "first_valid_sample");
-                sampled = true;
-            }
-            if (travel != event.travel) ++flooredEvents;
-            if (proof.map[eventPosition])
-            {
-                if (!lastRaw[eventPosition] && travel) ++pressEdges;
-                const bool released = lastRaw[eventPosition] && !travel;
-                if (released) ++releaseEdges;
-                lastRaw[eventPosition] = travel;
-                lastEventMs[eventPosition] = GetTickCount64();
-                if (proof.win68Physical && released && releaseEdges <= 2)
-                    reportRelease(lastEventMs[eventPosition]);
-            }
-            Publish(event.row, event.column, travel, proof, qpc.QuadPart);
-            if (proof.win68Physical)
-            {
-                const auto active = g_active.load(std::memory_order_relaxed);
-                if (active > peakActive)
-                {
-                    peakActive = active;
-                    SupportLog_Event("w669.peak_simultaneous", peakActive);
-                }
-            }
-            InputTrace_Source("w669", event.row, event.column, event.travel,
-                aula_w669::ToMilli(travel, proof.travel.maximum), proof.map[eventPosition]);
-            g_liveEvents.fetch_add(1, std::memory_order_relaxed);
-#if defined(HALLJOY_DIAGNOSTIC)
-            if (diagnosticHid)
-            {
-                const auto diagnosticMilli = aula_w669::ToMilli(event.travel, proof.travel.maximum);
-                ++diagnosticEvents[diagnosticHid];
-                if (event.travel && diagnosticMax[diagnosticHid] == 0) ++diagnosticUnique;
-                diagnosticMin[diagnosticHid] = std::min(diagnosticMin[diagnosticHid], event.travel);
-                diagnosticMax[diagnosticHid] = std::max(diagnosticMax[diagnosticHid], event.travel);
-                diagnosticMaxRaw = std::max(diagnosticMaxRaw, event.travel);
-                if (event.travel)
-                    diagnosticMinPositiveRaw = std::min(diagnosticMinPositiveRaw, event.travel);
-                if (diagnosticOld == 0 && diagnosticMilli != 0) ++diagnosticPositiveEdges;
-                if (diagnosticOld != 0 && diagnosticMilli == 0)
-                {
-                    ++diagnosticZeroEdges;
-                    ++diagnosticReleases[diagnosticHid];
-                }
-                diagnosticPeakActive = std::max(diagnosticPeakActive, g_active.load(std::memory_order_relaxed));
-            }
-#endif
-        }
-        else if (IsStandardUsb(c.attributes) && !invalidStreamLogged && received &&
-            r[0] == 1 && r[1] == 0x21 && r[6] == 0x01)
-        {
-            LogAttempt(c, proof, "stream_read", "malformed_live_report");
-            invalidStreamLogged = true;
-        }
-        const auto nowMs = GetTickCount64();
-        if (nowMs - lastRollup >= 1000)
-        {
-            const auto total = g_updates.load(); const auto live = g_liveEvents.load();
-            const auto delta = live - lastRollupLive;
-            g_hz10.store(static_cast<std::uint32_t>(delta * 10000ull / std::max<ULONGLONG>(1, nowMs - lastRollup)));
-            if (intervalCount) { g_avgUs.store(static_cast<std::uint32_t>(intervalSum / intervalCount)); g_maxUs.store(static_cast<std::uint32_t>(std::min<std::uint64_t>(maxInterval, 0xffffffffull))); }
-            DebugLog_WriteBuffered(L"[aula.w669.telemetry] live_event_hz=%.1f live_events=%llu publications=%llu active=%u mapped=%u avg_event_interval_us=%u max_event_interval_us=%u failures=%llu last_age_ms=%llu",
-                g_hz10.load() / 10.0, static_cast<unsigned long long>(live),
-                static_cast<unsigned long long>(total), g_active.load(), g_mapped.load(),
-                g_avgUs.load(), g_maxUs.load(), static_cast<unsigned long long>(g_failures.load()),
-                static_cast<unsigned long long>(g_lastMs.load() ? nowMs - g_lastMs.load() : 0));
-#if defined(HALLJOY_DIAGNOSTIC)
-            DebugLog_WriteBuffered(L"[aula.w669.diagnostic] elapsed_ms=%llu unique_pressed_keys=%u peak_simultaneous=%u positive_edges=%llu release_to_zero_edges=%llu min_positive_raw=%u max_raw=%u active_now=%u",
-                static_cast<unsigned long long>(nowMs - diagnosticStartedMs), diagnosticUnique,
-                diagnosticPeakActive, static_cast<unsigned long long>(diagnosticPositiveEdges),
-                static_cast<unsigned long long>(diagnosticZeroEdges),
-                diagnosticMinPositiveRaw == 0xffff ? 0 : diagnosticMinPositiveRaw,
-                diagnosticMaxRaw, g_active.load(std::memory_order_relaxed));
-#endif
-            lastRollup = nowMs; lastRollupLive = live;
-        }
-        if (nowMs - lastReleaseLog >= 10000)
-        {
-            reportRelease(nowMs);
-            lastReleaseLog = nowMs;
-        }
+            onSample(event, aula_w669::ApplyReleaseFloor(event.travel, releaseFloor));
+        else if (received && r[0] == 1 && r[1] == 0x21 && r[6] == 0x01)
+            onMalformed();
+        onTick();
     }
+#endif
     reportRelease(GetTickCount64() + 1000);
 #if defined(HALLJOY_DIAGNOSTIC)
     DebugLog_Write(L"[aula.w669.session_summary] duration_ms=%llu unique_pressed_keys=%u peak_simultaneous=%u positive_edges=%llu release_to_zero_edges=%llu min_positive_raw=%u max_raw=%u active_at_stop=%u session_live_events=%llu failures=%llu",
@@ -894,12 +1017,16 @@ bool RunSession(const Candidate& c, Proof proof, Transport& s)
                 diagnosticMin[hid], diagnosticMax[hid],
                 g_milli[hid].load(std::memory_order_relaxed));
 #endif
-    const bool unsubscribed = s.Send(aula_w669::BuildUnsubscribeRequest());
+#if defined(HALLJOY_RUST_MAPPING)
+    return enabled;
+#else
+    const bool unsubscribed = s.Send(aula_w669::BuildUnsubscribeRequest(proof.win68Physical));
     LogAttempt(c, proof, "unsubscribe", unsubscribed ? "ok" : "write_failed",
         unsubscribed ? 0 : GetLastError());
     g_connected.store(false, std::memory_order_release);
     Clear();
     return true;
+#endif
 }
 
 bool Claim(const Candidate& candidate, const Proof& proof)
@@ -1002,6 +1129,9 @@ void Notify() { std::lock_guard<std::mutex> lock(g_signalMutex); if (g_wake) Set
 bool Present() { if (!g_prepared.load()) Prepare(); return g_present.load(); }
 bool Connected() { return g_connected.load(); }
 bool Owns(std::uint16_t hid) { return hid < g_owned.size() && g_connected.load() && g_owned[hid].load(); }
+float GetDepth(std::uint16_t hid) {
+    return Owns(hid) ? g_physical.ReadDepth(hid, GetTickCount64(), ~std::uint64_t{0}).value : 0.0f;
+}
 std::uint16_t Get(std::uint16_t hid) { return Owns(hid) ? g_milli[hid].load() : 0; }
 void Telemetry(NativeAnalogBackendTelemetry* out)
 {
@@ -1024,6 +1154,7 @@ public:
     const char* product = "SI2828HEARGB";
     const wchar_t* descriptor = L"WIN 68 HE";
     std::uint16_t maximum = 1024;
+    std::uint8_t travelReplyLength = 6;
     bool allowOpen = true;
     bool enableFails = false;
     bool queriedAssignments = false;
@@ -1064,10 +1195,12 @@ public:
             SetLastError(ERROR_NOT_SUPPORTED);
             return false;
         }
-        if (request == aula_w669::BuildTravelInfoRequest())
+        if (request[1] == 0x21 && request[6] == 0x04)
         {
+            const bool win68 = !product || std::strcmp(product, "SI2825HEARGB") != 0;
+            if (request[5] != (win68 ? 0x18 : 0)) return false;
             reply = {};
-            reply[0] = 1; reply[1] = 0x21; reply[5] = 6; reply[6] = 4;
+            reply[0] = 1; reply[1] = 0x21; reply[5] = travelReplyLength; reply[6] = 4;
             reply[7] = static_cast<std::uint8_t>(maximum); reply[8] = 1;
             reply[10] = static_cast<std::uint8_t>(maximum >> 8); reply[11] = 8;
             responsePending = true;
@@ -1095,10 +1228,10 @@ public:
             SetLastError(subscribed ? ERROR_SUCCESS : ERROR_ACCESS_DENIED);
             return subscribed;
         }
-        if (request == aula_w669::BuildUnsubscribeRequest())
+        if (request[1] == 0x21 && request[6] == 0x03)
         {
-            unsubscribed = true;
-            return true;
+            unsubscribed = request[5] == 0x18;
+            return unsubscribed;
         }
         return false;
     }
@@ -1122,8 +1255,13 @@ public:
         constexpr unsigned first = 2 * aula_w669::kColumns;
         constexpr unsigned second = first + 1;
         const auto position = steps == 2 || steps == 4 ? second : first;
-        samplesVerified &= preset && wcscmp(preset, L"Aula WIN 68 HE Standard ANSI") == 0 &&
-            g_connected.load() && g_mapped.load() == 68;
+        samplesVerified &= g_mapped.load() == 68;
+        if (steps == 0)
+            samplesVerified &= !g_connected.load() && !token;
+        else
+            samplesVerified &= preset && wcscmp(preset, L"Aula WIN 68 HE Standard ANSI") == 0 &&
+                g_connected.load() && halljoy::keyboard_support::NativeNotice(
+                    static_cast<unsigned>(NativeAnalogProtocol::AulaW669), token, true, g_pid.load()) == 0;
         std::uint16_t travel = 0;
         switch (steps++)
         {
@@ -1168,16 +1306,20 @@ int AulaW669_TestWin68()
         if (!wcscmp(KeyboardLayout_GetPresetName(presetIndex), L"Aula WIN 68 HE Standard ANSI")) break;
     if (presetIndex == KeyboardLayout_GetPresetCount()) return 1;
 
-    const char* products[] = {"SI2828HEARGB", "SI2828KZHEARGB", nullptr};
+    const struct { const char* product; std::uint8_t length; } scenarios[] = {
+        { "SI2828HEARGB", 6 }, { "SI2828KZHEARGB", 5 }, { nullptr, 0 },
+    };
     Proof proof{};
-    for (const auto* product : products)
+    for (const auto& scenario : scenarios)
     {
         Win68Replay discovery;
-        discovery.product = product;
+        discovery.product = scenario.product;
+        discovery.travelReplyLength = scenario.length;
         if (!ProveTransport(discovery, candidate, proof) || !proof.win68Physical ||
             proof.mapped != 68 || discovery.queriedAssignments || !Claim(candidate, proof)) return 2;
         Win68Replay active;
-        active.product = product;
+        active.product = scenario.product;
+        active.travelReplyLength = scenario.length;
         g_stop.store(false);
         if (!RunSession(candidate, proof, active) || !active.subscribed || !active.unsubscribed ||
             !active.validMask || !active.samplesVerified || active.steps != 6 ||
@@ -1203,6 +1345,7 @@ int AulaW669_TestWin68()
     if (ProveTransport(busy, candidate, rejected) || busy.commands) return 7;
     Win68Replay badTravel;
     badTravel.maximum = 0;
+    badTravel.travelReplyLength = 5;
     if (ProveTransport(badTravel, candidate, rejected) || badTravel.subscribed ||
         badTravel.queriedAssignments) return 8;
     Win68Replay changed;
@@ -1217,7 +1360,10 @@ int AulaW669_TestWin68()
     enableError.product = nullptr;
     enableError.enableFails = true;
     if (RunSession(candidate, proof, enableError) || !enableError.validMask || g_connected.load()) return 11;
-    constexpr char receipt[] = "AULA_WIN68_SELF_TEST=PASS scenarios=3 negatives=8 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout_auto=1 hardware_opened=0 physical_channels=68\n";
+#if defined(HALLJOY_RUST_MAPPING)
+    if (!enableError.unsubscribed) return 12;
+#endif
+    constexpr char receipt[] = "AULA_WIN68_SELF_TEST=PASS scenarios=3 negatives=8 proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout_auto=1 hardware_opened=0 physical_channels=68 vendor_framing=1 short_descriptor_length=1 connected_after_sample=1\n";
     DWORD written = 0;
     return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), receipt, sizeof(receipt) - 1, &written, nullptr)
         && written == sizeof(receipt) - 1 ? 0 : 12;
@@ -1230,6 +1376,6 @@ const NativeAnalogBackendDescriptor& AulaW669_GetNativeBackendDescriptor()
         L"AULA W669 adaptive", NativeAnalogProtocol::AulaW669, NativeAnalogStartPhase::BeforeUap,
         NativeAnalogBackendFlag_StreamTransport | NativeAnalogBackendFlag_ReadOnlyProbe |
             NativeAnalogBackendFlag_ReversibleControlProbe | NativeAnalogBackendFlag_DynamicVidPid,
-        &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry , nullptr, +[](halljoy::observation::Sink sink) { g_physical.Observations(sink); }};
+        &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry , nullptr, +[](halljoy::observation::Sink sink) { g_physical.Observations(sink); }, nullptr, &GetDepth};
     return d;
 }

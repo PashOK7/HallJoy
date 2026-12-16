@@ -53,34 +53,71 @@ inline bool ParseStatus(const Report& r,Status& status) noexcept {
 #endif
   return true;
 }
-inline bool He108Trial(unsigned vid,unsigned pid,unsigned board) noexcept {
-  return vid==0x3151 && pid==0x5038 && board==3365;
-}
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" bool halljoy_ry_stream_first_rf(unsigned vid,unsigned pid,unsigned board);
+#endif
 inline bool Fun60MaxTrial(unsigned vid,unsigned pid,unsigned board) noexcept {
   return vid==0x3151 && pid==0x502b && board==2306;
 }
 inline bool StreamFirstTrial(unsigned vid,unsigned pid,unsigned board) noexcept {
-  return He108Trial(vid,pid,board) || Fun60MaxTrial(vid,pid,board);
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_stream_first_rf(vid,pid,board);
+#else
+  return (vid==0x3151 && pid==0x5038 && (board==3365 || board==4226)) || Fun60MaxTrial(vid,pid,board);
+#endif
 }
 inline const ry_stream::Model* Model(unsigned board,unsigned vid=0x3151,unsigned pid=0x5038) noexcept {
   if(vid==0x379a && pid==0x1804 && ry_stream::HatorUltima(board))
     return ry_stream::Find(board,0x379a,0x1803);
   // The receiver PID is shared. The paired board must be proved independently.
-  if(Fun60MaxTrial(vid,pid,board))return ry_stream::Find(board,0x3151,0x5030);
   const bool keydous=vid==0x3151 && pid==0x5038 && board==3793;
-  return (keydous || He108Trial(vid,pid,board)) ? ry_stream::Find(board,0x3151,0x5030) : nullptr;
+  return (keydous || StreamFirstTrial(vid,pid,board)) ? ry_stream::Find(board,0x3151,0x5030) : nullptr;
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" void halljoy_ry_rf_event_v1(const unsigned*,unsigned);
+extern "C" void halljoy_ry_rf_before_v1(const unsigned*,unsigned,unsigned*);
+extern "C" unsigned halljoy_ry_rf_mask_v1(const unsigned*,unsigned,const unsigned*);
+extern "C" unsigned halljoy_ry_rf_page_v1(const std::uint8_t*,unsigned,unsigned,std::uint16_t*);
+#endif
 
 class StreamOrder {
  public:
   using Ticket=std::array<unsigned,32>;
+#if defined(HALLJOY_RUST_MAPPING)
+  Ticket Before(unsigned page) const noexcept {
+    Ticket t{};
+    halljoy_ry_rf_before_v1(seq_.data(),page,t.data());
+    return t;
+  }
+  void Event(unsigned slot,unsigned raw=0) noexcept {
+    if(slot>=raw_.size())return;
+    raw_[slot].store(raw);
+    halljoy_ry_rf_event_v1(seq_.data(),slot);
+  }
+  void Table(unsigned slot,unsigned raw) noexcept {raw_[slot].store(raw);}
+  unsigned Current(unsigned slot) const noexcept {return raw_[slot].load();}
+  unsigned Mask(unsigned page,const Ticket& t) const noexcept {
+    return halljoy_ry_rf_mask_v1(seq_.data(),page,t.data());
+  }
+  bool Accept(unsigned page,unsigned i,const Ticket& t) const noexcept {return i<32 && (Mask(page,t)&(1u<<i));}
+ private:
+  std::array<unsigned,128> seq_{};
+  std::array<std::atomic<unsigned>,128> raw_{};
+#else
   Ticket Before(unsigned page) const noexcept {Ticket t{};for(unsigned i=0;i<32;++i)t[i]=seq_[page*32+i].load();return t;}
   void Event(unsigned slot,unsigned raw=0) noexcept {raw_[slot].store(raw);seq_[slot].fetch_add(1);}
   void Table(unsigned slot,unsigned raw) noexcept {raw_[slot].store(raw);}
   unsigned Current(unsigned slot) const noexcept {return raw_[slot].load();}
+  unsigned Mask(unsigned page,const Ticket& t) const noexcept {
+    unsigned result=0;
+    for(unsigned i=0;i<32;++i)if(Accept(page,i,t))result|=1u<<i;
+    return result;
+  }
   bool Accept(unsigned page,unsigned i,const Ticket& t) const noexcept {return seq_[page*32+i].load()==t[i];}
  private:
   std::array<std::atomic<unsigned>,128> seq_{},raw_{};
+#endif
 };
 // Delta reports may be quiet while a key is held. Valid F7 online replies prove
 // radio liveness separately from depth changes; table-only data still ages out.
@@ -105,10 +142,14 @@ class Liveness {
   std::atomic<bool> online_{false},stream_{false};
 };
 inline unsigned ParsePage(const Report& report,unsigned index,unsigned units,rongyuan::Values& out) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_rf_page_v1(report.data(),index,units,out.data());
+#else
   if(!units)return 4;
   if(report[0])return 1;
   if(report[1]==0xe5 && report[2]==0xfe && report[3]==1 && report[4]==index)return 2;
   return rongyuan::ParseTravel(report,units,out)?0:3;
+#endif
 }
 // IO owns the physical exclusive handle and bounded/cancellable Win32 operations.
 // The same client is executed by the fake-radio tests and by production.

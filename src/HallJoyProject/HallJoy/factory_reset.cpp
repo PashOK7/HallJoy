@@ -3,6 +3,9 @@
 #include <windows.h>
 
 #include "factory_reset.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_profiles_page.h"
+#endif
 
 #include "app_paths.h"
 #include "ini_util.h"
@@ -340,6 +343,26 @@ FactoryResetApplyResult FactoryReset_ApplyPending()
         const auto& target = kResetTargets[index];
         const std::wstring source = JoinPath(root, target.leaf);
         const std::wstring destination = JoinPath(backupRoot, target.leaf);
+#if defined(HALLJOY_RUST_MAPPING)
+        const auto kind=[&](const std::wstring& path) -> unsigned {
+            const DWORD a=GetFileAttributesW(path.c_str());
+            if (a==INVALID_FILE_ATTRIBUTES) {
+                const DWORD error=GetLastError();
+                if (error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND) return 0;
+                SetFirstError(&firstError,error);
+                return 4;
+            }
+            if (a&FILE_ATTRIBUTE_REPARSE_POINT) return 4;
+            if (!(a&FILE_ATTRIBUTE_DIRECTORY)) return 1;
+            return IsPlainEmptyDirectory(path)?2:3;
+        };
+        const int decision=halljoy_reset_move_v1(target.directory,kind(source),kind(destination));
+        if (decision<0) {
+            SetFirstError(&firstError,ERROR_INVALID_DATA);
+            break;
+        }
+        if (!decision) continue;
+#else
         const DWORD destinationAttributes = GetFileAttributesW(destination.c_str());
         if (destinationAttributes != INVALID_FILE_ATTRIBUTES)
         {
@@ -401,6 +424,7 @@ FactoryResetApplyResult FactoryReset_ApplyPending()
             break;
         }
 
+#endif
         if (!MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH))
         {
             SetFirstError(&firstError, GetLastError());

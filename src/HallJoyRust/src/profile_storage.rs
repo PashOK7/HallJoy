@@ -2,7 +2,7 @@ use std::{ffi::c_void, slice};
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SaveStep {
+pub enum SaveStep {
     Prepare = 1,
     Write,
     Flush,
@@ -13,7 +13,7 @@ enum SaveStep {
 
 const EXCEPTION: u32 = u32::MAX;
 
-fn save_transaction(mut step: impl FnMut(SaveStep) -> u32) -> (u32, u32) {
+pub fn save_transaction(mut step: impl FnMut(SaveStep) -> u32) -> (u32, u32) {
     for stage in [
         SaveStep::Prepare,
         SaveStep::Write,
@@ -36,7 +36,7 @@ fn save_transaction(mut step: impl FnMut(SaveStep) -> u32) -> (u32, u32) {
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SwitchStep {
+pub enum SwitchStep {
     Prepare = 1,
     SavePrevious,
     SaveSelection,
@@ -44,7 +44,7 @@ enum SwitchStep {
     RestoreSelection,
 }
 
-fn switch_profile(mut step: impl FnMut(SwitchStep) -> bool) -> bool {
+pub fn switch_profile(mut step: impl FnMut(SwitchStep) -> bool) -> bool {
     if !step(SwitchStep::Prepare)
         || !step(SwitchStep::SavePrevious)
         || !step(SwitchStep::SaveSelection)
@@ -60,14 +60,14 @@ fn switch_profile(mut step: impl FnMut(SwitchStep) -> bool) -> bool {
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RecoveryProbe {
+pub enum RecoveryProbe {
     Settings = 1,
     Bindings,
 }
 
 /// The ordered paths are current settings, pre-bundle backup, and ordinary backup.
 /// Keep the bindings from the selected path, even if an older legacy file exists.
-fn recover_profile(
+pub fn recover_profile(
     count: u32,
     mut probe: impl FnMut(RecoveryProbe, u32) -> bool,
 ) -> (Option<u32>, bool) {
@@ -115,7 +115,7 @@ pub extern "C" fn halljoy_profile_recover_v1(
     selected.unwrap_or(u32::MAX)
 }
 
-fn parse_unsigned(mut text: &[u16], maximum: u32) -> Option<u32> {
+pub fn parse_unsigned(mut text: &[u16], maximum: u32) -> Option<u32> {
     const SPACE: u16 = b' ' as u16;
     const TAB: u16 = b'\t' as u16;
     while let [SPACE | TAB, rest @ ..] = text {

@@ -2,13 +2,24 @@
 #include <windows.h>
 
 #include "ui_theme.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_ui_palette.h"
+#endif
 
 #include <uxtheme.h>
 #pragma comment(lib, "uxtheme.lib")
 
 namespace UiTheme
 {
-    // ---- Palette (tweak here) ----
+#if defined(HALLJOY_RUST_MAPPING)
+    static const auto& C_WINDOW_BG = halljoy_ui_palette_v1.window;
+    static const auto& C_PANEL_BG = halljoy_ui_palette_v1.panel;
+    static const auto& C_CONTROL_BG = halljoy_ui_palette_v1.control;
+    static const auto& C_TEXT = halljoy_ui_palette_v1.text;
+    static const auto& C_TEXT_MUTED = halljoy_ui_palette_v1.muted;
+    static const auto& C_BORDER = halljoy_ui_palette_v1.border;
+    static const auto& C_ACCENT = halljoy_ui_palette_v1.accent;
+#else
     static constexpr COLORREF C_WINDOW_BG = RGB(18, 18, 18);
     static constexpr COLORREF C_PANEL_BG = RGB(26, 26, 26);
     static constexpr COLORREF C_CONTROL_BG = RGB(34, 34, 34);
@@ -16,6 +27,7 @@ namespace UiTheme
     static constexpr COLORREF C_TEXT_MUTED = RGB(160, 160, 160);
     static constexpr COLORREF C_BORDER = RGB(70, 70, 70);
     static constexpr COLORREF C_ACCENT = RGB(80, 160, 255);
+#endif
 
     COLORREF Color_WindowBg() { return C_WINDOW_BG; }
     COLORREF Color_PanelBg() { return C_PANEL_BG; }

@@ -27,20 +27,20 @@ checks = {
     "Hex80 matrix and chunk contract are fixed": all(token in hex_protocol for token in (
         "kTotalSlots = 104", "kChunkSize = 4", "kSlotToHid", "MappedKeyCount")),
     "Hex80 extended Fn and per-key freshness reach publication": (
-        "hex80::kHidCount> g_milli" in hex_backend
+        "hex80::kHidCount> g_depth" in hex_backend
         and "hex80::EncodeOutputReport(payload" in hex_backend
         and "candidate.model = hex80::FindModel(candidate.attributes.ProductID);" in hex_backend
         and "if (!candidate.model)" in hex_backend
-        and "InputReportByteLength >= hex80::kMinPayloadBytes + 1u" in hex_backend
+        and "InputReportByteLength < hex80::kMinPayloadBytes + 1u" in hex_backend
         and "g_sampleMs[entry.hid].store" in hex_backend
         and "!hex80::IsFresh(g_sampleMs[hidUsage]" in hex_backend
         and "!hex80::MatchesRequest(payload" in hex_backend
     ),
     "routing probe is GET-only": (
-        "ProbeCandidate" in hex_backend
+        "ProveAndClaim(candidate, session)" in hex_backend
         and "BuildTravelInfoPayload" in hex_backend
         and "BuildTravelBufferPayload(0, 4)" in hex_backend
-        and hex_backend.index("ProbeCandidate") < hex_backend.index("BuildCalibrationFinishPayload")
+        and hex_backend.index("ProofStage ProveProtocol(") < hex_backend.index("BuildCalibrationFinishPayload")
     ),
     "calibration exit is sent only in active validated session": (
         "passed both GET-only protocol proofs above" in hex_backend
@@ -50,8 +50,8 @@ checks = {
     "Hex80 publishes to common realtime path": (
         "RealtimeLoop_NotifyInputChangedAt(receivedQpc)" in hex_backend
         and "Hex80_GetNativeBackendDescriptor" in hex_backend
-        and "NativeAnalogBackends_ReadMilli(hidKeycode)" in backend
-        and "native.milli" in backend
+        and "NativeAnalogBackends_ReadDepth(hidKeycode)" in backend
+        and "native.depth" in backend
     ),
     "digital depth emulation is absent": (
         "Hex80_OwnsHid" in hex_backend

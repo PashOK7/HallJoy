@@ -4,12 +4,13 @@
 #include "keychron_onboard_host_profile.h"
 #include "keychron_onboard_identity.h"
 
-#include "halljoy_keychron_depth.h"
+#include "keychron_travel_port.h"
 #include "native_analog_backend.h"
 #include "perf_trace.h"
 #include "physical_analog_state.h"
 #include "polled_hid_route.h"
 #include "realtime_loop.h"
+#include "settings.h"
 #include "support_log.h"
 #include "win_util.h"
 
@@ -19,6 +20,8 @@
 
 namespace halljoy::k4_onboard {
 bool DepthRouteSelected() noexcept {
+    const int preference = Settings_GetK4OnboardPreference();
+    if (preference >= 0) return preference == 0;
     static const bool selected = []() noexcept {
         try {
             const auto directory = WinUtil_GetExeDir();
@@ -40,7 +43,7 @@ static_assert(HJO_SLOTS == HALLJOY_K4_DEPTH_SLOTS);
 static_assert(std::tuple_size_v<Packet> == HALLJOY_K4_DEPTH_PACKET_BYTES);
 constexpr auto kMappedKeys = std::count_if(std::begin(kSlotHid), std::end(kSlotHid),
     [](std::uint16_t hid) { return hid != 0; });
-using Travel = std::array<std::uint16_t, HALLJOY_K4_DEPTH_SLOTS>;
+using Travel = std::array<float, HALLJOY_K4_DEPTH_SLOTS>;
 
 struct Target : Device {
     static constexpr std::uint16_t vid = 0x3434;
@@ -53,27 +56,27 @@ struct PreparedSource {
 
 enum class Stage : unsigned { Ready, Open = 3, Status, Frame };
 
-bool ProvePassiveMode(WindowsChannel& channel) {
-    Packet command{}, reply{};
-    return halljoy_k4_depth_request_v1(0, command.data()) &&
-        channel.FlushReadQueue() && channel.Exchange(command, reply) &&
-        halljoy_k4_depth_status_v1(reply.data());
-}
+class PassiveSession {
+public:
+    explicit PassiveSession(WindowsChannel& channel) noexcept
+        : port_(TravelPort(channel)) {}
 
-bool ReadTravel(WindowsChannel& channel, Travel& travel) {
-    Packet command{}, reply{};
-    std::uint8_t reports[HALLJOY_K4_DEPTH_MAX_PAGES][HALLJOY_K4_DEPTH_PACKET_BYTES];
-    const auto started = channel.NowMs();
-    if (!halljoy_k4_depth_request_v1(1, command.data()) ||
-        !channel.FlushReadQueue() || !channel.Exchange(command, reply)) return false;
-    for (unsigned i = 0; i < HALLJOY_K4_DEPTH_MAX_PAGES; ++i) {
-        if ((i && !channel.Read(reply)) || channel.NowMs() - started > 200) return false;
-        const auto page = halljoy_k4_depth_page_v1(reply.data(), i);
-        if (!page) return false;
-        std::copy(reply.begin(), reply.end(), reports[i]);
-        if (page == 2) return halljoy_k4_depth_decode_v1(reports, i + 1, travel.data()) != 0;
+    std::uint32_t Prove() noexcept { return halljoy_k4_session_prove_v1(&session_, &port_); }
+    template<class Publish>
+    std::uint32_t Pump(Publish& publish) noexcept {
+        return halljoy_k4_pump_v1(&session_, &port_, &publish,
+            +[](void* context, const float* depths) noexcept { (*static_cast<Publish*>(context))(depths); });
     }
-    return false;
+    std::uint32_t Read(Travel& travel) noexcept { return halljoy_k4_session_read_depth_v2(&session_, &port_, travel.data()); }
+
+private:
+    HallJoyK4DepthSessionV1 session_{};
+    HallJoyK4DepthPortV1 port_;
+};
+
+void ReportFailure(Stage stage, std::uint32_t result) noexcept {
+    if (result != HALLJOY_K4_DEPTH_CANCELLED)
+        SupportLog_Event("k4.native.protocol", static_cast<unsigned>(stage), SupportLog_Protocol(result));
 }
 
 std::vector<Target> Discover() {
@@ -93,10 +96,15 @@ std::unique_ptr<PreparedSource> Probe(Target candidate) {
     if (!channel.Connect()) {
         stage = Stage::Open;
         error = channel.LastOpenError();
-    } else if (!ProvePassiveMode(channel)) {
-        stage = Stage::Status;
-    } else if (!ReadTravel(channel, travel)) {
-        stage = Stage::Frame;
+    } else {
+        PassiveSession session(channel);
+        if (const auto status = session.Prove(); status != HALLJOY_K4_DEPTH_OK) {
+            stage = Stage::Status;
+            ReportFailure(stage, status);
+        } else if (const auto frame = session.Read(travel); frame != HALLJOY_K4_DEPTH_OK) {
+            stage = Stage::Frame;
+            ReportFailure(stage, frame);
+        }
     }
     SupportLog_Event("k4.native.prepare", static_cast<unsigned>(stage), SupportLog_Win32(error));
     halljoy::perf::Mark("k4.native.prepare", static_cast<unsigned>(stage));
@@ -127,6 +135,7 @@ struct RouteDriver {
     bool Connected() const { return connected.load(); }
     bool Owns(std::uint16_t code) const { return values.Owns(code); }
     std::uint16_t Get(std::uint16_t code) const { return values.Read(code, GetTickCount64(), 250).milli; }
+    float GetDepth(std::uint16_t code) const { return values.ReadDepth(code, GetTickCount64(), 250).value; }
     void Observe(halljoy::observation::Sink sink) const { values.Observations(sink); }
 
     void Clear() noexcept {
@@ -146,21 +155,24 @@ struct RouteDriver {
         }
         accessBusy.store(false);
         present.store(true);
-        if (!ProvePassiveMode(channel)) return ERROR_INVALID_DATA;
+        PassiveSession session(channel);
+        if (const auto status = session.Prove(); status != HALLJOY_K4_DEPTH_OK) {
+            ReportFailure(Stage::Status, status);
+            return status == HALLJOY_K4_DEPTH_CANCELLED ? ERROR_OPERATION_ABORTED : ERROR_INVALID_DATA;
+        }
         for (unsigned i = 0; i < HJO_SLOTS; ++i) {
             if (kSlotHid[i]) values.Bind(static_cast<std::uint8_t>(i + 1), kSlotHid[i]);
         }
         std::uint64_t rateStart = GetTickCount64();
         std::uint32_t count = 0;
-        Travel travel{};
         halljoy::observation::FullFrameClock frameClock;
-        while (!channel.Cancelled() && ReadTravel(channel, travel)) {
+        auto publish = [&](const float* travel) noexcept {
             const auto now = GetTickCount64();
-            if (channel.Cancelled()) break;
+            if (channel.Cancelled()) return;
             const auto frame = frameClock.Sample();
             bool changed = false;
             for (unsigned i = 0; i < HJO_SLOTS; ++i) {
-                if (kSlotHid[i]) changed |= values.Publish(static_cast<std::uint8_t>(i + 1), travel[i], now, frame);
+                if (kSlotHid[i]) changed |= values.PublishDepth(static_cast<std::uint8_t>(i + 1), travel[i], now, frame);
             }
             ++count;
             if (now - rateStart >= 1000) {
@@ -176,8 +188,11 @@ struct RouteDriver {
                 halljoy::perf::Mark("k4.native.first_frame");
             }
             if (start || changed) RealtimeLoop_NotifyInputChanged();
-        }
-        return channel.Cancelled() ? ERROR_OPERATION_ABORTED : ERROR_READ_FAULT;
+        };
+        const auto frameResult = session.Pump(publish);
+        if (channel.Cancelled() || frameResult == HALLJOY_K4_DEPTH_CANCELLED) return ERROR_OPERATION_ABORTED;
+        ReportFailure(Stage::Frame, frameResult);
+        return ERROR_READ_FAULT;
     }
 
     void Telemetry(const Target&, NativeAnalogBackendTelemetry& result) const {
@@ -233,7 +248,8 @@ const NativeAnalogBackendDescriptor& KeychronDepth_GetNativeBackendDescriptor() 
         +[](std::uint16_t code) { return route.Get(code); },
         +[](NativeAnalogBackendTelemetry* out) { route.Telemetry(out); },
         nullptr, +[](halljoy::observation::Sink sink) { route.Observe(sink); },
-        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); }
+        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); },
+        +[](std::uint16_t code) { return route.GetDepth(code); }
     };
     return descriptor;
 }

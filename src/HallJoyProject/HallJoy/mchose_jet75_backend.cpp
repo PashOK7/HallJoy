@@ -51,9 +51,9 @@ std::atomic<bool> g_reviewedAccessBusy{false};
 std::atomic<bool> g_nanoSharedListening{false};
 std::atomic<std::uint64_t> g_good{0},g_bad{0},g_last{0};
 halljoy::observation::Source g_observation;
-std::array<std::atomic<std::uint16_t>,256> g_values{};
+std::array<std::atomic<float>,256> g_values{};
 std::array<std::atomic<bool>,256> g_owned{};
-std::atomic<std::uint16_t> g_fnValue{0};
+std::atomic<float> g_fnValue{0};
 std::mutex g_service;
 // Model of the last enumerated keyboard (telemetry name, layout, keys).
 std::atomic<const tp::Model*> g_model{&tp::Models[0]};
@@ -368,7 +368,7 @@ void RunGt(const Candidate& c,Session& session) {
             tp::Sample sample{};
             const unsigned priorPeak=travel.peak,priorReleases=travel.releases,priorRejected=travel.rejected;
             if(travel.Consume(report,allowed,sample)){
-                g_observation.Store(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.milli);
+                g_observation.StoreDepth(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.depth);
                 g_last.store(now);++g_good;g_connected.store(true);
                 if(travel.packets==1)evidence("first_sample");
                 if(priorPeak<2 && travel.peak>=2)evidence("first_multikey");
@@ -445,9 +445,9 @@ void RunAce60(const Candidate& candidate,Session& session) {
         }
         auto& cell=sample.hid==ace::Fn?g_fnValue:g_values[sample.hid];
         if(publish){
-            g_observation.Store(cell,static_cast<std::uint16_t>(sample.hid),sample.milli);
+            g_observation.StoreDepth(cell,static_cast<std::uint16_t>(sample.hid),sample.depth);
             g_connected.store(true);++g_good;g_last.store(GetTickCount64());
-        }else cell.store(sample.milli);
+        }else cell.store(sample.depth);
         if(travel.samples==1)evidence("first_sample");
         if(oldPeak<2 && travel.peak>=2)evidence("first_multikey");
         if(!oldReleases && travel.releases)evidence("first_release");
@@ -591,7 +591,7 @@ void RunM30(const Candidate& candidate,Session& session) {
             return;
         }
         auto& value=sample.hid==m30::Fn?g_fnValue:g_values[sample.hid];
-        g_observation.Store(value,static_cast<std::uint16_t>(sample.hid),sample.milli);
+        g_observation.StoreDepth(value,static_cast<std::uint16_t>(sample.hid),sample.depth);
         g_connected.store(true);
         ++g_good;
         g_last.store(GetTickCount64());
@@ -693,7 +693,7 @@ struct NanoStream {
         }
         if(CanPublish()){
             auto& value=sample.hid==nano::Fn?g_fnValue:g_values[sample.hid];
-            g_observation.Store(value,static_cast<std::uint16_t>(sample.hid),sample.milli);
+            g_observation.StoreDepth(value,static_cast<std::uint16_t>(sample.hid),sample.depth);
             g_connected.store(true);
             g_last.store(GetTickCount64());
             ++g_good;
@@ -974,7 +974,7 @@ void Run(const Candidate& c){
         }
         tp::Sample sample{};
         if(tp::Decode(report,allowed,sample)){
-            g_observation.Store(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.milli);
+            g_observation.StoreDepth(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.depth);
             if (model.vid == 0x41e4 && model.pid == 0x2116) {
                 const unsigned depth = (report[6] << 8) | report[7];
                 InputTrace_Source("ace68ii", 0, 0, depth, sample.milli, static_cast<std::uint16_t>(sample.hid));
@@ -1028,7 +1028,8 @@ bool Present(){return g_present.load();}bool Connected(){return g_connected.load
 bool Owns(std::uint16_t hid){
     return Connected() && (hid==ace::Fn?g_model.load()->HasFn():hid<256 && g_owned[hid].load());
 }
-std::uint16_t Get(std::uint16_t hid){return Owns(hid)?(hid==ace::Fn?g_fnValue.load():g_values[hid].load()):0;}
+float GetDepth(std::uint16_t hid){return Owns(hid)?(hid==ace::Fn?g_fnValue.load():g_values[hid].load()):0;}
+std::uint16_t Get(std::uint16_t hid){return static_cast<std::uint16_t>(GetDepth(hid)*1000.0f+0.5f);}
 void Telemetry(NativeAnalogBackendTelemetry* out){
     if(!out)return;
     *out={};const auto& model=*g_model.load();
@@ -1095,7 +1096,7 @@ bool MchoseJet75_TestNanoSharedRead() {
                 return true;
             case 2:
                 good &= g_connected.load()==(validPacket && mode==NanoStream::Mode::SharedRead);
-                good &= g_values[26].load()==(g_connected.load()?300:0);
+                good &= g_values[26].load()==(g_connected.load()?0.3f:0.0f);
                 report={0xa0,0x10,0,26};
                 report[14]=validPacket?1:0;
                 report[15]=validPacket?94:0;
@@ -1139,5 +1140,5 @@ const NativeAnalogBackendDescriptor& MchoseJet75_GetNativeBackendDescriptor(){
     static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
         "mchose_jet75",L"MCHOSE M HUB (Jet 75 II family) analog",NativeAnalogProtocol::MchoseJet75,
         NativeAnalogStartPhase::AfterRealtime,NativeAnalogBackendFlag_StreamTransport|NativeAnalogBackendFlag_ReadOnlyProbe,
-        &PrepareReviewedRouting,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_observation.Visit(sink,&Owns,&Get); }};return d;
+        &PrepareReviewedRouting,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_observation.VisitDepth(sink,&Owns,&GetDepth); }, nullptr, &GetDepth};return d;
 }

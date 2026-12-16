@@ -153,7 +153,7 @@ struct Travel {
             return false;
         }
         value = {slot == std::size(Keys) ? unsigned(Fn) : unsigned(Keys[slot]),
-            jet75::DepthMilli(depth, maximum)};
+            jet75::DepthMilli(depth, maximum), halljoy_depth_ratio(depth, maximum)};
         ++samples;
         if (!seen[slot]) { seen[slot] = true; ++channels; }
         if (!active[slot] && depth) { peak = std::max(peak, ++held); }

@@ -303,3 +303,194 @@ or a game remains to be confirmed. The Windows controller properties test
 (`joy.cpl`) can check that directly. For the website, activate its tab and
 press a bound gamepad button to satisfy the
 [Gamepad API gesture requirement](https://www.w3.org/TR/gamepad/#dom-navigator-getgamepads).
+
+### Supported scope, 2026-12-05
+
+The owner approved Supported for wired USB `379A:1803` and `379A:1809`, boards 2876 and 2919 (ANSI) or 2920 (ISO). Board 2920 on `1809` has the hardware report above. The other covered variants use their reviewed factory matrices and automatic layouts. Wireless is part of the retail model name. This decision covers USB only.
+
+### Internal Linux pilot, 2026-12-05
+
+`halljoy-linux --hator65` covers the paired control and travel interfaces of
+`379A:1809` on stock 5.19 / 5.15 / 5.18 for boards 2876 / 2919 / 2920.
+It proves board and firmware before subscribing, shares RongYuan commands,
+report decoding and scale with the Windows Rust core, loads the same factory
+matrices, and feeds the common gamepad mapper. Pause and disconnect release the
+virtual controls. A timed-out subscription still schedules a stop command.
+[USB hidraw framing in the Linux kernel](https://github.com/torvalds/linux/blob/master/drivers/hid/usbhid/hid-core.c).
+
+The Linux VM ran 128 Rust core tests, 12 adapter and replay tests, and the
+separate two-device evdev test as an unprivileged user. Both application entry
+points handled pause, resume and shutdown in the guest. The stream cases used
+replayed packets. A physical HATOR on Linux, recovery from lost HID reports,
+and reading the keyboard's live remaps remain pending. The pilot uses its
+factory matrix and the existing fixed test bindings.
+
+The working Windows image passed the HATOR and NANO68 production self-tests
+and the standard Rust image checks. Both live compatibility rows were verified
+green with their original validation rules. The exported catalog contains the
+HATOR ANSI and ISO layouts and the NANO68 ANSI layout. The RongYuan reference
+audits passed. The wider reference audit still flags existing NEO/K617 and
+shared layout differences associated with `aula_w669_protocol.cpp`.
+
+Windows SHA-256 `8a17c66dd72cced0fdb22f1f0baee1858de6e2e9c52b3618f8195f331d5419d2`. Linux x86-64 musl SHA-256 `189eb26b876324c294752a126f846235dd17679dd24abe9050b1f9ef4484d11d`.
+
+### Lost-release recovery, 2026-12-05
+
+The Linux pilot periodically reads a page with a known held key through the
+firmware's read-only `E5 FE` depth command. The reader runs separately from
+the interrupt input, keeps one exchange in flight, cycles eligible pages, and
+starts exchanges at least 50 ms apart. A failed, malformed or unsafe reply
+pauses polling for 250 ms. Idle keys generate no depth polling. This recovery
+covers positions the stream has already reported as held.
+
+The Rust reconciler excludes keys that received an interrupt after the request
+started. The Linux adapter drains queued interrupts before applying a reply,
+with a cap of 64 reports. It discards the reply if the queue does not clear
+within that pass. Pause or disconnect sends neutral before the reader finishes
+and the stream subscription is cleaned up.
+
+The three pinned stock firmware replays passed the depth table and release
+checks again. The Linux guest passed 130 Rust core tests, 16 adapter tests
+and the separate evdev integration test. New replays cover a release lost
+after a confirmed hold, a newer report queued when a reply arrives, and a
+full interrupt backlog. The guest also checked the control worker's error
+path and shutdown. HATOR hardware timing and live remaps remain pending.
+Linux x86-64 musl SHA-256 `1dd13aa115e01a3b516364fdc19db3481b326bd7c79fc9d7c755bc4f43c425f2`.
+
+### Shared wired catalog, 2026-12-05
+
+One Rust lookup covers 271 factory profiles and 14 known wire or PCB aliases.
+Windows resolves its native stream catalog through this lookup. The portable
+profile table uses the same identities, physical assignments and travel ranges.
+The HATOR Linux pilot now consumes the common profile and applies the existing
+version and precision replies. The catalog parity check resolves every
+canonical entry and alias in the Windows image. Linux guest checks ran 131
+Rust core tests, 16 adapter tests and one evdev integration test.
+
+The remaining wired stream work is grouped by collection framing, profile
+assignments and protocol lifecycle. Existing Supported status follows each
+transport once its Linux route is complete. A representative physical check
+may help establish the platform path. Individual keyboards require no new
+hardware confirmation for migration.
+
+Windows SHA-256 `77e962043b8c9a51cf59c5c2fbf2b74da8259827c9a2f7f0dba886e1d067e280`. Linux x86-64 musl SHA-256 `a64e7aef5276a980d0bf41e068348de1dcf02cb90dc6b87bd68a7d2a95be784b`.
+
+### Linux wired family routes, 2026-12-05
+
+The default Linux runner discovers wired RongYuan Stream through the shared
+catalog of 271 factory profiles and 14 aliases. It pairs the approved control
+and interrupt collections of the same USB device and checks the board identity
+before streaming. A complete assignment snapshot can override the factory map.
+Duplicate assignments keep the maximum depth across their physical positions.
+The Womier 3719 route also reconciles keys from the full travel table. Detach and
+pause clear the affected source, and cleanup stops the stream.
+
+The same runner adds read-only Wooting V1/V2 and the reviewed NuPhy and DrunkDeer
+A0 identities, alongside the Keychron K4 HE pilot. It merges held depths across
+attached keyboards in one virtual gamepad. The internal build uses fixed test
+bindings. RongYuan Snapshot, 2.4 GHz receivers and the remaining Windows-only
+HID sessions still require Linux adapters.
+
+The unprivileged Linux VM passed 131 shared Rust tests, 19 Linux adapter tests
+and the separate two-device evdev integration test. The default discovery and
+HATOR-only entry points handled pause, resume and shutdown. Device reports were
+replayed. The VM had no physical keyboard attached. Linux x86-64 musl SHA-256
+`ce2e278f5708fd38a590da3f7d965795fe6f91afa0cede6a05d5d7ff9f0e85d3`.
+
+## Skyfall 80 MAG Ultra 8K wired, 2026-12-14
+
+The 1.6.19.1 report at 2026-12-14T06:55:56Z (67044 bytes, SHA-256
+`26599f315cd69f692479bbf8eab2208934dd7d44b06a6a9c75f33b39089c95ba`)
+identifies SKYFALL 80 MAG on 379A:1809. Feature 65 FFFF:0002 and input 32
+FFFF:0001 matched. Four 8F identity rejections name board 2853 and USB
+932845577 (379A:1809). Three admission failures led to identity_waiting.
+All four snapshots show no analog source. This log establishes rejection
+at startup and cannot explain the earlier working session. It does not
+contain the tester's running firmware version or a measured travel rate.
+
+SyncHUB's public get_fw_version (dev_id) and /download/fw_upgrade_file/
+returned raw DEFLATE files. SHA-256 below is for decompressed keyboard data.
+Both images identify 379A:1809 and differ only in three board/version bytes.
+
+| Board | Firmware | SHA-256 |
+| --- | --- | --- |
+| 2853 HTK1880UA | 2853_v515 | 13c7bb22d9fad05f53024696b1423555586b47ac1f794879d575dda33c440557 |
+| 2856 HTK1880 | 2856_v510 | ef1483f37f84ed0a44fee64f6f54e5f20fc4b7bb9bc71f6419e4fc2f2f7a79fa |
+
+Local-only evidence in .local/research/hator-2853-20261214 includes replay.py,
+raw.txt, assessment.json and REPORT.md. Startup replay reconstructed the USB
+and HID descriptors. The Feature handler at 0x080182CC accepted the Bit7
+checksum, returned its board/version and toggled the volatile stream flag
+at 0x2000A5E5. The E5 FE handler selected four independent depth pages
+from synthetic values. The 05 1B formatter encoded depth and zero release.
+These are bounded branch checks. REVIEW_INCOMPLETE for physical typing,
+actual depth scale, shallow movements, filtering, key positions, lost packets,
+recovery and SyncHUB contention. No keyboard was flashed or physically tested.
+
+The existing shared Rust lookup now admits each exact 1809 tuple alongside
+the 1803 catalog identity. No admission by PID alone. The 1804 receiver
+is excluded. Both stock Common82_K2505 matrices match all 512 bytes of
+board 2857, including the Fn position. Ultra has its own 82-key ANSI preset
+and automatic token 0884A952116B4BCF. Physical W/A/S/D/Space slots are
+14/9/15/21/41. The catalog scale is 3.5 mm and the stock 5.xx fallback is
+200 units/mm. The encoder has no analog travel.
+
+Keep MI_02 control, matched input, known board, usable scale, transport
+ownership and successful subscription mandatory. Missing assignments use
+factory positions. A valid sample, including zero, is required before
+showing a connected device. The existing 1809 diagnostics use the shared
+hator1809 label. Other boards on the same pair remain separately gated.
+No status change. The Ultra stays experimental pending a working-device log.
+Close SyncHUB, use USB, check partial W+D travel, independent release and
+ordinary typing. Use Open log in the same session if the symptom returns.
+
+
+Windows x64 local tester build SHA-256
+`538c9057c0fbfeceb50d85f854bd572d8b4ddad314469f568c243c6901988f79`
+passed 45 delivery cases. The HATOR 1809 fixture includes ten positive
+and seven negative scenarios. Both Ultra board strings and the ANSI preset
+are present in the installed image. Identity audit passed with 13 aliases.
+Rust library: 354 passed, 2 ignored. Linux adapter: 22 host replays passed,
+including neutral output after disconnect. Linux x86_64 cargo check with
+tests passed and the generated desktop catalog contains Ultra ANSI.
+
+## Skyfall 80 MAG Ultra 8K wired confirmation, 2026-12-15
+
+The tester who supplied the 2853 rejection report confirmed the updated
+build works after being asked to close the configurator and retry. There
+was no new log, so this does not isolate a SyncHUB conflict, establish
+the running firmware or measure travel rate. The December 14 test request
+above is superseded. No additional retest is required for promotion.
+
+Supported over wired USB with automatic 82-key ANSI layout for boards
+2853 and 2856 on 379A:1803 and 379A:1809. The physical report covers 2853
+on 1809. The remaining coverage follows the reviewed firmware, matching
+matrix, exact identity catalog, Linux implementation and software replays.
+No new physical Linux, 2856 or receiver test is claimed. Skyfall 80 MAG
+Ultima 8K Wireless and Skyfall 65 MAG Ultra 8K remain separate trials.
+
+The README, hardware list and layout manifest now reflect wired support.
+All four board/USB combinations are recorded in the notice catalog.
+The promotion tool now accepts a VID with a board number for shared
+RongYuanStream routes. The generated notice predicate is emitted once
+per layout token and PID, including deduplication of equivalent AK680
+MAX HE predicates without changing its support. The portable regression
+covers both wired PIDs, unknown devices, the 1804 receiver and the separate
+80 Ultima token. The production replay also checks the live Ultra token.
+
+Main!C368 changed from Implemented (awaiting hardware testing) to Supported.
+Readback confirmed green base and effective B368:C368 colors, the original
+dropdown, unchanged neighboring rows 367 and 369 and the same 679 models.
+The compiled layout check passed for 108 Supported entries. All 287 yellow
+entries matched the fresh Sheet. Promotion unit tests, pinned profile audit
+and notice preflight passed. Backups and logs are under .local/hator80-plan
+and .local/hator80-wired, with native snapshots in .local/hator80-first,
+.local/hator80-refresh and .local/hator80-after.
+
+The full native suite still stops at the unrelated DiscoveryThread
+expectation in analog_host_generation_static_audit.py. The regular Rust
+working build passed all 46 delivery cases, license and overlay checks.
+The installed EXE matched the tested SHA-256
+`f6c2f88ba54039bffc23281530a43d1247bb2afd1b109a15c87e06fcc98d61a4`.
+Its HATOR wired and Gamma hardware-isolated self-tests passed. No public
+build was released and no messages were sent.

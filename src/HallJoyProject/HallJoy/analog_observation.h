@@ -18,6 +18,7 @@ struct Event {
     Timing timing=Timing::HostPublication;
     KeySpace keySpace=KeySpace::BindableCode;
     bool previousValid=false, available=true;
+    float depth=-1.0f, previousDepth=-1.0f;
 };
 struct Sink {
     void* context=nullptr;
@@ -126,19 +127,30 @@ public:
     void Publish(std::uint16_t physical,std::uint16_t hid,unsigned milli,unsigned previous,
                  bool previousValid=true,std::uint64_t timeUs=0,Timing timing=Timing::HostPublication,bool available=true,
                  std::uint64_t previousObservedUs=0, Journal* frameJournal=nullptr) const noexcept {
-        if(!enabled.load(std::memory_order_relaxed) || (milli==previous && previousValid==available)) return;
+        if(milli>1000 || previous>1000) {
+            Event e{};e.milli=1001;Record(e);return;
+        }
+        PublishDepth(physical,hid,milli/1000.0f,previous/1000.0f,previousValid,timeUs,timing,
+            available,previousObservedUs,frameJournal);
+    }
+    void PublishDepth(std::uint16_t physical,std::uint16_t hid,float depth,float previous,
+                      bool previousValid=true,std::uint64_t timeUs=0,Timing timing=Timing::HostPublication,
+                      bool available=true,std::uint64_t previousObservedUs=0,Journal* frameJournal=nullptr) const noexcept {
+        if(!enabled.load(std::memory_order_relaxed) || (depth==previous && previousValid==available)) return;
         const auto record = [frameJournal](Event event) noexcept {
             if (frameJournal) Record(*frameJournal,event);
             else Record(event);
         };
         Event e{};e.source=id_;e.connection=Connection();e.physical=physical;e.hid=hid;
-        if(milli>1000 || previous>1000) {e.milli=1001;} else {e.milli=static_cast<std::uint16_t>(milli);e.previous=static_cast<std::uint16_t>(previous);}
+        e.depth=depth;e.previousDepth=previous;
+        e.milli=static_cast<std::uint16_t>(depth*1000.0f+0.5f);
+        e.previous=static_cast<std::uint16_t>(previous*1000.0f+0.5f);
         e.previousValid=previousValid;e.available=available;e.timeUs=timeUs;e.timing=timing;e.keySpace=keySpace_;
         // A polling source may have received unchanged values since its last edge.
         // Replay only the caller's genuinely acquired preceding sample, with its
         // original timestamp. No extra journal traffic occurs for unchanged frames.
-        if(previousValid && available && previous<=1000 && previousObservedUs && previousObservedUs<timeUs) {
-            auto prior=e;prior.milli=static_cast<std::uint16_t>(previous);
+        if(previousValid && available && previousObservedUs && previousObservedUs<timeUs) {
+            auto prior=e;prior.milli=e.previous;prior.depth=previous;
             prior.timeUs=previousObservedUs;record(prior);
         }
         record(e);
@@ -150,6 +162,15 @@ public:
         cell.store(static_cast<T>(value),order);
         if(capture) Publish(hid,hid,value,before);
     }
+    void StoreDepth(std::atomic<float>& cell,std::uint16_t hid,float depth,
+                    std::memory_order order=std::memory_order_seq_cst) const noexcept {
+        const auto before=cell.exchange(depth,order);
+        PublishDepth(hid,hid,depth,before);
+    }
+    template<class Owns,class Get> void VisitDepth(Sink sink,Owns owns,Get get,unsigned count=0x410) const {
+        for(unsigned hid=1;hid<count;++hid) if(owns(static_cast<std::uint16_t>(hid)))
+            BaselineDepth(sink,static_cast<std::uint16_t>(hid),static_cast<std::uint16_t>(hid),get(static_cast<std::uint16_t>(hid)));
+    }
     template<class Owns,class Get> void Visit(Sink sink,Owns owns,Get get,unsigned count=0x410) const {
         for(unsigned hid=1;hid<count;++hid) if(owns(static_cast<std::uint16_t>(hid)))
             Baseline(sink,static_cast<std::uint16_t>(hid),static_cast<std::uint16_t>(hid),get(static_cast<std::uint16_t>(hid)));
@@ -158,6 +179,11 @@ public:
                   Timing timing=Timing::HostPublication) const {
         Event e{};e.source=id_;e.connection=Connection();e.physical=physical;e.hid=hid;
         e.milli=static_cast<std::uint16_t>(milli);e.available=available;e.kind=Kind::Baseline;e.timing=timing;e.keySpace=keySpace_;sink(e);
+    }
+    void BaselineDepth(Sink sink,std::uint16_t physical,std::uint16_t hid,float depth,bool available=true) const {
+        Event e{};e.source=id_;e.connection=Connection();e.physical=physical;e.hid=hid;
+        e.depth=depth;e.milli=static_cast<std::uint16_t>(depth*1000.0f+0.5f);
+        e.available=available;e.kind=Kind::Baseline;e.keySpace=keySpace_;sink(e);
     }
 };
 }

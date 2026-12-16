@@ -135,7 +135,7 @@ int main()
     assert(ClassifyFrozen(0x0416,0x7372,L"MU68")==FamilyCandidate);
     assert(ClassifyFrozen(0x0416,0x7372,L"ND75")==ND75);
     assert(ClassifyFrozen(0x1c4f,0xee88,L"NA87 PRO")==NA87Pro);
-    assert(ClassifyFrozen(0x372e,0x103e,L"HERO84 HE")==Hero84);
+    assert(ClassifyFrozen(0x372e,0x103e,L"HERO84 HE")==FamilyCandidate);
     assert(ClassifyFrozen(0x372e,0x103e,L"AURORA65")==FamilyCandidate);
     assert(ClassifyFrozen(0x0b05,0x1c10,L"")==Azoth96);
     assert(ClassifyFrozen(0x3151,0x502d,L"X68HE")==FamilyCandidate);
@@ -215,12 +215,34 @@ int main()
     assert(NativeNotice(21,0x58D32FE0DD99F70Eull,true,0x5030)==RongYuan);
     assert(NativeNotice(21,0,true,0x5029)==RongYuan);
     assert(NativeNotice(22,0x58D32FE0DD99F70Eull,true,0x5030)==RongYuanStream);
+    for (unsigned pid : {0x5030u, 0x5038u}) {
+        const auto tk75 = NativeNotice(22,0x8014C5D18BD9F4F0ull,true,pid);
+        assert(tk75 == RongYuanStream);
+        assert((tk75 & NativeBoardNoticeMask(22,0x3151,pid,4226)) == 0);
+        assert((tk75 & NativeBoardNoticeMask(22,0x3151,pid,4227)) == RongYuanStream);
+        assert((tk75 & NativeBoardNoticeMask(22,0x38ee,pid,4226)) == RongYuanStream);
+        assert((tk75 & NativeBoardNoticeMask(21,0x3151,pid,4226)) == RongYuanStream);
+        assert((tk75 & NativeBoardNoticeMask(22,0x3151,pid,3590)) == RongYuanStream);
+        assert((tk75 & NativeBoardNoticeMask(22,0x3151,pid,0)) == RongYuanStream);
+    }
+    assert((NativeBoardNoticeMask(22,0x3151,0x502b,4226) & RongYuanStream) != 0);
     // TAC75 HE BY keeps the exact UUID-derived layout and USB PID boundary.
     for (const auto* uuid : {"11000000004D", "11000000004E", "110000000059"}) {
         const auto token = halljoy::layout_identity::Token("ipi-addressed", uuid);
         assert(token != 0 && halljoy::tester::Tac75NoticeMatches(token));
     }
     assert(NativeNotice(22,0,true,0x502D)==RongYuanStream);
+    for(auto hator:{0xDF565CA13AF8DDEFull,0x5203F134AE62A4C7ull,0x0884A952116B4BCFull}){
+        assert(NativeNotice(22,hator,true,0x1803)==0);
+        assert(NativeNotice(22,hator,true,0x1809)==0);
+        assert(NativeNotice(22,hator,true,0x1804)==RongYuanStream);
+    }
+    // The 80 Ultima Wireless shares a vendor and PID, but has its own token.
+    assert(NativeNotice(22,0xB75DE1EC36D6F798ull,true,0x1803)==RongYuanStream);
+    assert(NativeNotice(22,0xB75DE1EC36D6F798ull,true,0x1809)==RongYuanStream);
+    assert(NativeNotice(22,0,true,0x1809)==RongYuanStream);
+    assert(NativeNotice(29,0x70E2D18C65DFBD64ull,true,0x106D)==0);
+    assert(NativeNotice(29,0x70E2D18C65DFBD64ull,true,0x106E)==MadlionsNano68Pro);
     // MG75S HE RF 2.00 on the USB identity exercised in Rocket League.
     assert(NativeNotice(21,0xDF4A12B312935A57ull,true,0x5009)==0);
     assert(NativeNotice(21,0xDF4A12B312935A57ull,true,0x4035)!=0);
@@ -254,6 +276,13 @@ int main()
     assert(NativeNotice(17,0x683D58FC5C0C5E90ull,true,0x5029)==0);
     assert(NativeNotice(17,0x683D58FC5C0C5E90ull,true,0x5030)==AttackShark);
     assert(NativeNotice(17,0x683D58FC5C0C5E90ull,true)==AttackShark);
+    const auto sharedR98Notice = NativeNotice(17, 0x624A0C77FAD9EE19ull, true, 0x5029);
+    assert(sharedR98Notice == AttackShark);
+    assert((sharedR98Notice & NativeBoardNoticeMask(17, 0x3151, 0x5029, 3743)) == 0);
+    assert((sharedR98Notice & NativeBoardNoticeMask(17, 0x3151, 0x5029, 3754)) == AttackShark);
+    assert((sharedR98Notice & NativeBoardNoticeMask(17, 0x3151, 0x5029, 0)) == AttackShark);
+    assert((sharedR98Notice & NativeBoardNoticeMask(17, 0x3151, 0x5030, 3743)) == AttackShark);
+    assert((sharedR98Notice & NativeBoardNoticeMask(17, 0x38ee, 0x5029, 3743)) == AttackShark);
     assert(NativeNotice(6,0x70060281B23AF667ull,true)==0);
     assert(NativeNotice(6,0x98E6602F43E0E69Cull,true)==GravaStar);
     assert(NativeNotice(3,0x0FEFA7117D763FE5ull,true)==0);

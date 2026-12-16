@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr::{NonNull, null_mut};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -357,4 +357,127 @@ pub unsafe extern "C" fn halljoy_display_pacer_destroy_v1(handle: Handle) {
     state.pending_time = None;
     state.shutdown = true;
     pacer.0.wake.notify_one();
+}
+
+// A producer publishes state first, then arms one wake until the UI takes a
+// display frame. The UI acknowledges before reading the newest snapshots.
+#[derive(Default)]
+struct WakeGate {
+    posted_to: AtomicUsize,
+}
+
+impl WakeGate {
+    fn arm(&self, window: usize) -> bool {
+        window != 0
+            && self
+                .posted_to
+                .compare_exchange(0, window, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+    }
+
+    fn release(&self, window: usize) {
+        let _ = self
+            .posted_to
+            .compare_exchange(window, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    fn reset(&self) {
+        self.posted_to.store(0, Ordering::Release);
+    }
+}
+
+static PREVIEW_WINDOW: AtomicUsize = AtomicUsize::new(0);
+static PREVIEW_WAKE: WakeGate = WakeGate {
+    posted_to: AtomicUsize::new(0),
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_preview_set_window_v1(window: Handle) {
+    let next = window as usize;
+    if PREVIEW_WINDOW.swap(next, Ordering::AcqRel) != next {
+        PREVIEW_WAKE.reset();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_preview_ack_v1() {
+    PREVIEW_WAKE.release(PREVIEW_WINDOW.load(Ordering::Acquire));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_preview_notify_v1(message: u32) {
+    let window = PREVIEW_WINDOW.load(Ordering::Acquire);
+    if PREVIEW_WAKE.arm(window)
+        && (PREVIEW_WINDOW.load(Ordering::Acquire) != window
+            || unsafe { PostMessageW(window as Handle, message, 0, 0) } == 0)
+    {
+        PREVIEW_WAKE.release(window);
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::WakeGate;
+
+    #[test]
+    fn producers_share_one_wake_and_stale_release_cannot_clear_a_new_window() {
+        let wake = WakeGate::default();
+        assert!(!wake.arm(0));
+        assert!(wake.arm(10));
+        for _ in 0..100 {
+            assert!(!wake.arm(10));
+        }
+        wake.release(10);
+        assert!(wake.arm(10));
+        wake.reset();
+        assert!(wake.arm(20));
+        wake.release(10);
+        assert!(!wake.arm(20));
+        wake.release(20);
+        assert!(wake.arm(20));
+    }
+}
+
+// WM_SIZE has already updated the window by the time the UI takes this slot.
+// The consumer reads the current client rect once, even after an event burst.
+static RESIZE_PENDING: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_resize_queue_v1() -> bool {
+    !RESIZE_PENDING.swap(true, Ordering::AcqRel)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_resize_take_v1() -> bool {
+    RESIZE_PENDING.swap(false, Ordering::AcqRel)
+}
+
+#[cfg(test)]
+#[test]
+fn resize_coalesces_until_the_latest_native_rect_is_taken() {
+    assert!(!halljoy_resize_take_v1());
+    assert!(halljoy_resize_queue_v1());
+    for _ in 0..100 {
+        assert!(!halljoy_resize_queue_v1());
+    }
+    assert!(halljoy_resize_take_v1());
+    assert!(!halljoy_resize_take_v1());
+    assert!(halljoy_resize_queue_v1());
+    assert!(halljoy_resize_take_v1());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_animation_ease_out_v1(elapsed: u32, duration: u32) -> f32 {
+    let fraction = (elapsed as f32 / duration.max(1) as f32).clamp(0.0, 1.0);
+    let remaining = 1.0 - fraction;
+    1.0 - remaining * remaining * remaining
+}
+
+#[cfg(test)]
+#[test]
+fn short_binding_animations_preserve_cubic_motion() {
+    assert_eq!(halljoy_animation_ease_out_v1(0, 140), 0.0);
+    assert_eq!(halljoy_animation_ease_out_v1(70, 140), 0.875);
+    assert_eq!(halljoy_animation_ease_out_v1(140, 140), 1.0);
+    assert_eq!(halljoy_animation_ease_out_v1(200, 140), 1.0);
 }

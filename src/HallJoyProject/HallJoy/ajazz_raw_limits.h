@@ -1,4 +1,5 @@
 #pragma once
+#include "analog_depth_rust.h"
 #include <array>
 #include <algorithm>
 #include <cstdint>
@@ -38,8 +39,8 @@ class DynamicLimits {
     }
 public:
     void Event(unsigned,unsigned,std::uint64_t) {} // Event stream is diagnostic only.
-    bool Raw(unsigned p,unsigned raw,std::uint64_t,unsigned& milli) {
-        milli=0;
+    bool Raw(unsigned p,unsigned raw,std::uint64_t,float& depth) {
+        depth=0.0f;
         if(!Physical(p) || !raw || raw>65535) return false;
         auto& k=keys_[p];
         if(!k.samples) {
@@ -53,8 +54,7 @@ public:
         if(v<k.full) {k.full=v;++k.expansions;}
         // Startup with a held key must not amplify a tiny noise-only span.
         if(k.rest<=k.full+32) return false;
-        milli=v>=k.rest?0:v<=k.full?1000:
-            (k.rest-v)*1000/(k.rest-k.full);
+        depth=halljoy_depth_ratio(k.rest-v,k.rest-k.full);
         return true;
     }
     struct Status {bool ready;unsigned samples,expansions,rest,full;};

@@ -1,5 +1,21 @@
 # Support diagnostics contract (schema 2)
 
+## Linux desktop, 2026-12-14
+
+The desktop writes schema 2 to HallJoy.log in the settings directory.
+The worker retains bounded history in memory, refreshes inventory from sysfs
+and publishes on Open log, incident or continuous logging. Without logging
+or an incident, closing the app creates no report. A scan lists at most 256
+interface identities and records the total and inventory availability.
+The linux_routes catalog counts 43 protocol routes. The history retains
+ten whole sweeps so eviction cannot split a coverage snapshot.
+It cannot be interpreted as a complete Windows provider inventory.
+The report includes pause, output, MIDI, overlay and warning state.
+Per-source input.publications counts accepted updates, including the age
+of the last sample. A quiet source can have zero current Hz.
+The relay does not record physical key events, key text or pointer motion.
+The log contains no device paths, raw HID payloads or serial numbers.
+
 ## MIDI velocity investigation, 2026-11-15
 
 The owner requested capture of occasional soft notes during rapid MIDI playing.
@@ -14,6 +30,22 @@ Enabled MIDI owns the capture. Disabled startup creates no trace allocation or
 polling. Export retains already captured data after MIDI stops. The ordinary
 privacy limits continue for all other inputs.
 [Capture fields and software checks](../current/MIDI_VELOCITY_DIAGNOSTICS_2026-11-15.md).
+
+## AULA HERO84 HE travel diagnostics
+
+The ordinary Windows support report includes `evidence.hero84.travel` for
+UUID `110000000005`, including sampled positions without a binding. Each record
+contains the session, sample uptime, factory position, decoded ADC count, saved
+released and bottom counts, and the calculated output depth (0–1). An ADC count
+of zero is marked `published=0`; that sample does not update depth. Missing saved
+endpoints are reported as zero. The scanner flag is separate from the ADC count.
+
+The first sample and changes in active, full-travel, zero-ADC or scanner state can
+be recorded immediately. Other changed readings are sampled at most every 32 ms during travel
+or 250 ms at rest per position. A 2,048-entry pending queue feeds the regular
+bounded evidence history at snapshots, including **Open log**. Queue losses are
+reported as `evidence.hero84.trace_loss`. No additional HID requests or full HID
+reports are used. The record contains no typed text, remapped keys, serials or paths.
 
 ## Tester admission evidence — owner decision 2026-11-08
 

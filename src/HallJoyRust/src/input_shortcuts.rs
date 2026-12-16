@@ -5,7 +5,7 @@ const CAPTURE_FIRST: usize = 4;
 const CAPTURE_LAST: usize = 231;
 const FIRST_MODIFIER: usize = 224;
 const MODIFIERS: std::ops::RangeInclusive<usize> = FIRST_MODIFIER..=CAPTURE_LAST;
-const ACTION_COUNT: usize = 19;
+const ACTION_COUNT: usize = 20;
 const ANALOG_KEYS: usize = CAPTURE_LAST - CAPTURE_FIRST + 1;
 const FIRED_CAPACITY: usize = 4;
 const ESCAPE: usize = 41;
@@ -33,7 +33,7 @@ fn valid_key(hid: usize) -> bool {
     (CAPTURE_FIRST..=CAPTURE_LAST).contains(&hid)
 }
 
-fn valid(binding: u32) -> bool {
+pub(crate) fn valid(binding: u32) -> bool {
     binding == 0
         || binding >> 12 == 0
             && valid_key(key(binding))
@@ -81,7 +81,7 @@ impl Predicate {
 #[repr(C)]
 struct Reader {
     context: *mut c_void,
-    read: extern "C" fn(*mut c_void, u32) -> u32,
+    read: extern "C" fn(*mut c_void, u32) -> f32,
 }
 
 #[repr(C)]
@@ -209,7 +209,7 @@ impl Engine {
     fn analog(
         &mut self,
         hid: usize,
-        milli: u32,
+        milli: f32,
         bindings: &Bindings,
         applicable: Predicate,
         bound: Predicate,
@@ -219,11 +219,11 @@ impl Engine {
         }
         let prev = self.analog[hid] != 0;
         let next = if prev {
-            milli > ANALOG_OFF
+            milli > ANALOG_OFF as f32
         } else {
-            milli >= ANALOG_ON
+            milli >= ANALOG_ON as f32
         };
-        if milli <= ANALOG_OFF {
+        if milli <= ANALOG_OFF as f32 {
             self.latched[hid] = 0;
         }
         if next == prev {
@@ -381,7 +381,7 @@ extern "C" fn halljoy_shortcut_analog_v1(
     applicable: Predicate,
     bound: Predicate,
 ) -> u32 {
-    engine.analog(hid as usize, milli, bindings, applicable, bound)
+    engine.analog(hid as usize, milli as f32, bindings, applicable, bound)
 }
 
 #[unsafe(no_mangle)]
@@ -415,7 +415,7 @@ extern "C" fn halljoy_shortcut_analog_keys_v1(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn halljoy_shortcut_poll_v1(
+extern "C" fn halljoy_shortcut_poll_v2(
     engine: &mut Engine,
     bindings: &Bindings,
     applicable: Predicate,

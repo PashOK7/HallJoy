@@ -43,7 +43,7 @@ static std::atomic<ULONGLONG>     g_sayoLastPacketMs{ 0 };
 static ULONGLONG                  g_sayoLastReconnectTryMs = 0;
 namespace so3c = halljoy::sayo::o3c;
 static halljoy::observation::Source g_sayoObservation{halljoy::observation::KeySpace::Position};
-static std::array<std::atomic<uint16_t>,3> g_sayoPhysicalMilli{};
+static std::array<std::atomic<float>,3> g_sayoPhysicalDepth{};
 static std::array<std::atomic<uint16_t>,3> g_sayoIndexToHid{};
 static auto& g_sayoLayoutToken=halljoy::sayo::layout::token;
 static std::atomic<bool> g_sayoConfigRead{false};
@@ -105,7 +105,7 @@ static void Sayo_ResetKeyState()
     g_sayoConfigRead.store(false);
     g_sayoO3cCandidate.store(false);
     for(auto& h:halljoy::sayo::layout::windowsHid) h.store(0);
-    for (auto& m : g_sayoPhysicalMilli) m.store(0);
+    for (auto& m : g_sayoPhysicalDepth) m.store(0);
     for (auto& h : g_sayoIndexToHid) h.store(0);
     g_sayoLastDepthMs.store(0, std::memory_order_relaxed);
     g_sayoLastDepthUs.store(0, std::memory_order_relaxed);
@@ -141,7 +141,7 @@ static void Sayo_ResetKeyState()
 static bool SayoReleasePublishedInput() noexcept
 {
     bool releasedAny = false;
-    for (auto& value : g_sayoPhysicalMilli)
+    for (auto& value : g_sayoPhysicalDepth)
     {
         if (value.exchange(0, std::memory_order_relaxed) != 0)
             releasedAny = true;
@@ -191,9 +191,13 @@ static void SayoParseDepthResponse(const uint8_t* data, DWORD len, ULONGLONG now
     }
     for (size_t i=0;i<raw.size();++i) {
         SayoRecordObservedDepth(static_cast<uint8_t>(i),raw[i]);
-        const auto value=so3c::Normalize(raw[i]);
-        const auto previous=g_sayoPhysicalMilli[i].exchange(value,std::memory_order_relaxed);
-        g_sayoObservation.Publish(static_cast<std::uint16_t>(i+1),SayoMappedHid(i),value,previous);
+#if defined(HALLJOY_RUST_MAPPING)
+        const auto value=halljoy_sayo_depth_ratio(raw[i]);
+#else
+        const auto value=so3c::Normalize(raw[i])/1000.0f;
+#endif
+        const auto previous=g_sayoPhysicalDepth[i].exchange(value,std::memory_order_relaxed);
+        g_sayoObservation.PublishDepth(static_cast<std::uint16_t>(i+1),SayoMappedHid(i),value,previous);
     }
     g_sayoLastDepthMs.store(nowMs,std::memory_order_release);
     g_sayoDepthPackets.fetch_add(1,std::memory_order_relaxed);

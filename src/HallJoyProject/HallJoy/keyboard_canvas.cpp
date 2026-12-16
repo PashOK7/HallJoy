@@ -39,6 +39,14 @@ ID2D1Factory* Factory()
     return factory;
 }
 
+void PaintVisibleWindow(HWND root)
+{
+    if (!root || !IsWindowVisible(root) || IsIconic(root)) return;
+    // Update only outstanding damage. No invalidation, background erase,
+    // message pumping or re-layout of controls that have already painted.
+    RedrawWindow(root, nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
+}
+
 namespace {
 
 HANDLE g_warmUpThread = nullptr;
@@ -158,6 +166,7 @@ struct State {
     ID2D1HwndRenderTarget* target = nullptr;
     bool mergeResizePaint = false;
     bool resizeFrameOwed = false;
+    bool externalDisplayFrames = false;
 #if defined(HALLJOY_RUST_MAPPING)
     void* rustPacer = nullptr;
 #endif
@@ -224,6 +233,42 @@ void ReleaseTarget(State& st)
     st.target = nullptr;
 }
 
+// Posted work outranks hardware input and synthesized WM_TIMER messages.
+// A slow present can always have another frame ready. Give the main pump
+// a bounded turn for both queues, including after a synchronous WM_PAINT.
+// No dispatch inside Render, and no wait or artificial frame interval.
+struct FrameYield {
+    unsigned input = 0;
+    unsigned timers = 0;
+
+    bool active = false;
+
+    void Presented()
+    {
+        if (active) return; // A timer callback can itself present.
+        active = true;
+        input = 64;
+        timers = 4;
+    }
+
+    bool Take(MSG& msg)
+    {
+        if (input) {
+            --input;
+            if (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | PM_QS_INPUT)) return true;
+            input = 0;
+        }
+        if (timers) {
+            --timers;
+            if (PeekMessageW(&msg, nullptr, WM_TIMER, WM_TIMER, PM_REMOVE)) return true;
+            timers = 0;
+        }
+        active = false;
+        return false;
+    }
+};
+thread_local FrameYield g_frameYield;
+
 void Render(State& st)
 {
     RECT client{};
@@ -262,6 +307,7 @@ void Render(State& st)
     const bool animating = st.paint ? st.paint(st.hwnd, st.target, st.context) : false;
     const auto endDrawStart = halljoy::perf::Now();
     const HRESULT hr = st.target->EndDraw();
+    g_frameYield.Presented();
     halljoy::perf::Span("ui.canvas.enddraw", 0, endDrawStart);
     if (hr == D2DERR_RECREATE_TARGET) {
         ReleaseTarget(st);
@@ -272,12 +318,26 @@ void Render(State& st)
     if (animating) RequestFrame(st.hwnd);
 }
 
+// A posted frame outranks WM_PAINT. A continuous run of immediate frames
+// must give tabs, pages and input-only child windows a chance to paint.
+// A synchronous canvas paint may consume the queued ticket itself, so
+// drain first, outside the Rust clock lock, then check the ticket as usual.
+void ServicePendingPaint(HWND canvas, LPARAM immediate)
+{
+    if (immediate && (HIWORD(GetQueueStatus(QS_PAINT)) & QS_PAINT))
+        PaintVisibleWindow(GetAncestor(canvas, GA_ROOT));
+}
+
 LRESULT CALLBACK CanvasProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     State* st = Get(hwnd);
     if (msg == kFrameMessage && st) {
 #if defined(HALLJOY_RUST_MAPPING)
         if (st->rustPacer) {
+            if (lParam) {
+                ServicePendingPaint(hwnd, lParam);
+                if (Get(hwnd) != st) return 0; // A synchronous paint may destroy the window.
+            }
             if (!frame_pacer::halljoy_frame_pacer_consume_v1(st->rustPacer, wParam)) {
                 halljoy::perf::Mark("canvas.request.satisfied_by_paint");
                 return 0;
@@ -286,6 +346,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         else
 #endif
             st->posted.store(false);
+        if (st->externalDisplayFrames) return 0;
         if (st->resizeFrameOwed) {
             // The scheduled draw paints the complete canvas in the new size.
             // Satisfy the native resize invalidation with that same frame.
@@ -304,7 +365,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         PAINTSTRUCT ps{};
         BeginPaint(hwnd, &ps);
         EndPaint(hwnd, &ps);
-        if (st) {
+        if (st && !st->externalDisplayFrames) {
             if (st->resizeFrameOwed && HasFrame(*st)) {
                 halljoy::perf::Mark("canvas.resize.paint_merged");
                 return 0;
@@ -363,6 +424,12 @@ bool RegisterClassOnce(HINSTANCE instance)
 }
 
 } // namespace
+
+BOOL NextUiMessage(MSG& msg)
+{
+    if (g_frameYield.Take(msg)) return msg.message == WM_QUIT ? FALSE : TRUE;
+    return GetMessageW(&msg, nullptr, 0, 0);
+}
 
 void WarmUpAsync()
 {
@@ -445,10 +512,24 @@ bool UsesRustPacing(HWND canvas)
 #endif
 }
 
+void SetExternalDisplayFrames(HWND canvas, bool enabled)
+{
+    if (State* st = Get(canvas)) st->externalDisplayFrames = enabled;
+}
+
+void PaintDisplayFrame(HWND canvas)
+{
+    if (State* st = Get(canvas)) {
+        ValidateRect(canvas, nullptr);
+        st->resizeFrameOwed = false;
+        Render(*st);
+    }
+}
+
 void RequestFrame(HWND canvas)
 {
     State* st = Get(canvas);
-    if (!st) return;
+    if (!st || st->externalDisplayFrames) return;
 #if defined(HALLJOY_RUST_MAPPING)
     if (st->rustPacer) {
         const auto now = Qpc();
@@ -486,9 +567,16 @@ void EnableRustPacing(bool enabled) { g_rustFramePacing = enabled; }
 bool TestFramePacer()
 {
     return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyFramePacer", [] {
-        const HWND window = CreateWindowW(L"STATIC", L"", WS_POPUP,
-            0, 0, 100, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-        if (!window) return false;
+        const auto instance = GetModuleHandleW(nullptr);
+        const HWND root = CreateWindowW(L"STATIC", L"", WS_POPUP | WS_CLIPCHILDREN,
+            0, 0, 160, 120, nullptr, nullptr, instance, nullptr);
+        if (!root) return false;
+        const HWND window = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE,
+            0, 0, 160, 40, root, nullptr, instance, nullptr);
+        const HWND panel = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE,
+            0, 40, 160, 80, root, nullptr, instance, nullptr);
+        if (!window || !panel) { DestroyWindow(root); return false; }
+        ShowWindow(root, SW_SHOWNOACTIVATE);
 
         bool ok = true;
         void* pacer = frame_pacer::halljoy_frame_pacer_create_v1(window, kFrameMessage);
@@ -509,19 +597,58 @@ bool TestFramePacer()
         };
 
         MSG message{};
-        ok &= request(origin) == 1u && request(origin) == 0u && take(0, message);
+        ok &= request(origin) == 1u && request(origin) == 0u && take(0, message) && message.lParam == 1;
+        InvalidateRect(panel, nullptr, FALSE);
+        ok &= GetUpdateRect(panel, nullptr, FALSE) != FALSE;
+        PaintVisibleWindow(root);
+        ok &= !GetUpdateRect(root, nullptr, FALSE) && !GetUpdateRect(panel, nullptr, FALSE);
         // Model the synchronous paint while the first post still awaits dispatch.
         frame_pacer::halljoy_frame_pacer_begin_render_v1(pacer, origin);
         ok &= !frame_pacer::halljoy_frame_pacer_consume_v1(pacer, message.wParam);
         ok &= request(origin) == 2u && request(origin) == 0u;
-        ok &= take(500, message) && frame_pacer::halljoy_frame_pacer_consume_v1(pacer, message.wParam);
+        ok &= take(500, message) && message.lParam == 0 &&
+            frame_pacer::halljoy_frame_pacer_consume_v1(pacer, message.wParam);
         ok &= !frame_pacer::halljoy_frame_pacer_pending_v1(pacer);
-        frame_pacer::halljoy_frame_pacer_begin_render_v1(pacer, origin + period);
-        ok &= frame_pacer::halljoy_frame_pacer_request_v1(pacer, origin + period, origin, frequency / 8, frequency) == 2u;
+        // A real low-priority timer must make progress even when a posted
+        // frame is already queued. Never dispatch it inside a render callback.
+        constexpr UINT_PTR timerId = 71;
+        ok &= SetTimer(panel, timerId, USER_TIMER_MINIMUM, nullptr) != 0;
+        ok &= PostMessageW(window, kFrameMessage, 0, 0) != FALSE;
+        const auto limit = GetTickCount64() + 500;
+        bool timerDelivered = false;
+        while (!timerDelivered && GetTickCount64() < limit) {
+            g_frameYield.Presented();
+            while (g_frameYield.Take(message)) {
+                if (message.message == WM_TIMER && message.hwnd == panel && message.wParam == timerId) {
+                    timerDelivered = true;
+                    break;
+                }
+            }
+            if (!timerDelivered) Sleep(1);
+        }
+        KillTimer(panel, timerId);
+        ok &= timerDelivered && take(0, message) && message.wParam == 0;
+        g_frameYield = {};
+
+        // A simulated present takes four display intervals. A posted frame
+        // is always available, so the normal low-priority paint never wins.
+        auto now = origin + period;
+        for (int i = 0; i < 16; ++i) {
+            frame_pacer::halljoy_frame_pacer_begin_render_v1(pacer, now);
+            now += 4 * period;
+            InvalidateRect(panel, nullptr, FALSE);
+            ok &= request(now) == 1u && take(0, message) && message.lParam == 1;
+            ok &= GetUpdateRect(panel, nullptr, FALSE) != FALSE;
+            ServicePendingPaint(window, message.lParam);
+            ok &= !GetUpdateRect(panel, nullptr, FALSE);
+            ok &= frame_pacer::halljoy_frame_pacer_consume_v1(pacer, message.wParam);
+        }
+        frame_pacer::halljoy_frame_pacer_begin_render_v1(pacer, now);
+        ok &= frame_pacer::halljoy_frame_pacer_request_v1(pacer, now, now, frequency / 8, frequency) == 2u;
         frame_pacer::halljoy_frame_pacer_destroy_v1(pacer);
         // The outstanding wait was cancelled and its callback was joined.
         ok &= !take(180, message);
-        DestroyWindow(window);
+        DestroyWindow(root);
         std::printf("CANVAS_FRAME_PACER=%s\n", ok ? "PASS" : "FAIL");
         return ok;
     });

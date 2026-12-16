@@ -12,6 +12,7 @@ namespace halljoy::wooting_rust {
 namespace {
 constexpr auto kProtocol = NativeAnalogProtocol::WootingStream;
 using namespace rust_hid_stream;
+using Frame = DepthFrame;
 static_assert(Frame{}.size() == HALLJOY_WOOTING_KEY_COUNT);
 
 std::vector<Target> Discover() {
@@ -26,7 +27,7 @@ std::vector<Target> Discover() {
 }
 
 bool Decode(const Target& target, const Report& report, Frame& frame) {
-    return halljoy_wooting_decode_v1(target.vid, target.pid, target.page,
+    return halljoy_wooting_decode_depth_v2(target.vid, target.pid, target.page,
         report.data(), target.reportSize, frame.data()) != 0;
 }
 
@@ -244,7 +245,7 @@ int SelfTest() {
     };
     std::uint32_t error = 0;
     if (halljoy_hid_read_sample_v1(&port, 180, false, &error) != HALLJOY_HID_SAMPLE ||
-        replay.reads != 2 || frame[4] != 200 || error) return 8;
+        replay.reads != 2 || frame[4] != 0.2f || error) return 8;
     if (halljoy_hid_read_sample_v1(&port, 180, true, &error) != HALLJOY_HID_TRANSPORT_ERROR ||
         error != ERROR_OPERATION_ABORTED) return 9;
     replay.stopOnRead = true;

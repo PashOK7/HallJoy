@@ -15,7 +15,7 @@ constexpr std::uint16_t kAulaUsagePage = 0xFFA0;
 constexpr std::uint16_t kAulaUsage = 0x0001;
 
 // Exact USB/board identities whose SparkPlayJoy 6x21 implementation is backed
-// by physical evidence (Aula) or static firmware proof (GravaStar). This table
+// by physical evidence (Aula) or firmware proof (GravaStar and Dark Project). This table
 // is only a bounded admission gate. Every candidate must still pass the full
 // read-only sync/scale/default-map/active-map/travel proof before its exact HID
 // path is claimed or any analogue value is published.
@@ -26,7 +26,8 @@ struct KnownUsbIdentity
     std::uint32_t boardId = 0;
 };
 
-constexpr std::array<KnownUsbIdentity, 6> kKnownUsbIdentities{{
+constexpr std::array<KnownUsbIdentity, 7> kKnownUsbIdentities{{
+    { 0x1CA4u, 0x0101u, 0x02040101u }, // Dark Project ALU87B Gamma, GK8440
     { 0x1CA2u, 0x1902u, 0x0A021902u }, // Aula WIN 60 HE MAX
     { 0x1CA2u, 0x1901u, 0x06021901u }, // AULA WIN68 PRO/MAX, official updater + full live proof
     { 0x1CA5u, 0x0409u, 0x06050409u }, // AULA HERO68 HE PRO, official updater + full live proof

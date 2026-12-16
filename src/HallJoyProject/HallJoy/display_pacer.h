@@ -67,4 +67,34 @@ private:
 #endif
 };
 
+
+// Win32 adapter for existing animation handlers. Each activity reuses its
+// Rust pacer and falls back to the original timer if startup fails.
+void EnableFrameTimers(bool enabled);
+bool FrameTimersEnabled();
+ULONGLONG AnimationMilliseconds();
+#if defined(HALLJOY_RUST_MAPPING)
+bool TestFrameTimers();
+#endif
+
+class FrameTimer {
+public:
+    FrameTimer() = default;
+    ~FrameTimer() { Stop(); }
+    FrameTimer(const FrameTimer&) = delete;
+    FrameTimer& operator=(const FrameTimer&) = delete;
+
+    bool Start(HWND window, UINT_PTR id, UINT interval);
+    void Stop();
+    bool Running() const { return window_ != nullptr; }
+
+private:
+#if defined(HALLJOY_RUST_MAPPING)
+    static LRESULT CALLBACK WindowProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+    Pacer pacer_;
+#endif
+    HWND window_ = nullptr;
+    UINT_PTR id_ = 0;
+};
+
 } // namespace halljoy::display_pacer

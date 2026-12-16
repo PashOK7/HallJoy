@@ -19,6 +19,13 @@
 #include <vector>
 
 namespace halljoy::ry_stream {
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" void halljoy_ry_observe_v1(const void*, std::uint32_t, std::uint16_t);
+extern "C" int halljoy_ry_next_page_v1(const void*);
+extern "C" void halljoy_ry_before_v1(const void*, std::uint32_t, std::uint32_t*);
+extern "C" std::uint32_t halljoy_ry_correct_v1(const void*, std::uint32_t, const std::uint32_t*, const std::uint16_t*, void*);
+extern "C" std::uint32_t halljoy_ry_accept_v1(const void*, const void*);
+#endif
 class Reconcile {
 public:
     static constexpr unsigned kSlots = 128, kPageSlots = 32, kPages = kSlots / kPageSlots;
@@ -30,6 +37,32 @@ public:
     };
     using Seqs = std::array<std::uint32_t, kPageSlots>;
 
+#if defined(HALLJOY_RUST_MAPPING)
+    static_assert(sizeof(Correction) == 12);
+    // Reset is called after both workers have stopped. During a session all
+    // accesses to the aligned storage go through the Rust atomic operations.
+    void Reset() noexcept { storage_.fill(0); }
+    void Stream(unsigned slot, std::uint16_t raw) noexcept {
+        halljoy_ry_observe_v1(storage_.data(), slot, raw);
+    }
+    int NextPage() const noexcept { return halljoy_ry_next_page_v1(storage_.data()); }
+    Seqs Before(unsigned page) const noexcept {
+        Seqs result{};
+        halljoy_ry_before_v1(storage_.data(), page, result.data());
+        return result;
+    }
+    void Table(unsigned page, const Seqs& seqs, const std::uint16_t* table, std::vector<Correction>& out) {
+        if (!table || page >= kPages) return;
+        std::array<Correction, kPageSlots> rows{};
+        const auto count = halljoy_ry_correct_v1(storage_.data(), page, seqs.data(), table, rows.data());
+        out.insert(out.end(), rows.begin(), rows.begin() + count);
+    }
+    bool Accept(const Correction& c) const noexcept {
+        return halljoy_ry_accept_v1(storage_.data(), &c) != 0;
+    }
+private:
+    alignas(8) std::array<std::uint64_t, kSlots * 3 / 2> storage_{};
+#else
     void Reset() noexcept {
         for (auto& v : raw_) v.store(0);
         for (auto& v : seq_) v.store(0);
@@ -83,5 +116,6 @@ private:
     std::array<std::atomic<std::uint16_t>, kSlots> raw_{};
     std::array<std::atomic<std::uint32_t>, kSlots> seq_{};
     std::array<std::uint32_t, kSlots> checked_{};  // reconciler thread only
+#endif
 };
 }  // namespace halljoy::ry_stream

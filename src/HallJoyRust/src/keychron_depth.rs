@@ -1,16 +1,22 @@
-//! Read-only HJO1 sparse depth snapshots in the K4 HE's keyboard mode.
+//! Read-only HJO1 sessions in the K4 HE's keyboard mode.
+
+use core::ffi::c_void;
+
+#[path = "keychron_onboard.rs"]
+pub mod onboard;
 
 const STATUS: u8 = 0x70;
 const DEPTH: u8 = 0x7e;
-const PACKET_BYTES: usize = 32;
-const SLOTS: usize = 6 * 19;
+pub const PACKET_BYTES: usize = 32;
+pub const SLOTS: usize = 6 * 19;
 const RECORDS: usize = 5;
 const MAX_PAGES: usize = SLOTS.div_ceil(RECORDS);
 const CALIBRATED: u8 = 1;
 const LAST: u8 = 2;
+const FRAME_BUDGET_MS: u64 = 200;
 
-type Packet = [u8; PACKET_BYTES];
-type Travel = [u16; SLOTS];
+pub type Packet = [u8; PACKET_BYTES];
+pub type Travel = [u16; SLOTS];
 
 const fn request(command: u8) -> Packet {
     let mut packet = [0; PACKET_BYTES];
@@ -69,6 +75,12 @@ impl Sparse {
         }
     }
 
+    #[cfg(test)]
+    fn normalized(self) -> Travel {
+        self.depth
+            .map(|raw| ((u32::from(raw) * 1000 + 32767) / 65535) as u16)
+    }
+
     fn append(&mut self, packet: &Packet) -> Option<bool> {
         if self.complete != 0 {
             return None;
@@ -114,21 +126,139 @@ impl Sparse {
     }
 }
 
-fn decode(reports: &[Packet]) -> Option<Travel> {
-    if reports.is_empty() || reports.len() > MAX_PAGES {
-        return None;
+/// A transport for one opened HID collection. Packets exclude the report ID.
+/// The adapter owns I/O deadlines, framing, cancellation and the device handle.
+pub trait Transport {
+    fn now_ms(&self) -> u64;
+    fn digital_keys(&mut self, _down: &mut [bool; crate::KEY_COUNT]) {}
+    fn cancelled(&self) -> bool;
+    fn flush_read_queue(&mut self) -> bool;
+    fn exchange(&mut self, request: &Packet) -> Option<Packet>;
+    fn read(&mut self) -> Option<Packet>;
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum SessionError {
+    Unverified = 1,
+    Cancelled = 2,
+    Flush = 3,
+    Exchange = 4,
+    Status = 5,
+    Read = 6,
+    FrameDeadline = 7,
+    InvalidFrame = 8,
+}
+
+/// Session state for one open handle. Use a fresh session after reopening.
+#[derive(Default)]
+#[repr(C)]
+pub struct Session {
+    verified: u8,
+}
+
+fn check_cancel(transport: &impl Transport) -> Result<(), SessionError> {
+    if transport.cancelled() {
+        Err(SessionError::Cancelled)
+    } else {
+        Ok(())
     }
-    let mut state = Sparse::new();
-    for (index, packet) in reports.iter().enumerate() {
-        if state.append(packet)? != (index + 1 == reports.len()) {
-            return None;
+}
+
+fn exchange(transport: &mut impl Transport, command: u8) -> Result<Packet, SessionError> {
+    check_cancel(transport)?;
+    let flushed = transport.flush_read_queue();
+    check_cancel(transport)?;
+    if !flushed {
+        return Err(SessionError::Flush);
+    }
+    let reply = transport.exchange(&request(command));
+    check_cancel(transport)?;
+    reply.ok_or(SessionError::Exchange)
+}
+
+fn check_deadline(transport: &impl Transport, start: u64) -> Result<(), SessionError> {
+    if transport.now_ms().saturating_sub(start) > FRAME_BUDGET_MS {
+        Err(SessionError::FrameDeadline)
+    } else {
+        Ok(())
+    }
+}
+
+fn read_snapshot(transport: &mut impl Transport) -> Result<Travel, SessionError> {
+    let start = transport.now_ms();
+    let mut reply = exchange(transport, DEPTH)?;
+    let mut snapshot = Sparse::new();
+    loop {
+        check_deadline(transport, start)?;
+        if snapshot.append(&reply).ok_or(SessionError::InvalidFrame)? {
+            check_cancel(transport)?;
+            return Ok(snapshot.depth);
+        }
+        check_cancel(transport)?;
+        let next = transport.read();
+        check_cancel(transport)?;
+        reply = next.ok_or(SessionError::Read)?;
+    }
+}
+
+impl Session {
+    pub fn prove_passive(&mut self, transport: &mut impl Transport) -> Result<(), SessionError> {
+        self.prove_capabilities(transport).map(|_| ())
+    }
+
+    pub fn prove_capabilities(&mut self, transport: &mut impl Transport) -> Result<bool, SessionError> {
+        self.verified = 0;
+        let reply = exchange(transport, STATUS)?;
+        if !is_passive(&reply) {
+            return Err(SessionError::Status);
+        }
+        self.verified = 1;
+        let size = u16::from_le_bytes([reply[18], reply[19]]) as usize;
+        Ok(reply[17] & 2 != 0 && onboard::SIZES.contains(&size))
+    }
+
+    /// One proof per open transport. Never publish a partial snapshot or a
+    /// reply that crossed cancellation. Every exit invalidates the proof.
+    pub fn pump<E>(
+        &mut self,
+        transport: &mut impl Transport,
+        mut deliver: impl FnMut(&[f32; SLOTS]) -> Result<(), E>,
+    ) -> Result<SessionError, E> {
+        loop {
+            let frame = match self.read_depths(transport) {
+                Ok(frame) => frame,
+                Err(error) => return Ok(error),
+            };
+            if transport.cancelled() {
+                self.verified = 0;
+                return Ok(SessionError::Cancelled);
+            }
+            if let Err(failure) = deliver(&frame) {
+                self.verified = 0;
+                return Err(failure);
+            }
         }
     }
-    Some(
-        state
-            .depth
-            .map(|raw| ((u32::from(raw) * 1000 + 32767) / 65535) as u16),
-    )
+
+    pub fn read_depths(&mut self, transport: &mut impl Transport) -> Result<[f32; SLOTS], SessionError> {
+        self.read_raw(transport).map(|raw| raw.map(|value| f32::from(value) / 65535.0))
+    }
+
+    pub fn read_frame(&mut self, transport: &mut impl Transport) -> Result<Travel, SessionError> {
+        self.read_raw(transport).map(|raw| raw.map(|value| ((u32::from(value) * 1000 + 32767) / 65535) as u16))
+    }
+
+    fn read_raw(&mut self, transport: &mut impl Transport) -> Result<Travel, SessionError> {
+        if self.verified != 1 {
+            return Err(SessionError::Unverified);
+        }
+        let frame = read_snapshot(transport);
+        if frame.is_err() {
+            self.verified = 0;
+        }
+        frame
+    }
 }
 
 fn long(bytes: &[u8]) -> u32 {
@@ -224,57 +354,94 @@ pub unsafe extern "C" fn halljoy_k4_onboard_frame_v1(
     1
 }
 
-/// Writes one checked read-only command into a writable 32-byte packet.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn halljoy_k4_depth_request_v1(travel: u32, output: *mut Packet) -> u32 {
-    let Some(output) = (unsafe { output.as_mut() }) else {
-        return 0;
-    };
-    let command = match travel {
-        0 => STATUS,
-        1 => DEPTH,
-        _ => return 0,
-    };
-    *output = request(command);
-    1
+/// Synchronous bridge for the Windows host. The platform owns the context
+/// and must provide valid callbacks which do not unwind across this ABI.
+#[repr(C)]
+pub struct SessionPort {
+    context: *mut c_void,
+    now: extern "C" fn(*mut c_void) -> u64,
+    cancelled: extern "C" fn(*mut c_void) -> u32,
+    flush: extern "C" fn(*mut c_void) -> u32,
+    exchange: extern "C" fn(*mut c_void, &Packet, &mut Packet) -> u32,
+    read: extern "C" fn(*mut c_void, &mut Packet) -> u32,
 }
 
-/// Checks a complete status reply for HJO1 in passive keyboard mode.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn halljoy_k4_depth_status_v1(reply: *const Packet) -> u32 {
-    u32::from(unsafe { reply.as_ref() }.is_some_and(is_passive))
-}
+impl Transport for &SessionPort {
+    fn now_ms(&self) -> u64 {
+        (self.now)(self.context)
+    }
 
-/// Returns 0 for an invalid header, 1 for another page, or 2 for the last page.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn halljoy_k4_depth_page_v1(reply: *const Packet, index: u32) -> u32 {
-    match (unsafe { reply.as_ref() }).and_then(|packet| page_is_last(packet, index as usize)) {
-        None => 0,
-        Some(false) => 1,
-        Some(true) => 2,
+    fn cancelled(&self) -> bool {
+        (self.cancelled)(self.context) != 0
+    }
+
+    fn flush_read_queue(&mut self) -> bool {
+        (self.flush)(self.context) != 0
+    }
+
+    fn exchange(&mut self, request: &Packet) -> Option<Packet> {
+        let mut reply = [0; PACKET_BYTES];
+        ((self.exchange)(self.context, request, &mut reply) != 0).then_some(reply)
+    }
+
+    fn read(&mut self) -> Option<Packet> {
+        let mut reply = [0; PACKET_BYTES];
+        ((self.read)(self.context, &mut reply) != 0).then_some(reply)
     }
 }
 
-/// Reads count complete packets and writes 114 normalized depths on success.
-/// The readable reports and writable output must not overlap.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn halljoy_k4_depth_decode_v1(
-    reports: *const Packet,
-    count: u32,
-    output: *mut Travel,
+pub extern "C" fn halljoy_k4_session_prove_v1(
+    session: &mut Session,
+    mut port: &SessionPort,
 ) -> u32 {
-    if reports.is_null() || count == 0 || count as usize > MAX_PAGES {
-        return 0;
+    session
+        .prove_passive(&mut port)
+        .err()
+        .map_or(0, |error| error as u32)
+}
+
+/// Writes a complete normalized snapshot. An error leaves output untouched.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_k4_session_read_v1(
+    session: &mut Session,
+    mut port: &SessionPort,
+    output: &mut Travel,
+) -> u32 {
+    match session.read_frame(&mut port) {
+        Ok(travel) => {
+            *output = travel;
+            0
+        }
+        Err(error) => error as u32,
     }
-    let Some(travel) = decode(unsafe { std::slice::from_raw_parts(reports, count as usize) })
-    else {
-        return 0;
-    };
-    let Some(output) = (unsafe { output.as_mut() }) else {
-        return 0;
-    };
-    *output = travel;
-    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_k4_session_read_depth_v2(
+    session: &mut Session,
+    mut port: &SessionPort,
+    output: &mut [f32; SLOTS],
+) -> u32 {
+    match session.read_depths(&mut port) {
+        Ok(depths) => { *output = depths; 0 }
+        Err(error) => error as u32,
+    }
+}
+
+// Both callbacks and the frame borrow are synchronous. Nothing escapes this call.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_k4_pump_v1(
+    session: &mut Session,
+    mut port: &SessionPort,
+    context: *mut c_void,
+    publish: extern "C" fn(*mut c_void, &[f32; SLOTS]),
+) -> u32 {
+    let Ok(reason) = session.pump(&mut port, |depths| {
+        publish(context, depths);
+        Ok::<_, std::convert::Infallible>(())
+    });
+    reason as u32
 }
 
 #[cfg(test)]
@@ -302,18 +469,96 @@ mod tests {
         packet
     }
 
+    fn decode(reports: &[Packet]) -> Option<Travel> {
+        let (last, pages) = reports.split_last()?;
+        let mut snapshot = Sparse::new();
+        for packet in pages {
+            if snapshot.append(packet)? {
+                return None;
+            }
+        }
+        snapshot.append(last)?.then(|| snapshot.normalized())
+    }
+
     #[test]
-    fn only_status_and_travel_requests_and_passive_status() {
-        let mut status = [0; PACKET_BYTES];
-        assert_eq!(unsafe { halljoy_k4_depth_request_v1(0, &mut status) }, 1);
-        assert_eq!(&status[..2], &[0xa9, 0x70]);
-        assert_eq!(unsafe { halljoy_k4_depth_request_v1(2, &mut status) }, 0);
+    fn shared_session_requires_fresh_proof_after_transport_loss() {
+        struct Script {
+            responses: std::collections::VecDeque<Packet>,
+            requests: Vec<u8>,
+            flushes: u32,
+            stopped: bool,
+        }
+
+        impl Transport for Script {
+            fn now_ms(&self) -> u64 {
+                100
+            }
+
+            fn cancelled(&self) -> bool {
+                self.stopped
+            }
+
+            fn flush_read_queue(&mut self) -> bool {
+                self.flushes += 1;
+                true
+            }
+
+            fn exchange(&mut self, packet: &Packet) -> Option<Packet> {
+                self.requests.push(packet[1]);
+                self.responses.pop_front()
+            }
+
+            fn read(&mut self) -> Option<Packet> {
+                self.responses.pop_front()
+            }
+        }
+
+        let mut status = request(STATUS);
+        status[8..12].copy_from_slice(b"HJO1");
+        let first = page(
+            0,
+            false,
+            &[(0, 1000), (1, 2000), (2, 3000), (3, 4000), (4, 5000)],
+        );
+        let mut transport = Script {
+            responses: [status, first].into(),
+            requests: Vec::new(),
+            flushes: 0,
+            stopped: false,
+        };
+        let mut session = Session::default();
+        assert_eq!(
+            session.read_frame(&mut transport),
+            Err(SessionError::Unverified)
+        );
+        assert_eq!(session.prove_passive(&mut transport), Ok(()));
+        assert_eq!(session.read_frame(&mut transport), Err(SessionError::Read));
+        assert_eq!(
+            session.read_frame(&mut transport),
+            Err(SessionError::Unverified)
+        );
+        assert_eq!(transport.requests, [STATUS, DEPTH]);
+        assert_eq!(transport.flushes, 2);
+
+        transport.responses.extend([status, page(0, true, &[])]);
+        assert_eq!(session.prove_passive(&mut transport), Ok(()));
+        assert_eq!(session.read_frame(&mut transport), Ok([0; SLOTS]));
+        transport.stopped = true;
+        assert_eq!(
+            session.read_frame(&mut transport),
+            Err(SessionError::Cancelled)
+        );
+        assert_eq!(transport.requests, [STATUS, DEPTH, STATUS, DEPTH]);
+        assert_eq!(transport.flushes, 4);
+    }
+
+    #[test]
+    fn recognizes_only_passive_hjo1() {
+        let mut status = request(STATUS);
         status[8..12].copy_from_slice(b"HJO1");
         assert!(is_passive(&status));
         status[16] = 1;
         assert!(!is_passive(&status));
-        assert_eq!(unsafe { halljoy_k4_depth_request_v1(1, &mut status) }, 1);
-        assert_eq!(status, request(0x7e));
     }
 
     #[test]
@@ -360,12 +605,6 @@ mod tests {
         assert!(decode(&[first, page(1, true, &[(114, 1000)])]).is_none());
         let mut bad_crc = last;
         bad_crc[15] ^= 1;
-        let mut output = [17; SLOTS];
-        let reports = [first, bad_crc];
-        assert_eq!(
-            unsafe { halljoy_k4_depth_decode_v1(reports.as_ptr(), 2, &mut output) },
-            0
-        );
-        assert_eq!(output, [17; SLOTS]);
+        assert!(decode(&[first, bad_crc]).is_none());
     }
 }

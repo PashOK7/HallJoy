@@ -1,5 +1,9 @@
 #include "aula_win60he_client.h"
 
+#if defined(HALLJOY_RUST_MAPPING) && !defined(HALLJOY_AULA_AGGRESSIVE_TRACE)
+#include "halljoy_aula.h"
+#define HALLJOY_RM_SHARED_ROUNDS
+#endif
 #include <algorithm>
 #include <array>
 
@@ -61,6 +65,7 @@ bool FirstReportMatches(
     }
 }
 
+#ifndef HALLJOY_RM_SHARED_ROUNDS
 std::array<std::uint8_t, kMatrixPositions> CollectFactoryKeys(
     const KeyMap& map,
     std::size_t* outCount) noexcept
@@ -79,6 +84,7 @@ std::array<std::uint8_t, kMatrixPositions> CollectFactoryKeys(
     if (outCount) *outCount = index;
     return keys;
 }
+#endif
 }
 
 const char* FailureStageName(FailureStage stage) noexcept
@@ -379,7 +385,7 @@ bool Client::Probe(
     }
 
     ActiveMapSnapshot activeMap{};
-    if (!ReadActiveMap(proof.defaultKeyMap, &activeMap, failure))
+    if (!ReadActiveMap(proof.defaultKeyMap, &activeMap, failure, policy.expectedBoardId))
         return false;
     proof.activeFunctions = activeMap.functions;
     proof.keyMap = activeMap.keyMap;
@@ -399,10 +405,65 @@ bool Client::Probe(
     return true;
 }
 
+#ifdef HALLJOY_RM_SHARED_ROUNDS
+static_assert(sizeof(KeyMap) == 126 && sizeof(KeyFunctionMap) == 252 &&
+    sizeof(ActiveKeyMap) == 252 && sizeof(TravelMatrix) == 252);
+bool Client::ReadPayload(void* context, std::uint8_t command, std::uint8_t index,
+    const std::uint8_t* query, std::uint8_t* response)
+{
+    auto& round = *static_cast<RoundContext*>(context);
+    const bool travel = command == kCommandMatrix6x21;
+    ResponseStream stream{};
+    std::size_t bytes = 0;
+    if (!round.client->Transact(
+            travel ? (index == 1 ? "travel-1" : "travel-2") : "active-fn0-map",
+            BuildFrame(command, query, travel ? 4u : kKeyFunctionPayloadBytes),
+            command, travel ? kMaximumResponseReports : 1u,
+            travel ? kMatrixResponseTimeoutMs : kSingleResponseTimeoutMs,
+            &stream, &bytes, round.failure, travel ? kSelectorTravel : kKeyLayoutFn0, index))
+        return false;
+    // Transact checked the command, selector, payload length and checksum.
+    std::copy_n(stream.data() + 4, travel ? kTravelPayloadBytes : kKeyFunctionPayloadBytes, response);
+    return true;
+}
+#endif
+
+bool Client::DirectPoll([[maybe_unused]] std::uint32_t board,
+    [[maybe_unused]] const KeyMap& factory) noexcept
+{
+#ifdef HALLJOY_RM_SHARED_ROUNDS
+    return halljoy_rm_direct_v1(board, &factory);
+#else
+    return false;
+#endif
+}
+
+Client::RefreshStep Client::RefreshActiveMap(const KeyMap& factory, std::uint32_t board,
+    ActiveMapSnapshot* out, Failure* failure)
+{
+#ifdef HALLJOY_RM_SHARED_ROUNDS
+    if (out && !poisoned_ && DirectPoll(board, factory)) {
+        ClearFailure(failure);
+        RoundContext context{this, failure};
+        switch (halljoy_rm_refresh_v1(&refresh_, &context, ReadPayload,
+                                     &out->functions, &out->keyMap)) {
+        case 0:
+            out->mappedKeys = CountMappedKeyCodes(out->keyMap);
+            return RefreshStep::Ready;
+        case 1: return RefreshStep::Pending;
+        case 2: return RefreshStep::Retain;
+        default: return RefreshStep::Failed;
+        }
+    }
+#endif
+    return ReadActiveMap(factory, out, failure, board) ? RefreshStep::Ready : RefreshStep::Failed;
+}
+
 bool Client::ReadActiveMap(
     const KeyMap& defaultKeyMap,
     ActiveMapSnapshot* out,
-    Failure* failure)
+    Failure* failure,
+    [[maybe_unused]] std::uint32_t board)
 {
     if (out) *out = ActiveMapSnapshot{};
     ClearFailure(failure);
@@ -415,6 +476,23 @@ bool Client::ReadActiveMap(
         return false;
     }
 
+#ifdef HALLJOY_RM_SHARED_ROUNDS
+    RoundContext context{this, failure};
+    std::uint8_t batch = 0;
+    const auto status = halljoy_rm_active_v2(board, &context, ReadPayload, &defaultKeyMap,
+        &out->functions, &out->keyMap, &batch);
+    if (status == 0) {
+        out->mappedKeys = CountMappedKeyCodes(out->keyMap);
+        return true;
+    }
+    if (status == 2)
+        Fail(failure, FailureStage::UnstableActiveMap, kCommandKeyFunctions,
+            kKeyLayoutFn0, 0, "error:unstable-active-map");
+    else if (status == 1)
+        Fail(failure, FailureStage::DecodeActiveMap, kCommandKeyFunctions,
+            kKeyLayoutFn0, batch, "error:decode-active-map");
+    return false;
+#else
     // A complete Fn0 map requires five independent command/response pairs and
     // the firmware exposes neither a map generation nor an atomic full-map
     // command. Read two complete generations and publish only an exact match.
@@ -519,6 +597,7 @@ bool Client::ReadActiveMapGeneration(
     snapshot.mappedKeys = CountMappedKeyCodes(snapshot.keyMap);
     *out = snapshot;
     return true;
+#endif
 }
 
 bool Client::ReadTravelMatrix(
@@ -537,6 +616,20 @@ bool Client::ReadTravelMatrix(
         return false;
     }
 
+#ifdef HALLJOY_RM_SHARED_ROUNDS
+    RoundContext context{this, failure};
+    std::uint8_t half = 0;
+    const auto status = halljoy_rm_travel_v1(&context, ReadPayload, &proof.defaultKeyMap,
+        proof.precision.precisionUm, proof.precision.minimumTravelUm,
+        proof.precision.maximumTravelUm, out, &half);
+    if (status == 2)
+        Fail(failure, FailureStage::ImplausibleTravel, kCommandMatrix6x21,
+            kSelectorTravel, half, "error:implausible-travel");
+    else if (status == 1)
+        Fail(failure, FailureStage::DecodeTravel, kCommandMatrix6x21,
+            kSelectorTravel, half, "error:decode-travel");
+    return status == 0;
+#else
     TravelHalf halves[2]{};
     for (std::uint8_t half = 1; half <= 2; ++half)
     {
@@ -577,6 +670,7 @@ bool Client::ReadTravelMatrix(
 
     MergeTravelHalves(halves[0], halves[1], out);
     return true;
+#endif
 }
 
 bool Client::QueryStatus(StatusMatrix* out, Failure* failure)

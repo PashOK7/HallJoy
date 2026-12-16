@@ -79,7 +79,7 @@ struct Fake : Channel {
             if(corruptPage) r[10]^=1;
         } else {
             std::memcpy(r.data()+8,"HJO1",4); hjk4_put32(r.data()+12,crc);
-            r[16]=native; r[17]=static_cast<uint8_t>(static_cast<uint8_t>(ready)|(burstSupported?4:0)|(sparseSupported?16:0)|
+            r[16]=native; r[17]=static_cast<uint8_t>(static_cast<uint8_t>(ready)|2u|(burstSupported?4:0)|(sparseSupported?16:0)|
                 (r8?HJO_CAP_DELTA_UPLOAD|HJO_CAP_PARK:0)); hjk4_put16(r.data()+18,(uint16_t)advertised);
         }
         return true;
@@ -118,7 +118,39 @@ hjo_profile Profile() {
     for(auto& c:p.curves) {c={{0,.3f,.7f,1},{0,.3f,.7f,1},{1,1},1,0};}
     return p;
 }
+#if defined(HALLJOY_RUST_MAPPING)
+static void CompareProfileWire() {
+    auto profile=Profile();
+    auto compare=[&](unsigned expected) {
+        std::array<uint8_t,HJO_PROFILE_BYTES_MAX> cpp{},rust{};
+        const auto size=hjo_profile_encode(cpp.data(),cpp.size(),&profile);
+        assert(size==expected);
+        assert(halljoy_k4_profile_v1(&profile,rust.data())==expected && cpp==rust);
+    };
+    profile.mapping.axes[0][0][0]=42;
+    profile.mapping.flags=HJO_LKP|HJO_SNAP|HJO_SUPPRESS|HJO_KEEP_ALT_TAB;
+    profile.mapping.buttons[31]=0x4321;
+    profile.mapping.triggers[1]=7;
+    compare(HJO_PROFILE_BYTES);
+    profile.mapping.axes[0][0][1]=3;
+    profile.mapping.axes[3][1][7]=99;
+    compare(HJO_PROFILE_BYTES_V2);
+    profile.mapping.button_threshold[31]=365;
+    compare(HJO_PROFILE_BYTES_V3);
+    assert(hjo_profile_add_binding_curve(&profile,42,0,&profile.curves[42]));
+    assert(hjo_profile_add_binding_curve(&profile,31,10,&profile.curves[31]));
+    compare(HJO_PROFILE_BYTES_V4);
+    profile.mapping.axes[0][0][1]=42;
+    compare(0);
+    profile.mapping.axes[0][0][1]=3;
+    profile.binding_curves[0]=255;
+    compare(0);
+}
+#endif
 int main() {
+#if defined(HALLJOY_RUST_MAPPING)
+    CompareProfileWire();
+#endif
     {
         auto p=Profile();p.mapping.buttons[4]=1;
         assert(hjo_profile_add_binding_curve(&p,4,10,&p.curves[4]));

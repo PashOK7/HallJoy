@@ -221,7 +221,7 @@ bool AnalogSimulator_ReadIsolated(std::uint16_t hid, NativeAnalogReadResult& out
     out = {};
     out.owned = true; // Ownership survives a scripted disconnect; released value is authoritative.
     out.connected = IsConnected();
-    out.milli = GetMilli(hid);
+    out.depth = GetMilli(hid) / 1000.0f;
     return true;
 }
 
@@ -254,7 +254,8 @@ const NativeAnalogBackendDescriptor& AnalogSimulator_GetNativeBackendDescriptor(
         &OwnsHid,
         &GetMilli,
         &GetTelemetry,
-     nullptr, +[](halljoy::observation::Sink sink) { g_observation.Visit(sink,&OwnsHid,&GetMilli,256); }};
+     nullptr, +[](halljoy::observation::Sink sink) { g_observation.Visit(sink,&OwnsHid,&GetMilli,256); },
+        nullptr, +[](std::uint16_t hid) { return GetMilli(hid) / 1000.0f; }};
     return descriptor;
 }
 

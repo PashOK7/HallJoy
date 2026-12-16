@@ -539,14 +539,16 @@ int PremiumComboInternal::GetItemHeightPx(HWND hwndCombo, State* st)
 {
     if (!hwndCombo) return 28;
 
-    if (st && st->itemHeightPx > 0)
-        return std::max(10, st->itemHeightPx);
-
+    const int configured = st ? st->itemHeightPx : 0;
     RECT rc{};
-    GetClientRect(hwndCombo, &rc);
-    int h = rc.bottom - rc.top;
-    if (h <= 0) h = S(hwndCombo, 28);
-    return std::max(10, h);
+    if (configured <= 0) GetClientRect(hwndCombo, &rc);
+    const int height = rc.bottom - rc.top;
+    const int fallback = configured <= 0 && height <= 0 ? S(hwndCombo, 28) : 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+        return halljoy_combo_item_height_v1(height, configured, fallback);
+#endif
+    return std::max(10, configured > 0 ? configured : height > 0 ? height : fallback);
 }
 
 int PremiumComboInternal::GetVisibleRows(State* st)

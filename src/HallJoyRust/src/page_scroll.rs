@@ -19,6 +19,7 @@ pub extern "C" fn halljoy_page_scroll_wheel_distance_v1(
     -(wheel / i64::from(WHEEL_DELTA)) * i64::from(step.max(1))
 }
 
+#[derive(Default)]
 #[repr(C)]
 pub struct WheelMotion {
     started_at: f64,
@@ -86,9 +87,9 @@ pub struct Viewport {
 
 #[repr(C)]
 pub struct Geometry {
-    track: Rect,
-    thumb: Rect,
-    max_offset: i32,
+    pub track: Rect,
+    pub thumb: Rect,
+    pub max_offset: i32,
 }
 
 #[derive(Default)]
@@ -228,8 +229,94 @@ pub extern "C" fn halljoy_page_scroll_input_v1(
     viewport.input(state, input) as u32
 }
 
+/// Persistent scroll state for a page, in physical pixels.
+#[derive(Default)]
+pub struct PageScroll {
+    capture: State,
+    motion: WheelMotion,
+    shown: i32,
+    limit: i32,
+}
+
+impl PageScroll {
+    pub fn offset(&mut self, now: f64) -> i32 {
+        self.shown = halljoy_page_scroll_wheel_sample_v1(&self.motion, self.limit, now);
+        self.shown
+    }
+
+    pub fn moving(&self) -> bool {
+        self.shown != self.motion.target
+    }
+
+    pub fn captured(&self) -> bool {
+        self.capture.dragging != 0
+    }
+
+    pub fn wheel(&mut self, distance: i64, now: f64) {
+        if distance != 0 && !self.captured() {
+            halljoy_page_scroll_wheel_retarget_v1(&mut self.motion, self.shown, self.limit, distance, now);
+        }
+    }
+
+    pub fn layout(&mut self, client: Rect, content_height: i32, dpi: u32) -> Geometry {
+        let mut view = Viewport { client, content_height, offset: self.shown, dpi };
+        let limit = view.max_offset();
+        if self.limit != limit {
+            self.limit = limit;
+            self.motion.start = self.motion.start.min(limit);
+            self.motion.target = self.motion.target.min(limit);
+            self.shown = self.shown.min(limit);
+            view.offset = self.shown;
+            self.capture = State::default();
+        }
+        view.geometry()
+    }
+
+    pub fn pointer(&mut self, client: Rect, dpi: u32, at: Option<(i32, i32)>, pressed: bool, down: bool) {
+        let (x, y) = at.unwrap_or_default();
+        let event = if at.is_none() { SCROLL_CAPTURE_LOST }
+            else if pressed { SCROLL_PRESS }
+            else if !down { SCROLL_RELEASE }
+            else { SCROLL_MOVE };
+        let mut view = Viewport {
+            client, content_height: self.limit + client.height(), offset: self.shown, dpi,
+        };
+        let input = Input { event, x, y, wheel_delta: 0, wheel_step: 0 };
+        if matches!(view.input(&mut self.capture, &input), Effect::Offset | Effect::Capture) {
+            self.shown = view.offset;
+            self.motion = WheelMotion { started_at: 0.0, start: self.shown, target: self.shown };
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.capture = State::default();
+        self.motion = WheelMotion { started_at: 0.0, start: self.shown, target: self.shown };
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_wheel_reverses_and_resize_releases_capture() {
+        let mut page = PageScroll::default();
+        let client = Rect::new(0, 0, 400, 200);
+        page.layout(client, 800, 96);
+        page.wheel(44, 1.0);
+        page.wheel(44, 1.0);
+        let y = page.offset(1.05);
+        assert!(y > 44 && y < 88);
+        page.wheel(-44, 1.05);
+        assert_eq!(page.offset(1.20), y - 44);
+        let bar = page.layout(client, 800, 96);
+        page.pointer(client, 96, Some((bar.thumb.left + 1, bar.thumb.top + 1)), true, true);
+        assert!(page.captured());
+        page.pointer(client, 96, Some((390, 195)), false, true);
+        assert_eq!(page.offset(1.21), 600);
+        page.layout(client, 110, 96);
+        assert!(!page.captured() && !page.moving());
+        assert_eq!(page.offset(1.22), 0);
+    }
+
     use super::*;
 
     fn viewport() -> Viewport {

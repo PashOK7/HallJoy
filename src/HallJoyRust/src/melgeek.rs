@@ -1,4 +1,4 @@
-fn crc(payload: &[u8]) -> u16 {
+pub(crate) fn crc(payload: &[u8]) -> u16 {
     payload.iter().fold(0xffffu16, |mut value, &byte| {
         value ^= u16::from(byte) << 8;
         for _ in 0..8 {
@@ -15,12 +15,12 @@ fn crc(payload: &[u8]) -> u16 {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Reading {
-    id: u8,
-    position: u8,
+    pub(crate) id: u8,
+    pub(crate) position: u8,
     adc: u16,
 }
 
-fn decode(frame: &[u8], output: &mut [Reading; 14]) -> Option<usize> {
+pub(crate) fn decode(frame: &[u8], output: &mut [Reading; 14]) -> Option<usize> {
     if frame.len() < 8 || frame[..2] != [8, 9] {
         return None;
     }

@@ -194,7 +194,8 @@ static float ApplyCurve(float x01Raw, const CurveDef& c)
 {
     float x01 = Clamp01(x01Raw);
     if (c.invert) x01 = 1.0f - x01;
-    if (x01 < c.x0) return 0.0f;
+    // Anti-deadzone applies once there is travel in the configured direction.
+    if (x01 == 0.0f || x01 < c.x0) return 0.0f;
     if (x01 > c.x3) return Clamp01(c.y3);
 
     if (c.mode == 1) return ApplyCurve_LinearSegments(x01, c);

@@ -170,7 +170,9 @@ def products():
             for r in range(rows):
                 native_transport.append('    ' + ', '.join(f'0x{value:03x}' for value in physical[r*cols:(r+1)*cols]) + ',')
             native_transport.append('};')
-            native_models.append((0x3434, pid, rows, cols, True, model))
+            # These variants have a model-specific stock decoder in Rust.
+            stock_reviewed = model.startswith('k3_') or '_8k_' in model
+            native_models.append((0x3434, pid, rows, cols, not stock_reviewed, model))
             if model in ('k6_ansi', 'q2_ansi', 'q4_ansi'):
                 matrix = [{0: 'KEY_NONE', 0x409: 'KEY_FN', 0x408: 'KEY_OEM_4'}.get(hid,
                     f'hid_scancode_to_soup_key({hid})') for hid in physical]

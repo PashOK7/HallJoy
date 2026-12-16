@@ -52,8 +52,11 @@ token in this example does not identify both boards as Supported.
 The packet contains a readable local.diff, exact old file hashes and the expected
 Sheet readback. It stages the Supported layout manifest, README brand lists,
 notice catalog and generated notice header. Provide --readme-name and --shown-as
-for reviewed display aliases. Use --notice GROUP:TOKEN:HEX_PID[:DECIMAL_BOARD]
-for each confirmed primary route. For an exact additional route, use
+for reviewed display aliases. Use --notice GROUP:TOKEN:HEX_PID[:DECIMAL_BOARD[:HEX_VID]]
+for each confirmed primary route. RongYuanStream requires a board number.
+For revisions of the same model sharing a token and PID, supply the same
+verified VID on every route. The catalog retains each board for auditing
+and emits the matching runtime predicate once per token and PID. For an exact additional route, use
 GROUP/PROTOCOL:TOKEN:HEX_PID with the numeric protocol from its notice entry.
 Use --retain-trial for another board on the same retail row. A trial with no
 built-in preset has token 0. For backend-owned notices, review and edit the

@@ -2,6 +2,8 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include "backend.h"
+#include "keyboard_layout.h"
 #include "halljoy_madlions.h"
 #include "halljoy_uap_poll_pacing.h"
 #include "madlions_rust_backend.h"
@@ -12,7 +14,7 @@
 #include "support_log.h"
 
 #include <atomic>
-#include <bit>
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <thread>
@@ -23,16 +25,25 @@ using namespace rust_hid_stream;
 constexpr auto kProtocol = NativeAnalogProtocol::MadlionsTravel;
 constexpr DWORD kTimeoutMs = 100;
 using Request = std::array<std::uint8_t, HALLJOY_MADLIONS_REQUEST_BYTES>;
-using Depths = std::array<std::uint16_t, HALLJOY_MADLIONS_PER_CHUNK>;
+using Depths = std::array<float, HALLJOY_MADLIONS_PER_CHUNK>;
 static_assert(sizeof(HallJoyMadlionsPollV1) == 170);
+
+bool MatchesCollection(const HIDD_ATTRIBUTES& attributes, const HIDP_CAPS& caps) {
+    if (!halljoy_madlions_slot_count_v1(attributes.VendorID, attributes.ProductID) ||
+        caps.UsagePage != 0xff60 || caps.Usage != 0x61) return false;
+    if (caps.OutputReportByteLength != Request{}.size() || caps.InputReportByteLength < 27) {
+        SupportLog_Event("madlions.rust.report_size", (unsigned(caps.InputReportByteLength) << 16) |
+            caps.OutputReportByteLength, SupportLog_Win32(ERROR_BAD_LENGTH));
+        return false;
+    }
+    return true;
+}
 
 std::vector<Target> Discover() {
     return rust_hid_stream::Discover([](const std::wstring& path) {
         return path.find(L"vid_373b&pid_") != std::wstring::npos;
     }, [](const HIDD_ATTRIBUTES& attributes, PHIDP_PREPARSED_DATA, const HIDP_CAPS& caps) {
-        return caps.UsagePage == 0xff60 && caps.Usage == 0x61 &&
-            caps.OutputReportByteLength == Request{}.size() && caps.InputReportByteLength >= 27 &&
-            halljoy_madlions_slot_count_v1(attributes.VendorID, attributes.ProductID);
+        return MatchesCollection(attributes, caps);
     });
 }
 
@@ -111,8 +122,8 @@ struct Poll {
         for (unsigned i = 0; i < depths.size() && offset + i < size; ++i) {
             if (!hids[offset + i]) continue;
             const auto slot = static_cast<std::uint8_t>(offset + i + 1);
-            active = active - unsigned(publication.PhysicalMilli(slot) != 0) + unsigned(depths[i] != 0);
-            changed |= publication.Publish(slot, depths[i], now, true);
+            active = active - unsigned(publication.PhysicalDepth(slot) != 0) + unsigned(depths[i] != 0);
+            changed |= publication.PublishDepth(slot, depths[i], now, true);
         }
         return changed;
     }
@@ -128,26 +139,32 @@ struct RoundResult {
 template<typename ReadChunk>
 RoundResult PollRound(physical_analog::Publication& publication, Poll& poll, std::uint16_t pid,
     std::uint64_t now, ReadChunk read) {
-    RoundResult result{};
-    Report reply{};
-    auto plan = halljoy_madlions_plan_v1(pid, &poll.state);
-    for (; plan; plan &= plan - 1) {
-        const auto offset = static_cast<std::uint8_t>(std::countr_zero(plan) * HALLJOY_MADLIONS_PER_CHUNK);
-        DWORD bytes = 0;
-        const auto error = read(offset, reply, bytes);
-        Depths depths{};
-        const auto status = halljoy_madlions_apply_v1(pid, &poll.state, offset,
-            error ? nullptr : reply.data(), error ? 0 : bytes, depths.data());
-        result.changed |= poll.PublishChunk(publication, offset, depths, now);
-        if (status == HALLJOY_MADLIONS_SAMPLE) continue;
-        result.error = error ? error : ERROR_INVALID_DATA;
-        result.offset = offset;
-        result.reconnect = status == HALLJOY_MADLIONS_RECONNECT ||
-            status == HALLJOY_MADLIONS_INVALID || error == ERROR_DEVICE_NOT_CONNECTED ||
-            error == ERROR_INVALID_HANDLE || error == ERROR_OPERATION_ABORTED;
-        break;
-    }
-    return result;
+    struct Port {
+        ReadChunk& read;
+        physical_analog::Publication& publication;
+        Poll& poll;
+        std::uint64_t now;
+        bool changed;
+        Report reply;
+    } port{read, publication, poll, now, false, {}};
+    const auto status = halljoy_madlions_round_v1(pid, &poll.state, &port,
+        +[](void* context, std::uint8_t offset, std::uint8_t* output, std::uint32_t* length) -> std::uint32_t {
+            auto& host = *static_cast<Port*>(context);
+            DWORD count = 0;
+            const auto code = host.read(offset, host.reply, count);
+            if (code) return code;
+            if (count > host.reply.size() || count > 4096) return ERROR_INVALID_DATA;
+            std::copy_n(host.reply.data(), count, output);
+            *length = count;
+            return ERROR_SUCCESS;
+        },
+        +[](void* context, std::uint8_t offset, const float* values) {
+            auto& host = *static_cast<Port*>(context);
+            Depths depths{};
+            std::copy_n(values, depths.size(), depths.begin());
+            host.changed |= host.poll.PublishChunk(host.publication, offset, depths, host.now);
+        });
+    return {status.error, status.offset, port.changed, status.reconnect != 0};
 }
 
 struct PreparedPoll {
@@ -158,12 +175,13 @@ struct PreparedPoll {
 };
 
 bool DecodeProof(PreparedPoll& proof, const Report& reply, DWORD bytes) {
-    return halljoy_madlions_apply_v1(proof.source->pid, &proof.state,
+    return halljoy_madlions_apply_depth_v2(proof.source->pid, &proof.state,
         0, reply.data(), bytes, proof.initial.data()) == HALLJOY_MADLIONS_SAMPLE;
 }
 
 enum class Stage : unsigned { Ready, Open = 2, Lock, Read };
 std::unique_ptr<PreparedPoll> Probe(Target candidate) {
+    SupportLog_Event("madlions.rust.probe", candidate.pid);
     auto proof = std::make_unique<PreparedPoll>();
     proof->source = std::make_shared<Target>(std::move(candidate));
     proof->channel = std::make_unique<Channel>(*proof->source);
@@ -206,6 +224,7 @@ struct RouteDriver {
     bool Present() const { return present.load(); }
     bool Connected() const { return connected.load(); }
     bool Owns(std::uint16_t code) const { return values.Owns(code); }
+    float GetDepth(std::uint16_t code) const { return values.ReadDepth(code, GetTickCount64(), 500, true).value; }
     std::uint16_t Get(std::uint16_t code) const { return values.Read(code, GetTickCount64(), 500, true).milli; }
     void Observe(halljoy::observation::Sink sink) const { values.Observations(sink); }
 
@@ -285,6 +304,7 @@ struct RouteDriver {
         auto* out = &result;
         out->present = Present();
         out->connected = Connected();
+        out->verifiedLayoutToken = out->connected ? halljoy_madlions_layout_v1(source.vid, source.pid) : 0;
         out->accessBusy = accessBusy.load();
         out->vendorId = source.vid;
         out->productId = source.pid;
@@ -318,7 +338,7 @@ PolledHidRoutes<RouteDriver> route;
 
 // Script the transport for the existing EXE self-test. Use a reconstructed
 // MADLIONS reply and the same Rust proof and publication as the live poller.
-constexpr wchar_t kFirstReplayPath[] = LR"(\\?\hid#vid_373b&pid_1053#poll-first)";
+constexpr wchar_t kFirstReplayPath[] = LR"(\\?\hid#vid_373b&pid_1057#poll-first)";
 constexpr wchar_t kSecondReplayPath[] = LR"(\\?\hid#vid_373b&pid_1053#poll-second)";
 
 struct ReplayDriver {
@@ -366,6 +386,87 @@ private:
     std::atomic<bool> live{false};
 };
 
+// Reconstructed packets for the Lightless USB collection. The log contains
+// identity only. Factory slots do not require a separate assignment dump.
+bool TestLightless() {
+    HIDD_ATTRIBUTES a{};
+    HIDP_CAPS caps{};
+    a.VendorID = 0x373b;
+    a.ProductID = 0x1057;
+    caps.UsagePage = 0xff60;
+    caps.Usage = 0x61;
+    caps.InputReportByteLength = caps.OutputReportByteLength = 33;
+    auto wrong = a;
+    wrong.VendorID = 0x372e;
+    if (MatchesCollection(wrong, caps)) return false;
+    wrong = a;
+    for (USHORT pid : {USHORT{0x2023}, USHORT{0x105b}}) {
+        wrong.ProductID = pid;
+        if (MatchesCollection(wrong, caps)) return false;
+    }
+    auto bad = caps;
+    bad.Usage = 6;
+    if (MatchesCollection(a, bad)) return false;
+    bad = caps;
+    bad.OutputReportByteLength = 65;
+    if (MatchesCollection(a, bad)) return false;
+    bad = caps;
+    bad.InputReportByteLength = 26;
+    if (MatchesCollection(a, bad)) return false;
+    if (!KeyboardLayout_InitOverlayTestPresets()) return false;
+    KeyboardLayout_SetAutomatic(true);
+    for (bool alternate : {false, true}) {
+        a.VersionNumber = alternate ? 0x103 : 0;
+        if (!MatchesCollection(a, caps)) return false;
+        Target source{kFirstReplayPath, alternate ? L"" : L"MAD68", a.VendorID, a.ProductID,
+            caps.UsagePage, caps.Usage, caps.InputReportByteLength};
+        PreparedPoll proof{};
+        proof.source = std::make_shared<Target>(source);
+        Report report{};
+        if (DecodeProof(proof, report, 26)) return false;
+        const unsigned base = alternate ? 0 : 1;
+        report[base] = 2;
+        report[base+11] = 123;
+        report[base+16] = 175;
+        if (!DecodeProof(proof, report, 32+base)) return false;
+        physical_analog::Publication values;
+        Poll poll(values, source);
+        poll.state = proof.state;
+        poll.PublishChunk(values, 0, proof.initial, 100);
+        if (poll.mapped != 68 || poll.active != 2 || values.ReadDepth(0x29, 100).value != 123.f/350.f ||
+            values.ReadDepth(0x1e, 100).value != 0.5f) return false;
+        BackendAnalogTelemetry input{};
+        input.deviceCount = input.nativeIdentityDeviceCount = input.nativeProtocolCount = 1;
+        auto& native = input.nativeProtocols[0];
+        native.present = native.connected = true;
+        native.protocol = static_cast<std::uint16_t>(kProtocol);
+        native.vendorId = source.vid;
+        native.productId = source.pid;
+        native.verifiedLayoutToken = halljoy_madlions_layout_v1(source.vid, source.pid);
+        KeyboardLayout_UpdateAutomatic(true, input);
+        if (!KeyboardLayout_IsAutomaticLocked() || KeyboardLayout_Count() != 68 ||
+            wcscmp(KeyboardLayout_GetPresetName(KeyboardLayout_GetCurrentPresetIndex()),
+                L"MADLIONS MAD68HE + MAD68R ANSI")) return false;
+        for (int i = 0; i < KeyboardLayout_Count(); ++i)
+            if (!values.Owns(KeyboardLayout_Data()[i].hid)) return false;
+        for (unsigned step = 0; step < 2; ++step) {
+            const auto result = PollRound(values, poll, source.pid, 101+step,
+                [&](std::uint8_t offset, Report& reply, DWORD& count) -> DWORD {
+                    reply = {};
+                    count = 32+base;
+                    reply[base] = 2;
+                    if (!offset && !step) reply[base+16] = 175;
+                    return ERROR_SUCCESS;
+                });
+            if (result.error || poll.active != 1-step || values.ReadDepth(0x29, 101+step).value ||
+                values.ReadDepth(0x1e, 101+step).value != (step ? 0.f : 0.5f)) return false;
+        }
+        values.Clear();
+        if (values.Owns(0x29)) return false;
+    }
+    return true;
+}
+
 bool TestPolledHotplug() {
     using native_hid::MakeInterfaceClaimToken;
     Handle disconnect(CreateEventW(nullptr, TRUE, FALSE, nullptr));
@@ -385,7 +486,7 @@ bool TestPolledHotplug() {
     const std::array secondPaths{MakeInterfaceClaimToken(kSecondReplayPath)};
     std::array bothPaths{firstPaths.front(), secondPaths.front()};
     std::sort(bothPaths.begin(), bothPaths.end());
-    const Target first{kFirstReplayPath, {}, 0x373b, 0x1053};
+    const Target first{kFirstReplayPath, L"MAD68", 0x373b, 0x1057};
     const Target second{kSecondReplayPath, {}, 0x373b, 0x1053};
     const auto run = [&] {
         if (test.Prepare() || !test.Start() || test.Connected()) return false;
@@ -417,8 +518,8 @@ bool TestPolledHotplug() {
 }
 
 int SelfTest() {
-    constexpr std::array<std::uint16_t, 10> products{0x1053, 0x1054, 0x1055, 0x1056, 0x105d,
-        0x1058, 0x1059, 0x105a, 0x105c, 0x10a7};
+    constexpr std::array<std::uint16_t, 11> products{0x1053, 0x1054, 0x1055, 0x1056, 0x105d,
+        0x1057, 0x1058, 0x1059, 0x105a, 0x105c, 0x10a7};
     if (halljoy_madlions_slot_count_v1(0x372e, 0x105c) ||
         halljoy_madlions_slot_count_v1(0x373b, 0x1109) ||
         halljoy_madlions_slot_count_v1(0x373b, 0x1125) ||
@@ -469,7 +570,13 @@ int SelfTest() {
         publication.Clear();
         if (publication.Owns(0x409)) return 8;
     }
-    return TestPolledHotplug() ? 0 : 9;
+    if (!TestPolledHotplug()) return 9;
+    if (!TestLightless()) return 10;
+    constexpr char receipt[] = "MAD68HE_LIGHTLESS_SELF_TEST=PASS scenarios=2 negatives=7 proof_to_subscribe=1 "
+        "first_sample=1 multikey=1 release=1 cleanup=1 automatic_layout=1 hardware_opened=0\n";
+    DWORD bytes = 0;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), receipt, sizeof(receipt)-1, &bytes, nullptr);
+    return 0;
 }
 }
 
@@ -487,7 +594,8 @@ const NativeAnalogBackendDescriptor& MadlionsRust_GetNativeBackendDescriptor() {
         +[](std::uint16_t code) { return route.Get(code); },
         +[](NativeAnalogBackendTelemetry* out) { route.Telemetry(out); },
         nullptr, +[](halljoy::observation::Sink sink) { route.Observe(sink); },
-        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); }
+        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); },
+        +[](std::uint16_t hid) { return route.GetDepth(hid); }
     };
     return descriptor;
 }

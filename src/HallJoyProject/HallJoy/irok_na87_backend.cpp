@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -746,7 +747,7 @@ bool PublishOwnership(const irok_nd75::PositionToHid& map, bool publishRemapping
     return publishRemapping && halljoy::native_layout::Publish(StreamLayout(), keys.data(), count);
 }
 
-void PublishMilli(std::size_t position, std::uint16_t milli, const Proof& proof, LONGLONG qpc)
+void PublishDepth(std::size_t position, float depth, const Proof& proof, LONGLONG qpc)
 {
     if (position >= proof.map.size()) return;
     const auto* factory = PhysicalFactory(proof.identity);
@@ -754,7 +755,9 @@ void PublishMilli(std::size_t position, std::uint16_t milli, const Proof& proof,
     const std::uint8_t hid = proof.map[position];
     const auto stamp=GetTickCount64();
     const auto id=static_cast<std::uint8_t>(position+1);
-    g_factoryValues.Publish(id,milli,stamp);g_assignedValues.Publish(id,milli,stamp);
+    const bool changed=g_factoryValues.PublishDepth(id,depth,stamp);
+    g_assignedValues.PublishDepth(id,depth,stamp);
+    const auto milli=static_cast<std::uint16_t>(depth*1000.0f+0.5f);
     if (hid) g_milli[hid].store(g_assignedValues.Read(hid,stamp,~std::uint64_t{0}).milli);
     const auto old=g_positionMilli[position].exchange(milli,std::memory_order_relaxed);
     if ((old == 0) != (milli == 0))
@@ -764,7 +767,7 @@ void PublishMilli(std::size_t position, std::uint16_t milli, const Proof& proof,
     }
     g_updates.fetch_add(1, std::memory_order_relaxed);
     g_lastMs.store(GetTickCount64(), std::memory_order_relaxed);
-    if (old != milli) RealtimeLoop_NotifyInputChangedAt(qpc);
+    if (changed) RealtimeLoop_NotifyInputChangedAt(qpc);
 }
 
 void Publish(const irok_nd75::LiveEvent& event, const Proof& proof, LONGLONG qpc)
@@ -773,7 +776,7 @@ void Publish(const irok_nd75::LiveEvent& event, const Proof& proof, LONGLONG qpc
     if (!irok_nd75::TryTravelToMilli(event.travel,&milli)) {
         g_outOfRange.fetch_add(1,std::memory_order_relaxed);return;
     }
-    PublishMilli(std::size_t(event.row)*22+event.column,milli,proof,qpc);
+    PublishDepth(std::size_t(event.row)*22+event.column,halljoy_depth_ratio(event.travel,irok_nd75::kNominalTravelMaximum),proof,qpc);
 }
 
 bool Run(const Candidate& candidate, Proof proof)
@@ -975,7 +978,8 @@ bool Run(const Candidate& candidate, Proof proof)
                     const auto raw=(unsigned(report[6+col*2])<<8)|report[7+col*2];
                     unsigned milli=0;
                     if(!factory[pos])continue;
-                    const bool converted=matrixRange.Sample(pos,raw,milli);
+                    float depth=0.0f;
+                    const bool converted=matrixRange.Sample(pos,raw,milli,depth);
                     g_viperEvidence.raw[pos].store(raw);g_viperEvidence.reference[pos].store(matrixRange.Reference(pos));
                     g_viperEvidence.milli[pos].store(converted?milli:g_positionMilli[pos].load());
                     g_viperEvidence.converted[pos].store(converted?1u:0u);
@@ -985,7 +989,7 @@ bool Run(const Candidate& candidate, Proof proof)
                     ++samples;positive+=milli!=0;published=true;
                     if(!milli && g_positionMilli[pos].load()!=0) firstRelease=(++releases==1)||firstRelease;
                     depthMax=std::max(depthMax,milli/25);
-                    PublishMilli(pos,static_cast<std::uint16_t>(milli),proof,qpc.QuadPart);
+                    PublishDepth(pos,depth,proof,qpc.QuadPart);
                 }
                 peak=std::max(peak,unsigned(g_active.load()));
                 if(published) {
@@ -1264,10 +1268,11 @@ void PublishAjazzRawRow(const irok_nd75::Report& report)
         const unsigned pos=row*22+col;
         if(!halljoy::ajazz::Physical(pos)) continue;
         const unsigned raw=(unsigned(report[6+col*2])<<8)|report[7+col*2];
-        unsigned milli=0;g_ajazzLimits->Raw(pos,raw,us,milli);
+        float depth=0.0f;g_ajazzLimits->Raw(pos,raw,us,depth);
         const auto id=static_cast<std::uint8_t>(pos+1);
-        changed=g_factoryValues.Publish(id,static_cast<std::uint16_t>(milli),ms)||changed;
-        g_assignedValues.Publish(id,static_cast<std::uint16_t>(milli),ms);
+        changed=g_factoryValues.PublishDepth(id,depth,ms)||changed;
+        g_assignedValues.PublishDepth(id,depth,ms);
+        const auto milli=static_cast<std::uint16_t>(depth*1000.0f+0.5f);
         const auto old=g_positionMilli[pos].exchange(static_cast<std::uint16_t>(milli));
         if((old==0)!=(milli==0)) {if(milli)++g_active;else --g_active;}
     }
@@ -1530,6 +1535,12 @@ bool Owns(std::uint16_t hid)
             ? g_owned[hid].load(std::memory_order_relaxed)!=0 : g_factoryValues.Owns(hid));
 }
 
+float GetDepth(std::uint16_t hid)
+{
+    if(g_ajazzPlaying.load()) return Connected()?g_factoryValues.ReadDepth(static_cast<std::uint16_t>(halljoy::ajazz::HostCode(hid)),GetTickCount64(),100).value:0.0f;
+    return Owns(hid) ? (halljoy::native_layout::UsesRemapping(StreamLayout())
+        ? g_assignedValues : g_factoryValues).ReadDepth(hid,GetTickCount64(),~std::uint64_t{0}).value : 0.0f;
+}
 std::uint16_t Get(std::uint16_t hid)
 {
     if(g_ajazzPlaying.load()) return Connected()?g_factoryValues.Read(static_cast<std::uint16_t>(halljoy::ajazz::HostCode(hid)),GetTickCount64(),100).milli:0;
@@ -1602,7 +1613,7 @@ const NativeAnalogBackendDescriptor& IrokNa87_GetNativeBackendDescriptor()
         &Owns,
         &Get,
         &Telemetry,
-     nullptr, +[](halljoy::observation::Sink sink) { (!g_ajazzPlaying.load() && halljoy::native_layout::UsesRemapping(StreamLayout()) ? g_assignedValues : g_factoryValues).Observations(sink); }};
+     nullptr, +[](halljoy::observation::Sink sink) { (!g_ajazzPlaying.load() && halljoy::native_layout::UsesRemapping(StreamLayout()) ? g_assignedValues : g_factoryValues).Observations(sink); }, nullptr, &GetDepth};
     return descriptor;
 }
 
@@ -1851,6 +1862,25 @@ bool IrokNa87_TryRunSelfTest(int& result) noexcept
     const auto& admissionFactory = viperSelected ? irok_viper::kFactoryMap : irok_hz94::kFactoryMap;
     const auto admissionToken = viperSelected ? kViperLayout : kHz94Layout;
     const unsigned admissionCases = viperSelected ? 16u : irok_hz94::kAdmissionSessionCaseCount;
+    // A server thread may run before the client calls CreateFile. Reading
+    // an unconnected pipe fails immediately instead of waiting for a request.
+    const auto awaitClient = [](HANDLE pipe) {
+        Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (!event) return false;
+        OVERLAPPED operation{};
+        operation.hEvent = event.value;
+        if (ConnectNamedPipe(pipe, &operation)) return true;
+        const auto error = GetLastError();
+        if (error == ERROR_PIPE_CONNECTED) return true;
+        if (error != ERROR_IO_PENDING) return false;
+        DWORD bytes = 0;
+        if (WaitForSingleObject(event.value, 1500) != WAIT_OBJECT_0) {
+            CancelIoEx(pipe, &operation);
+            GetOverlappedResult(pipe, &operation, &bytes, TRUE);
+            return false;
+        }
+        return GetOverlappedResult(pipe, &operation, &bytes, FALSE) != FALSE;
+    };
     unsigned admissionPassed = 0;
     for (unsigned scenario = 0; scenario < (admissionSelected ? admissionCases : 0); ++scenario) {
         const auto fixtureCase = scenario < 12 ? scenario : 0;
@@ -1869,6 +1899,7 @@ bool IrokNa87_TryRunSelfTest(int& result) noexcept
             if (!endpoint) { pass=false; break; }
             const auto before = g_updates.load();
             std::thread device([&] {
+                if (!awaitClient(endpoint.value)) { serverPassed=false; return; }
                 const auto request = [&](const irok_nd75::Report& expected) {
                     irok_nd75::Report observed{}; DWORD bytes=0;
                     return TimedIo(endpoint.value,false,observed.data(),64,1500,&bytes) && bytes==64 && observed==expected;
@@ -1987,7 +2018,11 @@ bool IrokNa87_TryRunSelfTest(int& result) noexcept
             Clear();g_stop.store(false);g_connected.store(false);
         }
         if (proofPassed && sessionPassed) ++admissionPassed;
-        else pass=false;
+        else {
+            wprintf(L"ADMISSION_CASE_FAILED index=%u proof=%u session=%u\n",
+                scenario, unsigned(proofPassed), unsigned(sessionPassed));
+            pass=false;
+        }
     }
     unsigned negativesPassed = 0;
     if (admissionSelected) {
@@ -1999,6 +2034,7 @@ bool IrokNa87_TryRunSelfTest(int& result) noexcept
             bool serverPassed=bool(endpoint);
             if (!endpoint) {pass=false;continue;}
             std::thread device([&] {
+                if (!awaitClient(endpoint.value)) { serverPassed=false; return; }
                 auto request=[&](const irok_nd75::Report& expected) {
                     irok_nd75::Report packet{};DWORD bytes=0;
                     return TimedIo(endpoint.value,false,packet.data(),64,1000,&bytes) && bytes==64 && packet==expected;

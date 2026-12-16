@@ -1,6 +1,6 @@
 #[repr(C)]
 #[derive(Default)]
-struct State {
+pub struct State {
     hidden: u8,
     installed: u8,
     maximized: u8,
@@ -9,7 +9,7 @@ struct State {
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
+pub enum Action {
     None,
     Modify,
     Add,
@@ -21,18 +21,21 @@ enum Action {
 }
 
 impl State {
-    fn icon_added(&mut self, added: bool) {
+    pub fn hidden(&self) -> bool { self.hidden != 0 }
+    pub fn installed(&self) -> bool { self.installed != 0 }
+
+    pub fn icon_added(&mut self, added: bool) {
         self.installed = u8::from(added);
     }
 
-    fn hide(&mut self, maximized: bool) {
+    pub fn hide(&mut self, maximized: bool) {
         if self.installed != 0 {
             self.maximized = u8::from(maximized);
             self.hidden = 1;
         }
     }
 
-    fn restore(&mut self, minimized: bool) -> Action {
+    pub fn restore(&mut self, minimized: bool) -> Action {
         let was_hidden = self.hidden != 0;
         self.hidden = 0;
         if was_hidden {
@@ -48,7 +51,7 @@ impl State {
         }
     }
 
-    fn pause(&mut self, paused: bool) -> Action {
+    pub fn pause(&mut self, paused: bool) -> Action {
         let paused = u8::from(paused);
         if paused == self.paused {
             return Action::None;
@@ -61,7 +64,7 @@ impl State {
         }
     }
 
-    fn shell_restarted(&mut self) -> Action {
+    pub fn shell_restarted(&mut self) -> Action {
         self.installed = 0;
         if self.hidden != 0 {
             Action::Add
@@ -70,7 +73,7 @@ impl State {
         }
     }
 
-    fn remove(&mut self) -> Action {
+    pub fn remove(&mut self) -> Action {
         let was_installed = self.installed != 0;
         self.installed = 0;
         if was_installed {

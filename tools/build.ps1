@@ -502,6 +502,8 @@ Write-Host "Building $targetName.exe with native Rust input..." -ForegroundColor
 $buildOutput = @(& python (Join-Path $root 'tools/build_cpu_budget.py') --run $msbuild $project `
     '/t:Build' `
     '/p:HallJoyRustMapping=true' `
+    '/p:HallJoyRustUiDefault=true' `
+    '/p:HallJoyMidi=true' `
     "/p:OutDir=$outDir\" `
     '/p:Configuration=Release' `
     '/p:Platform=x64' `
@@ -525,7 +527,7 @@ Write-Host 'Production warnings: 0.' -ForegroundColor DarkGray
 if (-not (Test-Path -LiteralPath $exe)) { throw "Executable not produced: $exe" }
 
 foreach ($check in @('--halljoy-require-no-uap', '--halljoy-require-full-catalog',
-    '--halljoy-rust-mapping-self-test', '--halljoy-test-keychron-far', '--halljoy-test-wooting-rust',
+    '--halljoy-test-midi-rust', '--halljoy-test-rust-ui', '--halljoy-rust-mapping-self-test', '--halljoy-test-keychron-far', '--halljoy-test-wooting-rust',
     '--halljoy-test-razer-rust', '--halljoy-test-drunkdeer-rust', '--halljoy-test-nuphy-rust', '--halljoy-test-madlions-rust', '--halljoy-require-k4-onboard', '--halljoy-support-self-test', '--halljoy-shark-self-test', '--halljoy-mini60-self-test', '--halljoy-na87-native-self-test')) {
     $checkProcess = Start-Process -FilePath $exe -ArgumentList $check -WindowStyle Hidden -PassThru
     if (-not $checkProcess.WaitForExit(30000)) { Stop-Process -InputObject $checkProcess -Force; throw "Release check timed out: $check" }

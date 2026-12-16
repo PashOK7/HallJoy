@@ -1,0 +1,24 @@
+{
+  "source": "https://bpcdn.atkgear.com/hub-v3/production/3.2.35/static/useDevice-Cjcqb3Th.js",
+  "sourceSha256": "41a3db23c2c3d06b145cc1da6cd4f5131bfa939c6d2614a4db5d724ca79cbfec",
+  "provider": "BITYUAN",
+  "pids": [
+    4912
+  ],
+  "names": [
+    "ATK RS6 V2"
+  ],
+  "matrix": [
+    5,
+    16
+  ],
+  "fallbackTravelMax": 3300,
+  "firmware": {
+    "version": "2.11",
+    "catalog": "https://api-hub-cloud.atk.pro/firmware/14139/4912/rs6/list",
+    "sha256": "7753f3abeb18b789f704f196783235c2f08c16a4a7b906f04aa0ac36e84a4d38",
+    "factoryLayerFileOffset": 4082,
+    "reportDescriptorFileOffset": 5342,
+    "reportPayloadBytes": 384
+  }
+}

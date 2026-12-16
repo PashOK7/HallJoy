@@ -11,10 +11,9 @@
 #include "analog_observation.h"
 
 // Internal ABI for HallJoy native analogue protocol modules.
-// A new protocol implementation owns its USB/HID transport and publishes only
-// normalized [0..1000] values. The common backend owns curves, bindings, SOCD,
-// UI snapshots and ViGEm scheduling.
-static constexpr std::uint32_t kNativeAnalogBackendAbiVersion = 7;
+// Protocols publish native-resolution travel as a fraction in [0, 1].
+// The common backend owns curves, bindings, SOCD and output scheduling.
+static constexpr std::uint32_t kNativeAnalogBackendAbiVersion = 8;
 static constexpr std::size_t kNativeAnalogBackendStatusChars = 160;
 
 enum class NativeAnalogStartPhase : std::uint8_t
@@ -66,6 +65,7 @@ struct NativeAnalogBackendTelemetry
     // protocol must open exclusively (Win32 sharing/lock violation), e.g. a
     // vendor web driver tab. Shown as "keyboard found, in use", not as missing.
     bool accessBusy = false;
+    bool lowQualityStock = false; // Stock travel is read one key per USB transaction.
 };
 
 // Win32 errors of an exclusive open that mean another program holds the
@@ -108,6 +108,8 @@ struct NativeAnalogBackendDescriptor
     // Optional bounded read-only probe for an already started backend. Called
     // after the old UAP child exited and before the replacement can open HID.
     void (*reprobeBeforeUapRestart)(std::span<const std::string> presentHidPaths) = nullptr;
+    // Live, unquantized input. Metadata-only routes return zero.
+    float (*getDepth)(std::uint16_t hidUsage) = nullptr;
 };
 
 inline bool NativeAnalogBackendDescriptor_IsValid(const NativeAnalogBackendDescriptor& d)
@@ -127,7 +129,7 @@ inline bool NativeAnalogBackendDescriptor_IsValid(const NativeAnalogBackendDescr
         static_cast<std::uint8_t>(d.protocol) != 0 && validPhase &&
         (d.flags & ~knownFlags) == 0 &&
         d.start && d.stop && d.isProtocolDevicePresent && d.isConnected &&
-        d.ownsHid && d.getMilli && d.getTelemetry &&
+        d.ownsHid && d.getMilli && d.getTelemetry && d.getDepth &&
         (!d.reprobeBeforeUapRestart ||
             (d.startPhase == NativeAnalogStartPhase::BeforeUap &&
                 (d.flags & NativeAnalogBackendFlag_ReadOnlyProbe) &&

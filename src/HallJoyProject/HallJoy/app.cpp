@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "keychron_onboard_channel.h"
 #include "support_log.h"
 #include "redsquare_code_probe.h"
 #include "logitech_rapid_backend.h"
@@ -40,6 +41,7 @@
 #include <exception>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <unordered_map>
 #include <cwctype>
 #include <cwchar>
@@ -56,6 +58,7 @@ static halljoy::tray::Window g_tray;
 #include "keyboard_layout.h"
 #include "keyboard_profiles.h"
 #include "keyboard_ui.h"
+#include "display_pacer.h"
 #include "settings.h"
 #include "settings_ini.h"
 #include "factory_reset.h"
@@ -125,6 +128,14 @@ static constexpr UINT WM_APP_ENGINE_RUNTIME_STATE_CHANGED = WM_APP + 362;
 static const UINT_PTR UI_TIMER_ID = 2;
 
 // Debounced settings save timer
+static constexpr UINT_PTR kLivePreviewFrame = 0x7d10;
+static halljoy::display_pacer::FrameTimer g_livePreviewFrames;
+#if defined(HALLJOY_RUST_MAPPING)
+static constexpr UINT_PTR kInteractiveResizeFrame = 0x7d11;
+static halljoy::display_pacer::FrameTimer g_interactiveResizeFrames;
+extern "C" bool halljoy_resize_queue_v1();
+extern "C" bool halljoy_resize_take_v1();
+#endif
 static const UINT_PTR SETTINGS_SAVE_TIMER_ID = 3;
 static const UINT SETTINGS_SAVE_TIMER_MS = 350;
 static constexpr UINT_PTR WINDOW_SAVE_TIMER_ID = 14;
@@ -153,6 +164,7 @@ enum ResumeEvidence : unsigned {
 };
 static unsigned g_resumeRetryAttempts = 0;
 static bool g_k4TakeoverPausing = false;
+static bool g_k4OnboardAvailable = false;
 static unsigned g_k4TakeoverAttempts = 0;
 static ULONGLONG g_k4TakeoverLastMs = 0;
 static bool g_windowPlacementReady = false, g_windowMoving = false, g_windowApplying = false;
@@ -160,8 +172,10 @@ static bool g_windowPlacementDirty = false;
 
 static HWND g_hPageMain = nullptr;
 static HWND g_hMainWnd = nullptr;
-static halljoy::block_keys::KeyboardHookThread g_keyboardHookThread;
-static HHOOK g_hMouseHook = nullptr;
+static halljoy::block_keys::LowLevelHookThread g_keyboardHookThread{WH_KEYBOARD_LL};
+static halljoy::block_keys::LowLevelHookThread g_mouseHookThread{WH_MOUSE_LL};
+static DWORD g_mouseHookError = ERROR_SUCCESS;
+static bool g_mouseHookActive = false;
 // Written by the serialized engine owner and observed by UI presentation only.
 static std::atomic<bool> g_backendReady{ false };
 static std::atomic<bool> g_shutdownStarted{ false };
@@ -188,8 +202,8 @@ static std::atomic<bool> g_engineUiInputPassThrough{ false };
 // explicitly paused by the user. A manual Resume remains explicit and does not
 // re-enable device-change-driven opens later in the process lifetime.
 static std::atomic<bool> g_enginePauseWasExplicit{ false };
+// The hook thread owns the cursor lock until it has been joined.
 static bool g_mouseCursorLocked = false;
-static POINT g_mouseCursorLockPos{};
 static std::atomic<uint32_t> g_uiTimerTickCount{ 0 };
 // The first GetRawInputData call reports an externally supplied byte count.
 // Bound it before growing the thread-local buffer; typed payload checks below
@@ -201,6 +215,7 @@ static bool g_lastMad68PresenceForBackendRetry = false;
 static std::atomic<bool> g_rawInputRegistered{ false };
 static LRESULT CALLBACK KeyboardBlockHookProc(int nCode, WPARAM wParam, LPARAM lParam);
 static LRESULT CALLBACK MouseBlockHookProc(int nCode, WPARAM wParam, LPARAM lParam);
+static void UpdateMouseCursorLockState(bool blockNow);
 
 static DWORD WINAPI ShutdownWatchdogThreadProc(void* parameter) noexcept
 {
@@ -326,6 +341,8 @@ static void App_ParseCommandLine()
 }
 
 static halljoy::block_keys::PressRoutes g_blockPressRoutes;
+static halljoy::block_keys::PressRoutes g_mousePressRoutes;
+static std::atomic<unsigned> g_mouseSuppressedButtons{0};
 static std::array<std::atomic<ULONGLONG>, 256> g_hookDigital{};
 static constexpr UINT WM_APP_BLOCK_TOGGLED = WM_APP + 368;
 #ifndef HALLJOY_DISABLE_MIDI
@@ -333,6 +350,12 @@ static constexpr UINT WM_APP_MIDI_BLOCK_TOGGLED = WM_APP + 396;
 #endif
 static DWORD g_keyboardHookError = ERROR_SUCCESS;
 static void SeedBlockPressRoutes();
+static void SeedMousePressRoutes();
+static bool FilterMouseButtonPress(std::uint16_t button, bool down, bool block);
+static bool MouseButtonExemptFromBlocking(std::uint16_t button)
+{
+    return button == kMouseBindHidLButton && Settings_GetMouseKeepLeftButton();
+}
 
 // Every command shortcut (Block toggle, Pause/Resume) is one shortcut system.
 // A shortcut may not be shared by two commands of the active configuration.
@@ -372,6 +395,47 @@ DWORD App_ValidateCommandShortcut(unsigned action, unsigned shortcut)
 }
 DWORD App_BlockKeysHotkeyError() { return g_keyboardHookError; }
 
+bool App_K4OnboardAvailable() noexcept { return g_k4OnboardAvailable; }
+
+bool App_K4OnboardModeEnabled() noexcept
+{
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+    return !halljoy::k4_onboard::DepthRouteSelected();
+#else
+    return false;
+#endif
+}
+
+bool App_CanChangeK4OnboardMode() noexcept
+{
+    if (!g_k4OnboardAvailable || g_k4TakeoverPausing || g_shutdownStarted.load())
+        return false;
+    using halljoy::runtime_command::State;
+    const auto state = halljoy::engine_runtime::EngineRuntimeOwner_Snapshot().state;
+    return state == State::Active || state == State::Paused;
+}
+
+bool App_ToggleK4OnboardMode() noexcept
+{
+    if (!App_CanChangeK4OnboardMode()) return false;
+    using namespace halljoy::engine_runtime;
+    const int previous = Settings_GetK4OnboardPreference();
+    const bool enabled = !App_K4OnboardModeEnabled();
+    Settings_SetK4OnboardPreference(enabled ? 1 : 0);
+    if (EngineRuntimeOwner_Snapshot().state == halljoy::runtime_command::State::Active) {
+        g_k4TakeoverPausing = true;
+        if (EngineRuntimeOwner_RequestPause() != SubmitStatus::Queued) {
+            g_k4TakeoverPausing = false;
+            Settings_SetK4OnboardPreference(previous);
+            return false;
+        }
+    }
+    g_k4TakeoverAttempts = 0;
+    g_k4TakeoverLastMs = 0;
+    SupportLog_Event("k4.onboard_preference", enabled ? 1 : 0);
+    return true;
+}
+
 static std::atomic<HWND> g_shortcutCaptureOwner{nullptr};
 void App_BeginShortcutCapture(HWND owner)
 {
@@ -405,6 +469,7 @@ static bool ShortcutApplicable(halljoy::shortcuts::Action action)
     switch (action)
     {
     case Action::BlockToggle:
+    case Action::MouseBlockToggle:
         return !g_engineUiInputPassThrough.load(std::memory_order_acquire);
 #ifndef HALLJOY_DISABLE_MIDI
     case Action::MidiBlockToggle:
@@ -434,6 +499,12 @@ static void ShortcutDispatch(halljoy::shortcuts::Action action)
         // refresh, dirty marking and saving follow on the UI thread.
         Settings_SetBlockBoundKeys(!Settings_GetBlockBoundKeys());
         if (g_hMainWnd) PostMessageW(g_hMainWnd, WM_APP_BLOCK_TOGGLED, 0, 0);
+        return;
+    }
+    if (action == Action::MouseBlockToggle)
+    {
+        Settings_SetBlockBoundMouseButtons(!Settings_GetBlockBoundMouseButtons());
+        if (g_hMainWnd) PostMessageW(g_hMainWnd, WM_APP_MOUSE_SETTINGS_CHANGED, 1, 0);
         return;
     }
 #ifndef HALLJOY_DISABLE_MIDI
@@ -471,10 +542,11 @@ static void ShortcutDispatch(halljoy::shortcuts::Action action)
 
 static bool NeedMouseHookNow()
 {
-    // Mouse LL hook is expensive on some systems; enable only for mouse-to-stick path.
-    return !g_engineUiInputPassThrough.load(std::memory_order_acquire) &&
-           (Settings_GetMouseToStickEnabled() ||
-            Settings_GetBlockMouseInput());
+    return g_mouseSuppressedButtons.load(std::memory_order_acquire) != 0 ||
+        (!g_engineUiInputPassThrough.load(std::memory_order_acquire) &&
+        (Settings_GetMouseToStickEnabled() || Settings_GetBlockMouseInput() ||
+            (Settings_GetMouseBindingsPreview() && g_hMainWnd && IsWindowVisible(g_hMainWnd) && !IsIconic(g_hMainWnd)) ||
+            Bindings_HasMouseBindings()));
 }
 
 #if defined(HALLJOY_RUST_MAPPING)
@@ -539,6 +611,56 @@ bool App_TestRawMouseSubscription()
         const RAWINPUTDEVICE removeKeyboard{HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_KEYBOARD, RIDEV_REMOVE, nullptr};
         RegisterRawInputDevices(&removeKeyboard, 1, sizeof(removeKeyboard));
         DestroyWindow(window);
+        halljoy::block_keys::LowLevelHookThread mouseHook{WH_MOUSE_LL};
+        const auto forward = [](int code, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            return CallNextHookEx(nullptr, code, wParam, lParam);
+        };
+        for (int attempt = 0; attempt < 2; ++attempt)
+        {
+            ok &= mouseHook.Start(forward, nullptr) == ERROR_SUCCESS;
+            mouseHook.Stop();
+        }
+        const bool savedStick = Settings_GetMouseToStickEnabled();
+        const bool savedPreview = Settings_GetMouseBindingsPreview();
+        const bool savedBlock = Settings_GetBlockMouseInput();
+        const bool savedPassThrough = g_engineUiInputPassThrough.exchange(false, std::memory_order_acq_rel);
+        const auto savedTrigger = Bindings_GetTriggerKeysForPad(0, Trigger::LT);
+        Settings_SetMouseToStickEnabled(false);
+        Settings_SetMouseBindingsPreview(false);
+        Settings_SetBlockMouseInput(false);
+        Bindings_SetTriggerForPad(0, Trigger::LT, kMouseBindHidX1);
+        ok &= Bindings_HasMouseBindings() && NeedMouseHookNow();
+        SeedMousePressRoutes();
+        g_mousePressRoutes.Reset(); // Isolated fixture, independent of physical buttons.
+        const bool savedKeepLeft = Settings_GetMouseKeepLeftButton();
+        Settings_SetMouseKeepLeftButton(true);
+        ok &= MouseButtonExemptFromBlocking(kMouseBindHidLButton);
+        ok &= !MouseButtonExemptFromBlocking(kMouseBindHidX1);
+        ok &= !FilterMouseButtonPress(kMouseBindHidLButton, true,
+            !MouseButtonExemptFromBlocking(kMouseBindHidLButton));
+        Settings_SetMouseKeepLeftButton(false);
+        ok &= !FilterMouseButtonPress(kMouseBindHidLButton, false, false);
+        ok &= FilterMouseButtonPress(kMouseBindHidLButton, true,
+            !MouseButtonExemptFromBlocking(kMouseBindHidLButton));
+        Settings_SetMouseKeepLeftButton(true);
+        ok &= FilterMouseButtonPress(kMouseBindHidLButton, false, false);
+        Settings_SetMouseKeepLeftButton(savedKeepLeft);
+        ok &= !FilterMouseButtonPress(kMouseBindHidX1, true, false);
+        ok &= !FilterMouseButtonPress(kMouseBindHidX1, false, true);
+        ok &= FilterMouseButtonPress(kMouseBindHidX1, true, true);
+        ok &= !FilterMouseButtonPress(kMouseBindHidX2, true, false);
+        g_engineUiInputPassThrough.store(true, std::memory_order_release);
+        ok &= NeedMouseHookNow(); // The withheld click still owns its release.
+        ok &= FilterMouseButtonPress(kMouseBindHidX1, false, false);
+        ok &= !FilterMouseButtonPress(kMouseBindHidX2, false, false);
+        ok &= !NeedMouseHookNow();
+        Bindings_SetTriggerForPad(0, Trigger::LT, 0);
+        for (const auto hid : savedTrigger)
+            if (hid) Bindings_AddTriggerForPad(0, Trigger::LT, hid);
+        g_engineUiInputPassThrough.store(savedPassThrough, std::memory_order_release);
+        Settings_SetBlockMouseInput(savedBlock);
+        Settings_SetMouseBindingsPreview(savedPreview);
+        Settings_SetMouseToStickEnabled(savedStick);
         std::printf("RAW_MOUSE_SUBSCRIPTION=%s\n", ok ? "PASS" : "FAIL");
         return ok;
     });
@@ -562,17 +684,24 @@ static void RefreshLowLevelHooks()
         Settings_GetMouseToStickEnabled());
 #endif
 
-    const bool wantMouse = NeedMouseHookNow();
-    if (wantMouse && !g_hMouseHook)
+    if (g_engineUiInputPassThrough.load(std::memory_order_acquire))
+        UpdateMouseCursorLockState(false);
+    if (NeedMouseHookNow())
     {
-        g_hMouseHook = SetWindowsHookExW(WH_MOUSE_LL, MouseBlockHookProc, GetModuleHandleW(nullptr), 0);
-        DebugLog_Write(L"[app] mouse hook install=%p", g_hMouseHook);
+        const DWORD error = g_mouseHookThread.Start(MouseBlockHookProc, SeedMousePressRoutes);
+        g_mouseHookActive = error == ERROR_SUCCESS;
+        if (error != g_mouseHookError)
+        {
+            g_mouseHookError = error;
+            DebugLog_Write(L"[app] mouse hook thread error=%lu", error);
+        }
     }
-    else if (!wantMouse && g_hMouseHook)
+    else
     {
-        UnhookWindowsHookEx(g_hMouseHook);
-        g_hMouseHook = nullptr;
-        DebugLog_Write(L"[app] mouse hook removed");
+        g_mouseHookThread.Stop();
+        if (std::exchange(g_mouseHookActive, false)) Backend_ResetMouseBindState();
+        UpdateMouseCursorLockState(false);
+        g_mouseHookError = ERROR_SUCCESS;
     }
 }
 
@@ -656,7 +785,7 @@ static void SaveMainWindowPlacement(HWND window)
     KillTimer(window, WINDOW_SAVE_TIMER_ID);
     CaptureMainWindowPlacement(window);
     if (g_profileReadyForAutosave && g_windowPlacementDirty &&
-        SettingsIni_SaveWindow(AppPaths_SettingsIni().c_str())) g_windowPlacementDirty = false;
+        PostMessageW(window, WM_APP_REQUEST_SAVE, 0, 0)) g_windowPlacementDirty = false;
 }
 
 static void RefitMainWindow(HWND window)
@@ -819,17 +948,10 @@ static void UpdateMouseCursorLockState(bool blockNow)
 
     if (!g_mouseCursorLocked)
     {
-        if (!GetCursorPos(&g_mouseCursorLockPos))
-            return;
-        RECT clip{
-            g_mouseCursorLockPos.x,
-            g_mouseCursorLockPos.y,
-            g_mouseCursorLockPos.x + 1,
-            g_mouseCursorLockPos.y + 1
-        };
-        ClipCursor(&clip);
-        SetCursorPos(g_mouseCursorLockPos.x, g_mouseCursorLockPos.y);
-        g_mouseCursorLocked = true;
+        POINT cursor{};
+        if (!GetCursorPos(&cursor)) return;
+        const RECT clip{cursor.x, cursor.y, cursor.x + 1, cursor.y + 1};
+        g_mouseCursorLocked = ClipCursor(&clip) != FALSE;
     }
 }
 
@@ -842,7 +964,6 @@ static bool EngineRuntimeUiOperationHandler(
     case halljoy::engine_runtime::ui_bridge::Operation::ReleaseInput:
         g_engineUiInputPassThrough.store(true, std::memory_order_release);
         g_mouseBlockPauseByRShift.store(false, std::memory_order_relaxed);
-        UpdateMouseCursorLockState(false);
         RefreshLowLevelHooks();
         MouseIpc_ShutdownPublisher();
         nativeError = ERROR_SUCCESS;
@@ -1037,7 +1158,7 @@ static LRESULT CALLBACK KeyboardBlockHookProc(int nCode, WPARAM wParam, LPARAM l
                 {
                     Settings_SetMouseToStickEnabled(false);
                     if (g_hMainWnd && IsWindow(g_hMainWnd))
-                        PostMessageW(g_hMainWnd, WM_APP_REQUEST_SAVE, 0, 0);
+                        PostMessageW(g_hMainWnd, WM_APP_MOUSE_SETTINGS_CHANGED, 0, 0);
                 }
             }
 
@@ -1106,79 +1227,82 @@ static LRESULT CALLBACK KeyboardBlockHookProc(int nCode, WPARAM wParam, LPARAM l
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
 
+static void SeedMousePressRoutes()
+{
+    g_mousePressRoutes.Reset();
+    g_mouseSuppressedButtons.store(0, std::memory_order_release);
+    constexpr std::array keys{VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    for (unsigned index = 0; index < keys.size(); ++index)
+        if (GetAsyncKeyState(keys[index]) & 0x8000)
+            g_mousePressRoutes.SeedPassed(kMouseBindHidLButton + index);
+}
+
+static bool FilterMouseButtonPress(std::uint16_t button, bool down, bool block)
+{
+    if (!g_mousePressRoutes.Filter(button, down, block)) return false;
+    const unsigned bit = 1u << (button - kMouseBindHidLButton);
+    if (down) g_mouseSuppressedButtons.fetch_or(bit, std::memory_order_release);
+    else g_mouseSuppressedButtons.fetch_and(~bit, std::memory_order_release);
+    return true;
+}
+
+static bool ShouldBlockBoundMouseButton(std::uint16_t hid)
+{
+    if (!Settings_GetBlockBoundMouseButtons() || MouseButtonExemptFromBlocking(hid) ||
+        !Backend_GetVirtualGamepadsEnabled() || KeychronOnboard_OwnsOutput()) return false;
+    const HWND foreground = GetForegroundWindow();
+    DWORD process = 0;
+    if (foreground) GetWindowThreadProcessId(foreground, &process);
+    if (!process || process == GetCurrentProcessId()) return false;
+
+    const int count = Backend_GetVirtualGamepadCount();
+    for (int pad = 0; pad < count; ++pad)
+        if (Bindings_IsHidBoundForPad(pad, hid)) return true;
+    return false;
+}
+
 static LRESULT CALLBACK MouseBlockHookProc(int nCode, WPARAM wParam, LPARAM lParam)
 {
-    if (g_engineUiInputPassThrough.load(std::memory_order_acquire))
-        return CallNextHookEx(g_hMouseHook, nCode, wParam, lParam);
-    if (nCode == HC_ACTION && lParam)
-    {
-        const MSLLHOOKSTRUCT* m = (const MSLLHOOKSTRUCT*)lParam;
-        if ((m->flags & LLMHF_INJECTED) == 0)
-        {
-            switch (wParam)
-            {
-            case WM_LBUTTONDOWN: Backend_SetMouseBindButtonState(kMouseBindHidLButton, true); break;
-            case WM_LBUTTONUP: Backend_SetMouseBindButtonState(kMouseBindHidLButton, false); break;
-            case WM_RBUTTONDOWN: Backend_SetMouseBindButtonState(kMouseBindHidRButton, true); break;
-            case WM_RBUTTONUP: Backend_SetMouseBindButtonState(kMouseBindHidRButton, false); break;
-            case WM_MBUTTONDOWN: Backend_SetMouseBindButtonState(kMouseBindHidMButton, true); break;
-            case WM_MBUTTONUP: Backend_SetMouseBindButtonState(kMouseBindHidMButton, false); break;
-            case WM_XBUTTONDOWN:
-            {
-                WORD xb = HIWORD(m->mouseData);
-                if (xb == XBUTTON1) Backend_SetMouseBindButtonState(kMouseBindHidX1, true);
-                else if (xb == XBUTTON2) Backend_SetMouseBindButtonState(kMouseBindHidX2, true);
-                break;
-            }
-            case WM_XBUTTONUP:
-            {
-                WORD xb = HIWORD(m->mouseData);
-                if (xb == XBUTTON1) Backend_SetMouseBindButtonState(kMouseBindHidX1, false);
-                else if (xb == XBUTTON2) Backend_SetMouseBindButtonState(kMouseBindHidX2, false);
-                break;
-            }
-            case WM_MOUSEWHEEL:
-            {
-                short d = GET_WHEEL_DELTA_WPARAM(m->mouseData);
-                if (d > 0) Backend_PulseMouseBindWheel(kMouseBindHidWheelUp);
-                else if (d < 0) Backend_PulseMouseBindWheel(kMouseBindHidWheelDown);
-                break;
-            }
-            default:
-                break;
-            }
-        }
+    if (nCode != HC_ACTION || !lParam) return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    const auto& event = *reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
+    const bool active = !g_engineUiInputPassThrough.load(std::memory_order_acquire);
+    const bool legacyBlock = active && IsMouseBlockingActiveNow();
+    UpdateMouseCursorLockState(legacyBlock);
+    if (event.flags & LLMHF_INJECTED) return CallNextHookEx(nullptr, nCode, wParam, lParam);
 
-        bool blockNow = IsMouseBlockingActiveNow();
-        UpdateMouseCursorLockState(blockNow);
-
-        if ((m->flags & LLMHF_INJECTED) == 0 && blockNow)
-        {
-            switch (wParam)
-            {
-            case WM_MOUSEMOVE:
-                return 1;
-            case WM_LBUTTONDOWN:
-            case WM_LBUTTONUP:
-            case WM_LBUTTONDBLCLK:
-            case WM_RBUTTONDOWN:
-            case WM_RBUTTONUP:
-            case WM_RBUTTONDBLCLK:
-            case WM_MBUTTONDOWN:
-            case WM_MBUTTONUP:
-            case WM_MBUTTONDBLCLK:
-            case WM_XBUTTONDOWN:
-            case WM_XBUTTONUP:
-            case WM_XBUTTONDBLCLK:
-            case WM_MOUSEWHEEL:
-            case WM_MOUSEHWHEEL:
-                return 1;
-            default:
-                break;
-            }
+    std::uint16_t button = 0;
+    bool down = false;
+    switch (wParam) {
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: down = true; [[fallthrough]];
+    case WM_LBUTTONUP: button = kMouseBindHidLButton; break;
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: down = true; [[fallthrough]];
+    case WM_RBUTTONUP: button = kMouseBindHidRButton; break;
+    case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: down = true; [[fallthrough]];
+    case WM_MBUTTONUP: button = kMouseBindHidMButton; break;
+    case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: down = true; [[fallthrough]];
+    case WM_XBUTTONUP:
+        if (HIWORD(event.mouseData) == XBUTTON1) button = kMouseBindHidX1;
+        if (HIWORD(event.mouseData) == XBUTTON2) button = kMouseBindHidX2;
+        break;
+    case WM_MOUSEWHEEL:
+        if (active) {
+            const short delta = GET_WHEEL_DELTA_WPARAM(event.mouseData);
+            Backend_ScrollMouseBindWheel(delta);
+            if (legacyBlock || (delta && ShouldBlockBoundMouseButton(
+                delta > 0 ? kMouseBindHidWheelUp : kMouseBindHidWheelDown))) return 1;
         }
+        break;
+    case WM_MOUSEMOVE: case WM_MOUSEHWHEEL:
+        if (legacyBlock) return 1;
+        break;
+    default: break;
     }
-    return CallNextHookEx(g_hMouseHook, nCode, wParam, lParam);
+    if (button) {
+        if (active) Backend_SetMouseBindButtonState(button, down);
+        const bool block = down && (legacyBlock || (active && ShouldBlockBoundMouseButton(button)));
+        if (FilterMouseButtonPress(button, down, block)) return 1;
+    }
+    return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
 
 static void RequestSettingsSave(HWND hMainWnd)
@@ -1211,6 +1335,7 @@ static void UpdateUiVisibility(HWND hwnd, bool visible)
     if (g_resizeVisibilityDeduplication && g_appliedUiVisibility == visible) return;
     g_appliedUiVisibility = visible;
     halljoy::perf::Scope scope("ui.page.apply_visibility", visible ? 1u : 0u);
+    if (!visible) g_livePreviewFrames.Stop();
     BackendUI_SetPreviewWindow(visible ? hwnd : nullptr);
     KeychronOnboard_MonitorVisible(visible);
     SetTimer(hwnd, UI_TIMER_ID, visible ? Settings_GetUIRefreshMs() : 100u, nullptr);
@@ -1230,7 +1355,29 @@ static void ResizeChildren(HWND hwnd)
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
 
-    SetWindowPos(g_hPageMain, nullptr, 0, 0, w, h, SWP_NOZORDER);
+    SetWindowPos(g_hPageMain, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void FlushInteractiveResize(HWND hwnd)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    g_interactiveResizeFrames.Stop();
+    if (halljoy_resize_take_v1() && !IsIconic(hwnd)) ResizeChildren(hwnd);
+#else
+    (void)hwnd;
+#endif
+}
+
+static void ScheduleChildrenResize(HWND hwnd)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_windowMoving && halljoy::display_pacer::FrameTimersEnabled()) {
+        if (!halljoy_resize_queue_v1() || g_interactiveResizeFrames.Start(hwnd, kInteractiveResizeFrame, 1))
+            return;
+        halljoy_resize_take_v1();
+    }
+#endif
+    ResizeChildren(hwnd);
 }
 
 struct AppBackendStartupProgress
@@ -1501,6 +1648,10 @@ static bool EngineRuntimeEnumerateFresh(void*, std::uint32_t& nativeError) noexc
         LogResumeStepFailure(reset ? 2u : 1u, nativeError);
         return false;
     }
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+    if (halljoy::k4_onboard::DepthRouteSelected())
+        KeychronOnboard_ReleaseParked(true);
+#endif
     // A false result means no native protocol is currently present. It is not
     // an error: UAP/Soup may still own a valid fresh universal session.
     {
@@ -1581,7 +1732,7 @@ static bool EngineRuntimeReleaseFailedResume(void*, std::uint32_t& nativeError) 
     return true;
 }
 
-enum class ResumeSource : unsigned { Shortcut = 1, DeferredShortcut, PreviewButton, ToggleCommand, Retry, FocusedWindow };
+enum class ResumeSource : unsigned { Shortcut = 1, DeferredShortcut, PreviewButton, ToggleCommand, Retry, FocusedWindow, SystemWake };
 
 // Resume requests can be refused while the owner is busy (it finishes a
 // transaction under its state lock). A refused request is retried shortly
@@ -1721,7 +1872,6 @@ static void AppShutdownNoThrow(HWND hwnd) noexcept
     DebugLog_Write(L"[app.shutdown] begin hwnd=%p", hwnd);
     g_mouseBlockPauseByRShift.store(false, std::memory_order_relaxed);
     g_engineUiInputPassThrough.store(true, std::memory_order_release);
-    UpdateMouseCursorLockState(false);
     halljoy::engine_runtime::ui_bridge::CancelPending();
 
     BackendUI_SetPreviewWindow(nullptr);
@@ -1736,11 +1886,8 @@ static void AppShutdownNoThrow(HWND hwnd) noexcept
 #if defined(HALLJOY_RUST_MAPPING)
     RefreshRawMouseSubscription(nullptr, false, true);
 #endif
-    if (g_hMouseHook)
-    {
-        UnhookWindowsHookEx(g_hMouseHook);
-        g_hMouseHook = nullptr;
-    }
+    g_mouseHookThread.Stop();
+    UpdateMouseCursorLockState(false);
     const auto ownerStopStart = halljoy::perf::Now();
     const auto ownerStop = halljoy::engine_runtime::EngineRuntimeOwner_Stop();
     halljoy::perf::Span("shutdown.engine_owner_stop", 0, ownerStopStart);
@@ -1786,6 +1933,22 @@ static void AppShutdownNoThrow(HWND hwnd) noexcept
     StabilityTrace_WriteCritical(L"INFO", L"app", L"shutdown.complete");
     DebugLog_Write(L"[app.shutdown] complete");
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" bool halljoy_backend_power_v1(std::uint8_t event, std::uint64_t generation, bool paused);
+enum PowerEvent : std::uint8_t { CancelWake, SuspendQueued, SystemAwake, PowerStateChanged };
+
+static bool DispatchPowerEvent(HWND hwnd, PowerEvent event,
+    const halljoy::runtime_command::SnapshotV1& snapshot)
+{
+    using halljoy::runtime_command::State;
+    if (g_shutdownStarted.load() || snapshot.state == State::PauseFaulted) event = CancelWake;
+    if (!halljoy_backend_power_v1(event, snapshot.commandGeneration, snapshot.state == State::Paused))
+        return false;
+    RequestEngineResume(hwnd, ResumeSource::SystemWake);
+    return true;
+}
+#endif
 
 static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -1999,11 +2162,36 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         return 0;
     case WM_EXITSIZEMOVE:
         g_windowMoving = false;
+        FlushInteractiveResize(hwnd);
         if (g_hPageMain) SendMessageW(g_hPageMain, WM_EXITSIZEMOVE, 0, 0);
         // Keep settings file I/O out of the system move/size loop.
         if (g_windowPlacementReady)
             SetTimer(hwnd, WINDOW_SAVE_TIMER_ID, WINDOW_SAVE_DELAY_MS, nullptr);
         return 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    case WM_POWERBROADCAST:
+    {
+        using namespace halljoy::engine_runtime;
+        const auto snapshot = EngineRuntimeOwner_Snapshot();
+        if (wParam == PBT_APMSUSPEND)
+        {
+            if (!g_shutdownStarted.load() && !g_k4TakeoverPausing &&
+                snapshot.state == halljoy::runtime_command::State::Active &&
+                EngineRuntimeOwner_RequestPause() == SubmitStatus::Queued)
+                DispatchPowerEvent(hwnd, SuspendQueued, snapshot);
+            return TRUE;
+        }
+        if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND)
+        {
+            DispatchPowerEvent(hwnd, SystemAwake, snapshot);
+            if (!g_shutdownStarted.load() && snapshot.state == halljoy::runtime_command::State::Active)
+                Backend_NotifyDeviceChange();
+            if (g_windowPlacementReady) SetTimer(hwnd, WINDOW_REFIT_TIMER_ID, 350, nullptr);
+            return TRUE;
+        }
+        break;
+    }
+#endif
     case WM_DISPLAYCHANGE:
         if (g_windowPlacementReady) SetTimer(hwnd, WINDOW_REFIT_TIMER_ID, 350, nullptr);
         break;
@@ -2026,7 +2214,8 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     {
         halljoy::perf::Scope resize("ui.page.resize_dispatch");
         UpdateUiVisibility(hwnd, wParam != SIZE_MINIMIZED && IsWindowVisible(hwnd));
-        if (wParam != SIZE_MINIMIZED) ResizeChildren(hwnd);
+        if (wParam != SIZE_MINIMIZED) ScheduleChildrenResize(hwnd);
+        else FlushInteractiveResize(hwnd);
         if (g_windowPlacementReady && !g_windowMoving && !g_windowApplying)
             SetTimer(hwnd, WINDOW_SAVE_TIMER_ID, WINDOW_SAVE_DELAY_MS, nullptr);
         return 0;
@@ -2222,6 +2411,19 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         return 0;
 
     case WM_TIMER:
+#if defined(HALLJOY_RUST_MAPPING)
+        if (wParam == kInteractiveResizeFrame) {
+            halljoy::perf::Scope resize("ui.page.resize_frame");
+            FlushInteractiveResize(hwnd);
+            return 0;
+        }
+#endif
+        if (wParam == kLivePreviewFrame) {
+            g_livePreviewFrames.Stop();
+            BackendUI_AcknowledgePreview();
+            KeyboardUI_OnAnalogPreview();
+            return 0;
+        }
         if (wParam == ENGINE_RESUME_RETRY_TIMER_ID) {
             KillTimer(hwnd, ENGINE_RESUME_RETRY_TIMER_ID);
             if (!g_shutdownStarted.load(std::memory_order_acquire) &&
@@ -2236,7 +2438,20 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         }
         if (wParam == K4_TAKEOVER_TIMER_ID) {
             KillTimer(hwnd, K4_TAKEOVER_TIMER_ID);
+            using halljoy::runtime_command::State;
             const auto engine = halljoy::engine_runtime::EngineRuntimeOwner_Snapshot().state;
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+            if (!g_k4TakeoverPausing && (engine == State::Active || engine == State::Paused)) {
+                bool available = false;
+                try {
+                    available = halljoy::k4_onboard::K4HjoVendorInterfaces().size() == 1;
+                } catch (...) {}
+                if (g_k4OnboardAvailable != available) {
+                    g_k4OnboardAvailable = available;
+                    KeyboardUI_OnEngineStateChanged();
+                }
+            }
+#endif
             const bool needed = KeychronOnboard_NeedsTakeover();
             const ULONGLONG sinceLast = GetTickCount64() - g_k4TakeoverLastMs;
             if (!needed) g_k4TakeoverAttempts = 0; // resolved or the K4 left: allow a new cycle later
@@ -2336,10 +2551,18 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         }
         if (wParam == SETTINGS_SAVE_TIMER_ID)
         {
-            KillTimer(hwnd, SETTINGS_SAVE_TIMER_ID);
-            if (!SaveSettingsByActiveGlobalProfile())
+            // A previous drop's autosave can become due during the next drag.
+            if (const HWND capture = GetCapture(); capture && GetAncestor(capture, GA_ROOT) == hwnd &&
+                GetKeyState(VK_LBUTTON) < 0)
             {
-                StabilityTrace_Write(L"WARN", L"app", L"settings.debounced_save_failed",
+                RequestSettingsSave(hwnd);
+                return 0;
+            }
+            KillTimer(hwnd, SETTINGS_SAVE_TIMER_ID);
+            if (g_profileReadyForAutosave &&
+                !SettingsIni_QueueAutosave(hwnd, AppPaths_SettingsIni().c_str(), GlobalProfiles_GetActiveName()))
+            {
+                StabilityTrace_Write(L"WARN", L"app", L"settings.autosave_capture_failed",
                     L"active_profile=%s", GlobalProfiles_GetActiveName().c_str());
             }
             return 0;
@@ -2347,15 +2570,23 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         return 0;
 
     case WM_APP_ANALOG_PREVIEW_READY:
-        // Acknowledge first: a producer racing this dispatch may queue one more
-        // hint. Read current values, never replay historical frames.
-        BackendUI_AcknowledgePreview();
-        if(g_hPageMain && IsWindowVisible(hwnd) && !IsIconic(hwnd))
+        if (g_hPageMain && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+            if (halljoy::display_pacer::FrameTimersEnabled() &&
+                g_livePreviewFrames.Start(hwnd, kLivePreviewFrame, 1))
+                return 0;
+            BackendUI_AcknowledgePreview();
             KeyboardUI_OnAnalogPreview();
+        } else {
+            BackendUI_AcknowledgePreview();
+        }
         return 0;
 
     case WM_APP_REQUEST_SAVE:
         RequestSettingsSave(hwnd);
+        return 0;
+
+    case WM_APP_SETTINGS_AUTOSAVE_FAILED:
+        SettingsIni_ReportAutosaveFailure();
         return 0;
 
     case WM_APP_BLOCK_TOGGLED:
@@ -2385,6 +2616,15 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     case WM_APP_PROFILE_RUNTIME_APPLIED:
         RefreshLowLevelHooks();
         ApplyTimingSettings(hwnd);
+        if (g_hPageMouse) SendMessageW(g_hPageMouse, WM_APP_MOUSE_SETTINGS_CHANGED, 0, 0);
+        return 0;
+
+    case WM_APP_MOUSE_SETTINGS_CHANGED:
+        if (wParam) GlobalProfiles_SetDirty(true);
+        RefreshLowLevelHooks();
+        if (g_hPageMain) SendMessageW(g_hPageMain, WM_APP_MOUSE_SETTINGS_CHANGED, 0, 0);
+        if (g_hPageMouse) SendMessageW(g_hPageMouse, WM_APP_MOUSE_SETTINGS_CHANGED, 0, 0);
+        RequestSettingsSave(hwnd);
         return 0;
 
     case WM_APP_APPLY_TIMING:
@@ -2415,6 +2655,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         const auto snapshot = halljoy::engine_runtime::EngineRuntimeOwner_Snapshot();
         const auto state = snapshot.state;
         const bool resumeAfterPause = g_shortcutResume.TakeWhenPaused(snapshot);
+#if defined(HALLJOY_RUST_MAPPING)
+        if (DispatchPowerEvent(hwnd, PowerStateChanged, snapshot)) return 0;
+#endif
         if (g_k4TakeoverPausing &&
             (state == halljoy::runtime_command::State::Paused || state == halljoy::runtime_command::State::PauseFaulted))
         {
@@ -2447,7 +2690,11 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         if (resumeAfterPause && !g_shutdownStarted.load(std::memory_order_acquire))
             RequestEngineResume(hwnd, ResumeSource::DeferredShortcut);
         KeyboardUI_OnEngineStateChanged();
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+        if (state == halljoy::runtime_command::State::Active || state == halljoy::runtime_command::State::Paused)
+#else
         if (state == halljoy::runtime_command::State::Active && KeychronOnboard_NeedsTakeover())
+#endif
             SetTimer(hwnd, K4_TAKEOVER_TIMER_ID, 700, nullptr);
         return 0;
     }
@@ -2476,6 +2723,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         }
         const auto current=snapshot.state;
         if(wParam==static_cast<WPARAM>(Action::Pause) && current==halljoy::runtime_command::State::Active) {
+#if defined(HALLJOY_RUST_MAPPING)
+            DispatchPowerEvent(hwnd, CancelWake, snapshot);
+#endif
             g_enginePauseWasExplicit.store(true,std::memory_order_release);
             (void)halljoy::engine_runtime::EngineRuntimeOwner_RequestPause();
         } else if (wParam == static_cast<WPARAM>(Action::Resume)) {
@@ -2490,6 +2740,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         const auto snapshot = halljoy::engine_runtime::EngineRuntimeOwner_Snapshot();
         if (snapshot.state == halljoy::runtime_command::State::Active)
         {
+#if defined(HALLJOY_RUST_MAPPING)
+            DispatchPowerEvent(hwnd, CancelWake, snapshot);
+#endif
             g_enginePauseWasExplicit.store(true, std::memory_order_release);
             (void)halljoy::engine_runtime::EngineRuntimeOwner_RequestPause();
         }
@@ -2796,6 +3049,9 @@ int App_Run(HINSTANCE hInst, int nCmdShow, bool windowsStartup)
     if (g_resizeVisibilityDeduplication)
         UpdateUiVisibility(hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
     g_windowPlacementReady = true;
+    // The preview can already have a frame queued from WM_SIZE. Finish
+    // the whole visible hierarchy before the first GetMessage dispatch.
+    halljoy::keyboard_canvas::PaintVisibleWindow(hwnd);
     halljoy::perf::Mark(startInTray ? "app.window_hidden" : "app.window_shown");
     DebugLog_Write(L"[app] ShowWindow done");
 #if !defined(HALLJOY_ANALOG_SIMULATOR)
@@ -2828,7 +3084,7 @@ int App_Run(HINSTANCE hInst, int nCmdShow, bool windowsStartup)
     uint32_t msgCount = 0;
     while (true)
     {
-        BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+        BOOL gm = halljoy::keyboard_canvas::NextUiMessage(msg);
         if (gm == -1)
         {
             DebugLog_Write(L"[app] GetMessage failed");
@@ -2863,11 +3119,8 @@ int App_Run(HINSTANCE hInst, int nCmdShow, bool windowsStartup)
     }
 
     g_keyboardHookThread.Stop();
-    if (g_hMouseHook)
-    {
-        UnhookWindowsHookEx(g_hMouseHook);
-        g_hMouseHook = nullptr;
-    }
+    g_mouseHookThread.Stop();
+    UpdateMouseCursorLockState(false);
     g_hMainWnd = nullptr;
     halljoy::perf::Mark("app.message_loop.exit");
     DebugLog_Write(L"[app] message loop exit code=%d", (int)msg.wParam);

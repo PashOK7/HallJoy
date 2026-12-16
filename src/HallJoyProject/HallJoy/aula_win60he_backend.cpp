@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -175,6 +176,8 @@ enum class EvidenceSlot : unsigned
     Selection,
     Proof,
     Session,
+    Gamma,
+    GammaTiming,
     Count,
 };
 
@@ -280,7 +283,7 @@ bool InjectStopTimeout() noexcept
 }
 
 halljoy::observation::Source g_observation;
-std::array<std::atomic<std::uint16_t>, halljoy::keycode::kCount> g_milli{};
+std::array<std::atomic<float>, halljoy::keycode::kCount> g_depth{};
 std::array<std::atomic<std::uint8_t>, halljoy::keycode::kCount> g_owned{};
 std::atomic<std::uint16_t> g_vendorId{ 0 };
 std::atomic<std::uint16_t> g_productId{ 0 };
@@ -742,7 +745,7 @@ void UpdateSmoothed(std::atomic<std::uint32_t>& target, std::uint32_t value)
     }
 }
 
-void RecordSuccessfulMatrix()
+std::uint64_t RecordSuccessfulMatrix()
 {
     const std::uint64_t now = NowUs();
     const std::uint64_t previous = g_lastMatrixUs.exchange(now, std::memory_order_relaxed);
@@ -755,7 +758,50 @@ void RecordSuccessfulMatrix()
     }
     g_lastUpdateMs.store(GetTickCount64(), std::memory_order_relaxed);
     g_successfulUpdates.fetch_add(1, std::memory_order_relaxed);
+    return now;
 }
+
+// Aggregate on the exclusive worker. Never log individual keys or reports.
+struct GammaTiming
+{
+    std::uint64_t start = 0, previous = 0, frames = 0, gapMax = 0;
+    std::uint64_t readSum = 0, readMax = 0, publishSum = 0;
+    std::uint64_t batches = 0, mapSum = 0, mapMax = 0, retained = 0;
+
+    void Map(std::uint64_t elapsed, bool retain)
+    {
+        ++batches;
+        mapSum += elapsed;
+        mapMax = std::max(mapMax, elapsed);
+        if (retain) ++retained;
+    }
+
+    void Published(std::uint64_t begin, std::uint64_t end, std::uint64_t now)
+    {
+        if (!start || begin < previous || end < begin || now < end) {
+            *this = {};
+            start = previous = begin;
+            if (end < begin || now < end) return;
+        }
+        ++frames;
+        gapMax = std::max(gapMax, now - previous);
+        previous = now;
+        readSum += end - begin;
+        readMax = std::max(readMax, end - begin);
+        publishSum += now - end;
+        const auto elapsed = now - start;
+        if (elapsed < 5000000) return;
+        WriteEvidence(EvidenceSlot::GammaTiming, false,
+            "gamma timing pause_ms=0 frames=%llu window_us=%llu hz_x10=%llu "
+            "read_avg_us=%llu read_max_us=%llu publish_avg_us=%llu gap_max_us=%llu "
+            "map_batches=%llu map_total_us=%llu map_max_us=%llu retained=%llu",
+            frames, elapsed, (frames * 10000000 + elapsed / 2) / elapsed,
+            readSum / frames, readMax, publishSum / frames, gapMax,
+            batches, mapSum, mapMax, retained);
+        *this = {};
+        start = previous = now;
+    }
+};
 
 bool IsSupportedReportLength(std::uint16_t length)
 {
@@ -1814,9 +1860,9 @@ void ClearPublishedValues(bool clearOwnership, bool clearLayout = true)
     if (clearLayout)
         halljoy::native_layout::Clear(g_verifiedLayoutToken.exchange(0, std::memory_order_acq_rel));
     bool changed = false;
-    for (std::size_t hid = 0; hid < g_milli.size(); ++hid)
+    for (std::size_t hid = 0; hid < g_depth.size(); ++hid)
     {
-        if (g_milli[hid].exchange(0, std::memory_order_relaxed) != 0)
+        if (g_depth[hid].exchange(0, std::memory_order_relaxed) != 0)
             changed = true;
         if (clearOwnership)
             g_owned[hid].store(0, std::memory_order_relaxed);
@@ -1864,21 +1910,27 @@ bool PublishMatrix(
     const aula_win60he::TravelMatrix& travel,
     std::uint16_t maximumTravelUm)
 {
-    aula_win60he::SnapshotResult snapshot{};
-    aula_win60he::BuildHidMilliSnapshot(map, travel, maximumTravelUm, &snapshot);
+    std::array<float, halljoy::keycode::kCount> depths{};
+    for (std::size_t row = 0; row < map.size(); ++row) {
+        for (std::size_t column = 0; column < map[row].size(); ++column) {
+            const auto code = map[row][column];
+            if (halljoy::keycode::IsSupported(code))
+                depths[code] = std::max(depths[code], halljoy_depth_ratio(travel[row][column], maximumTravelUm));
+        }
+    }
 
     bool changed = false;
-    for (std::size_t hid = 1; hid < snapshot.milli.size(); ++hid)
+    for (std::size_t hid = 1; hid < depths.size(); ++hid)
     {
         if (g_owned[hid].load(std::memory_order_relaxed) == 0)
             continue;
-        const auto next = snapshot.milli[hid];
-        const auto oldMidiValue = g_milli[hid].exchange(next, std::memory_order_relaxed);
-        g_observation.Publish(static_cast<std::uint16_t>(hid),static_cast<std::uint16_t>(hid),next,oldMidiValue);
+        const auto next = depths[hid];
+        const auto oldMidiValue = g_depth[hid].exchange(next, std::memory_order_relaxed);
+        g_observation.PublishDepth(static_cast<std::uint16_t>(hid),static_cast<std::uint16_t>(hid),next,oldMidiValue);
         if (oldMidiValue != next)
             changed = true;
     }
-    g_activeKeys.store(snapshot.activeKeys, std::memory_order_relaxed);
+    g_activeKeys.store(static_cast<std::uint32_t>(std::count_if(depths.begin(), depths.end(), [](float depth) { return depth > 0.0f; })), std::memory_order_relaxed);
     if (changed)
         RealtimeLoop_NotifyInputChanged();
     return changed;
@@ -2390,6 +2442,13 @@ std::uint32_t WorkerMain()
             proof.win60Pro ? "win60_pro" : "board");
         signalInitialAttempt();
         const char* sessionEndPhase = "stop";
+        const bool gamma = capability.sync.boardId == 0x02040101u;
+        unsigned gammaEvidence = 0, priorActive = 0;
+        const auto pollBoard = ProbePolicyForSession(session).expectedBoardId;
+        const bool direct = gamma && client.DirectPoll(pollBoard, capability.defaultKeyMap);
+        const auto factoryMap = halljoy::sparkplayjoy_layout::Factory(capability.defaultKeyMap);
+        using RefreshStep = aula_win60he::Client::RefreshStep;
+        GammaTiming timing;
 
         ULONGLONG nextActiveMapRefreshMs =
             GetTickCount64() + kActiveMapRefreshIntervalMs;
@@ -2400,8 +2459,10 @@ std::uint32_t WorkerMain()
             {
                 aula_win60he::ActiveMapSnapshot activeMap{};
                 failure = aula_win60he::Failure{};
-                if (!client.ReadActiveMap(
-                        capability.defaultKeyMap, &activeMap, &failure))
+                const auto mapStart = direct ? NowUs() : 0;
+                const auto step = client.RefreshActiveMap(
+                    capability.defaultKeyMap, pollBoard, &activeMap, &failure);
+                if (step == RefreshStep::Failed)
                 {
                     const bool stopping = g_stop.load(std::memory_order_acquire);
                     if (!stopping)
@@ -2445,9 +2506,10 @@ std::uint32_t WorkerMain()
                 }
 #endif
 
-                if (activeMap.functions != capability.activeFunctions ||
-                    activeMap.keyMap != capability.keyMap ||
-                    activeMap.mappedKeys != capability.mappedKeys)
+                if (step == RefreshStep::Ready &&
+                    (activeMap.functions != capability.activeFunctions ||
+                     activeMap.keyMap != capability.keyMap ||
+                     activeMap.mappedKeys != capability.mappedKeys))
                 {
                     capability.activeFunctions = activeMap.functions;
                     capability.keyMap = activeMap.keyMap;
@@ -2463,8 +2525,10 @@ std::uint32_t WorkerMain()
                         L"mapped=%u", static_cast<unsigned>(capability.mappedKeys));
 #endif
                 }
-                nextActiveMapRefreshMs =
-                    GetTickCount64() + kActiveMapRefreshIntervalMs;
+                if (step != RefreshStep::Pending)
+                    nextActiveMapRefreshMs = GetTickCount64() + kActiveMapRefreshIntervalMs;
+                if (direct) timing.Map(NowUs() - mapStart, step == RefreshStep::Retain);
+                if (g_stop.load(std::memory_order_acquire)) break;
             }
 
             aula_win60he::TravelMatrix matrix{};
@@ -2472,6 +2536,7 @@ std::uint32_t WorkerMain()
 #if defined(HALLJOY_AULA_AGGRESSIVE_TRACE)
             const std::uint64_t transactionBeginUs = NowUs();
 #endif
+            const auto readStart = direct ? NowUs() : 0;
             if (!client.ReadTravelMatrix(capability, &matrix, &failure))
             {
                 const bool stopping = g_stop.load(std::memory_order_acquire);
@@ -2517,14 +2582,27 @@ std::uint32_t WorkerMain()
             }
 #endif
 
+            const auto readEnd = direct ? NowUs() : 0;
             const auto layoutToken = g_verifiedLayoutToken.load(std::memory_order_acquire);
-            const auto publicationMap = layoutToken && !halljoy::native_layout::UsesRemapping(layoutToken)
-                ? halljoy::sparkplayjoy_layout::Factory(capability.defaultKeyMap) : capability.keyMap;
+            const auto& publicationMap = layoutToken && !halljoy::native_layout::UsesRemapping(layoutToken)
+                ? factoryMap : capability.keyMap;
             [[maybe_unused]] const bool matrixChanged = PublishMatrix(
                 publicationMap,
                 matrix,
                 capability.precision.maximumTravelUm);
-            RecordSuccessfulMatrix();
+            const auto publishedUs = RecordSuccessfulMatrix();
+            if (direct) timing.Published(readStart, readEnd, publishedUs);
+            if (gamma && gammaEvidence != 7) {
+                const auto active = g_activeKeys.load(std::memory_order_relaxed);
+                const auto observed = gammaEvidence | 1u | (active >= 2 ? 2u : 0u)
+                    | (active < priorActive ? 4u : 0u);
+                priorActive = active;
+                if (observed != gammaEvidence) {
+                    gammaEvidence = observed;
+                    WriteEvidence(EvidenceSlot::Gamma, true,
+                        "gamma sample=1 multikey=%u release=%u", (observed >> 1) & 1, (observed >> 2) & 1);
+                }
+            }
 #if defined(HALLJOY_AULA_AGGRESSIVE_TRACE)
             g_diagnosticFailure.store(DiagnosticFailure::None, std::memory_order_relaxed);
             AdvanceDiagnosticProgress(DiagnosticProgress::MatrixObserved);
@@ -2567,8 +2645,11 @@ std::uint32_t WorkerMain()
             }
 #endif
 
-            if (g_wakeEvent &&
-                WaitForSingleObject(g_wakeEvent, kPollPauseMs) == WAIT_OBJECT_0)
+            // Gamma is paced by two blocking HID transactions. Check the
+            // notification flag without adding a timer or a syscall per scan.
+            if (g_wakeEvent && (direct
+                    ? g_deviceChanged.load(std::memory_order_acquire)
+                    : WaitForSingleObject(g_wakeEvent, kPollPauseMs) == WAIT_OBJECT_0))
             {
                 ResetEvent(g_wakeEvent);
                 // WM_DEVICECHANGE is global. It wakes an absent-device retry but
@@ -2606,6 +2687,9 @@ std::uint32_t WorkerMain()
         g_protocolPresent.store(false, std::memory_order_release);
         g_connected.store(false, std::memory_order_release);
         ClearPublishedValues(false);
+        if (gamma) WriteEvidence(EvidenceSlot::Gamma, true,
+            "gamma cleanup=1 sample=%u multikey=%u release=%u", gammaEvidence & 1,
+            (gammaEvidence >> 1) & 1, (gammaEvidence >> 2) & 1);
 
 #if defined(HALLJOY_AULA_AGGRESSIVE_TRACE)
         if (!g_stop.load(std::memory_order_acquire))
@@ -2768,6 +2852,10 @@ void FillTelemetry(NativeAnalogBackendTelemetry* out)
     }
 }
 }
+
+#if defined(HALLJOY_RUST_MAPPING) && !defined(HALLJOY_AULA_AGGRESSIVE_TRACE)
+#include "dark_project_gamma_test.inc"
+#endif
 
 bool AulaWin60He_PrepareProtocolRouting()
 {
@@ -3104,11 +3192,16 @@ bool AulaWin60He_OwnsHid(std::uint16_t hidUsage)
         g_owned[hidUsage].load(std::memory_order_relaxed) != 0;
 }
 
-std::uint16_t AulaWin60He_GetMilli(std::uint16_t hidUsage)
+static float AulaWin60He_GetDepth(std::uint16_t hidUsage)
 {
     if (!AulaWin60He_OwnsHid(hidUsage))
         return 0;
-    return g_milli[hidUsage].load(std::memory_order_relaxed);
+    return g_depth[hidUsage].load(std::memory_order_relaxed);
+}
+
+std::uint16_t AulaWin60He_GetMilli(std::uint16_t hidUsage)
+{
+    return static_cast<std::uint16_t>(AulaWin60He_GetDepth(hidUsage) * 1000.0f + 0.5f);
 }
 
 const NativeAnalogBackendDescriptor& AulaWin60He_GetNativeBackendDescriptor()
@@ -3117,7 +3210,7 @@ const NativeAnalogBackendDescriptor& AulaWin60He_GetNativeBackendDescriptor()
         kNativeAnalogBackendAbiVersion,
         sizeof(NativeAnalogBackendDescriptor),
         "aula-sparkplayjoy-6x21",
-        L"SparkPlayJoy 6x21 (Aula / GravaStar)",
+        L"SparkPlayJoy 6x21 (Aula / GravaStar / Dark Project)",
         NativeAnalogProtocol::AulaWin60He,
         NativeAnalogStartPhase::BeforeUap,
         NativeAnalogBackendFlag_PolledTransport |
@@ -3131,6 +3224,6 @@ const NativeAnalogBackendDescriptor& AulaWin60He_GetNativeBackendDescriptor()
         &AulaWin60He_OwnsHid,
         &AulaWin60He_GetMilli,
         &FillTelemetry,
-     nullptr, +[](halljoy::observation::Sink sink) { g_observation.Visit(sink,&AulaWin60He_OwnsHid,&AulaWin60He_GetMilli); }};
+     nullptr, +[](halljoy::observation::Sink sink) { g_observation.VisitDepth(sink,&AulaWin60He_OwnsHid,&AulaWin60He_GetDepth); }, nullptr, &AulaWin60He_GetDepth};
     return descriptor;
 }

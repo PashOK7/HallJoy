@@ -20,6 +20,10 @@ DWORD App_ValidateCommandShortcut(unsigned action, unsigned shortcut);
 // Posted to the main window when a game profile shortcut fires (wParam = Action).
 constexpr UINT WM_APP_PROFILE_SHORTCUT = WM_APP + 485;
 DWORD App_BlockKeysHotkeyError();
+bool App_K4OnboardAvailable() noexcept;
+bool App_K4OnboardModeEnabled() noexcept;
+bool App_CanChangeK4OnboardMode() noexcept;
+bool App_ToggleK4OnboardMode() noexcept;
 // One capture at a time. The owner receives halljoy::shortcuts::kCaptureMessage
 // with lParam = packed shortcut or kCaptureCancelled (Esc / focus loss).
 void App_BeginShortcutCapture(HWND owner);

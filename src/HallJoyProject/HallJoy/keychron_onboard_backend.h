@@ -10,9 +10,9 @@ void KeychronOnboard_SetAdmission(bool admitted) noexcept;
 // Default true: engine stop (pause) parks the K4 session without USB
 // re-enumeration. Set false before process exit so the session fully closes.
 void KeychronOnboard_SetParkOnStop(bool park) noexcept;
-// Process exit after the engine stopped: disables parking and returns a K4
-// that this process parked to ordinary keyboard mode.
-void KeychronOnboard_ReleaseParked() noexcept;
+// Call after providers stop. When changing to host mapping, wait for the
+// ordinary HID interface before probing the software route.
+void KeychronOnboard_ReleaseParked(bool waitForKeyboard = false) noexcept;
 void KeychronOnboard_MonitorVisible(bool visible) noexcept;
 
 bool KeychronOnboard_CopyPad(std::uint8_t* destination,std::size_t size) noexcept;

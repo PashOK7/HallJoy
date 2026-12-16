@@ -12,5 +12,5 @@ assert 'so3c::Normalize(raw[i])' in s
 assert 'UsesRemapping' in s and 'so3c::Factory[index]' in s
 assert 'g_sayoLayoutToken.exchange(0)' in s
 assert 'SaturatingAgeMs(GetTickCount64(), last) > kSayoDepthFreshMs' in b
-assert 'value=std::max(value,g_sayoPhysicalMilli[i]' in b
+assert 'value=std::max(value,g_sayoPhysicalDepth[i]' in b
 print('SAYO_CONFIG_MAPPING_STATIC_AUDIT=PASS')

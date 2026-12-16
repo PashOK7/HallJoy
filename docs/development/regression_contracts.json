@@ -119,9 +119,14 @@
         "tools/close_project_halljoy.ps1"
       ],
       "markers": {
-        "tools/build_release.ps1": [
+        "tools/test_rust_image.ps1": [
           "--halljoy-require-full-catalog",
-          "check_tester_delivery.py",
+          "--halljoy-require-no-uap",
+          "--halljoy-test-midi-rust",
+          "check_tester_delivery.py"
+        ],
+        "tools/build_release.ps1": [
+          "test_rust_image.ps1",
           "run_profile_transaction_tests.ps1",
           "publish_halljoy_build.ps1"
         ]

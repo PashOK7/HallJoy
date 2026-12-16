@@ -1,9 +1,13 @@
 use crate::midi_performance::{CLEANUP_CAPACITY, OutputLedger};
 use std::ffi::c_void;
 
-const MAX_QUEUE_AGE_MS: u64 = 50;
+pub(crate) const MAX_QUEUE_AGE_MS: u64 = 50;
 const RETRY_DELAY_MS: u64 = 1000;
-const MAX_PRESSURE_BATCH: usize = 32;
+pub(crate) const MAX_PRESSURE_BATCH: usize = 32;
+pub fn same_pressure(first: u32, next: u32) -> bool {
+    first & 0xf0 == 0xa0 && (first & 0xffff) == (next & 0xffff)
+}
+
 const BAD_DEVICE_ID: u32 = 2;
 const INVALID_HANDLE: u32 = 5;
 
@@ -228,7 +232,7 @@ impl Worker<'_> {
             // That preserves the order of note edges, other notes and epochs.
             if pending.epoch != event.epoch
                 || pending.profile != event.profile
-                || pending.message & 0xffff != event.message & 0xffff
+                || !same_pressure(event.message, pending.message)
             {
                 break;
             }

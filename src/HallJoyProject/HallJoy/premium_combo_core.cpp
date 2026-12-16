@@ -50,7 +50,7 @@ void PremiumComboInternal::Set(HWND hWnd, State* st)
 HFONT PremiumComboInternal::GetFont(State* st)
 {
     if (st && st->font) return st->font;
-    return (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    return (HFONT)GetStockObject(SYSTEM_FONT);
 }
 
 void PremiumComboInternal::NotifySelChange(State* st)
@@ -102,7 +102,7 @@ static void StartExtraIconAnim(State* st, float to, DWORD durMs)
     durMs = std::max<DWORD>(1, durMs);
 
     st->extraIconAnimRunning = true;
-    st->extraIconAnimStartTick = GetTickCount();
+    st->extraIconAnimStartTick = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
     st->extraIconAnimDurationMs = durMs;
 
     st->extraIconFrom = Clamp01(st->extraIconT);
@@ -158,7 +158,7 @@ static void StartSelAnim(State* st, int fromSel, int toSel)
         return;
 
     st->selAnimRunning = true;
-    st->selAnimStartTick = GetTickCount();
+    st->selAnimStartTick = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
     st->selAnimDurationMs = 160; // Slightly longer than toggles for a more premium feel.
 
     st->selAnimFromSel = fromSel;
@@ -311,7 +311,7 @@ LRESULT CALLBACK PremiumComboInternal::ComboProc(HWND hWnd, UINT msg, WPARAM wPa
     case WM_TIMER:
         if (st && wParam == PC_TIMER_ANIM)
         {
-            const DWORD now = GetTickCount();
+            const DWORD now = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
             const bool redrawArrow = TickPopupAndArrowAnim(st, now);
             const bool redrawIcon = TickExtraIconAnim(st, now);
             const bool redrawSelection = TickSelAnim(st, now);
@@ -587,7 +587,7 @@ LRESULT CALLBACK PremiumComboInternal::ComboProc(HWND hWnd, UINT msg, WPARAM wPa
                 st->hwndPopup = nullptr;
             }
 
-            KillTimer(st->hwnd, PC_TIMER_ANIM);
+            st->animationTimer.Stop();
 
             delete st;
             PremiumComboInternal::Set(hWnd, nullptr);
@@ -1036,7 +1036,28 @@ bool PremiumCombo_TestRustPopup()
             // A stable popup frame with ordinary actions, a confirmation row and a scrollbar.
             PaintPopup(st->hwndPopup, st, dc);
             GdiFlush();
-            if (rust) ok &= std::memcmp(reference.data(), bits, sizeof(reference)) == 0;
+            if (rust) {
+                // GDI's two-pixel diagonal pen overhangs its nominal square.
+                // Keep exact comparisons everywhere else, including confirmation controls.
+                RECT actions[] = { GetPopupItemButtonRect(st, 0, PremiumCombo::ItemButtonKind::Rename),
+                                   GetPopupItemButtonRect(st, 0, PremiumCombo::ItemButtonKind::Delete) };
+                for (auto& action : actions) InflateRect(&action, 2, 2);
+                const auto* actual = static_cast<const uint32_t*>(bits);
+                int ink[2]{}, baseline[2]{}, error[2]{};
+                for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+                    const int i = y * width + x;
+                    const int slot = PtInRect(&actions[0], {x, y}) ? 0 : PtInRect(&actions[1], {x, y}) ? 1 : -1;
+                    if (slot < 0) { ok &= actual[i] == reference[i]; continue; }
+                    const int a = GetRValue(actual[i]), b = GetRValue(reference[i]);
+                    ink[slot] += a > 80;
+                    baseline[slot] += b > 80;
+                    error[slot] += std::abs(a - b);
+                }
+                for (int slot : {0, 1}) {
+                    ok &= baseline[slot] > 0 && ink[slot] * 2 >= baseline[slot] &&
+                        ink[slot] <= baseline[slot] * 2 && error[slot] < baseline[slot] * 160;
+                }
+            }
             else std::memcpy(reference.data(), bits, sizeof(reference));
             ok &= static_cast<const uint32_t*>(bits)[0] != static_cast<const uint32_t*>(bits)[20 * width + 15];
             const RECT edit = GetPopupItemTextRect(st, 0);
@@ -1138,7 +1159,7 @@ bool PremiumCombo_TestRustPopup()
                 st->arrowAnimStartTick -= PC_POPUP_OPEN_MS;
                 st->selAnimStartTick -= st->selAnimDurationMs;
                 SendMessageW(combo, WM_TIMER, PC_TIMER_ANIM, 0);
-                ok &= st->dropped && st->popupAnim == PopupAnimMode::None && !st->animTimerArmed;
+                ok &= st->dropped && st->popupAnim == PopupAnimMode::None && !st->animationTimer.Running();
             }
             else ok = false;
             SendMessageW(combo, WM_CANCELMODE, 0, 0);

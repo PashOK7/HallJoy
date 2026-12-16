@@ -28,14 +28,15 @@
 #include <thread>
 #include <vector>
 
-extern "C" std::uint8_t halljoy_drunkdeer_decode_v1(std::uint8_t,
-    const void*, std::size_t, std::uint16_t*);
+extern "C" std::uint8_t halljoy_drunkdeer_decode_depth_v2(std::uint8_t,
+    const void*, std::size_t, float*);
 
 namespace halljoy::drunkdeer_rust {
 namespace {
 namespace dd = halljoy::drunkdeer_identity;
 using Report = std::array<std::uint8_t, 64>;
 using Matrix = std::array<std::uint16_t, 126>;
+using Travel = std::array<float, 126>;
 constexpr auto kProtocol = NativeAnalogProtocol::DrunkDeerMatrixB6;
 constexpr std::uint16_t kVendor = 0x352d;
 constexpr std::uint64_t kTokenPrefix = 0x4444525300000000ull;
@@ -245,8 +246,8 @@ private:
     bool acquired_ = false;
 };
 
-DecodeResult Decode(dd::Tracking mode, const Report* reports, std::size_t count, Matrix& depths) {
-    return static_cast<DecodeResult>(halljoy_drunkdeer_decode_v1(
+DecodeResult Decode(dd::Tracking mode, const Report* reports, std::size_t count, Travel& depths) {
+    return static_cast<DecodeResult>(halljoy_drunkdeer_decode_depth_v2(
         static_cast<std::uint8_t>(mode), reports, count, depths.data()));
 }
 
@@ -275,7 +276,7 @@ public:
         return IdentityMatches(pid, identity) ? ERROR_SUCCESS : ERROR_INVALID_DATA;
     }
 
-    DWORD Read(dd::Tracking mode, HANDLE cancel, Matrix& depths) {
+    DWORD Read(dd::Tracking mode, HANDLE cancel, Travel& depths) {
         if (openError_) return openError_;
         CommandLock lock(mutex_.value, cancel);
         if (lock.error) return lock.error;
@@ -353,11 +354,11 @@ unsigned Bind(physical_analog::Publication& publication, const Matrix& map) {
 
 struct Published { bool changed = false; unsigned active = 0; };
 Published Publish(physical_analog::Publication& publication, const Matrix& map,
-    const Matrix& depths, std::uint64_t now) {
+    const Travel& depths, std::uint64_t now) {
     Published result{};
     for (std::size_t i = 0; i < map.size(); ++i) {
         if (!map[i]) continue;
-        result.changed |= publication.Publish(static_cast<std::uint8_t>(i + 1), depths[i], now);
+        result.changed |= publication.PublishDepth(static_cast<std::uint8_t>(i + 1), depths[i], now);
         if (depths[i]) ++result.active;
     }
     return result;
@@ -366,7 +367,7 @@ Published Publish(physical_analog::Publication& publication, const Matrix& map,
 struct PreparedPoll {
     std::shared_ptr<const Target> source;
     std::unique_ptr<Session> session;
-    Matrix initial{};
+    Travel initial{};
 };
 
 bool CanTryCompatibilityB7(const dd::Identity& identity, DWORD error) {
@@ -375,7 +376,7 @@ bool CanTryCompatibilityB7(const dd::Identity& identity, DWORD error) {
 }
 
 template<typename Transport>
-DWORD ReadInitial(Target& source, Transport& session, Matrix& initial) {
+DWORD ReadInitial(Target& source, Transport& session, Travel& initial) {
     const auto error = session.Identify(source.pid, nullptr, source.identity);
     SupportLog_Event("drunkdeer.rust.identity", source.pid, SupportLog_Win32(error));
     if (error && (!KnownProduct(source.pid) || !CanTryCompatibilityB7(source.identity, error)))
@@ -427,6 +428,7 @@ struct RouteDriver {
     bool Connected() const { return connected.load(); }
     bool Owns(std::uint16_t code) const { return values.Owns(code); }
     std::uint16_t Get(std::uint16_t code) const { return values.Read(code, GetTickCount64()).milli; }
+    float GetDepth(std::uint16_t code) const { return values.ReadDepth(code, GetTickCount64()).value; }
     void Observe(halljoy::observation::Sink sink) const { values.Observations(sink); }
 
     void Clear() noexcept {
@@ -437,7 +439,7 @@ struct RouteDriver {
         if (values.Clear() || wasConnected) RealtimeLoop_NotifyInputChanged();
     }
 
-    void PublishFrame(const Target& source, const Matrix& depths) {
+    void PublishFrame(const Target& source, const Travel& depths) {
         const auto now = GetTickCount64();
         const auto result = Publish(values, source.DepthMap(), depths, now);
         active.store(result.active);
@@ -448,7 +450,7 @@ struct RouteDriver {
     }
 
     DWORD ReadSession(const Target& source, std::unique_ptr<PreparedPoll> proof, HANDLE cancel) {
-        Matrix depths{};
+        Travel depths{};
         std::unique_ptr<Session> session;
         if (proof) {
             depths = proof->initial;
@@ -542,7 +544,7 @@ int SelfTest() {
             return IdentityMatches(pid, result) ? ERROR_SUCCESS : ERROR_INVALID_DATA;
         }
 
-        DWORD Read(dd::Tracking mode, HANDLE, Matrix& output) {
+        DWORD Read(dd::Tracking mode, HANDLE, Travel& output) {
             ++reads;
             return Decode(mode, frames.data(), chunks, output) == DecodeResult::Ready
                 ? ERROR_SUCCESS : ERROR_INVALID_DATA;
@@ -556,7 +558,7 @@ int SelfTest() {
         AntlerReplay replay;
         replay.identity = {4, 0xa0, 2, 0};
         std::copy(revision.signature.begin(), revision.signature.end(), replay.identity.begin() + 5);
-        Matrix depths{};
+        Travel depths{};
         const bool wide = revision.mode == dd::Tracking::Wide;
         const auto scale = dd::FullScale(revision.mode);
         const unsigned esc = wide ? 0 : 21;
@@ -571,7 +573,7 @@ int SelfTest() {
         if (wide) replay.frames[0][firstByte + 1] = static_cast<std::uint8_t>((scale / 2) >> 8);
         replay.frames[0][secondByte] = static_cast<std::uint8_t>(scale / 4);
         if (ReadInitial(source, replay, depths) || replay.reads != 1 ||
-            depths[esc] != 500 || depths[secondKey] != 250 || source.Revision() != &revision) return 15;
+            depths[esc] != 0.5f || depths[secondKey] != 0.25f || source.Revision() != &revision) return 15;
         physical_analog::Publication values;
         const auto secondHid = static_cast<std::uint16_t>(wide ? 0x3a : 0x1e);
         const unsigned mappedKeys = wide ? 82u : revision.map == dd::Model::G60 ? 61u : 68u;
@@ -608,10 +610,10 @@ int SelfTest() {
                     if (wide) report[++byte] = static_cast<std::uint8_t>(raw >> 8);
                 }
             }
-            Matrix depths{};
+            Travel depths{};
             if (Decode(mode, reports.data(), chunks, depths) != DecodeResult::Ready) return 1;
-            const auto expected = std::lround(static_cast<double>(dd::Travel(mode, raw)) * 1000.0);
-            for (const auto depth : depths) if (depth != expected) return 2;
+            const auto expected = dd::Travel(mode, raw);
+            for (const auto depth : depths) if (std::abs(depth - expected) > 0.000001f) return 2;
         }
     }
 
@@ -635,8 +637,8 @@ int SelfTest() {
         if (!Bind(publication, Map(model))) return 5;
         const auto& map = Map(model);
         for (std::size_t pos = 0; pos < map.size(); ++pos) {
-            Matrix depths{};
-            depths[pos] = 250;
+            Travel depths{};
+            depths[pos] = 0.25f;
             const auto result = Publish(publication, Map(model), depths, 10 + pos);
             if (result.active != (map[pos] ? 1u : 0u) ||
                 (map[pos] && publication.Read(map[pos], 10 + pos).milli != 250)) return 6;
@@ -660,7 +662,7 @@ int SelfTest() {
     reports[1][4] = 1;
     reports[2][4] = 2;
     reports[0][5] = 20;
-    Matrix depths{};
+    Travel depths{};
     if (Decode(dd::Tracking::Legacy, reports.data(), reports.size(), depths) != DecodeResult::Ready ||
         Publish(publication, Map(unknown.model), depths, 300).active != 1 ||
         publication.Read(0x29, 300).milli != 500) return 12;
@@ -686,7 +688,8 @@ const NativeAnalogBackendDescriptor& DrunkDeerRust_GetNativeBackendDescriptor() 
         +[](std::uint16_t code) { return route.Get(code); },
         +[](NativeAnalogBackendTelemetry* out) { route.Telemetry(out); },
         nullptr, +[](halljoy::observation::Sink sink) { route.Observe(sink); },
-        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); }
+        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); },
+        +[](std::uint16_t hid) { return route.GetDepth(hid); }
     };
     return descriptor;
 }

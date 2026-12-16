@@ -15,6 +15,10 @@ def body(source: str, signature: str) -> str:
     assert start >= 0, f"missing function: {signature}"
     opening = source.find("{", start)
     assert opening >= 0, f"missing body: {signature}"
+    # The two preprocessor branches open different blocks sharing one
+    # closing brace. Extract the complete top-level function in both builds.
+    if signature == "void Backend_Tick()":
+        return source[start:source.index("\n}\n", start) + 2]
     depth = 0
     for index in range(opening, len(source)):
         if source[index] == "{":
@@ -36,7 +40,7 @@ device_change = body(BACKEND, "void Backend_NotifyDeviceChange()")
 key_event = body(BACKEND, "void Backend_NotifyKeyboardEvent(")
 mouse_delta = body(BACKEND, "void Backend_AddMouseDelta(")
 mouse_button = body(BACKEND, "void Backend_SetMouseBindButtonState(")
-mouse_wheel = body(BACKEND, "void Backend_PulseMouseBindWheel(")
+mouse_wheel = body(BACKEND, "void Backend_ScrollMouseBindWheel(")
 
 require("Backend_SetRuntimeAdmission" in HEADER and
         "Backend_IsRuntimeAdmissionOpen" in HEADER,

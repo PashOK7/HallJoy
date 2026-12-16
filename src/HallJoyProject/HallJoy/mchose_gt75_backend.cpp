@@ -3,6 +3,7 @@
 // clang-format off: Windows HID dependency order.
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -230,11 +231,11 @@ struct Output {
             }
             connected=true;Record("depth","first_valid_sample",route,raw==0?1:0);
         }
-        const auto milli=std::uint16_t(f75::Milli(raw,stroke));const auto now=GetTickCount64();
-        factoryValues.Publish(std::uint8_t(slot+1),milli,now,true);
-        assignedValues.Publish(std::uint8_t(slot+1),milli,now,true);
+        const auto depth=halljoy_depth_ratio(raw,stroke);const auto now=GetTickCount64();
+        factoryValues.PublishDepth(std::uint8_t(slot+1),depth,now,true);
+        assignedValues.PublishDepth(std::uint8_t(slot+1),depth,now,true);
         const auto hid=Remapped()?assignments[slot]:f75::Factory[slot];
-        if(hid)InputTrace_Source("mchose-gt75",0,slot,raw,milli,hid);
+        if(hid)InputTrace_Source("mchose-gt75",0,slot,raw,f75::Milli(raw,stroke),hid);
         std::lock_guard<std::mutex> lock(dataMutex);
         if(!stats.samples)stats.firstZero=raw==0;
         if(stats.seen[slot] && stats.last[slot]!=raw)++stats.changes;
@@ -333,6 +334,7 @@ void Notify() {
 bool Present(){return present.load();}
 bool Connected(){return connected.load();}
 bool Owns(std::uint16_t hid){return connected.load() && (Remapped()?assignedValues:factoryValues).Owns(hid);}
+float GetDepth(std::uint16_t hid) {return Owns(hid)?(Remapped()?assignedValues:factoryValues).ReadDepth(hid,GetTickCount64(),500,true).value:0.0f;}
 std::uint16_t Get(std::uint16_t hid) {return Owns(hid)?(Remapped()?assignedValues:factoryValues).Read(hid,GetTickCount64(),500,true).milli:0;}
 void Telemetry(NativeAnalogBackendTelemetry* out) {
     if(!out)return;*out={};Stats s;{std::lock_guard<std::mutex> lock(dataMutex);s=stats;}
@@ -357,7 +359,7 @@ const NativeAnalogBackendDescriptor& MchoseGt75_GetNativeBackendDescriptor() {
         "mchose-gt75",L"MCHOSE GT75 USB (trial)",NativeAnalogProtocol::MchoseGt75,NativeAnalogStartPhase::BeforeUap,
         NativeAnalogBackendFlag_StreamTransport|NativeAnalogBackendFlag_ReversibleControlProbe,
         &Prepare,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry,nullptr,
-        +[](halljoy::observation::Sink sink){(Remapped()?assignedValues:factoryValues).Observations(sink);}};
+        +[](halljoy::observation::Sink sink){(Remapped()?assignedValues:factoryValues).Observations(sink);}, nullptr, &GetDepth};
     return d;
 }
 bool MchoseGt75_TryRunSelfTest(int& result) noexcept {

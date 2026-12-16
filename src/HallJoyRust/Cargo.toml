@@ -4,5 +4,13 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+portable-hid-catalog = ["dep:sha2"]
+
 [lib]
 crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+ttf-parser = "=0.25.1"
+tiny-skia = { version = "=0.11.4", default-features = false, features = ["std", "simd"] }
+sha2 = { version = "=0.10.9", default-features = false, optional = true }

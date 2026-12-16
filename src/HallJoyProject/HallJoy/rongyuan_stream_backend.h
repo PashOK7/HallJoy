@@ -8,7 +8,11 @@ void RongYuanStream_ObserveRawKey(void *device, std::uint16_t hid, bool down) no
 bool RongYuanStream_WomierWaitingForDepth() noexcept;
 bool RongYuanStream_UrxWaitingForDepth() noexcept;
 int RongYuanStream_TestWomier();
-int RongYuanStream_TestAkko5075();
+int RongYuanStream_TestAkko5075(bool v3=false);
+int RongYuanStream_TestM1V5Tmr();
+int RongYuanStream_TestGamaKayTk75Tmr4226();
+int RongYuanStream_TestRoninHS65();
+int RongYuanStream_TestFun60UltraHe();
 int RongYuanStream_TestUrxCore75He();
 int RongYuanStream_TestFun60Max();
 int RongYuanStream_TestFun87He();

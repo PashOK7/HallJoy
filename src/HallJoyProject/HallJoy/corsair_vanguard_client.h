@@ -127,7 +127,8 @@ public:
         if(!Open(token^0x79b9f531u))return false;
         SetStage(Stage::Sampling);return true;
     }
-    bool Read(std::array<std::uint16_t,100>& values) {
+    template<typename Value>
+    bool Read(std::array<Value,100>& values) {
         if(!session_ || !profile.layout)return false;
         SetStage(Stage::Sampling);reject=Reject::None;currentFile=0;Frame reply{};
         if(!Property(0xc7,reply) || !Snapshot(reply,profile,values,&reject))return false;

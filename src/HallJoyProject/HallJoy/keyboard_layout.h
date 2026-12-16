@@ -27,10 +27,17 @@ struct KeyDef
     bool generatedUnassignedLabel = false; // Automatic remap UI only.
 };
 
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" bool halljoy_layout_shape_v1(int width, int height, int cut, int step);
+#endif
 inline bool KeyboardLayout_ValidShape(const KeyDef& key)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_layout_shape_v1(key.w, key.h, key.notchW, key.notchY);
+#else
     return (key.notchW == 0 && key.notchY == 0) ||
         (key.notchW > 0 && key.notchW < key.w && key.notchY > 0 && key.notchY < key.h);
+#endif
 }
 
 inline bool KeyboardLayout_Contains(const KeyDef& key, double x, double y)

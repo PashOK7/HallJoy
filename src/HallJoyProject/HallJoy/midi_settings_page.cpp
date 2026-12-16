@@ -292,7 +292,7 @@ void CommitBlockShortcut(HWND w, State& st, unsigned shortcut) {
     Reflow(w, st);
 }
 void Save(HWND w, State& st) {
-    if (st.edited) { st.edited = false; KeyboardUI_SaveBindingsAfterUserChange(w); }
+    if (st.edited) { st.edited = false; KeyboardUI_QueueBindingSave(w); }
 }
 void Finish(HWND w, State& st, bool commit = false) {
     if (st.draft) {
@@ -360,6 +360,17 @@ std::wstring FieldText(const Profile& config,unsigned point,int field) {
     return SpeedText(field==AxisField?CurveAxisMaximum(config):CurveSpeed(config,point));
 }
 bool SetPoint(Profile& value,unsigned point,unsigned speed,int level,bool clamp) {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (point >= 5) return false;
+    const auto left = point ? point - 1 : 0;
+    const auto right = std::min(point + 1, 4u);
+    const auto edited = halljoy_midi_point_v1(point, speed, level,
+        value.velocitySpeed[left], value.velocitySpeed[right],
+        value.velocityCurve[left], value.velocityCurve[right], clamp);
+    if (edited.level < 0) return false;
+    value.velocitySpeed[point] = edited.speed;
+    value.velocityCurve[point] = edited.level;
+#else
     const unsigned left=point?value.velocitySpeed[point-1]+1:0;
     const unsigned right=point<4?value.velocitySpeed[point+1]-1:1000000000u;
     const int bottom=point?value.velocityCurve[point-1]:0;
@@ -367,6 +378,7 @@ bool SetPoint(Profile& value,unsigned point,unsigned speed,int level,bool clamp)
     if(!clamp && (speed<left || speed>right || level<bottom || level>top))return false;
     value.velocitySpeed[point]=std::clamp(speed,left,right);
     value.velocityCurve[point]=std::clamp(level,bottom,top);
+#endif
     return true;
 }
 constexpr UINT NumberFieldBlur = WM_APP + 394;
@@ -419,10 +431,10 @@ LRESULT CALLBACK NumberFieldProc(HWND edit, UINT msg, WPARAM wp, LPARAM lp, UINT
 }
 
 void BeginField(HWND w, State& st, int field, POINT pointer) {
-    const auto profile = Get();
+    const auto editProfile = Get();
     auto rect = CustomPageSurface_ContentToClient(&st.surface, st.layout.Rect(field));
     InflateRect(&rect, -S(w, 7), -S(w, 6));
-    const auto editor = CreateWindowExW(0, L"EDIT", FieldText(*profile, st.selectedPoint, field).c_str(),
+    const auto editor = CreateWindowExW(0, L"EDIT", FieldText(*editProfile, st.selectedPoint, field).c_str(),
         WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
         rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
         w, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -433,7 +445,7 @@ void BeginField(HWND w, State& st, int field, POINT pointer) {
     }
     st.editor = editor;
     st.field = field;
-    st.editBase = profile;
+    st.editBase = editProfile;
     st.feedback = {};
     SendMessageW(editor, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(SYSTEM_FONT)), FALSE);
     SendMessageW(editor, EM_SETLIMITTEXT, 11, 0);
@@ -569,8 +581,9 @@ void Overlay(HWND w, HDC dc, void* context) {
     g.TranslateTransform(0, REAL(-st.surface.scrollY));
     const RECT plot = l.Plot();
     if (visible.top < l.curveCard.bottom && visible.bottom > l.curveCard.top && st.live.touch.attacks) {
-        const auto speed=st.live.touch.speedMilli;
-        const auto velocity=st.live.touch.velocity;
+        const bool useCurveEnd = st.live.touch.quality >= TouchQuality::SparseInterval;
+        const auto speed = useCurveEnd ? CurveSpeed(*config, 4) : st.live.touch.speedMilli;
+        const auto velocity = st.live.touch.velocity;
         const bool onScale = speed <= CurveAxisMaximum(*config);
         if (onScale) {
             const REAL x = SpeedX(plot, speed, *config);
@@ -580,9 +593,10 @@ void Overlay(HWND w, HDC dc, void* context) {
             g.FillEllipse(&dot,x-S(w,3),y-S(w,3),REAL(S(w,6)),REAL(S(w,6)));
         }
         auto result=l.GraphRow(70,93);result.left=plot.left;result.right=plot.right;
-        auto text = UiCompose(L"{0} travels/s, velocity {1}", {SpeedText(speed), std::to_wstring(velocity)});
-        if (!onScale) text += UiText(L" · Off scale");
-        if (st.live.touch.quality >= TouchQuality::SparseInterval) text += UiText(L" · Limited samples");
+        auto text = useCurveEnd ?
+            UiCompose(L"Velocity {0}", {std::to_wstring(velocity)}) :
+            UiCompose(L"{0} travels/s, velocity {1}", {SpeedText(speed), std::to_wstring(velocity)});
+        if (!onScale && !useCurveEnd) text += UiText(L" · Off scale");
         Text(dc,CustomPageSurface_ContentToClient(&st.surface,result),text,true,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }
     if (visible.top < l.noteDepth.bottom && visible.bottom > l.travel.top - l.Px(14)) {
@@ -632,6 +646,73 @@ int Hit(HWND w, State& st, POINT p) {
     }
     return None;
 }
+struct MidiSliderValue {
+    int action = None;
+    RECT bounds{};
+};
+
+MidiSliderValue SliderCaptionAt(HWND w, const State& st, const Profile& editProfile, POINT point)
+{
+    const auto& layout = st.layout;
+    constexpr wchar_t startMarker = L'\uE000';
+    constexpr wchar_t stopMarker = L'\uE001';
+    const auto findValue = [&](RECT row, std::wstring caption, wchar_t marker,
+                               const std::wstring& value, int action, bool wraps) {
+        const auto offset = caption.find(marker);
+        if (offset == std::wstring::npos) return MidiSliderValue{};
+        caption.replace(offset, 1, value);
+        const auto bounds = CustomPage_SliderCaptionValueBounds(w, row, caption, offset, value.size(), wraps);
+        return PtInRect(&bounds, point) ? MidiSliderValue{action, bounds} : MidiSliderValue{};
+    };
+    if (PtInRect(&layout.filterLabel, point))
+        return findValue(layout.filterLabel, UiCompose(L"Motion filter: {0}", {std::wstring(1, startMarker)}),
+            startMarker, Percent(editProfile.noiseMilli), Noise, false);
+    if (PtInRect(&layout.noteDepth, point)) {
+        const auto start = Percent(editProfile.attackMilli);
+        const auto stop = Percent(editProfile.releaseMilli);
+        const auto depth = Percent(st.depth);
+        const auto first = findValue(layout.noteDepth,
+            UiCompose(L"Start {0}, stop {1}, deepest bound key {2}", {std::wstring(1, startMarker), stop, depth}),
+            startMarker, start, Start, true);
+        if (first.action) return first;
+        return findValue(layout.noteDepth,
+            UiCompose(L"Start {0}, stop {1}, deepest bound key {2}", {start, std::wstring(1, stopMarker), depth}),
+            stopMarker, stop, Stop, true);
+    }
+    return {};
+}
+
+void EditSliderCaption(HWND w, State& st, MidiSliderValue field, std::shared_ptr<const Profile> editProfile)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    const unsigned kind = field.action == Start ? 0u : field.action == Stop ? 1u : 2u;
+    const int value = kind == 0 ? editProfile->attackMilli : kind == 1 ? editProfile->releaseMilli : editProfile->noiseMilli;
+    const auto limits = halljoy_midi_limits_v1(kind, editProfile->attackMilli,
+        editProfile->releaseMilli, editProfile->noiseMilli, editProfile->touchVersion == 1);
+    const int min = limits.min, max = limits.max;
+#else
+    int value = editProfile->noiseMilli, min = 0, max = std::min(50, editProfile->attackMilli - editProfile->releaseMilli - 1);
+    if (field.action == Start) {
+        value = editProfile->attackMilli;
+        min = std::max(editProfile->touchVersion == 1 ? 100 : 1, editProfile->releaseMilli + editProfile->noiseMilli + 1);
+        max = editProfile->touchVersion == 1 ? 800 : 1000;
+    } else if (field.action == Stop) {
+        value = editProfile->releaseMilli;
+        max = editProfile->attackMilli - editProfile->noiseMilli - 1;
+    }
+#endif
+    CustomPage_BeginSliderEdit(w, CustomPageSurface_ContentToClient(&st.surface, field.bounds),
+        value, min, max, 1, [w, &st, action = field.action, editProfile = std::move(editProfile)](int ticks) {
+            if (editProfile != Get()) return;
+            ChangeValue(w, st, [&](Profile& next) {
+                if (action == Start) next.attackMilli = ticks;
+                else if (action == Stop) next.releaseMilli = ticks;
+                else next.noiseMilli = ticks;
+            });
+            Save(w, st);
+        });
+}
+
 void Drag(HWND w, State& st, POINT p) {
     const auto& l = st.layout;
     ChangeValue(w, st, [&](Profile& value) {
@@ -647,6 +728,21 @@ void Drag(HWND w, State& st, POINT p) {
             SetPoint(value,i,static_cast<unsigned>(std::clamp<long long>(startSpeed+dx,0,axis)),startLevel+int(dy),true);
             if(value.velocitySpeed[i]==startSpeed && value.velocityCurve[i]==startLevel)value=*st.dragBase;
         }
+#if defined(HALLJOY_RUST_MAPPING)
+        else {
+            const unsigned kind = st.drag == Start ? 0u : st.drag == Stop ? 1u : 2u;
+            const auto limits = halljoy_midi_limits_v1(kind, value.attackMilli,
+                value.releaseMilli, value.noiseMilli, value.touchVersion == 1);
+            if (st.drag == Noise) {
+                value.noiseMilli = CustomPage_SliderValueFromPoint(w, l.Rect(Noise), limits.min, limits.max, p.x);
+            } else if (st.drag == Start || st.drag == Stop) {
+                const auto bar = l.travel;
+                const int milli = int(std::lround(1000.0 * (p.x - bar.left) / std::max(1L, bar.right - bar.left)));
+                (st.drag == Start ? value.attackMilli : value.releaseMilli) =
+                    std::clamp(milli, int(limits.min), int(limits.max));
+            }
+        }
+#else
         else if (st.drag == Noise) value.noiseMilli = CustomPage_SliderValueFromPoint(w, l.Rect(Noise), 0, std::min(50, value.attackMilli - value.releaseMilli - 1), p.x);
         else {
             const auto bar = l.travel; const int milli = int(std::lround(1000.0 * (p.x - bar.left) / std::max(1L, bar.right - bar.left)));
@@ -655,6 +751,7 @@ void Drag(HWND w, State& st, POINT p) {
                 value.attackMilli=std::clamp(milli,std::max(legacy?100:1,value.releaseMilli+value.noiseMilli+1),legacy?800:1000);
             } else if (st.drag == Stop) value.releaseMilli = std::clamp(milli, 0, value.attackMilli - value.noiseMilli - 1);
         }
+#endif
     });
 }
 void Activate(HWND w, State& st, int action) {
@@ -766,6 +863,11 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSELEAVE: st->hot = None; CustomPageSurface_MarkDirty(w, &st->surface); return 0;
     case WM_LBUTTONDOWN: {
         POINT p = CustomPageSurface_ClientToContent(&st->surface, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        auto editProfile = Get();
+        if (const auto slider = SliderCaptionAt(w, *st, *editProfile, p); slider.action) {
+            EditSliderCaption(w, *st, slider, std::move(editProfile));
+            return 0;
+        }
         const int action = Hit(w, *st, p);
         if (action >= SpeedField && action <= AxisField) {
             BeginField(w, *st, action, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
@@ -794,8 +896,14 @@ LRESULT CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (LOWORD(lp) == HTCLIENT) {
             POINT pointer{};
             int action = st->drag;
-            if (action == None && GetCursorPos(&pointer) && ScreenToClient(w, &pointer))
-                action = Hit(w, *st, CustomPageSurface_ClientToContent(&st->surface, pointer));
+            if (action == None && GetCursorPos(&pointer) && ScreenToClient(w, &pointer)) {
+                const auto point = CustomPageSurface_ClientToContent(&st->surface, pointer);
+                if (SliderCaptionAt(w, *st, *Get(), point).action) {
+                    SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+                    return TRUE;
+                }
+                action = Hit(w, *st, point);
+            }
             if (action != None) {
                 const auto cursor = action >= SpeedField && action <= AxisField ? IDC_IBEAM
                     : action >= Curve1 ? IDC_SIZEALL : IDC_HAND;
@@ -899,8 +1007,8 @@ bool MidiSettingsPage_TestLayout() {
 
 #if defined(HALLJOY_ANALOG_SIMULATOR)
 #include "test_thread_desktop.h"
-bool MidiSettingsPage_TestInteractions() {
-    return halljoy::test_desktop::RunOnPrivateDesktop(L"HJ-MidiSettings", [] {
+bool MidiSettingsPage_TestInteractions(int& failedLine) {
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HJ-MidiSettings", [&failedLine] {
         const auto original = Get();
         const Profile factory;
         Apply(factory);
@@ -929,7 +1037,10 @@ bool MidiSettingsPage_TestInteractions() {
             }
             return reachable && current == Get();
         };
-        bool ok = allHandlesReachable();
+        const auto check = [&](int line, bool passed) {
+            if (!passed && !failedLine) failedLine = line;
+        };
+        check(__LINE__, allHandlesReachable());
         Profile fixture; fixture.keys[4] = 61; fixture.port = L"Preserved exact route";
         fixture.velocitySpeed = {0, 25000, 50000, 75000, 100000};
         fixture.velocityAxisMaximum = 200000;
@@ -938,66 +1049,85 @@ bool MidiSettingsPage_TestInteractions() {
         mouse(WM_LBUTTONDOWN, int(middle.X), int(middle.Y));
         const int movedX=int(middle.X)+S(page,24);
         mouse(WM_MOUSEMOVE, movedX, plot.top-S(page,40));
-        ok &= Get()->velocityCurve==fixture.velocityCurve && Get()->velocitySpeed==fixture.velocitySpeed &&
+        check(__LINE__, Get()->velocityCurve==fixture.velocityCurve && Get()->velocitySpeed==fixture.velocitySpeed &&
             st->draft && st->draft->velocitySpeed[2]>fixture.velocitySpeed[2] &&
-            st->draft->velocityCurve[2]==fixture.velocityCurve[3];
+            st->draft->velocityCurve[2]==fixture.velocityCurve[3]);
         mouse(WM_LBUTTONUP, movedX, plot.top-S(page,40));
-        ok &= Get()->velocityCurve[2]==fixture.velocityCurve[3] && Get()->velocitySpeed[2]>fixture.velocitySpeed[2] &&
-            Get()->velocityAxisMaximum==fixture.velocityAxisMaximum && ValidTouch(*Get());
+        check(__LINE__, Get()->velocityCurve[2]==fixture.velocityCurve[3] && Get()->velocitySpeed[2]>fixture.velocitySpeed[2] &&
+            Get()->velocityAxisMaximum==fixture.velocityAxisMaximum && ValidTouch(*Get()));
         for(unsigned i:{0u,1u,3u,4u})
-            ok &= Get()->velocitySpeed[i]==fixture.velocitySpeed[i] && Get()->velocityCurve[i]==fixture.velocityCurve[i];
+            check(__LINE__, Get()->velocitySpeed[i]==fixture.velocitySpeed[i] && Get()->velocityCurve[i]==fixture.velocityCurve[i]);
+        const auto enter = [&](RECT bounds, const wchar_t* text) {
+            click(bounds);
+            const auto field = FindWindowExW(page, nullptr, L"Edit", nullptr);
+            if (!field) return false;
+            SetWindowTextW(field, text);
+            SendMessageW(field, WM_KEYDOWN, VK_RETURN, 0);
+            return !IsWindow(field);
+        };
+        const auto filterValue = [&](const Profile& current) {
+            const auto amount = Percent(current.noiseMilli);
+            const auto caption = UiCompose(L"Motion filter: {0}", {amount});
+            return CustomPage_SliderCaptionValueBounds(page, l.filterLabel, caption,
+                caption.rfind(amount), amount.size(), false);
+        };
+        // A numeric editor needs visible client bounds, including at high DPI.
+        CustomPageSurface_SetScrollY(page, &st->surface, std::max(0, int(l.filterLabel.top) - S(page, 40)));
+        check(__LINE__, enter(filterValue(*Get()), L"2,7") && Get()->noiseMilli == 27);
+        check(__LINE__, enter(filterValue(*Get()), L"5.1") && Get()->noiseMilli == 27);
+        Apply(fixture);
         const auto bar = l.travel;
-        const int start = bar.left + (bar.right - bar.left) * Get()->attackMilli / 1000;
-        mouse(WM_LBUTTONDOWN, start, bar.top);
+        const int attackX = bar.left + (bar.right - bar.left) * Get()->attackMilli / 1000;
+        mouse(WM_LBUTTONDOWN, attackX, bar.top);
         mouse(WM_MOUSEMOVE, bar.left, bar.top); mouse(WM_LBUTTONUP, bar.left, bar.top);
-        ok &= Get()->attackMilli==fixture.releaseMilli+fixture.noiseMilli+1 &&
-            Get()->releaseMilli==fixture.releaseMilli && ValidTouch(*Get());
+        check(__LINE__, Get()->attackMilli==fixture.releaseMilli+fixture.noiseMilli+1 &&
+            Get()->releaseMilli==fixture.releaseMilli && ValidTouch(*Get()));
         const auto noise = l.Rect(Noise);
         const auto beforeNoise = Get()->noiseMilli;
         click(noise);
-        ok &= Get()->noiseMilli != beforeNoise && ValidTouch(*Get());
+        check(__LINE__, Get()->noiseMilli != beforeNoise && ValidTouch(*Get()));
         const auto beforeAftertouch = Get()->depthPressure;
         click(l.Rect(Expression));
-        ok &= Get()->depthPressure != beforeAftertouch && st->surface.contentHeight == l.Height();
+        check(__LINE__, Get()->depthPressure != beforeAftertouch && st->surface.contentHeight == l.Height());
         const auto beforeBlockKeys = Get();
         click(l.Rect(BlockKeys));
-        ok &= Get()->blockBoundKeys && SamePerformance(*Get(), *beforeBlockKeys);
+        check(__LINE__, Get()->blockBoundKeys && SamePerformance(*Get(), *beforeBlockKeys));
         // Scrolled client input still edits the intended content-space handle.
         CustomPageSurface_SetScrollY(page, &st->surface, S(page, 90));
         auto first = CurvePoint(plot, 1, *Get());
         mouse(WM_LBUTTONDOWN, int(first.X), int(first.Y));
         mouse(WM_MOUSEMOVE, int(first.X), plot.bottom); mouse(WM_LBUTTONUP, int(first.X), plot.bottom);
-        ok &= Get()->velocityCurve[1]==0 && Get()->velocitySpeed[1]==fixture.velocitySpeed[1] && ValidTouch(*Get());
+        check(__LINE__, Get()->velocityCurve[1]==0 && Get()->velocitySpeed[1]==fixture.velocitySpeed[1] && ValidTouch(*Get()));
         auto firstEdge=CurvePoint(plot,0,*Get());
         mouse(WM_LBUTTONDOWN,int(firstEdge.X),int(firstEdge.Y));
         mouse(WM_MOUSEMOVE,int(firstEdge.X)+S(page,15),int(firstEdge.Y));
         mouse(WM_LBUTTONUP,int(firstEdge.X)+S(page,15),int(firstEdge.Y));
-        ok &= Get()->velocitySpeed.front()>0;
+        check(__LINE__, Get()->velocitySpeed.front()>0);
         auto endEdge=CurvePoint(plot,4,*Get());
         mouse(WM_LBUTTONDOWN,int(endEdge.X),int(endEdge.Y));
         mouse(WM_MOUSEMOVE,int(endEdge.X)+S(page,18),int(endEdge.Y)+S(page,12));
         mouse(WM_LBUTTONUP,int(endEdge.X)+S(page,18),int(endEdge.Y)+S(page,12));
-        ok &= Get()->velocitySpeed.back()>fixture.velocitySpeed.back() && Get()->velocityCurve.back()<1000;
+        check(__LINE__, Get()->velocitySpeed.back()>fixture.velocitySpeed.back() && Get()->velocityCurve.back()<1000);
         const auto curveBeforeAxis=*Get();
         const auto axisField = l.Rect(AxisField);
         const int fieldX = (axisField.left + axisField.right) / 2;
         const int fieldY = (axisField.top + axisField.bottom) / 2;
         mouse(WM_LBUTTONDOWN, fieldX, fieldY);
-        ok &= st->field == AxisField && st->editor;
+        check(__LINE__, st->field == AxisField && st->editor);
         if (st->editor) {
             const auto editor = st->editor;
             SendMessageW(editor, WM_LBUTTONUP, 0, 0);
             DWORD start = 0, end = 0;
             SendMessageW(editor, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
-            ok &= start == end;
+            check(__LINE__, start == end);
             SendMessageW(editor, EM_SETSEL, 1, 2);
             SendMessageW(editor, WM_CHAR, L'7', 0);
             wchar_t draft[12]{};
             GetWindowTextW(editor, draft, static_cast<int>(std::size(draft)));
-            ok &= std::wstring(draft) == L"270" && Get()->velocityAxisMaximum == 200000;
+            check(__LINE__, std::wstring(draft) == L"270" && Get()->velocityAxisMaximum == 200000);
             SendMessageW(editor, WM_KEYDOWN, VK_ESCAPE, 0);
         }
-        ok &= !st->editor && Get()->velocityAxisMaximum == 200000;
+        check(__LINE__, !st->editor && Get()->velocityAxisMaximum == 200000);
         mouse(WM_LBUTTONDOWN, fieldX, fieldY);
         if (st->editor) {
             const auto editor = st->editor;
@@ -1005,29 +1135,29 @@ bool MidiSettingsPage_TestInteractions() {
             SetWindowTextW(editor, L"70");
             SetFocus(page);
             SendMessageW(page, NumberFieldBlur, 0, reinterpret_cast<LPARAM>(editor));
-        } else ok = false;
-        ok &= !st->editor && Get()->velocityAxisMaximum == 70000 &&
-            CurveAxisMaximum(*Get()) < CurveSpeed(*Get(), 4) && SamePerformance(*Get(), curveBeforeAxis);
+        } else check(__LINE__, false);
+        check(__LINE__, !st->editor && Get()->velocityAxisMaximum == 70000 &&
+            CurveAxisMaximum(*Get()) < CurveSpeed(*Get(), 4) && SamePerformance(*Get(), curveBeforeAxis));
         mouse(WM_LBUTTONDOWN, fieldX, fieldY);
         if (st->editor) {
             SendMessageW(st->editor, WM_LBUTTONUP, 0, 0);
             SetWindowTextW(st->editor, L"360");
             SendMessageW(st->editor, WM_KEYDOWN, VK_RETURN, 0);
-        } else ok = false;
-        ok &= !st->editor && Get()->velocityAxisMaximum == 360000 && SamePerformance(*Get(), curveBeforeAxis);
+        } else check(__LINE__, false);
+        check(__LINE__, !st->editor && Get()->velocityAxisMaximum == 360000 && SamePerformance(*Get(), curveBeforeAxis));
         Profile cropped = fixture;
         cropped.velocityAxisMaximum = 70000;
         Apply(cropped);
         const auto show = l.Rect(ShowFullCurve);
         const POINT showCenter{(show.left + show.right) / 2, (show.top + show.bottom) / 2};
-        ok &= Hit(page, *st, showCenter) == ShowFullCurve;
+        check(__LINE__, Hit(page, *st, showCenter) == ShowFullCurve);
         click(show);
-        ok &= SamePerformance(*Get(), cropped) && Get()->velocityAxisMaximum == 100000 &&
-            Hit(page, *st, showCenter) == None;
+        check(__LINE__, SamePerformance(*Get(), cropped) && Get()->velocityAxisMaximum == 100000 &&
+            Hit(page, *st, showCenter) == None);
         CustomPageSurface_SetScrollY(page, &st->surface, 0);
-        ok &= allHandlesReachable();
-        ok &= Get()->port == fixture.port && Get()->keys == fixture.keys && Get()->enabled == fixture.enabled;
-        ok &= Percent(50) == L"5%" && Percent(2) == L"0.2%";
+        check(__LINE__, allHandlesReachable());
+        check(__LINE__, Get()->port == fixture.port && Get()->keys == fixture.keys && Get()->enabled == fixture.enabled);
+        check(__LINE__, Percent(50) == L"5%" && Percent(2) == L"0.2%");
         HDC dc = CreateCompatibleDC(nullptr); HBITMAP bitmap = CreateBitmap(650, 520, 1, 32, nullptr);
         const auto old = SelectObject(dc, bitmap);
         SendMessageW(page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
@@ -1037,19 +1167,19 @@ bool MidiSettingsPage_TestInteractions() {
         SendMessageW(page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
         CustomPageSurface_SetScrollY(page, &st->surface, S(page, 140));
         SendMessageW(page, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-        ok &= builds > 0 && st->surface.cacheRebuilds == builds;
+        check(__LINE__, builds > 0 && st->surface.cacheRebuilds == builds);
         SelectObject(dc, old); DeleteObject(bitmap); DeleteDC(dc);
         CustomPageSurface_SetScrollY(page, &st->surface, 0);
         click(l.Rect(Reset));
-        ok &= Get()->velocityAxisMaximum == 70000 && Get()->velocitySpeed == factory.velocitySpeed;
-        ok &= allHandlesReachable();
+        check(__LINE__, Get()->velocityAxisMaximum == 70000 && Get()->velocitySpeed == factory.velocitySpeed);
+        check(__LINE__, allHandlesReachable());
         const auto end = CurvePoint(plot, 4, *Get());
         mouse(WM_LBUTTONDOWN, int(end.X), int(end.Y));
         mouse(WM_MOUSEMOVE, int(end.X) - S(page, 16), int(end.Y) + S(page, 14));
         mouse(WM_LBUTTONUP, int(end.X) - S(page, 16), int(end.Y) + S(page, 14));
-        ok &= CurveSpeed(*Get(), 4) < 70000 && CurveLevel(*Get(), 4) < 1000 &&
-            CurveAxisMaximum(*Get()) == 70000 && ValidTouch(*Get());
-        DestroyWindow(owner); Apply(*original); return ok;
+        check(__LINE__, CurveSpeed(*Get(), 4) < 70000 && CurveLevel(*Get(), 4) < 1000 &&
+            CurveAxisMaximum(*Get()) == 70000 && ValidTouch(*Get()));
+        DestroyWindow(owner); Apply(*original); return failedLine == 0;
     });
 }
 #endif

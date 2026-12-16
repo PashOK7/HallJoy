@@ -14,10 +14,10 @@ assert "const bool saved = activeMarkerSaved && overlaySaved && profileSaved && 
 # A named profile does not carry the layout: it must still reach the base file.
 assert "const bool layoutSaved = SettingsIni_SaveLayout(AppPaths_SettingsIni().c_str());" in app
 assert "return saved;" in app
-assert panel.count("KeyboardUI_SaveBindingsAfterUserChange(parent)") == 2
+assert panel.count("KeyboardUI_QueueBindingSave(parent)") == 2
 assert "GlobalProfiles_Save(GlobalProfiles_GetActiveName()); // autosave" not in panel
 for source in (ui, header):
-    assert "KeyboardUI_SaveBindingsAfterUserChange" in source
+    assert "KeyboardUI_QueueBindingSave" in source
 assert "GlobalProfiles_SetDirty(true);" in ui
 assert "PostMessageW(root, WM_APP + 1, 0, 0);" in ui
 print("Persistence UI owner static audit passed")

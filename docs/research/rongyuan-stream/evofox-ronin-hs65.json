@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "board": 3934,
+  "vid": 12625,
+  "pid": 20521,
+  "brand": "EvoFox",
+  "model": "Ronin HS65",
+  "product": "RY1B-3934",
+  "shared_geometry_of": 3669,
+  "range_um": 3300,
+  "precision_enum": false,
+  "vendor_name": "ry5088_sg_9006_b_1m_8k",
+  "vendor_layout": "Common66_RoninHS65",
+  "matrix_sha256": "c65d2c3a5c076427984014a4acf4c0ae901424075de47b82fc31908c6d9f66a9",
+  "source_base_url": "https://qmk.top/v4/js/",
+  "sources": {
+    ".local/research/ronin-hs65-20261216/9bf789a5.js": "86910ca2c17a39f5cec7e7042a8eb38f1eb9c64a3f69c8348a807863ea1db93c",
+    ".local/research/ronin-hs65-20261216/b189a34a.js": "1aa668de3bdaf091e0e618ed77e47f81d2dc8df4f63a862f71be7f36f380f0dc",
+    ".local/research/ronin-hs65-20261216/bb1428d2.js": "ec9f5582be20bd5c56329a421f59b53f166f1231fc628aba0315b5b3e5f38564",
+    ".local/research/ronin-hs65-20261216/e5cc7338.js": "c72f7b07da553316e8695650d756ef28d5157fd96e0bda853b02d924af45f07f",
+    ".local/research/ronin-hs65-20261216/index.7bad5e20.js": "73d5bc86739af980567d4deeb775a41a2e5c9420c73e0faf30e365581b0d0c1f"
+  }
+}

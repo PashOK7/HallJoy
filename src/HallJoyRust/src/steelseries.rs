@@ -11,6 +11,21 @@ pub struct Range {
     high: u16,
 }
 
+#[path = "apex_legacy.rs"]
+pub(crate) mod legacy;
+#[path = "apex_session.rs"]
+pub(crate) mod session;
+
+impl Range {
+    pub(crate) fn calibrated(&self) -> bool {
+        self.low < self.high
+    }
+
+    pub(crate) fn normalize(&self, raw: u16) -> f32 {
+        crate::calibrated_depth(u32::from(raw), self.low, self.high)
+    }
+}
+
 #[repr(u32)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum ResultCode {

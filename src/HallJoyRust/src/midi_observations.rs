@@ -38,6 +38,18 @@ struct Event {
     _key_space: u8,
     previous_valid: bool,
     available: bool,
+    depth: f32,
+    previous_depth: f32,
+}
+
+impl Event {
+    fn depth(&self) -> f32 {
+        if self.depth >= 0.0 { self.depth } else { f32::from(self.milli) / 1000.0 }
+    }
+
+    fn previous_depth(&self) -> f32 {
+        if self.previous_depth >= 0.0 { self.previous_depth } else { f32::from(self.previous) / 1000.0 }
+    }
 }
 
 #[repr(C)]
@@ -147,8 +159,8 @@ struct Voice {
     code: u16,
     next: u16,
     attack: AttackState,
-    depth: u16,
-    baseline_depth: u16,
+    depth: f32,
+    baseline_depth: f32,
     baseline_available: bool,
     snapshot: bool,
     seeded: bool,
@@ -314,7 +326,7 @@ impl Engine {
         }
         let voice = &mut self.voices[index];
         voice.seen = self.frame;
-        voice.baseline_depth = event.milli;
+        voice.baseline_depth = event.depth();
         voice.baseline_available = event.available;
         voice.snapshot = event.timing == HOST_SNAPSHOT;
         Some(index)
@@ -348,7 +360,7 @@ impl Engine {
         }
         if !voice.seeded {
             if event.previous_valid {
-                seed_released(&mut voice.attack, config, event.previous);
+                seed_released(&mut voice.attack, config, event.previous_depth());
             }
             voice.seeded = true;
         }
@@ -360,19 +372,20 @@ impl Engine {
             self.voices[index].seeded = true;
             return;
         }
-        voice.depth = event.milli;
+        voice.depth = event.depth();
         let was_down = voice.attack.down;
         observe(
             &mut voice.attack,
             &config.touch,
             event.time_us,
             &Input {
-                milli: i32::from(event.milli),
+                milli: 0,
+                depth: voice.depth,
                 available: event.available && config.valid_touch,
                 snapshot: event.timing == HOST_SNAPSHOT,
                 timestamp_known: true,
                 acquired_unchanged: event.previous_valid
-                    && event.milli == event.previous
+                    && voice.depth == event.previous_depth()
                     && event.time_us != 0,
             },
             &mut self.sparse,
@@ -424,7 +437,7 @@ impl Engine {
                 desired.velocity = desired.velocity.max(voice.attack.velocity);
                 desired.pressure = desired
                     .pressure
-                    .max(((u32::from(voice.depth) * 127 + 500) / 1000) as u8);
+                    .max(super::halljoy_midi_pressure(voice.depth));
             }
             index = voice.next;
         }
@@ -528,9 +541,9 @@ fn candidates(source: u64, connection: u64, physical: u16) -> impl Iterator<Item
     (0..TABLE).map(move |step| (start + step) & (TABLE - 1))
 }
 
-fn seed_released(key: &mut AttackState, config: &Config, depth: u16) {
-    let depth = i32::from(depth);
-    if depth <= config.touch.release {
+fn seed_released(key: &mut AttackState, config: &Config, depth: f32) {
+    let depth = depth * 1000.0;
+    if depth <= config.touch.release as f32 {
         key.blocked = false;
         key.previous = depth;
         key.anchor = depth;
@@ -648,7 +661,7 @@ unsafe extern "C" fn halljoy_midi_observed_view(engine: *const Engine, out: *mut
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    assert!(std::mem::size_of::<Event>() == 48 && std::mem::offset_of!(Event, kind) == 40);
+    assert!(std::mem::size_of::<Event>() == 56 && std::mem::offset_of!(Event, depth) == 48 && std::mem::offset_of!(Event, kind) == 40);
     assert!(std::mem::size_of::<Config>() == 88 && std::mem::offset_of!(Config, keys) == 64);
     assert!(
         std::mem::size_of::<AttackContext>() == 32

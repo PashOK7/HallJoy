@@ -19,6 +19,19 @@ Report Base(std::uint8_t command) noexcept
     return report;
 }
 
+Report BuildAnalogControl(std::uint8_t subcommand, bool win68) noexcept
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    Report report{};
+    halljoy_w669_analog_control(subcommand, win68, report.data());
+#else
+    auto report = Base(kAnalogCommand);
+    report[5] = win68 ? 0x18 : 0;
+    report[6] = subcommand;
+#endif
+    return report;
+}
+
 bool IsResponse(const std::uint8_t* report, std::size_t bytes,
     std::uint8_t command) noexcept
 {
@@ -32,11 +45,9 @@ Report BuildDeviceInfoRequest() noexcept
     return Base(kDeviceInfoCommand);
 }
 
-Report BuildTravelInfoRequest() noexcept
+Report BuildTravelInfoRequest(bool win68) noexcept
 {
-    auto report = Base(kAnalogCommand);
-    report[6] = 0x04;
-    return report;
+    return BuildAnalogControl(0x04, win68);
 }
 
 Report BuildKeyMapRequest() noexcept
@@ -69,11 +80,9 @@ Report BuildPollRateQuery() noexcept
     return report;
 }
 
-Report BuildUnsubscribeRequest() noexcept
+Report BuildUnsubscribeRequest(bool win68) noexcept
 {
-    auto report = Base(kAnalogCommand);
-    report[6] = 0x03;
-    return report;
+    return BuildAnalogControl(0x03, win68);
 }
 
 PositionToHid Win60FactoryMap() noexcept
@@ -317,16 +326,17 @@ bool DecodeDeviceInfo(const std::uint8_t* r, std::size_t bytes,
     return field >= 4u && productBytes != 0u;
 }
 
-bool DecodeTravelInfo(const std::uint8_t* r, std::size_t bytes, TravelInfo* out) noexcept
+bool DecodeTravelInfo(const std::uint8_t* r, std::size_t bytes, TravelInfo* out,
+    bool win68) noexcept
 {
 #if defined(HALLJOY_RUST_MAPPING)
     std::array<std::uint16_t, 3> info{};
-    if (!out || !r || bytes < kReportBytes || !halljoy_w669_travel_info(r, info.data())) return false;
+    if (!out || !r || bytes < kReportBytes || !halljoy_w669_travel_info(r, win68, info.data())) return false;
     *out = {info[0], static_cast<std::uint8_t>(info[1]), static_cast<std::uint8_t>(info[2])};
     return true;
 #else
     if (!out || !IsResponse(r, bytes, kAnalogCommand) || r[6] != 0x04 ||
-        r[5] < 6)
+        (!win68 && r[5] < 6))
         return false;
     TravelInfo info{};
     info.maximum = static_cast<std::uint16_t>(r[7] | (std::uint16_t(r[10]) << 8));

@@ -39,6 +39,8 @@ void InvalidateCache();
 void JumpTo(int index);
 // The tab page area moved or changed size (call after pages were resized).
 void OnLayout();
+// The host translated an unchanged page area; keep its captured frames.
+void OnHostMoved();
 bool Active();
 #if defined(HALLJOY_RUST_MAPPING)
 void EnableRustAnimation(bool enabled);

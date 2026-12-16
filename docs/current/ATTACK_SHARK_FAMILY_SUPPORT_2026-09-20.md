@@ -2,6 +2,9 @@
 
 # ATTACK SHARK RY5088 family integration — 2026-09-20
 
+> 2026-12-05: [R98 HE support](ATTACK_SHARK_R98HE_2026-12-05.md) supersedes the
+> original testing notice for wired board 3743.
+
 ## Delivered behavior
 
 The ordinary Release build now admits 37 exact manufacturer-listed RY5088

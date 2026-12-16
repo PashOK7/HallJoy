@@ -50,8 +50,8 @@ for path in sorted(list(HALL.glob("*.cpp")) + list(HALL.glob("*.inc"))):
 # previous Pause is still set. A probe that obeys that flag fails every time,
 # so the keyboard is never claimed again after Resume.
 hex80 = (HALL / "hex80_backend.cpp").read_text(encoding="utf-8")
-session = hex80[hex80.index("class Session"):hex80.index("enum class ProofStage")]
-probe = hex80[hex80.index("bool ProbeCandidate("):hex80.index("void ResetTelemetry()")]
+session = hex80[hex80.index("class Session"):hex80.index("ProofStage ProveProtocol(")]
+probe = hex80[hex80.index("bool Hex80_PrepareProtocolRouting()"):hex80.index("g_routingPrepared.store(true", hex80.index("bool Hex80_PrepareProtocolRouting()"))]
 if "g_stop" in session:
     failures.append("hex80 Session I/O reads the worker stop flag; routing probes after Pause would fail")
 if "Session session(candidate, nullptr)" not in probe:

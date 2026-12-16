@@ -1,4 +1,5 @@
 #pragma once
+#include "analog_depth_rust.h"
 #include "irok_nd75_protocol.h"
 #include <cstring>
 #include <algorithm>
@@ -42,8 +43,9 @@ public:
     unsigned referenceRises=0, referenceReturns=0, invalid=0;
     unsigned ready=0, fullChannels=0, minReference=0, maxReference=0;
     unsigned minObserved=0, maxObserved=0;
-    bool Sample(unsigned position,unsigned raw,unsigned& milli) noexcept {
+    bool Sample(unsigned position,unsigned raw,unsigned& milli,float& travel) noexcept {
         milli=0;
+        travel=0.0f;
         if(position>=132 || !kFactoryMap[position]) return false;
         const unsigned value=raw>>3;
         // Actual scanner rejects scaled ADC >400. Never fabricate its depth.
@@ -58,7 +60,12 @@ public:
         const auto denominator=(c.reference-150)/40;
         const auto depth=std::min(40u,((c.reference-value)*6/5)/denominator);
         milli=depth*25;
+        travel=halljoy_depth_ratio((c.reference-value)*6,denominator*200);
         return true;
+    }
+    bool Sample(unsigned position,unsigned raw,unsigned& milli) noexcept {
+        float unusedDepth = 0.0f;
+        return Sample(position,raw,milli,unusedDepth);
     }
     unsigned Reference(unsigned position) const noexcept { return position<132?channels_[position].reference:0; }
     void Inspect() noexcept {

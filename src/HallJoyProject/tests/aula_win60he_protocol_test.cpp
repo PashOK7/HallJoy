@@ -75,7 +75,10 @@ std::vector<std::uint8_t> ActivePayload(
 
 void TestKnownUsbIdentityAdmission()
 {
-    static_assert(kKnownUsbIdentities.size() == 6u);
+    static_assert(kKnownUsbIdentities.size() == 7u);
+    static_assert(IsKnownUsbIdentity(0x1CA4u, 0x0101u));
+    static_assert(IsKnownUsbIdentityBoardCompatible(0x1CA4u, 0x0101u, 0x02040101u));
+    static_assert(!IsKnownUsbIdentityBoardCompatible(0x1CA4u, 0x0101u, 0x06021901u));
     static_assert(IsKnownUsbIdentity(0x1CA2u, 0x1902u));
     static_assert(IsKnownUsbIdentity(0x1CA2u, 0x1901u));
     static_assert(IsKnownUsbIdentity(0x1CA5u, 0x0409u));

@@ -1,5 +1,6 @@
 // premium_combo_internal.h
 #pragma once
+#include "display_pacer.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -217,7 +218,7 @@ namespace PremiumComboInternal
         int   popupShownAlpha = -1;
         LONG  popupShownY = 0;
         bool  popupHasShownY = false;
-        bool  animTimerArmed = false;
+        halljoy::display_pacer::FrameTimer animationTimer;
 
         // Arrow rotation animation (0 = down, 1 = up)
         bool  arrowAnimRunning = false;

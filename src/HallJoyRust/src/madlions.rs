@@ -1,6 +1,10 @@
 //! MAD60HE/MAD68HE/MAD68R travel polling and maps from the pinned Soup reader.
 //! Soup Copyright (c) 2021-2026 Calamity, Inc. (MIT, see THIRD_PARTY_NOTICES.md).
 
+#[cfg(feature = "portable-hid-catalog")]
+#[path = "madlions_session.rs"]
+pub mod session;
+
 const VENDOR: u16 = 0x373b;
 const SLOTS: usize = 75;
 const PER_CHUNK: usize = 4;
@@ -30,8 +34,20 @@ const MAD68: [u16; 75] = [
 fn matrix(vid: u16, pid: u16) -> &'static [u16] {
     match (vid, pid) {
         (VENDOR, 0x1053..=0x1056 | 0x105d) => &MAD60,
-        (VENDOR, 0x1058..=0x105a | 0x105c | 0x10a7) => &MAD68,
+        (VENDOR, 0x1057..=0x105a | 0x105c | 0x10a7) => &MAD68,
         _ => &[],
+    }
+}
+
+// The original DuckBread MAD68 HE includes both Lightless (1057) and RGB.
+// Layout pipeline token = first 64 bits of SHA-256("madlions_mad68he_ansi").
+const MAD68_HE_ANSI: u64 = 0xb8c1_2467_f6b6_82bc;
+
+#[unsafe(no_mangle)]
+extern "C" fn halljoy_madlions_layout_v1(vid: u16, pid: u16) -> u64 {
+    match (vid, pid) {
+        (VENDOR, 0x1057..=0x105a | 0x105c) => MAD68_HE_ANSI,
+        _ => 0,
     }
 }
 
@@ -64,12 +80,12 @@ impl PollState {
         chunks
     }
 
-    fn apply(
+    fn apply_raw(
         &mut self,
         layout: &[u16],
         offset: usize,
         report: &[u8],
-        milli: &mut [u16; PER_CHUNK],
+        samples: &mut [u16; PER_CHUNK],
     ) -> u8 {
         if offset >= layout.len() || offset % PER_CHUNK != 0 {
             return 0;
@@ -84,7 +100,7 @@ impl PollState {
         } else {
             self.failures[chunk].saturating_add(1)
         };
-        *milli = [0; PER_CHUNK];
+        *samples = [0; PER_CHUNK];
         for (i, &hid) in layout[offset..(offset + PER_CHUNK).min(layout.len())]
             .iter()
             .enumerate()
@@ -96,8 +112,7 @@ impl PollState {
                 0
             };
             self.raw[offset + i] = raw;
-            milli[i] = ((u32::from(raw) * 1000 + u32::from(FULL_SCALE) / 2) / u32::from(FULL_SCALE))
-                as u16;
+            samples[i] = raw;
         }
         if present {
             1
@@ -107,6 +122,99 @@ impl PollState {
             3
         }
     }
+
+    fn apply(&mut self, layout: &[u16], offset: usize, report: &[u8], milli: &mut [u16; PER_CHUNK]) -> u8 {
+        let mut raw = [0; PER_CHUNK];
+        let status = self.apply_raw(layout, offset, report, &mut raw);
+        if status != 0 {
+            let full = u32::from(FULL_SCALE);
+            *milli = raw.map(|value| ((u32::from(value) * 1000 + full / 2) / full) as u16);
+        }
+        status
+    }
+
+    fn apply_depth(&mut self, layout: &[u16], offset: usize, report: &[u8], output: &mut [f32; PER_CHUNK]) -> u8 {
+        let mut raw = [0; PER_CHUNK];
+        let status = self.apply_raw(layout, offset, report, &mut raw);
+        if status != 0 {
+            *output = raw.map(|value| f32::from(value) / f32::from(FULL_SCALE));
+        }
+        status
+    }
+
+}
+
+
+// A round owns the schedule and commits chunks in increasing slot order.
+// Hosts implement only the exchange and the publication of a completed chunk.
+struct ChunkFailure<E> {
+    offset: u8,
+    transport: Option<E>,
+    reconnect: bool,
+}
+
+impl PollState {
+    fn round<E>(
+        &mut self,
+        layout: &[u16],
+        bytes: &mut [u8; MAX_REPLY_BYTES],
+        mut exchange: impl FnMut(u8, &mut [u8; MAX_REPLY_BYTES]) -> Option<Result<usize, E>>,
+        mut publish: impl FnMut(u8, &[f32; PER_CHUNK], bool),
+    ) -> Result<(), ChunkFailure<E>> {
+        let mut plan = self.plan(layout);
+        while plan != 0 {
+            let offset = plan.trailing_zeros() as usize * PER_CHUNK;
+            plan &= plan - 1;
+            let Some(result) = exchange(offset as u8, bytes) else { break };
+            let data = result.as_ref().ok().and_then(|&len| bytes.get(..len)).unwrap_or_default();
+            let mut depths = [0.; PER_CHUNK];
+            let status = self.apply_depth(layout, offset, data, &mut depths);
+            publish(offset as u8, &depths, status == 1);
+            if status != 1 {
+                return Err(ChunkFailure {
+                    offset: offset as u8,
+                    transport: result.err(),
+                    reconnect: status != 2,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[repr(C)]
+struct RoundResult {
+    error: u32,
+    offset: u8,
+    reconnect: u8,
+    reserved: u16,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn halljoy_madlions_round_v1(
+    pid: u16,
+    state: &mut PollState,
+    context: *mut std::ffi::c_void,
+    read: extern "C" fn(*mut std::ffi::c_void, u8, *mut u8, &mut u32) -> u32,
+    publish: extern "C" fn(*mut std::ffi::c_void, u8, &[f32; PER_CHUNK]),
+) -> RoundResult {
+    let mut buffer = [0; MAX_REPLY_BYTES];
+    let mut result = RoundResult { error: 0, offset: 0, reconnect: 0, reserved: 0 };
+    if let Err(failure) = state.round(
+        matrix(VENDOR, pid),
+        &mut buffer,
+        |offset, reply| {
+            let mut size = 0;
+            let code = read(context, offset, reply.as_mut_ptr(), &mut size);
+            Some(if code == 0 { Ok(size as usize) } else { Err(code) })
+        },
+        |offset, depths, _| publish(context, offset, depths),
+    ) {
+        result.error = failure.transport.unwrap_or(13); // ERROR_INVALID_DATA
+        result.offset = failure.offset;
+        result.reconnect = (failure.reconnect || matches!(result.error, 1167 | 6 | 995)) as u8;
+    }
+    result
 }
 
 #[unsafe(no_mangle)]
@@ -122,6 +230,12 @@ extern "C" fn halljoy_madlions_hid_v1(pid: u16, slot: u8) -> u16 {
         .unwrap_or(0)
 }
 
+fn request(offset: u8) -> [u8; REQUEST_BYTES] {
+    let mut request = [0; REQUEST_BYTES];
+    request[..9].copy_from_slice(&[0, 0x02, 0x96, 0x1c, 0, 0, 0, offset, 4]);
+    request
+}
+
 /// # Safety
 /// Output must point to a writable 33-byte array.
 #[unsafe(no_mangle)]
@@ -133,10 +247,8 @@ unsafe extern "C" fn halljoy_madlions_request_v1(
     if output.is_null() || usize::from(offset) >= matrix(VENDOR, pid).len() || offset % 4 != 0 {
         return 0;
     }
-    let mut request = [0; REQUEST_BYTES];
-    request[..9].copy_from_slice(&[0, 0x02, 0x96, 0x1c, 0, 0, 0, offset, 4]);
     // SAFETY: the caller provides the required array.
-    unsafe { output.write(request) };
+    unsafe { output.write(request(offset)) };
     1
 }
 
@@ -174,6 +286,18 @@ unsafe extern "C" fn halljoy_madlions_apply_v1(
             core::slice::from_raw_parts(reply, size as usize)
         };
         (&mut *state).apply(matrix(VENDOR, pid), offset.into(), report, &mut *milli)
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn halljoy_madlions_apply_depth_v2(
+    pid: u16, state: *mut PollState, offset: u8, reply: *const u8, size: u32,
+    output: *mut [f32; PER_CHUNK],
+) -> u8 {
+    if state.is_null() || output.is_null() || size as usize > MAX_REPLY_BYTES { return 0; }
+    unsafe {
+        let data = if reply.is_null() { &[] } else { core::slice::from_raw_parts(reply, size as usize) };
+        (&mut *state).apply_depth(matrix(VENDOR, pid), offset.into(), data, &mut *output)
     }
 }
 
@@ -277,8 +401,29 @@ mod tests {
     }
 
     #[test]
+    fn failed_chunk_releases_only_its_keys_and_cancellation_does_not_commit() {
+        let map = matrix(VENDOR, 0x1053);
+        let mut poll = state();
+        let mut bytes = [0; MAX_REPLY_BYTES];
+        let mut calls = Vec::new();
+        let mut publications = Vec::new();
+        let attempt = poll.round(map, &mut bytes, |offset, data| {
+            calls.push(offset);
+            data[12] = 175;
+            Some(if offset == 4 { Err(121) } else { Ok(28) })
+        }, |offset, depth, good| publications.push((offset, depth[0], good)));
+        let failure = attempt.unwrap_err();
+        assert_eq!(calls, [0, 4]);
+        assert_eq!(publications, [(0, 0.5, true), (4, 0., false)]);
+        assert_eq!(failure.transport, Some(121));
+        assert!(!failure.reconnect);
+        assert!(poll.round::<()>(map, &mut bytes, |_, _| None, |_, _, _| panic!()).is_ok());
+        assert_eq!(poll.raw[0], 175);
+    }
+
+    #[test]
     fn rotates_all_chunks_and_keeps_shallow_active_keys_polled() {
-        for pid in [0x1053, 0x1058, 0x10a7] {
+        for pid in [0x1053, 0x1057, 0x1058, 0x10a7] {
             let map = matrix(VENDOR, pid);
             let mut state = state();
             let mut all = 0;

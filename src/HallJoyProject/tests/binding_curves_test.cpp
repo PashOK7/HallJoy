@@ -23,7 +23,30 @@ int main() {
 
     Settings_SetVirtualGamepadCount(1);Settings_SetMouseToStickEnabled(false);
     Settings_SetSnappyJoystick(false);Settings_SetLastKeyPriority(false);Settings_SetButtonPressThreshold(.5f);
-    KeySettings_ClearAll();auto shared=Linear();shared.separateBindingCurves=true;KeySettings_Set(4,shared);
+    KeySettings_ClearAll();
+    Settings_SetInputDeadzoneLow(0.0f);
+    Settings_SetInputDeadzoneHigh(1.0f);
+    Settings_SetInputInvert(false);
+    Settings_SetInputEndpoints(.012f, 1.0f);
+    for (unsigned mode : {0u, 1u}) {
+        Settings_SetInputCurveMode(mode);
+        assert(BackendCurve_ApplyByHid(4, 0.0f) == 0.0f);
+        assert(BackendCurve_ApplyByHid(4, .005f) > 0.0f);
+    }
+    Settings_SetInputEndpoints(0.0f, 1.0f);
+    auto shared=Linear();shared.separateBindingCurves=true;KeySettings_Set(4,shared);
+    auto anti=Linear();anti.antiDeadzone=.012f;anti.cp1_x=0.0f;anti.cp1_y=.012f;
+    KeySettings_SetBindingCurve(4,0,8,anti);
+    float neutral=1.0f, active=0.0f;
+    assert(BackendCurve_ApplyBindingPair(4,0,8,0.0f,.008f,&neutral,&active));
+    assert(neutral==0.0f && active>.012f);
+    hjo_curve antiPrepared{};
+    assert(BackendCurve_ExportBindingPrepared(4,0,8,antiPrepared));
+    assert(hjo_curve_apply(&antiPrepared,0.0f)==0.0f);
+    anti.invert=true;
+    KeySettings_SetBindingCurve(4,0,8,anti);
+    assert(BackendCurve_ApplyForBinding(4,0,8,0.0f)==1.0f);
+    assert(BackendCurve_ApplyForBinding(4,0,8,1.0f)==0.0f);
     auto axis=Linear(.5f),trigger=Linear(.8f),button=Linear();button.low=.8f;button.cp1_x=.86f;button.cp2_x=.94f;
     KeySettings_SetBindingCurve(4,0,1,axis);KeySettings_SetBindingCurve(4,0,8,trigger);
     KeySettings_SetBindingCurve(4,0,10,button);KeySettings_SetBindingCurve(4,1,10,Linear(.2f));

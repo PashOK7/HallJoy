@@ -4,6 +4,9 @@
 
 #include "gamepad_render.h"
 #include "ui_theme.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_tester_view.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -56,6 +59,9 @@ void GamepadRender_DrawAxisBarCentered(HDC hdc, RECT rc, SHORT v)
     LineTo(hdc, mid, rc.bottom - 1);
     SelectObject(hdc, oldPen);
 
+#if defined(HALLJOY_RUST_MAPPING)
+    const RECT fill = halljoy_tester_axis_fill_v1(&rc, v);
+#else
     float x = (float)v / (v < 0 ? 32768.0f : 32767.0f);
     x = std::clamp(x, -1.0f, 1.0f);
 
@@ -74,6 +80,7 @@ void GamepadRender_DrawAxisBarCentered(HDC hdc, RECT rc, SHORT v)
         fill.left = mid + (int)lround((mid - rc.left + 1) * x);
     }
 
+#endif
     if (fill.right > fill.left)
         FillRect(hdc, &fill, GamepadRender_GetAxisFillBrush());
 }
@@ -82,6 +89,9 @@ void GamepadRender_DrawTriggerBar01(HDC hdc, RECT rc, uint8_t v)
 {
     DrawFramedBox(hdc, rc);
 
+#if defined(HALLJOY_RUST_MAPPING)
+    const RECT fill = halljoy_tester_trigger_fill_v1(&rc, v);
+#else
     float x = (float)v / 255.0f;
     x = std::clamp(x, 0.0f, 1.0f);
 
@@ -89,12 +99,18 @@ void GamepadRender_DrawTriggerBar01(HDC hdc, RECT rc, uint8_t v)
     InflateRect(&fill, -1, -1);
     fill.right = fill.left + (int)lround((fill.right - fill.left) * x);
 
+#endif
     if (fill.right > fill.left)
         FillRect(hdc, &fill, GamepadRender_GetTriggerFillBrush());
 }
 
 std::wstring GamepadRender_ButtonsToString(WORD w)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    wchar_t labels[64]{};
+    halljoy_tester_xusb_names_v1(w, labels);
+    return labels[0] ? labels : UiText(L"(none)");
+#else
     std::wstring s;
     auto add = [&](WORD mask, const wchar_t* name)
         {
@@ -123,4 +139,5 @@ std::wstring GamepadRender_ButtonsToString(WORD w)
 
     if (s.empty()) s = UiText(L"(none)");
     return s;
+#endif
 }

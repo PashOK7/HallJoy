@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <cstdint>
+#include "../../HallJoyRust/include/halljoy_configuration_layout.h"
 
 void KeySettingsPanel_Create(HWND parent, HINSTANCE hInst);
 void KeySettingsPanel_SetSelectedHid(uint16_t hid);
@@ -13,11 +14,19 @@ void KeySettingsPanel_UpdateCustomControlsLayout(HWND parent);
 void KeySettingsPanel_CloseCustomPopups();
 void KeySettingsPanel_CancelComboFacePress();
 int KeySettingsPanel_HeaderOffsetPx(HWND parent);
+int KeySettingsPanel_EditorControlsExtraHeightPx(HWND parent);
+HallJoyConfigEditorLayout KeySettingsPanel_GetEditorLayout(HWND parent);
+
+inline RECT ConfigNativeRect(const HallJoyConfigLayoutRect& rect)
+{
+    return {rect.left, rect.top, rect.right, rect.bottom};
+}
 int KeySettingsPanel_ButtonThresholdSectionHeightPx(HWND parent);
 float KeySettingsPanel_ButtonThreshold();
 void KeySettingsPanel_CancelButtonThresholdDrag();
 bool KeySettingsPanel_ButtonThresholdDragging();
 void KeySettingsPanel_DrawControls(HWND parent, HDC hdc);
+void KeySettingsPanel_DrawCurveFeedback(HWND parent, HDC hdc, const RECT& paint);
 const wchar_t* KeySettingsPanel_HelpAt(HWND parent, POINT contentPoint);
 bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wParam, LPARAM lParam);
 // Discards unsaved curve edits by reloading the selected preset from disk.
@@ -26,24 +35,42 @@ bool KeySettingsPanel_RevertPresetEdits(HWND parent);
 // WM_COMMAND (Override / Invert / combo changes)
 bool KeySettingsPanel_HandleCommand(HWND parent, WPARAM wParam, LPARAM lParam);
 
+namespace KeyboardProfiles { struct ProfileInfo; }
+const KeyboardProfiles::ProfileInfo* KeySettingsPanel_DisplayedPreset(int row);
+bool KeySettingsPanel_IsPresetCreateRow(int row);
+void KeySettingsPanel_RefreshPresetCatalog(bool preferActive);
+
 // Handle timer ticks for morphing
 void KeySettingsPanel_HandleTimer(HWND parent, UINT_PTR timerId);
+
+bool KeySettingsPanel_CurveDragging();
+void KeySettingsPanel_CancelCurveDrag(HWND parent);
 
 // Mouse on graph (WM_LBUTTONDOWN/UP/WM_MOUSEMOVE/WM_MOUSEWHEEL)
 bool KeySettingsPanel_HandleMouse(HWND parent, UINT msg, WPARAM wParam, LPARAM lParam);
 
-// Keyboard shortcuts (Config page should forward WM_KEYDOWN / WM_SYSKEYDOWN here)
-bool KeySettingsPanel_HandleKey(HWND parent, UINT msg, WPARAM wParam, LPARAM lParam);
+// Mouse-only edit history menu on the curve graph.
+bool KeySettingsPanel_HandleCurveContextMenu(HWND parent, LPARAM lParam);
 
-// Draw the complete graph (legacy/non-retained Configuration paint path).
-void KeySettingsPanel_DrawGraph(HDC hdc, const RECT& rc);
+inline constexpr unsigned kCurveMorphDurationMs = 250;
 
-// Retained Configuration paint is deliberately split into two phases:
-// 1) cacheable graph background/curve; 2) viewport overlay containing the
-// live analog marker and the handles that must remain above it.
-// This keeps analog telemetry out of the page cache without changing z-order.
-void KeySettingsPanel_DrawGraphRetainedContent(HDC hdc, const RECT& rc);
-void KeySettingsPanel_DrawGraphViewportOverlay(HDC hdc, const RECT& rc);
+// Compose the graph into the visible paint region, using its own plot cache.
+void KeySettingsPanel_DrawGraph(HDC hdc, const RECT& paint);
+
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_curve_graph.h"
+struct KeyDeadzone;
+namespace Gdiplus { class Graphics; }
+inline constexpr COLORREF kMouseCurveAccent = RGB(88, 166, 255);
+HallJoyCurveGraphBounds CurveEditor_PlotBounds(const RECT& frame);
+void CurveEditor_DrawMouseGraph(HDC hdc, const RECT& frame, const KeyDeadzone& curve,
+    float input, float target);
+void CurveEditor_ReleaseMouseCache();
+void CurveEditor_DrawResetButton(HWND parent, Gdiplus::Graphics& g, const RECT& rc,
+    bool hot, bool pressed, bool enabled, COLORREF accent = RGB(255, 170, 0));
+void CurveEditor_DrawSwitch(HWND parent, HDC hdc, Gdiplus::Graphics& g, const RECT& rc,
+    const wchar_t* label, bool checked);
+#endif
 
 // Owner-draw plumbing
 bool KeySettingsPanel_HandleDrawItem(const DRAWITEMSTRUCT* dis);
@@ -66,6 +93,16 @@ KeySettingsPanel_DragHint KeySettingsPanel_GetDragHint(float* outWeight01);
 // -----------------------------------------------------------------------------
 bool KeySettingsPanel_GetGraphRect(HWND parent, RECT* outRc);
 
+struct KeySettingsPanel_MarkerSample
+{
+    uint16_t selectedHid{};
+    float raw{}, output{};
+    bool Visible() const { return selectedHid != 0 || raw > 0.0f; }
+    bool operator==(const KeySettingsPanel_MarkerSample&) const = default;
+};
+
+KeySettingsPanel_MarkerSample KeySettingsPanel_GetMarkerSample();
+
 // -----------------------------------------------------------------------------
 // NEW: CP weight hint rect API (for precise invalidation)
 // -----------------------------------------------------------------------------
@@ -81,7 +118,7 @@ void KeySettingsPanel_Shutdown();
 
 // Separate-curve selector shares the Configuration viewport and Remap icons.
 bool KeySettingsPanel_ActiveBinding(unsigned* pad,unsigned* action);
-int KeySettingsPanel_GraphWidthPx(HWND parent);
+void KeySettingsPanel_GetGraphSizePx(HWND parent, int* width, int* extraHeight);
 int KeySettingsPanel_GraphExtraHeightPx(HWND parent);
 bool KeySettingsPanel_ShowButtonThreshold();
 float KeySettingsPanel_ApplySelectedCurve(float raw);

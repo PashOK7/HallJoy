@@ -88,6 +88,11 @@ pub extern "C" fn halljoy_sayo_depth(payload: &[u8; 6], output: &mut [u16; 3]) -
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn halljoy_sayo_depth_ratio(raw: u16) -> f32 {
+    if raw < 14 { 0.0 } else { crate::halljoy_depth_ratio(raw.into(), 4000) }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn halljoy_sayo_normalize(raw: u16) -> u16 {
     let milli = (u32::from(raw) * 1000 + 2000) / 4000;
     if milli < 4 { 0 } else { milli.min(1000) as u16 }

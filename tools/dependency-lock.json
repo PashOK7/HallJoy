@@ -3,6 +3,7 @@
   "toolchains": {
     "python": "3.12",
     "windowsRunner": "windows-2022",
+    "linuxRunner": "ubuntu-24.04",
     "visualStudio": "2022",
     "cppStandard": "c++20"
   },

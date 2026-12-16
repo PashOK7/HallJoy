@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "atk_rs6_ansi",
   "brand": "ATK",
-  "model": "RS6 + RS6 Ultra + RS6 Air",
+  "model": "RS6 + RS6 Ultra + RS6 Air + RS6 V2",
   "variant": "ANSI",
   "name": "ATK RS6 + RS6 Ultra + RS6 Air ANSI",
   "status": "ready",
@@ -574,20 +574,33 @@
       "path": "docs/research/atk-family-sources/keymap-rs6_air.json",
       "sha256": "3caa45e837bcc4931296dafe859bb56d27af611e3b3a00c29d3ec668f5b183f1",
       "url": "https://bpcdn.atkgear.com/hub-v3/production/3.2.27/keymaps/rs6_air.json"
+    },
+    {
+      "path": "docs/research/atk-family-sources/keymap-rs6_v2.json",
+      "sha256": "ac11594eb3375001f6da34a99f16dc5867cc379c463f511399ca55464d954552",
+      "url": "https://bpcdn.atkgear.com/hub-v3/production/3.2.35/keymaps/rs6_v2.json"
+    },
+    {
+      "path": "docs/research/atk-family-sources/hub-rs6-v2-facts.json",
+      "sha256": "dc6eb3e42c8b191418b2241a981ed0650995fa3a8c0f935a583dd645f290716c",
+      "url": "https://bpcdn.atkgear.com/hub-v3/production/3.2.35/static/useDevice-Cjcqb3Th.js"
     }
   ],
   "identity": {
     "protocol": "hex80",
     "products": [
       "ATK-RS6",
-      "ATK-RS6AIR"
+      "ATK-RS6AIR",
+      "ATK-RS6V2"
     ]
   },
   "notes": [
-    "Identical geometry and key identities: RS6 + RS6 Ultra, RS6 Air.",
+    "Identical geometry and key identities: RS6 + RS6 Ultra, RS6 Air, RS6 V2.",
     "BITYUAN controller, matrix 5x15 from the hub device filter.",
     "Key identities: RS6 device dump.",
     "Implemented; awaiting hardware testing. No device was used.",
-    "Key identities: hub factory defaults (consistent with geometry)."
+    "Key identities: hub factory defaults (consistent with geometry).",
+    "BITYUAN controller, matrix 5x16 from the hub device filter.",
+    "Key identities: factory assignments from the official firmware and geometry from the published keymap."
   ]
 }

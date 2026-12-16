@@ -23,6 +23,9 @@ def audit(catalog):
     profiles=json.loads((ROOT/'docs/research/rongyuan-stream/profiles.json').read_bytes())
     for additional in ('fun60-max-2306', 'fun87-he-4088'):
         profiles.append(json.loads((ROOT/f'docs/research/rongyuan-stream/{additional}.json').read_bytes())['profile'])
+    profiles.append(json.loads((ROOT/'docs/research/rongyuan-stream/akko-5075-v3-he.json').read_bytes()))
+    fun60_he = json.loads((ROOT/'docs/research/rongyuan-stream/fun60-ultra-he.json').read_bytes())
+    profiles.extend(fun60_he['models'])
     # Supplemental v4 evidence does not rewrite the frozen original client batch.
     from keydous_nj98v4s import checked_profile
     from akko_5075_v5_profiles import checked_akko5075_profiles

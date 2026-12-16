@@ -49,7 +49,11 @@ int main() {
         HFONT assigned=reinterpret_cast<HFONT>(SendMessageW(label,WM_GETFONT,0,0));
         bool ok=owner && label && assigned==UiLocaleFont(original,WinUtil_GetDpiForWindowCompat(label));
         Set(Language::English); UiLanguageApply(owner);
-        ok &= reinterpret_cast<HFONT>(SendMessageW(label,WM_GETFONT,0,0))==original;
+        // UiLabel restores the application default on a language change.
+        const auto english = static_cast<HFONT>(GetStockObject(SYSTEM_FONT));
+        ok &= reinterpret_cast<HFONT>(SendMessageW(label,WM_GETFONT,0,0)) == english;
+        SendMessageW(label, WM_SETFONT, reinterpret_cast<WPARAM>(original), FALSE);
+        ok &= reinterpret_cast<HFONT>(SendMessageW(label,WM_GETFONT,0,0)) == original;
 
         INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TAB_CLASSES};
         ok &= InitCommonControlsEx(&controls) != FALSE;

@@ -52,6 +52,52 @@ impl Motion {
     }
 }
 
+/// Retargetable tab-indicator motion for a host that draws its own page viewport.
+pub struct Indicator {
+    motion: Motion,
+    started: f64,
+}
+
+impl Default for Indicator {
+    fn default() -> Self {
+        Self {
+            motion: Motion {
+                start: 0.0,
+                initial_speed: 0.0,
+                target: 0.0,
+                duration: 0.0,
+            },
+            started: 0.0,
+        }
+    }
+}
+
+impl Indicator {
+    /// Programmatic changes (initial page, restored session) have no outgoing view.
+    pub fn reset(&mut self, selected: usize) {
+        *self = Self::default();
+        self.motion.target = selected as f64;
+    }
+
+    pub fn frame(&self, now: f64, dt: f64, width: f32, gap: f32, count: usize) -> Option<Frame> {
+        let elapsed = now - self.started;
+        (elapsed < self.motion.duration).then(|| Frame::plan(
+            &self.motion, elapsed, dt, width, width + gap.clamp(0.0, width * 0.125), count as i32,
+        ))
+    }
+
+    pub fn position(&mut self, now: f64, selected: usize) -> Option<f32> {
+        let target = selected as f64;
+        let elapsed = now - self.started;
+        if self.motion.target != target {
+            self.motion = self.motion.retarget(elapsed, target);
+            self.started = now;
+            return Some(self.motion.start as f32);
+        }
+        (elapsed < self.motion.duration).then(|| self.motion.sample(elapsed).0 as f32)
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 struct DrawPage {
@@ -74,6 +120,14 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn visible_pages(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        self.pages[..self.draw_count as usize].iter().map(|p| (p.index as usize, p.x))
+    }
+
+    pub fn blur_sigma(&self) -> f32 {
+        self.blur_sigma
+    }
+
     fn plan(
         motion: &Motion,
         elapsed: f64,

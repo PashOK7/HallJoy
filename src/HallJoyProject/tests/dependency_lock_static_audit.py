@@ -32,6 +32,21 @@ overlay_integrity=(set(overlay_files)=={p.name for p in overlay_root.iterdir() i
         for name,digest in overlay_files.items()))
 
 
+# Match each checked-in job to its own pinned runner, including the Linux port.
+job_runners = {
+    job: runner
+    for job, runner in re.findall(
+        r"^  ([\w-]+):\n(?:[ \t]*[^\n]*\n)*?    runs-on: ([\w.-]+)[ \t]*\r?$",
+        workflow.split("\njobs:\n", 1)[1],
+        re.MULTILINE,
+    )
+}
+expected_runners = {
+    "checks": lock["toolchains"]["windowsRunner"],
+    "linux-native": lock["toolchains"]["linuxRunner"],
+    "windows-release": lock["toolchains"]["windowsRunner"],
+}
+
 checks = {
     "lock schema is explicit": lock.get("schemaVersion") == 1,
     "Sun and Soup use immutable commits": all(
@@ -59,10 +74,8 @@ checks = {
         'L"https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0"' in guidance_policy and
         "89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A" in guidance_policy and
         "6278576u" in guidance_policy,
-    # HallJoy is Windows-only: every CI job runs on the locked Windows runner.
     "workflow uses fixed runner labels":
-        workflow.count("runs-on:") == workflow.count(f'runs-on: {lock["toolchains"]["windowsRunner"]}') > 0 and
-        "ubuntu" not in workflow and "linuxRunner" not in lock["toolchains"],
+        workflow.count("runs-on:") == len(expected_runners) and job_runners == expected_runners,
     "workflow uses every locked action SHA": all(
         f'{action["name"]}@{action["commit"]}' in workflow
         for action in lock["githubActions"].values()

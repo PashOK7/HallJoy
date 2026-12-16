@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -718,13 +719,14 @@ void PumpNative(){
             publishedSamples[i]=packed;
         }
         // Also publish expiry zeros to wake the common realtime consumer.
-        if(value!=previousValues[i] || value){
+        const auto depth = value ? halljoy_depth_ratio(unsigned(packed & 65535), unsigned((packed >> 16) & 65535) * 10) : 0.0f;
+        if(depth || factoryValues.PhysicalDepth(static_cast<std::uint8_t>(i+1))){
             const auto age=packed?DWORD(sampleTick-DWORD(packed>>32)):0;
             // A held AK820 value stays current until the firmware releases it.
-            const auto stamp=value && !hold?sampleNow-age:sampleNow;
-            factoryValues.Publish(static_cast<std::uint8_t>(i+1),static_cast<std::uint16_t>(value),stamp);
-            assignedValues.Publish(static_cast<std::uint8_t>(i+1),static_cast<std::uint16_t>(value),stamp);
-            changed=changed || value!=previousValues[i];previousValues[i]=value;
+            const auto stamp=depth && !hold?sampleNow-age:sampleNow;
+            changed |= factoryValues.PublishDepth(static_cast<std::uint8_t>(i+1),depth,stamp);
+            changed |= assignedValues.PublishDepth(static_cast<std::uint8_t>(i+1),depth,stamp);
+            previousValues[i]=value;
         }
         if(streamCapture){
             if(expired)pending[pendingCount++]={"expire",i,before,DWORD(sampleTick-DWORD(packed>>32)),packed};
@@ -773,6 +775,10 @@ halljoy::lifecycle::StopResult NativeStop(halljoy::lifecycle::GenerationId gener
 bool NativeConnected(){return nativeConnected.load() && !parentStop.load();}
 bool NativeOwns(std::uint16_t hid){
     return NativeConnected() && (halljoy::native_layout::UsesRemapping(NativeToken())?assignedValues:factoryValues).Owns(hid);
+}
+float NativeGetDepth(std::uint16_t hid) {
+    if(!NativeOwns(hid))return 0.0f;
+    return (halljoy::native_layout::UsesRemapping(NativeToken())?assignedValues:factoryValues).ReadDepth(hid,GetTickCount64(),halljoy::mini60::FreshMs).value;
 }
 std::uint16_t NativeGet(std::uint16_t hid){
     if(!NativeOwns(hid))return 0;
@@ -1123,7 +1129,7 @@ const NativeAnalogBackendDescriptor& Mini60_GetNativeBackendDescriptor(){
         "aula-mini60-he-pro",L"AULA MINI60 HE / Pro / MAX, AJAZZ AK820 MAX HE 80B1",NativeAnalogProtocol::AulaMini60HePro,
         NativeAnalogStartPhase::AfterRawInput,
         NativeAnalogBackendFlag_StreamTransport|NativeAnalogBackendFlag_ReversibleControlProbe|NativeAnalogBackendFlag_RequiresRawInput,
-        nullptr,&NativeStart,&NativeStop,nullptr,&NativeConnected,&NativeConnected,&NativeOwns,&NativeGet,&NativeTelemetry, nullptr, +[](halljoy::observation::Sink sink) { (halljoy::native_layout::UsesRemapping(NativeToken()) ? assignedValues : factoryValues).Observations(sink); }};
+        nullptr,&NativeStart,&NativeStop,nullptr,&NativeConnected,&NativeConnected,&NativeOwns,&NativeGet,&NativeTelemetry, nullptr, +[](halljoy::observation::Sink sink) { (halljoy::native_layout::UsesRemapping(NativeToken()) ? assignedValues : factoryValues).Observations(sink); }, nullptr, &NativeGetDepth};
     return descriptor;
 }
 #endif

@@ -24,6 +24,7 @@ Counts in parentheses are displayed keys, not simultaneous analogue capacity.
 
 | Brand | Model shown in the layout picker | Variants (keys) |
 |---|---|---|
+| CIDOO | C75 | ANSI (81), manual selection |
 | Chilkey | Slice75 HE | ANSI (80) |
 | EPOMAKER | G84 HE | ANSI (84) |
 | MonsGeek | M1 V5 HE | ANSI (82) |

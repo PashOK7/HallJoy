@@ -22,8 +22,10 @@ Existing profiles keep their saved curve and axis limit. Previously valid
 partial v2 curve records keep their previous missing-coordinate defaults.
 Profiles created before MIDI with no MIDI section receive the factory curve
 when loaded. Profile storage covers the estimator's full speed range.
-The last generated velocity and measured speed are always shown after a
-strike. The blue marker is drawn only when that speed is on the visible axis.
+The graph displays the velocity and speed of measured strokes. A strike with
+sparse or unresolved timing plays at the End velocity and shows its velocity
+in the graph and MIDI Tester. The marker uses the End point when it is on the
+visible axis. Support logs retain the original timing evidence.
 Playing effort, the touch preset buttons and matching to the last strike
 are removed from the editor. Reset curve restores the new linear default.
 
@@ -84,3 +86,13 @@ The native suite and ordinary release build passed. The installed
 `932332e3594726d4a221d5be472f84e836fa0d2ac37b1dd1e49c6be01b92494a`, byte-identical to the checked candidate. Logs are
 `.local/midi-curve-fit-native-20261115.log` and `.local/midi-curve-fit-build-20261115.log`.
 Source backup: `.local/backups/midi-curve-fit-20261115/manifest.json`.
+
+## Curve End for sparse attacks
+
+2026-12-09. The Rust estimator and C++ compatibility path apply the same End
+velocity when sample timing is sparse or unresolved. Tests covered a single
+jump after a long gap, missing time, a custom End velocity, uniform slow
+movement and the release of the note. Rust MIDI checks and the three C++
+MIDI touch, observation and engine checks passed. The working Windows EXE
+passed MIDI/UI and all 39 tester receipts.
+SHA-256 25ae34a15098fe5cea99a4cacb82e435cc3c1e3e4ba3453c328eaa620173e7c4.

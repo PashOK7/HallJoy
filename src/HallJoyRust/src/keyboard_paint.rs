@@ -2,17 +2,40 @@ use crate::ui_scene::Rect;
 
 type IconRects = [Rect; 4];
 
+pub fn key_outline(bounds: Rect, notch_x: i32, notch_y: i32) -> [[i32; 2]; 6] {
+    [
+        [bounds.left, bounds.top],
+        [bounds.right, bounds.top],
+        [bounds.right, bounds.bottom],
+        [bounds.left + notch_x, bounds.bottom],
+        [bounds.left + notch_x, bounds.top + notch_y],
+        [bounds.left, bounds.top + notch_y],
+    ]
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_key_outline_points_v1(
+    bounds: &Rect,
+    notch_x: i32,
+    notch_y: i32,
+    out: &mut [[i32; 2]; 6],
+) {
+    *out = key_outline(*bounds, notch_x, notch_y);
+}
+
+#[derive(Default)]
 #[repr(C)]
 pub struct KeyPaintPlan {
-    inner: Rect,
+    pub inner: Rect,
     hover: Rect,
     inner_inset: i32,
     hover_inset: i32,
-    whole_rows: f32,
-    partial_row: f32,
-    label_px: i32,
-    icon_count: i32,
-    icons: IconRects,
+    pub whole_rows: f32,
+    pub partial_row: f32,
+    pub label_px: i32,
+    pub icon_count: i32,
+    pub icons: IconRects,
 }
 
 fn inset(rect: Rect, pixels: i32) -> Rect {
@@ -62,11 +85,11 @@ fn icon_rects(
         return 1;
     }
 
-    let cell_w = ((width - gap) / 2).max(8);
+    let cell_w = (width - gap) / 2;
     let cell_h = if count == 2 {
         height
     } else {
-        ((height - gap) / 2).max(8)
+        (height - gap) / 2
     };
     let size = base.min(cell_w.min(cell_h));
     let x = area.left + (cell_w - size) / 2;
@@ -145,6 +168,21 @@ pub extern "C" fn halljoy_key_paint_plan_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn four_binding_icons_fit_inside_a_short_mouse_button() {
+        let bounds = Rect::new(10, 20, 29, 36);
+        let mut icons = [Rect::default(); 4];
+        assert_eq!(
+            halljoy_key_icon_rects_v1(&bounds, 0, 96, 24, 4, &mut icons),
+            4
+        );
+        let inner = inset(bounds, 1);
+        for icon in icons {
+            assert!(icon.height() > 0 && icon.width() > 0);
+            assert_eq!(icon.intersect(inner), icon);
+        }
+    }
 
     #[test]
     fn iso_icon_hit_layout_excludes_the_notch_and_keeps_slot_order() {

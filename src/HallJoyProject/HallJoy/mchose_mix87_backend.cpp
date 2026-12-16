@@ -36,7 +36,7 @@ struct Candidate {std::wstring path;const tp::Model* model=&tp::Models[0];};
 std::atomic<bool> g_stop{false},g_running{false},g_present{false},g_connected{false};
 std::atomic<std::uint64_t> g_good{0},g_bad{0},g_last{0};
 halljoy::observation::Source g_observation;
-std::array<std::atomic<std::uint16_t>,256> g_values{};
+std::array<std::atomic<float>,256> g_values{};
 std::array<std::atomic<bool>,256> g_owned{};
 std::mutex g_service,g_control;
 HANDLE g_thread=nullptr,g_wake=nullptr;
@@ -327,7 +327,7 @@ void RunSession(const Candidate& c,Transport& session,Claim claim) {
         if(tp::Decode(report,map,sample,exact341)){
             if(trace && ++validFrames==1)
                 SupportLog_Event("mix87.ace68iii.first_sample",frames,SupportLog_Data(ignoredFrames));
-            g_observation.Store(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.milli);g_last.store(GetTickCount64());++g_good;g_connected.store(true);
+            g_observation.StoreDepth(g_values[sample.hid],static_cast<std::uint16_t>(sample.hid),sample.depth);g_last.store(GetTickCount64());++g_good;g_connected.store(true);
         }else if(report[0]==0xa0 && report[1]==0x10){Failure("mix87.invalid_analog",SupportLog_Protocol(1));return;}
         else if(trace && ++ignoredFrames==1)
             SupportLog_Event("mix87.ace68iii.ignored_frame",report[0]==0xa0);
@@ -368,7 +368,8 @@ halljoy::lifecycle::StopResult Stop(halljoy::lifecycle::GenerationId generation)
 void Notify(){std::lock_guard<std::mutex> l(g_service);if(g_wake)SetEvent(g_wake);}
 bool Present(){return g_present.load();}bool Connected(){return g_connected.load();}
 bool Owns(std::uint16_t hid){return hid<256 && Connected() && g_owned[hid].load();}
-std::uint16_t Get(std::uint16_t hid){return Owns(hid)?g_values[hid].load():0;}
+float GetDepth(std::uint16_t hid){return Owns(hid)?g_values[hid].load():0;}
+std::uint16_t Get(std::uint16_t hid){return static_cast<std::uint16_t>(GetDepth(hid)*1000.0f+0.5f);}
 void Telemetry(NativeAnalogBackendTelemetry* out){
     if(!out)return;
     *out={};const auto& model=*g_model.load();
@@ -399,5 +400,5 @@ const NativeAnalogBackendDescriptor& MchoseMix87_GetNativeBackendDescriptor(){
     static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
         "mchose_mix87",L"MCHOSE M HUB (Mix87 III family) analog",NativeAnalogProtocol::MchoseMix87,
         NativeAnalogStartPhase::AfterRealtime,NativeAnalogBackendFlag_StreamTransport|NativeAnalogBackendFlag_ReadOnlyProbe,
-        nullptr,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_observation.Visit(sink,&Owns,&Get); }};return d;
+        nullptr,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_observation.VisitDepth(sink,&Owns,&GetDepth); }, nullptr, &GetDepth};return d;
 }

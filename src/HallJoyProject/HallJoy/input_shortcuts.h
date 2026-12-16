@@ -47,9 +47,9 @@ constexpr bool Valid(unsigned s) noexcept {
 // profile that has its own shortcut (game_profile_rules.h kMaxProfileShortcuts).
 constexpr unsigned kProfileSlots = 12;
 enum class Action : std::uint8_t { None = 0, BlockToggle, PauseToggle, Pause, Resume,
-    NextProfile, AutoProfiles, ProfileSlot0, MidiBlockToggle = ProfileSlot0 + kProfileSlots };
+    NextProfile, AutoProfiles, ProfileSlot0, MidiBlockToggle = ProfileSlot0 + kProfileSlots, MouseBlockToggle };
 constexpr unsigned BindingIndex(Action action) noexcept { return static_cast<unsigned>(action) - 1; }
-constexpr unsigned kActionCount = static_cast<unsigned>(Action::MidiBlockToggle);
+constexpr unsigned kActionCount = static_cast<unsigned>(Action::MouseBlockToggle);
 constexpr Action ProfileSlot(unsigned i) noexcept { return static_cast<Action>(static_cast<unsigned>(Action::ProfileSlot0) + i); }
 constexpr int ProfileSlotIndex(Action a) noexcept {
     const unsigned v = static_cast<unsigned>(a), first = static_cast<unsigned>(Action::ProfileSlot0);
@@ -94,12 +94,12 @@ public:
         Read&& readMilli, Emit&& emit) noexcept {
         auto accepts = [&](unsigned action) { return applicable(static_cast<Action>(action)); };
         auto bound = [&](unsigned key) { return isBound(key); };
-        auto read = [&](unsigned key) { return static_cast<unsigned>(readMilli(key)); };
+        auto read = [&](unsigned key) { return static_cast<float>(readMilli(key)); };
         const system_input::InputReader reader{&read, [](void* context, std::uint32_t key) {
             return (*static_cast<decltype(read)*>(context))(key);
         }};
         std::uint8_t actions[system_input::FiredCapacity]{};
-        const auto count = system_input::halljoy_shortcut_poll_v1(&state_, bindings.data(),
+        const auto count = system_input::halljoy_shortcut_poll_v2(&state_, bindings.data(),
             Predicate(accepts), Predicate(bound), reader, &actions);
         for (std::size_t i = 0; i < count; ++i) emit(static_cast<Action>(actions[i]));
     }

@@ -52,8 +52,8 @@ checks = {
         "bool attempted = false", "attempted = true; (void)RunCandidate(candidate)",
         "if (attempted) break", "not a reason to repeat")),
     "visual analogue uses official mapping and normalized native values": all(x in source for x in (
-        "PublishVisualAnalog", "g_hidAtKeyIndex", "g_milli", "g_maxRaw",
-        "bool Owns(std::uint16_t hid)", "std::uint16_t Get(std::uint16_t hid)")),
+        "PublishVisualAnalog", "g_hidAtKeyIndex", "g_depth", "g_maxRaw",
+        "bool Owns(std::uint16_t hid)", "float GetDepth(std::uint16_t hid)")),
     "diagnostic cannot start or publish ViGEm": all(x in backend for x in (
         "diagnostic.transport_only", "return preUapReady;",
         "realtime fault must not cause its recovery path", "No normal input/output processing belongs")),

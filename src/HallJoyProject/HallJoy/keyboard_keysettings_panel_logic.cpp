@@ -63,7 +63,7 @@ static void KspToggle_Sync(HWND hBtn, bool checked, bool forceSnap)
     if (!st) { InvalidateRect(hBtn, nullptr, FALSE); return; }
 
     float target = checked ? 1.0f : 0.0f;
-    DWORD now = GetTickCount();
+    DWORD now = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
 
     // First time: snap (no animation), to avoid weird "boot animation"
     if (!st->initialized)
@@ -75,7 +75,7 @@ static void KspToggle_Sync(HWND hBtn, bool checked, bool forceSnap)
         st->from = target;
         st->to = target;
         st->startTick = now;
-        KillTimer(hBtn, 1);
+        st->frames.Stop();
         InvalidateRect(hBtn, nullptr, FALSE);
         return;
     }
@@ -89,7 +89,7 @@ static void KspToggle_Sync(HWND hBtn, bool checked, bool forceSnap)
         st->from = target;
         st->to = target;
         st->startTick = now;
-        KillTimer(hBtn, 1);
+        st->frames.Stop();
         InvalidateRect(hBtn, nullptr, FALSE);
         return;
     }
@@ -112,7 +112,7 @@ static void KspToggle_Sync(HWND hBtn, bool checked, bool forceSnap)
         st->durationMs = 140;
         st->running = true;
 
-        SetTimer(hBtn, 1, 15, nullptr);
+        st->frames.Start(hBtn, 1, 15);
         InvalidateRect(hBtn, nullptr, FALSE);
         return;
     }
@@ -129,13 +129,14 @@ static void KspToggle_Sync(HWND hBtn, bool checked, bool forceSnap)
     st->durationMs = 140;
     st->running = true;
 
-    SetTimer(hBtn, 1, 15, nullptr);
+    st->frames.Start(hBtn, 1, 15);
     InvalidateRect(hBtn, nullptr, FALSE);
 }
 
 // -----------------------------------------------------------------------------
 // Undo/Redo
 // -----------------------------------------------------------------------------
+#if !defined(HALLJOY_RUST_MAPPING)
 static bool NearlyEq(float a, float b, float eps = 1e-5f) { return std::fabs(a - b) <= eps; }
 
 static bool SameKs(const KeyDeadzone& a, const KeyDeadzone& b)
@@ -166,7 +167,7 @@ static UndoHistory g_histGlobal;
 static std::unordered_map<uint16_t, UndoHistory> g_histKey;
 static std::unordered_map<uint32_t, UndoHistory> g_histBinding;
 
-static bool g_applyingHistory = false;
+#endif
 
 bool Ksp_IsKeySelected()
 {
@@ -184,10 +185,26 @@ bool Ksp_EditingUniqueKey()
     return Ksp_IsKeySelected() && Ksp_IsOverrideOnForKey();
 }
 
+static uint64_t HistoryRevision()
+{
+    return halljoy::profile_runtime::revision.load(std::memory_order_acquire);
+}
+
+uint32_t Ksp_CurveHistoryTarget()
+{
+    unsigned pad = 0, action = 0;
+    if (KeySettingsPanel_ActiveBinding(&pad, &action))
+        return 0x40000000u | KeySettings_BindingCurveId(g_kspSelectedHid, pad, action);
+    if (Ksp_EditingUniqueKey())
+        return 0x80000000u | g_kspSelectedHid;
+    return 0;
+}
+
+#if !defined(HALLJOY_RUST_MAPPING)
 static UndoHistory& HistForActiveTarget()
 {
     static uint64_t historyRevision=0;
-    const auto current=halljoy::profile_runtime::revision.load(std::memory_order_acquire);
+    const auto current=HistoryRevision();
     if(historyRevision!=current){g_histGlobal={};g_histKey.clear();g_histBinding.clear();historyRevision=current;}
     unsigned pad=0,action=0;
     if(KeySettingsPanel_ActiveBinding(&pad,&action))
@@ -224,10 +241,30 @@ static void Hist_PushRedo(UndoHistory& h, const KeyDeadzone& snapshot)
     Hist_Cap(h.redo);
 }
 
+#endif
+
 static bool GraphCaptureActive()
 {
-    if (!g_kspParent) return false;
-    return GetCapture() == g_kspParent;
+    return g_kspParent && KeySettingsPanel_CurveDragging() && GetCapture() == g_kspParent;
+}
+
+unsigned Ksp_CurveHistoryAvailable()
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_curve_history_available(HistoryRevision(), Ksp_CurveHistoryTarget());
+#else
+    const auto& history = HistForActiveTarget();
+    return unsigned(!history.undo.empty()) | (unsigned(!history.redo.empty()) << 1);
+#endif
+}
+
+void Ksp_EndCurveHistoryGesture()
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    halljoy_curve_history_end_gesture(HistoryRevision());
+#else
+    HistForActiveTarget().inContinuousCapture = false;
+#endif
 }
 
 static KeyDeadzone NormalizeForStorage(const KeyDeadzone& in)
@@ -250,9 +287,7 @@ static KeyDeadzone NormalizeForStorage(const KeyDeadzone& in)
     ks.cp1_w = std::clamp(ks.cp1_w, 0.0f, 1.0f);
     ks.cp2_w = std::clamp(ks.cp2_w, 0.0f, 1.0f);
 
-    float minGap = 0.01f;
-    ks.cp1_x = std::clamp(ks.cp1_x, ks.low + minGap, ks.high - minGap);
-    ks.cp2_x = std::clamp(ks.cp2_x, ks.cp1_x + minGap, ks.high - minGap);
+    Ksp_LimitControlPointXs(ks);
 
     ks.curveMode = (uint8_t)((ks.curveMode == 0) ? 0 : 1);
     return ks;
@@ -305,11 +340,9 @@ void KeySettingsPanel_PerfCurveStep(float y)
 {
     if (!g_perfCurveActive) return;
     KeyDeadzone ks = Ksp_GetActiveSettings();
-    constexpr float minGap = 0.01f;
     ks.low = 0.0f;
     ks.antiDeadzone = std::clamp(y, 0.0f, 1.0f);
-    ks.cp1_x = std::clamp(ks.cp1_x, ks.low + minGap, ks.high - minGap);
-    ks.cp2_x = std::clamp(ks.cp2_x, ks.cp1_x + minGap, ks.high - minGap);
+    Ksp_LimitControlPointXs(ks);
     ApplyToStorage_NoUndo(ks);
 }
 void KeySettingsPanel_PerfCurveEnd()
@@ -319,45 +352,36 @@ void KeySettingsPanel_PerfCurveEnd()
     g_perfCurveActive = false;
 }
 
-bool Ksp_Undo()
+static bool ApplyCurveHistory(bool redo)
 {
-    UndoHistory& h = HistForActiveTarget();
-    if (h.undo.empty()) return false;
-
-    h.inContinuousCapture = false;
-    KeyDeadzone cur = Ksp_GetActiveSettings();
-    KeyDeadzone prev = h.undo.back();
-    h.undo.pop_back();
-
-    Hist_PushRedo(h, cur);
-
-    g_applyingHistory = true;
-    ApplyToStorage_NoUndo(prev);
-    g_applyingHistory = false;
+    const auto current = Ksp_GetActiveSettings();
+    auto next = current;
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto definition = GraphDefinition(current);
+    HallJoyCurveGraphDefinition restored;
+    if (!halljoy_curve_history_step(HistoryRevision(), Ksp_CurveHistoryTarget(), redo,
+        &definition, &restored))
+        return false;
+    ApplyGraphDefinition(next, restored);
+#else
+    auto& history = HistForActiveTarget();
+    auto& source = redo ? history.redo : history.undo;
+    if (source.empty()) return false;
+    history.inContinuousCapture = false;
+    next = source.back();
+    source.pop_back();
+    if (redo) Hist_PushUndo(history, current);
+    else Hist_PushRedo(history, current);
+#endif
+    // Capture the current curve for the animation before applying history.
+    if (g_kspParent) Ksp_StartCurveMorph(next, true);
+    ApplyToStorage_NoUndo(next);
     return true;
 }
 
-bool Ksp_Redo()
-{
-    UndoHistory& h = HistForActiveTarget();
-    if (h.redo.empty()) return false;
+bool Ksp_Undo() { return ApplyCurveHistory(false); }
+bool Ksp_Redo() { return ApplyCurveHistory(true); }
 
-    h.inContinuousCapture = false;
-    KeyDeadzone cur = Ksp_GetActiveSettings();
-    KeyDeadzone nxt = h.redo.back();
-    h.redo.pop_back();
-
-    Hist_PushUndo(h, cur);
-
-    g_applyingHistory = true;
-    ApplyToStorage_NoUndo(nxt);
-    g_applyingHistory = false;
-    return true;
-}
-
-// -----------------------------------------------------------------------------
-// Mode (no Preset anymore)
-// -----------------------------------------------------------------------------
 KspGraphMode Ksp_GetActiveMode()
 {
     if (Ksp_EditingUniqueKey())
@@ -369,24 +393,20 @@ KspGraphMode Ksp_GetActiveMode()
     return (m == 0) ? KspGraphMode::SmoothBezier : KspGraphMode::LinearSegments;
 }
 
-void Ksp_SetActiveMode(KspGraphMode m)
+KeyDeadzone Ksp_CurveWithMode(KeyDeadzone curve, unsigned mode)
 {
-    KeyDeadzone ks = Ksp_GetActiveSettings();
-    uint8_t newMode = (uint8_t)((m == KspGraphMode::SmoothBezier) ? 0 : 1);
-    bool modeChanged = (ks.curveMode != newMode);
-    ks.curveMode = newMode;
-    if (modeChanged && newMode == 0)
-    {
-        ks.cp1_w = 0.5f;
-        ks.cp2_w = 0.5f;
-    }
-    Ksp_SaveActiveSettings(ks);
+#if defined(HALLJOY_RUST_MAPPING)
+    auto definition = GraphDefinition(curve);
+    halljoy_curve_editor_set_mode(&definition, mode);
+    ApplyGraphDefinition(curve, definition);
+#else
+    const auto newMode = static_cast<uint8_t>(mode != 0);
+    if (curve.curveMode != newMode && newMode == 0)
+        curve.cp1_w = curve.cp2_w = 0.5f;
+    curve.curveMode = newMode;
+#endif
+    return curve;
 }
-
-// Presets REMOVED:
-KspCurvePreset Ksp_GetSelectedPreset() { return KspCurvePreset::Linear; }
-void Ksp_SetSelectedPreset(KspCurvePreset) {}
-void Ksp_ApplyPresetToActive(KspCurvePreset) {}
 
 // -----------------------------------------------------------------------------
 // Active settings get/save
@@ -425,13 +445,12 @@ void Ksp_SaveActiveSettings(const KeyDeadzone& in)
     Ksp_GraphCancelSelectionFade();
     KeyDeadzone ks = NormalizeForStorage(in);
 
-    if (g_applyingHistory)
-    {
-        ApplyToStorage_NoUndo(ks);
-        return;
-    }
-
-    KeyDeadzone old = Ksp_GetActiveSettings();
+    const auto old = Ksp_GetActiveSettings();
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto before = GraphDefinition(old), after = GraphDefinition(ks);
+    halljoy_curve_history_record(HistoryRevision(), Ksp_CurveHistoryTarget(),
+        GraphCaptureActive(), &before, &after);
+#else
     if (!SameKs(old, ks))
     {
         UndoHistory& hist = HistForActiveTarget();
@@ -454,8 +473,58 @@ void Ksp_SaveActiveSettings(const KeyDeadzone& in)
         }
     }
 
+#endif
     ApplyToStorage_NoUndo(ks);
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool KeySettingsPanel_TestRustCurveHistory()
+{
+    // This entry point runs before the app loads profiles or creates its window.
+    const auto selected = g_kspSelectedHid;
+    const auto savedKey = KeySettings_Get(4);
+    g_kspSelectedHid = 0;
+    const auto savedGlobal = Ksp_GetActiveSettings();
+    halljoy::profile_runtime::Changed();
+
+    auto global = savedGlobal;
+    global.low = 0.1f;
+    global.high = 0.9f;
+    global.antiDeadzone = 0.1f;
+    global.outputCap = 0.8f;
+    global.curveMode = 1;
+    Ksp_SaveActiveSettings(global);
+
+    auto key = global;
+    key.useUnique = true;
+    key.outputCap = 0.9f;
+    KeySettings_Set(4, key);
+    g_kspSelectedHid = 4;
+    bool ok = Ksp_CurveHistoryAvailable() == 0;
+    auto edit = Ksp_CurveWithMode(Ksp_GetActiveSettings(), 0);
+    edit.outputCap = 0.7f;
+    Ksp_SaveActiveSettings(edit);
+    auto threshold = KeySettings_Get(4);
+    threshold.useUniqueButtonThreshold = true;
+    threshold.buttonPressThreshold = 0.25f;
+    KeySettings_Set(4, threshold);
+    ok &= Ksp_CurveHistoryAvailable() == 1 && Ksp_Undo();
+    auto restored = Ksp_GetActiveSettings();
+    ok &= std::fabs(restored.outputCap - 0.9f) < 1e-5f && restored.curveMode == 1 &&
+        restored.useUniqueButtonThreshold && std::fabs(restored.buttonPressThreshold - 0.25f) < 1e-5f;
+    ok &= Ksp_CurveHistoryAvailable() == 2 && Ksp_Redo();
+    restored = Ksp_GetActiveSettings();
+    ok &= std::fabs(restored.outputCap - 0.7f) < 1e-5f && restored.curveMode == 0;
+    g_kspSelectedHid = 0;
+    ok &= Ksp_CurveHistoryAvailable() == 1 && std::fabs(Ksp_GetActiveSettings().outputCap - 0.8f) < 1e-5f;
+    halljoy::profile_runtime::Changed();
+    ok &= Ksp_CurveHistoryAvailable() == 0 && !Ksp_Undo();
+    ApplyToStorage_NoUndo(savedGlobal);
+    KeySettings_Set(4, savedKey);
+    g_kspSelectedHid = selected;
+    return ok;
+}
+#endif
 
 // -----------------------------------------------------------------------------
 // Sync UI
@@ -498,11 +567,7 @@ void Ksp_SyncUI()
 {
     if (!g_kspParent) return;
 
-    if (!GraphCaptureActive())
-    {
-        UndoHistory& hist = HistForActiveTarget();
-        hist.inContinuousCapture = false;
-    }
+    if (!GraphCaptureActive()) Ksp_EndCurveHistoryGesture();
 
     // Hidden child controls back the retained surface. WM_SETREDRAW(TRUE)
     // would add WS_VISIBLE and expose a second native face. These synchronous

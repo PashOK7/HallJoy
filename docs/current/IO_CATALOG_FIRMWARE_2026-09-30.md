@@ -1,5 +1,7 @@
 # IO (IO by Red Square): catalog and firmware check (2026-09-30)
 
+Update: [2026-12-15 catalog and 12 firmware replays](IO_CATALOG_FIRMWARE_2026-12-15.md).
+
 Owner request: check that every IO keyboard model is in the Sheet, download all
 firmware, and check whether analog output was added. This supersedes the
 2026-09-21 "catalog only, no firmware research" note for Type 68 Magnetic Pro

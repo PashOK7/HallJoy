@@ -7,7 +7,30 @@ design: allow several keys per axis direction; the virtual stick takes the most
 pressed key; each key's own curve maps its part of the range (for example 0–50
 and 50–100). Ranges come from the existing per-key curve, not from a new field.
 
-## Behaviour
+## Compound stick and trigger bindings (2026-12-04)
+
+Drop a stick direction or LT/RT trigger onto its first key. Hold Ctrl when
+dropping the same action onto another key to make them share the range. Each group member
+contributes its curved value divided by the number of keys in the group,
+including keys at rest. With two keys, each can contribute up to 50%. Hold
+Shift when dropping the direction onto a key to add a full-range binding
+alongside the group. The largest of the group output and the independent key
+outputs drives that action. Each stick direction and trigger has its own group
+and shares the existing eight-key limit with independent bindings. A plain drop
+resets the action to a single key. Ctrl-dragging an already bound keyboard key still
+copies that binding.
+
+Gamepad drops use the release event's modifier flags and hit-test the release
+position so a quick drop does not depend on the drag animation's last frame.
+The current K4 HE onboard firmware cannot render a compound stick group or
+multiple keys on a trigger. The software gamepad handles both mappings.
+
+An optional per-action INI mask preserves compound membership without changing
+the existing HID entries. For older profiles, the first key can seed a future
+Ctrl group and all other keys remain independent. Existing profiles keep the
+same output until a group is created.
+
+## Original behaviour (2026-10-09)
 
 - Each stick direction (left, right, up, down) holds up to 8 keys, unique,
   kept in order. Triggers and buttons are unchanged (buttons already allowed
@@ -81,5 +104,7 @@ and 50–100). Ranges come from the existing per-key curve, not from a new field
 
 ## Release status
 
-The version string is still 1.6.8 (the published release). A tester build
-with this change should get a new version number when it is released.
+The original validation above describes the October 1.6.8 work. The
+[1.7 release candidate](RELEASE_1.7.0_PREPARATION_2026-12-16.md) adds
+the shared Rust implementation of [PR #18](https://github.com/PashOK7/HallJoy/pull/18).
+Use the software gamepad for compound mappings on the K4 HE.

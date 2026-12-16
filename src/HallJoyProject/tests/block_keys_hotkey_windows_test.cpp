@@ -18,7 +18,7 @@ static void InitializeWorker() {
 int main() {
     using namespace halljoy::block_keys;
     workerDone = CreateEventW(nullptr,TRUE,FALSE,nullptr);
-    KeyboardHookThread worker;
+    LowLevelHookThread worker(WH_KEYBOARD_LL);
     assert(worker.Start(PassHook,InitializeWorker) == ERROR_SUCCESS);
     assert(workerWindow && workerId != GetCurrentThreadId());
     assert(PostMessageW(workerWindow,WM_APP,0,0));

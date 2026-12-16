@@ -2,6 +2,10 @@
 #include "keychron_onboard_identity.h"
 #if defined(HALLJOY_RUST_MAPPING)
 #include "drunkdeer_rust_backend.h"
+struct HallJoyPackedKey { int hid, row, x, width, height; };
+extern "C" bool halljoy_layout_unpack_v1(const wchar_t (&input)[1024], HallJoyPackedKey& key,
+    wchar_t (&label)[1024]);
+extern "C" int halljoy_layout_choice_v1(bool automatic, int live, int cached, int manual, int defaultIndex);
 #include "keychron_far_backend.h"
 #include "nuphy_rust_backend.h"
 #endif
@@ -426,8 +430,14 @@ namespace
         const wchar_t* fourth = nullptr;
     };
     static constexpr LayoutMerge g_layoutMerges[] = {
+        {L"Akko 5075 V3 HE ANSI", L"Akko 5075 V5 HE ANSI",
+            L"Akko 5075 V3 HE + 5075 V5 HE ANSI", nullptr, L"Akko 5075 V3 HE / 5075 V5 HE ANSI"},
+        {L"HATOR Skyfall 80 MAG Ultima 8K Wireless ANSI", L"HATOR Skyfall 80 MAG Ultra 8K ANSI",
+            L"HATOR Skyfall 80 MAG Ultima 8K Wireless + Ultra 8K ANSI", nullptr,
+            L"HATOR Skyfall 80 MAG Ultima 8K Wireless / Skyfall 80 MAG Ultra 8K ANSI"},
         {L"MonsGeek FUN60 Pro ANSI", L"MonsGeek FUN60 Ultra TMR ANSI",
-            L"MonsGeek FUN60 Pro + FUN60 Ultra TMR ANSI", L"MonsGeek FUN60 Max ANSI", L"MonsGeek FUN60 Pro / Max / Ultra TMR ANSI"},
+            L"MonsGeek FUN60 Pro + FUN60 Ultra TMR ANSI", L"MonsGeek FUN60 Max ANSI",
+            L"MonsGeek FUN60 Pro / Max / Ultra HE / Ultra TMR ANSI", L"MonsGeek FUN60 Ultra HE ANSI"},
         {L"Everglide SU75 Pro ANSI",L"Everglide SU75 Pro V2 (SU75 Ultra) ANSI",
             L"Everglide SU75 Pro + SU75 Pro V2 (SU75 Ultra) ANSI",nullptr,L"Everglide SU75 Pro / SU75 Pro V2 (SU75 Ultra) ANSI"},
         {L"EPOMAKER HE60 Wired ANSI", L"EPOMAKER HE60 Wireless ANSI", L"EPOMAKER HE60 Wired + Wireless ANSI",
@@ -471,6 +481,12 @@ namespace
             nullptr, L"MADLIONS MAD68HE / MAD68R / MAD68 HE V2 Flagship ANSI"},
         {L"IPI QBZ75 + Aurora 75 ANSI", L"IPI Aurora75 PRO ANSI", L"IPI QBZ75 + Aurora 75 + Aurora75 PRO ANSI",
             nullptr, L"IPI QBZ75 / Aurora 75 / Aurora75 PRO ANSI"},
+    };
+    // Additional retail names for an existing preset. Keep saved names and
+    // identity tokens stable. Linux consumes this list in build_layouts.rs.
+    struct LayoutLabel { const wchar_t* name; const wchar_t* label; };
+    static constexpr LayoutLabel g_layoutLabels[] = {
+        {L"ATK RS6 + RS6 Ultra + RS6 Air ANSI", L"ATK RS6 / RS6 Ultra / RS6 Air / RS6 V2 ANSI"},
     };
     static const LayoutMerge* MergeFor(const std::wstring& name) {
         for (const auto& merge : g_layoutMerges)
@@ -587,6 +603,17 @@ namespace
     static bool ParsePackedKeyEntry(const wchar_t* packed, KeyDef& outKey, std::wstring& outLabel)
     {
         if (!packed || !packed[0]) return false;
+#if defined(HALLJOY_RUST_MAPPING)
+        wchar_t input[1024]{}, text[1024]{};
+        const auto length = wcsnlen_s(packed, 1024);
+        if (length >= 1023) return false;
+        std::copy_n(packed, length, input);
+        HallJoyPackedKey key{};
+        if (!halljoy_layout_unpack_v1(input, key, text)) return false;
+        outKey = {nullptr, static_cast<uint16_t>(key.hid), key.row, key.x, key.width, key.height};
+        outLabel = text;
+        return true;
+#else
 
         std::vector<std::wstring> f;
         f.emplace_back();
@@ -653,6 +680,7 @@ namespace
             }
         }
         return true;
+#endif
     }
 
     static std::wstring BuildPackedKeyEntry(const KeyDef& k)
@@ -1262,6 +1290,8 @@ std::wstring KeyboardLayout_GetPresetDisplayName(int idx)
         if (merge.displayName) { name = merge.displayName; break; }
         break;
     }
+    for (const auto& entry : g_layoutLabels)
+        if (name == entry.name) return entry.label;
     // Use one separator for model groups, including source-defined groups that
     // do not pass through g_layoutMerges. Attached model suffixes (60HE+) stay.
     for (size_t separator = 0; (separator = name.find(L" + ", separator)) != std::wstring::npos; separator += 3)
@@ -1910,6 +1940,16 @@ bool KeyboardLayout_LoadFromIni(const wchar_t* path)
     GetPrivateProfileStringW(L"KeyboardLayout",L"LastAutomaticPreset",L"",cached,_countof(cached),path);
     const int cachedIndex=FindPresetByName(ResolveSavedPresetName(cached));
     if(cachedIndex>=0)g_lastAutomaticPreset=g_presets[cachedIndex].name;
+#if defined(HALLJOY_RUST_MAPPING)
+    wchar_t manual[128]{};
+    GetPrivateProfileStringW(L"KeyboardLayout", L"PresetName", L"", manual, _countof(manual), path);
+    const int requested = manual[0] ? FindPresetByName(ResolveSavedPresetName(manual)) : -1;
+    const int fallback = requested >= 0 ? requested : DefaultPresetIndex();
+    g_manualPreset = g_presets[fallback].name;
+    g_automaticPreview = automatic && cachedIndex >= 0;
+    ActivatePreset(halljoy_layout_choice_v1(automatic != 0, -1, cachedIndex, requested, fallback));
+    return true;
+#else
     auto restorePreview=[&](){
         if(KeyboardLayout_GetAutomatic() && cachedIndex>=0){
             ActivatePreset(cachedIndex);g_automaticPreview=true;
@@ -1933,6 +1973,7 @@ bool KeyboardLayout_LoadFromIni(const wchar_t* path)
     g_manualPreset = g_presets[g_currentPresetIdx].name;
     restorePreview();
     return true;
+#endif
 }
 
 bool KeyboardLayout_SaveToIni(const wchar_t* path)

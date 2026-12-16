@@ -1,28 +1,52 @@
 #include "binding_actions.h"
 
 #include <algorithm>
+#if defined(HALLJOY_RUST_MAPPING)
+#include <bit>
+#include "halljoy_remap_drop.h"
+#endif
 
 #include "bindings.h"
 #include "debug_log.h"
 #include "realtime_loop.h"
 
-// Replace mode (drop): the direction becomes exactly this key.
-// Append mode (Shift-drop): the key is added to the direction's key list.
-static void ApplyAxisKey(int padIndex, Axis axis, bool minusSide, uint16_t hid, bool replace)
+#if defined(HALLJOY_RUST_MAPPING)
+bool BindingActions_CommitDrop(int pad, BindAction action, uint16_t source, uint16_t target,
+    bool copy, bool append, bool clearPad)
 {
-    if (replace)
-    {
-        if (minusSide) Bindings_SetAxisMinusForPad(padIndex, axis, hid);
-        else Bindings_SetAxisPlusForPad(padIndex, axis, hid);
+    if ((source && !halljoy::keycode::IsSupported(source)) ||
+        (target && !halljoy::keycode::IsSupported(target))) return false;
+    if (BindingAction_IsMidi(action)) {
+#ifdef HALLJOY_DISABLE_MIDI
+        return false;
+#else
+        using namespace halljoy::midi;
+        const auto old = Get();
+        if (!old->enabled) return false;
+        const auto edit = halljoy_remap_midi_v1(source, target,
+            static_cast<uint16_t>(BindingAction_MidiAddress(action) + 1),
+            old->keys[source], old->keys[target], copy, append);
+        if (!edit.writeSource && !edit.writeTarget) return false;
+        Edit([&](Profile& edited) {
+            if (edit.writeSource) SetBinding(edited, source, edit.source);
+            if (edit.writeTarget) SetBinding(edited, target, edit.target);
+        });
+#endif
+    } else if (!Bindings_EditPad(pad, clearPad ? UINT32_MAX : static_cast<unsigned>(action),
+        source, target, copy, append)) {
+        return false;
     }
-    else
-    {
-        if (minusSide) Bindings_AddAxisMinusForPad(padIndex, axis, hid);
-        else Bindings_AddAxisPlusForPad(padIndex, axis, hid);
-    }
+    RealtimeLoop_NotifyInputChanged();
+    return true;
 }
+#endif
 
-static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint16_t hid, bool clearExistingForHid)
+// Stick directions are ordered by axis, minus then plus.
+static Axis StickAxis(BindAction a) { return static_cast<Axis>(static_cast<unsigned>(a) / 2); }
+static bool StickMinus(BindAction a) { return static_cast<unsigned>(a) % 2 == 0; }
+static Trigger TriggerForAction(BindAction a) { return a == BindAction::Trigger_LT ? Trigger::LT : Trigger::RT; }
+
+static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint16_t hid, bool clearExistingForHid, bool compound = false)
 {
     if (!hid) return;
     if (BindingAction_IsMidi(a)) {
@@ -42,24 +66,28 @@ static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint1
         Bindings_ClearHidForPad(padIndex, hid);
     }
 
-    switch (a)
+    if (BindingAction_IsStickDirection(a))
     {
-        // ---- Axes (several keys per direction; drop replaces, Shift adds) ----
-    case BindAction::Axis_LX_Minus: ApplyAxisKey(padIndex, Axis::LX, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_LX_Plus:  ApplyAxisKey(padIndex, Axis::LX, false, hid, clearExistingForHid); break;
-    case BindAction::Axis_LY_Minus: ApplyAxisKey(padIndex, Axis::LY, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_LY_Plus:  ApplyAxisKey(padIndex, Axis::LY, false, hid, clearExistingForHid); break;
-    case BindAction::Axis_RX_Minus: ApplyAxisKey(padIndex, Axis::RX, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_RX_Plus:  ApplyAxisKey(padIndex, Axis::RX, false, hid, clearExistingForHid); break;
-    case BindAction::Axis_RY_Minus: ApplyAxisKey(padIndex, Axis::RY, true, hid, clearExistingForHid); break;
-    case BindAction::Axis_RY_Plus:  ApplyAxisKey(padIndex, Axis::RY, false, hid, clearExistingForHid); break;
-
-        // ---- Triggers (drop replaces, Shift adds) ----
+        const auto axis = StickAxis(a);
+        if (StickMinus(a))
+        {
+            if (clearExistingForHid) Bindings_SetAxisMinusForPad(padIndex, axis, hid);
+            else Bindings_AddAxisMinusForPad(padIndex, axis, hid, compound);
+        }
+        else
+        {
+            if (clearExistingForHid) Bindings_SetAxisPlusForPad(padIndex, axis, hid);
+            else Bindings_AddAxisPlusForPad(padIndex, axis, hid, compound);
+        }
+    }
+    else switch (a)
+    {
+        // ---- Triggers (drop replaces, Shift or Ctrl adds) ----
     case BindAction::Trigger_LT:
     case BindAction::Trigger_RT: {
-        const auto trigger = a == BindAction::Trigger_LT ? Trigger::LT : Trigger::RT;
+        const auto trigger = TriggerForAction(a);
         if (clearExistingForHid) Bindings_SetTriggerForPad(padIndex, trigger, hid);
-        else Bindings_AddTriggerForPad(padIndex, trigger, hid);
+        else Bindings_AddTriggerForPad(padIndex, trigger, hid, compound);
         break;
     }
 
@@ -83,6 +111,7 @@ static void BindingActions_ApplyForPadInternal(int padIndex, BindAction a, uint1
     case BindAction::Btn_DD: Bindings_AddButtonHidForPad(padIndex, GameButton::DpadDown, hid); break;
     case BindAction::Btn_DL: Bindings_AddButtonHidForPad(padIndex, GameButton::DpadLeft, hid); break;
     case BindAction::Btn_DR: Bindings_AddButtonHidForPad(padIndex, GameButton::DpadRight, hid); break;
+    default: break;
     }
 
     DebugLog_Write(
@@ -99,9 +128,36 @@ void BindingActions_ApplyForPad(int padIndex, BindAction a, uint16_t hid)
     BindingActions_ApplyForPadInternal(padIndex, a, hid, true);
 }
 
-void BindingActions_AppendForPad(int padIndex, BindAction a, uint16_t hid)
+void BindingActions_AppendForPad(int padIndex, BindAction a, uint16_t hid, bool compound)
 {
-    BindingActions_ApplyForPadInternal(padIndex, a, hid, false);
+    BindingActions_ApplyForPadInternal(padIndex, a, hid, false, compound);
+}
+
+bool BindingActions_IsCompoundForPad(int padIndex, BindAction a, uint16_t hid)
+{
+    if (!hid || !BindingAction_IsAnalog(a)) return false;
+    AxisKeys keys;
+    std::uint8_t mask;
+    if (BindingAction_IsStickDirection(a))
+    {
+        const auto binding = Bindings_GetAxisForPad(padIndex, StickAxis(a));
+        const bool minus = StickMinus(a);
+        keys = minus ? binding.minusHids : binding.plusHids;
+        mask = minus ? binding.minusCompound : binding.plusCompound;
+    }
+    else
+        keys = Bindings_GetTriggerKeysForPad(padIndex, TriggerForAction(a), &mask);
+    const auto found = std::find(keys.begin(), keys.end(), hid);
+    return found != keys.end() && (mask & (1u << (found - keys.begin())));
+}
+
+void BindingActions_MoveAnalogForPad(int padIndex, BindAction a, uint16_t from, uint16_t to)
+{
+    if (!BindingAction_IsAnalog(a)) return;
+    const bool moved = BindingAction_IsStickDirection(a)
+        ? Bindings_MoveAxisKeyForPad(padIndex, StickAxis(a), StickMinus(a), from, to)
+        : Bindings_MoveTriggerKeyForPad(padIndex, TriggerForAction(a), from, to);
+    if (moved) RealtimeLoop_NotifyInputChanged();
 }
 
 void BindingActions_Apply(BindAction a, uint16_t hid)
@@ -190,6 +246,14 @@ int BindingActions_CollectByHidForPad(int padIndex, uint16_t hid, BindAction* ou
             return count >= maxActions;
         };
 
+#if defined(HALLJOY_RUST_MAPPING)
+    static_assert(static_cast<unsigned>(BindAction::Btn_DR) == 24);
+    auto mask = Bindings_ActionMaskForPad(padIndex, hid);
+    while (mask) {
+        if (add(static_cast<BindAction>(std::countr_zero(mask)))) break;
+        mask &= mask - 1;
+    }
+#else
     // Axes
     auto ax = [&](Axis a, BindAction minusA, BindAction plusA) -> bool
         {
@@ -238,7 +302,42 @@ int BindingActions_CollectByHidForPad(int padIndex, uint16_t hid, BindAction* ou
     if (bt(GameButton::DpadDown, BindAction::Btn_DD)) return count;
     if (bt(GameButton::DpadLeft, BindAction::Btn_DL)) return count;
     if (bt(GameButton::DpadRight, BindAction::Btn_DR)) return count;
+#endif
 
+    return count;
+}
+
+int BindingActions_Visible(uint16_t hid, int pads, int hiddenPad, BindAction hiddenAction,
+    DisplayedBinding (&out)[4])
+{
+    if (!halljoy::keycode::IsSupported(hid)) return 0;
+    pads = std::clamp(pads, 0, 4);
+    unsigned note = 0;
+#ifndef HALLJOY_DISABLE_MIDI
+    const auto midi = halljoy::midi::Get();
+    if (midi->enabled) note = midi->keys[hid];
+    if (note && hiddenPad >= 0 && hiddenAction == BindingAction_Midi(note - 1)) note = 0;
+#endif
+    int count = 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    uint32_t masks[4]{};
+    for (int pad = 0; pad < pads; ++pad)
+        masks[pad] = Bindings_ActionMaskForPad(pad, hid);
+    const auto badges = halljoy_remap_visible_v1(masks, static_cast<unsigned>(hiddenPad),
+        static_cast<unsigned>(hiddenAction), note);
+    for (unsigned i = 0; i < badges.gamepads; ++i)
+        out[count++] = {badges.pads[i], static_cast<BindAction>(badges.actions[i])};
+    note = badges.midi;
+#else
+    for (int pad = 0; pad < pads && count < 4; ++pad) {
+        BindAction actions[4]{};
+        const int n = BindingActions_CollectByHidForPad(pad, hid, actions, 4);
+        for (int i = 0; i < n && count < 4; ++i)
+            if (pad != hiddenPad || actions[i] != hiddenAction)
+                out[count++] = {pad, actions[i]};
+    }
+#endif
+    if (note && count < 4) out[count++] = {0, BindingAction_Midi(note - 1)};
     return count;
 }
 

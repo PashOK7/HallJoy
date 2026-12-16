@@ -49,7 +49,11 @@ struct MotionTrace {
 struct AttackState {
     bool blocked = true, down = false, timed = false, moving = false;
     bool previousObserved = false, onsetKnown = false;
+#if defined(HALLJOY_RUST_MAPPING)
+    float previous = 0, anchor = 0, onsetDepth = 0;
+#else
     int previous = 0, anchor = 0, onsetDepth = 0;
+#endif
     std::uint64_t observedUs = 0, anchorUs = 0, onsetUs = 0;
     unsigned observations = 0;
     std::uint8_t velocity = 0;
@@ -61,6 +65,7 @@ struct Input {
     bool snapshot = false;
     bool timestampKnown = true;
     bool acquiredUnchanged = false; // Real unchanged publication, never a consumer wake.
+    float depth = -1.0f;
 };
 struct AttackContext {
     std::uint64_t source = 0, connection = 0, sequence = 0;
@@ -81,9 +86,10 @@ struct RustTouchConfig {
     std::array<unsigned,5> speed;
     std::array<int,5> level;
 };
-static_assert(sizeof(RustTouchConfig)==60 && sizeof(Input)==8);
+static_assert(sizeof(RustTouchConfig)==60 && sizeof(Input)==12);
 static_assert(sizeof(AttackState)==96 && offsetof(AttackState,last)==56);
 static_assert(sizeof(MotionTrace)==352 && offsetof(MotionTrace,onsetUs)==328);
+extern "C" std::uint8_t halljoy_midi_pressure(float depth) noexcept;
 extern "C" std::uint8_t halljoy_midi_velocity(unsigned speed, const RustTouchConfig* config) noexcept;
 extern "C" bool halljoy_midi_observe(AttackState* key, const RustTouchConfig* config,
     std::uint64_t timeUs, const Input* input, std::uint64_t* sparse, MotionTrace* trace) noexcept;
@@ -115,7 +121,7 @@ inline std::uint8_t VelocityForSpeed(unsigned speedMilli, const Profile& config)
 inline void SeedReleased(AttackState& key, const Profile& config, int depth) noexcept {
     if (depth <= config.releaseMilli) {
         key.blocked = false;
-        key.previous = key.anchor = depth;
+        key.previous = key.anchor = static_cast<decltype(key.previous)>(depth);
     }
 }
 #if defined(HALLJOY_RUST_MAPPING)
@@ -242,8 +248,9 @@ inline bool ObserveAttack(AttackState& key, const Profile& config, std::uint64_t
         key.last.quality = !intervalKnown ? TouchQuality::UnresolvedTiming :
             !measured || gap ? TouchQuality::SparseInterval :
             input.snapshot ? TouchQuality::SnapshotMotion : TouchQuality::CapturedMotion;
-        if (key.last.quality >= TouchQuality::SparseInterval) ++sparseAttacks;
-        key.velocity = VelocityForSpeed(key.last.speedMilli, config);
+        const bool useCurveEnd = key.last.quality >= TouchQuality::SparseInterval;
+        if (useCurveEnd) ++sparseAttacks;
+        key.velocity = VelocityForSpeed(useCurveEnd ? FullVelocitySpeed(config) : key.last.speedMilli, config);
         key.last.velocity = key.velocity;
         key.down = true;
     }

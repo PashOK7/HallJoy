@@ -35,6 +35,21 @@ def native(status):
 
 
 class PromotionTests(unittest.TestCase):
+    def test_shared_stream_layout_keeps_both_boards_and_one_predicate_per_pid(self):
+        group = {"id": "RongYuanStream", "protocol": 22, "flag": 2, "models": []}
+        data = {"groups": [group]}
+        key = ("HATOR", "Skyfall 80 MAG Ultra 8K")
+        route = "RongYuanStream:0884A952116B4BCF"
+        ids = [f"{route}:{pid}:{board}:379A" for pid in ("1803", "1809") for board in (2853, 2856)]
+        promotion.update_notices(data, key, ids, [], False)
+        self.assertEqual([(r["board"], r["vid"]) for r in group["confirmed_devices"]],
+                         [(2853, 0x379a), (2856, 0x379a)] * 2)
+        self.assertEqual(promotion.notices.suppress_confirmed("", group).count("token=="), 2)
+        with self.assertRaises(ValueError):
+            promotion.update_notices(data, KEY, [route + ":1809:2857:379A"], [], False)
+        with self.assertRaises(ValueError):
+            promotion.notice_device(route + ":1809", key)
+
     def test_additional_route_suppresses_only_the_exact_pid(self):
         token = "ACC04304236981F1"
         route = {"protocol": 3, "tokens": [token]}

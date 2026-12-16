@@ -14,19 +14,23 @@ typedef struct HallJoyTabStripItem {
 typedef struct HallJoyTabStripFrame {
     RECT client;
     RECT page;
-    HBRUSH background;
-    HBRUSH highlight;
-    HPEN border;
-    HPEN accent;
     HFONT font;
+    int32_t caption_em;
+    int32_t caption_weight;
+    COLORREF background;
+    COLORREF highlight;
+    COLORREF border;
+    COLORREF accent;
     COLORREF text;
     COLORREF muted;
     float camera;
     int32_t selected;
 } HallJoyTabStripFrame;
 
-void halljoy_tab_strip_draw_v1(HDC target, const HallJoyTabStripFrame* frame,
+#ifdef __cplusplus
+bool halljoy_tab_strip_draw_v2(uint32_t token, const RECT* damage, const HallJoyTabStripFrame* frame,
     const HallJoyTabStripItem* items, uint32_t count);
+#endif
 
 #ifdef __cplusplus
 }

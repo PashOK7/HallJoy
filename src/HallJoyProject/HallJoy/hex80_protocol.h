@@ -86,6 +86,7 @@ struct Model
     std::uint16_t fixedTravelMax = 0;        // 0: read the scale with 02 96 24
     std::uint16_t rawDeadzone = 0;
     bool calibrationFinish = false;          // 03 96 19 is defined only for Hex80
+    std::uint16_t fallbackTravelMax = 0;      // Known factory scale when the metadata reply is absent
 };
 
 inline constexpr Model kHex80Model{

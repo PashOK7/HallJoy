@@ -7,6 +7,9 @@
 #include <string>
 #include <vector>
 #include "game_profile_rules.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_profiles_page.h"
+#endif
 #include "global_profiles.h"
 #include "app_paths.h"
 #include "file_name_policy.h"
@@ -25,6 +28,34 @@ namespace halljoy::profiles {
 inline std::wstring CatalogPath() { return (std::filesystem::path(AppPaths_DataRoot())/L"GameProfiles.ini").wstring(); }
 
 namespace detail {
+inline bool Publish(const std::wstring& from,const std::wstring& to,bool replace=false) {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_publish_profile_v1(from.data(),from.size(),to.data(),to.size(),replace);
+#else
+    return CopyFileW(from.c_str(),to.c_str(),!replace)!=FALSE;
+#endif
+}
+#if defined(HALLJOY_RUST_MAPPING)
+inline bool Encode(unsigned mode,const std::wstring& stage,const Catalog& catalog,
+                   const std::wstring& name={},void* context=nullptr,HjProfilesEmit emit=nullptr) {
+    std::wstring source;
+    if (mode) {
+        ini::ReadFile pinned(stage.c_str());
+        if (!pinned || !pinned.Text(source)) return false;
+    }
+    auto view=[](const std::wstring& s){return HjProfileText{s.data(),s.size()};};
+    std::vector<HjProfileRecord> rows;
+    rows.reserve(catalog.games.size()+catalog.shortcuts.size());
+    for (const auto& game:catalog.games)
+        rows.push_back({view(game.profile),view(game.exe),view(game.title),view(game.path),0});
+    for (const auto& key:catalog.shortcuts)
+        rows.push_back({view(key.profile),{},{},{},key.shortcut});
+    const HjProfileRequest request{view(stage),view(source),view(name),
+        {catalog.automatic,static_cast<unsigned>(catalog.focusLoss),catalog.notify,catalog.nextShortcut,catalog.autoShortcut},
+        rows.data(),rows.size()};
+    return halljoy_profile_encode_v1(mode,&request,context,emit);
+}
+#endif
 inline bool ReadFlag(const wchar_t* path, const wchar_t* key, bool& out) {
     std::wstring text;uint32_t v=0;
     if(!ini::Read(path,L"Profiles",key,text))return false;
@@ -43,6 +74,30 @@ inline bool ReadShortcut(const wchar_t* path, const wchar_t* section, const wcha
 // Unknown versions and damaged files are rejected and preserved by Session.
 inline bool ReadCatalog(const wchar_t* path,Catalog& result) {
     ini::ReadFile file(path); if(!file)return false;
+#if defined(HALLJOY_RUST_MAPPING)
+    std::wstring text;
+    if (!file.Text(text)) return false;
+    Catalog next;
+    unsigned flags[5]{};
+    auto emit=[](void* ctx,unsigned kind,const wchar_t* name,const wchar_t* exe,const wchar_t* title,
+                 const wchar_t* hint,unsigned code) noexcept -> bool {
+        try {
+            auto& out=*static_cast<Catalog*>(ctx);
+            if (GlobalProfiles_SanitizeName(name)!=name) return false;
+            if (kind) out.shortcuts.push_back({name,code});
+            else out.games.push_back({exe,title,name,hint});
+            return true;
+        } catch (...) { return false; }
+    };
+    if (!halljoy_catalog_read_v1(text.data(),text.size(),flags,&next,emit)) return false;
+    next.automatic=flags[0]!=0;
+    next.focusLoss=static_cast<FocusLoss>(flags[1]);
+    next.notify=flags[2]!=0;
+    next.nextShortcut=flags[3];
+    next.autoShortcut=flags[4];
+    result=std::move(next);
+    return true;
+#else
     std::wstring version,count;
     if(!ini::Read(path,L"Profiles",L"Version",version)||(version!=L"1"&&version!=L"2")||
        !ini::Read(path,L"Profiles",L"Count",count))return false;
@@ -78,6 +133,7 @@ inline bool ReadCatalog(const wchar_t* path,Catalog& result) {
     }
     if(v1)UpgradeV1Paths(next);
     result=std::move(next);return true;
+#endif
 }
 inline bool CatalogEqual(const Catalog& a,const Catalog& b) {
     if(a.automatic!=b.automatic||a.focusLoss!=b.focusLoss||a.notify!=b.notify||a.nextShortcut!=b.nextShortcut||
@@ -92,6 +148,11 @@ inline bool CatalogEqual(const Catalog& a,const Catalog& b) {
 inline bool SaveCatalog(const Catalog& catalog) {
     if(IniUtil_IsSessionReadOnly()||catalog.games.size()>kMaxRules||catalog.shortcuts.size()>kMaxProfileShortcuts)return false;
     const auto writer=[](const wchar_t* p,void* raw,DWORD* error) {
+#if defined(HALLJOY_RUST_MAPPING)
+        if(detail::Encode(0,p,*static_cast<const Catalog*>(raw)))return true;
+        if(error)*error=ERROR_WRITE_FAULT;
+        return false;
+#else
         const auto& c=*static_cast<const Catalog*>(raw);ini::WriteBatch b(p);
         auto put=[&](const std::wstring& s,const wchar_t* k,const std::wstring& v){return b.Put(s.c_str(),k,v.c_str(),p);};
         bool ok=put(L"Profiles",L"Version",L"2")&&put(L"Profiles",L"Automatic",c.automatic?L"1":L"0")&&
@@ -111,6 +172,7 @@ inline bool SaveCatalog(const Catalog& catalog) {
             ok=ok&&put(s,L"Profile",c.shortcuts[i].profile)&&put(s,L"Shortcut",std::to_wstring(c.shortcuts[i].shortcut));
         }
         return ok&&b.Finish(error);
+#endif
     };
     const auto validate=[](const wchar_t* p,void* raw,DWORD*) {
         Catalog c;return ReadCatalog(p,c)&&CatalogEqual(c,*static_cast<const Catalog*>(raw));
@@ -130,7 +192,13 @@ inline std::wstring UniqueName(const std::wstring& stem) {
     const auto clean=GlobalProfiles_SanitizeName(stem);
     const auto base=clean.empty()?std::wstring(L"Profile"):clean;
     if(NewName(base))return base;
-    for(int i=2;i<10000;++i){auto n=base+L" "+std::to_wstring(i);if(NewName(n))return n;}
+    for(int i=2;i<10000;++i){
+        auto suffix=L" "+std::to_wstring(i);
+        auto n=base.substr(0,FileNamePolicy_MaxStemLength()-suffix.size());
+        if(!n.empty()&&n.back()>=0xd800&&n.back()<=0xdbff)n.pop_back();
+        n+=suffix;
+        if(NewName(n))return n;
+    }
     return {};
 }
 // Copy without ever applying the browsed profile. Legacy pairs remain readable.
@@ -155,7 +223,12 @@ inline bool Duplicate(const std::wstring& source,const std::wstring& name,bool f
     }
     std::function<void()> prepared;BindingsSnapshot bs;
     ok=ok&&SettingsIni_PrepareProfile(stage.c_str(),prepared)&&Profile_PrepareIni((ini::HasBundle(stage.c_str())?stage:bindings).c_str(),bs);
+#if defined(HALLJOY_RUST_MAPPING)
+    if(ok)ok=detail::Publish(stage,settings);
+    if(ok)DeleteFileW(stage.c_str());
+#else
     if(ok)ok=MoveFileExW(stage.c_str(),settings.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
+#endif
     if(!ok) {DeleteFileW(stage.c_str());if(copiedBindings)DeleteFileW(bindings.c_str());}
     return ok;
 }
@@ -165,8 +238,8 @@ inline bool Archive(const std::wstring& name) {
         (name+L"-"+std::to_wstring(GetTickCount64()));
     std::error_code error;std::filesystem::create_directories(dir,error);if(error)return false;
     const auto s=GlobalProfiles_GetSettingsPath(name),b=GlobalProfiles_GetBindingsPath(name);
-    if(!CopyFileW(s.c_str(),(dir/L"settings.ini").c_str(),TRUE))return false;
-    return Same(s,b)||CopyFileW(b.c_str(),(dir/L"bindings.ini").c_str(),TRUE)!=FALSE;
+    if(!detail::Publish(s,(dir/L"settings.ini").wstring()))return false;
+    return Same(s,b)||detail::Publish(b,(dir/L"bindings.ini").wstring());
 }
 
 // ---------------------------------------------------------------------------
@@ -196,9 +269,14 @@ inline bool Export(const std::wstring& name,const Catalog& catalog,const std::ws
     }
     const auto stage=StagePath(L"Export");
     bool ok=CopyFileW(settings.c_str(),stage.c_str(),TRUE)!=FALSE;
+#if defined(HALLJOY_RUST_MAPPING)
+    if(ok)ok=Profile_WriteBindingsSnapshot(stage.c_str(),snapshot);
+    WritePrivateProfileStringW(nullptr,nullptr,nullptr,stage.c_str());
+    if(ok)ok=detail::Encode(1,stage,catalog,name);
+#else
     if(ok) {
         // Global-only sections never travel with a profile.
-        for(const wchar_t* s:{L"Window",L"InputOverlay",L"HallJoyExport"})WritePrivateProfileStringW(s,nullptr,nullptr,stage.c_str());
+        for(const wchar_t* s:{L"Window",L"InputOverlay",L"HallJoyExport",L"LinuxShortcuts",L"Profiles",L"FactoryReset"})WritePrivateProfileStringW(s,nullptr,nullptr,stage.c_str());
         WritePrivateProfileStringW(L"Main",L"ActiveGlobalProfile",nullptr,stage.c_str());
         ok=Profile_WriteBindingsSnapshot(stage.c_str(),snapshot);
     }
@@ -213,7 +291,8 @@ inline bool Export(const std::wstring& name,const Catalog& catalog,const std::ws
         ok=ok&&put(L"RuleCount",std::to_wstring(n));
     }
     WritePrivateProfileStringW(nullptr,nullptr,nullptr,stage.c_str()); // flush the profile API cache
-    ok=ok&&ValidBundle(stage)&&CopyFileW(stage.c_str(),target.c_str(),FALSE)!=FALSE;
+#endif
+    ok=ok&&ValidBundle(stage)&&detail::Publish(stage,target,true);
     DeleteFileW(stage.c_str());
     if(!ok&&error.empty())error=UiText(L"Could not write the export file.");
     return ok;
@@ -230,10 +309,19 @@ inline bool Import(const std::wstring& source,Imported& out,std::wstring& error)
     const auto stage=StagePath(L"Import");
     if(!CopyFileW(source.c_str(),stage.c_str(),TRUE)){error=UiText(L"Could not read the file.");return false;}
     bool ok=ValidBundle(stage);
-    std::wstring name;uint32_t count=0;
+    std::wstring name;
     if(ok) {
         ini::Read(stage.c_str(),L"HallJoyExport",L"Name",name,256);
         if(GlobalProfiles_SanitizeName(name).empty())name=std::filesystem::path(source).stem().wstring();
+#if defined(HALLJOY_RUST_MAPPING)
+        auto emit=[](void* context,unsigned,const wchar_t* profile,const wchar_t* exe,const wchar_t* title,
+                     const wchar_t* hint,unsigned) noexcept -> bool {
+            try {static_cast<Imported*>(context)->rules.push_back({exe,title,profile,hint});return true;}
+            catch (...) {return false;}
+        };
+        ok=detail::Encode(2,stage,{},name,&out,emit);
+#else
+        uint32_t count=0;
         ini::ReadUnsigned(stage.c_str(),L"HallJoyExport",L"RuleCount",kMaxRules,0,count);
         for(uint32_t i=0;i<count;++i) {
             Rule r;const auto k=std::to_wstring(i);
@@ -242,15 +330,21 @@ inline bool Import(const std::wstring& source,Imported& out,std::wstring& error)
             r.exe=std::wstring(FileName(r.exe));r.profile=L"x";
             if(ValidRule(r))out.rules.push_back(std::move(r));
         }
-        for(const wchar_t* s:{L"Window",L"InputOverlay",L"HallJoyExport"})WritePrivateProfileStringW(s,nullptr,nullptr,stage.c_str());
+        for(const wchar_t* s:{L"Window",L"InputOverlay",L"HallJoyExport",L"LinuxShortcuts",L"Profiles",L"FactoryReset"})WritePrivateProfileStringW(s,nullptr,nullptr,stage.c_str());
         WritePrivateProfileStringW(L"Main",L"ActiveGlobalProfile",nullptr,stage.c_str());
         WritePrivateProfileStringW(nullptr,nullptr,nullptr,stage.c_str());
-        ok=ValidBundle(stage);
+#endif
+        ok=ok&&ValidBundle(stage);
     }
     if(!ok){DeleteFileW(stage.c_str());error=UiText(L"This file is not a valid HallJoy profile.");return false;}
     out.name=UniqueName(name);
     for(auto& r:out.rules)r.profile=out.name;
+#if defined(HALLJOY_RUST_MAPPING)
+    ok=!out.name.empty()&&detail::Publish(stage,GlobalProfiles_GetSettingsPath(out.name));
+    if(ok)DeleteFileW(stage.c_str());
+#else
     ok=!out.name.empty()&&MoveFileExW(stage.c_str(),GlobalProfiles_GetSettingsPath(out.name).c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_WRITE_THROUGH)!=FALSE;
+#endif
     if(!ok){DeleteFileW(stage.c_str());error=UiText(L"Could not create the imported profile.");}
     return ok;
 }

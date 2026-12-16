@@ -310,7 +310,7 @@ std::vector<Candidate> Enumerate(bool log, unsigned* visible = nullptr) {
     const bool exact = status == HIDP_STATUS_SUCCESS &&
                        (caps.UsagePage == 0xffff || caps.UsagePage == 0xff00) &&
                        caps.Usage == 2 && caps.FeatureReportByteLength == 65 &&
-                       (!(shared9016 || mg::Hator65WiredUsb(a.VendorID,a.ProductID)) ||
+                       (!(shared9016 || mg::Hator1809Usb(a.VendorID,a.ProductID)) ||
                         RongYuanMi02Control(detail->DevicePath,caps));
     const bool jedelTravel=jedelUsb && status==HIDP_STATUS_SUCCESS &&
         mg::JedelTravelCollection(jedelInterface,caps.UsagePage,caps.Usage,caps.InputReportByteLength);
@@ -321,15 +321,15 @@ std::vector<Candidate> Enumerate(bool log, unsigned* visible = nullptr) {
           report5,exact,jedelTravel,jedelNamed);
       SupportLog_Evidence(line,true);
     }
-    if(mg::Akko5075Usb(a.VendorID,a.ProductID) && log) {
+    if((mg::Akko5075Usb(a.VendorID,a.ProductID) || mg::Akko5075V3Usb(a.VendorID,a.ProductID)) && log) {
       char line[196]{};
       _snprintf_s(line,_TRUNCATE,"evidence.akko5075.collection page=%04x usage=%04x feature=%u input=%u control_match=%u travel_match=%u",
           caps.UsagePage,caps.Usage,caps.FeatureReportByteLength,caps.InputReportByteLength,exact,input);
       SupportLog_Evidence(line,true);
     }
-    if(mg::Hator65WiredUsb(a.VendorID,a.ProductID) && log) {
+    if(mg::Hator1809Usb(a.VendorID,a.ProductID) && log) {
       char line[192]{};
-      _snprintf_s(line,_TRUNCATE,"evidence.hator65.collection page=%04x usage=%04x feature=%u input=%u control_match=%u travel_match=%u",
+      _snprintf_s(line,_TRUNCATE,"evidence.hator1809.collection page=%04x usage=%04x feature=%u input=%u control_match=%u travel_match=%u",
           caps.UsagePage,caps.Usage,caps.FeatureReportByteLength,caps.InputReportByteLength,exact,input);
       SupportLog_Evidence(line,true);
     }
@@ -417,7 +417,7 @@ std::vector<Candidate> Enumerate(bool log, unsigned* visible = nullptr) {
     else if(Shared9016Usb(c.attributes.VendorID,c.attributes.ProductID))
       SupportLog_Event(c.urxNamed?"urx_core75he.input_pair_count":"rongyuan.9016_input_pair_count",
                        matches,SupportLog_Data(1));
-    else if(mg::Akko5075Usb(c.attributes.VendorID,c.attributes.ProductID))
+    else if(mg::Akko5075Usb(c.attributes.VendorID,c.attributes.ProductID) || mg::Akko5075V3Usb(c.attributes.VendorID,c.attributes.ProductID))
       SupportLog_Event("akko5075.input_pair_count",matches,SupportLog_Data(1));
   }
   // Prefer USB whenever both the keyboard and its idle receiver are present.
@@ -557,7 +557,7 @@ public:
         SetLastError(ERROR_INVALID_DATA);
       return ok;
     }
-    const bool allowMissingMetadata=optional && (board==3719 || Jedel() || UrxCore75He() || Fun60Max() || Hator65Wired() || (board && mg::Akko5075Usb(VendorId(),ProductId())));
+    const bool allowMissingMetadata=optional && (board==3719 || Jedel() || UrxCore75He() || Fun60Max() || Hator1809Wired() || (board && AllowsFactoryFallback()));
     auto tx = request;
     if (!Send(tx)){
       if(!allowMissingMetadata)poisoned=true;
@@ -577,7 +577,7 @@ public:
       if (valid(reply))
         return true;
     } while (!g_stop.load() && GetTickCount64() < deadline);
-    if(mg::Akko5075Usb(VendorId(),ProductId())){
+    if(Akko5075Wired() || mg::Akko5075V3Usb(VendorId(),ProductId())){
       char line[156]{};
       _snprintf_s(line,_TRUNCATE,"evidence.akko5075.reply_timeout request=%02x report_id=%02x reply_cmd=%02x board=%u",
           request[1],reply[0],reply[1],board);
@@ -605,22 +605,47 @@ public:
     return HidD_SetNumInputBuffers(input.v,128) && HidD_FlushQueue(input.v);
   }
   bool Enable() {
+#if defined(HALLJOY_RUST_MAPPING)
+    if(!Receiver()){
+      mg::Report command{};
+      halljoy_ry_wired_start(&enabled,command.data());
+      return Send(command);
+    }
+#endif
     auto command=Command(0x1b,1);
     enabled=true; // Also restore if a timed-out write reached the device.
     return Send(command);
   }
   void DisableStream(bool final=false){
-    if(!enabled)return;
+    mg::Report disable{};
+#if defined(HALLJOY_RUST_MAPPING)
+    if(!Receiver()){
+      if(!halljoy_ry_wired_stop(&enabled,disable.data()))return;
+    }else
+#endif
+    {
+      if(!enabled)return;
+      disable=Command(0x1b,0);
+    }
     const bool cleanup=radioIo.cleanup;const unsigned timeout=radio.timeoutUs;
-    radioIo.cleanup=true;radio.timeoutUs=100000;auto disable=Command(0x1b,0);
-    const bool restored=candidate.receiver && final?radio.EndStream(disable):Send(disable);if(restored)enabled=false;
+    radioIo.cleanup=true;radio.timeoutUs=100000;
+    const bool restored=candidate.receiver && final?radio.EndStream(disable):Send(disable);
+#if defined(HALLJOY_RUST_MAPPING)
+    if(!Receiver())halljoy_ry_wired_finish_stop(&enabled,restored);
+    else
+#endif
+    if(restored)enabled=false;
     radioIo.cleanup=cleanup;radio.timeoutUs=timeout;
     if(Fun60Max())SupportLog_Event("fun60_max.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
-    if(Hator65Wired())SupportLog_Event("hator65.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
+    if(Hator1809Wired())SupportLog_Event("hator1809.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
     if(board==3719)SupportLog_Event("womier.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
     if(Fun87He())SupportLog_Event("fun87_he.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
-    else if(mg::Akko5075Usb(VendorId(),ProductId()))
+    else if(Akko5075Wired())
       SupportLog_Event("akko5075.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
+    if(Fun60UltraHe())SupportLog_Event("fun60_ultra_he.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
+    if(Ronin())SupportLog_Event("ronin.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
+    if(GamaKayTk75Tmr4226())SupportLog_Event("gamakay_tk75_tmr.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
+    if(M1V5TmrUk())SupportLog_Event("m1_v5_tmr_uk.stream_cleanup",restored,SupportLog_Win32(restored?0:GetLastError()));
     if(candidate.receiver){
       const auto savedError=GetLastError();
       char line[192]{};_snprintf_s(line,_TRUNCATE,
@@ -633,7 +658,7 @@ public:
   unsigned VendorId() const {return candidate.attributes.VendorID;}
   unsigned ProductId() const {return candidate.attributes.ProductID;}
   mg::Report Command(std::uint8_t op,std::uint8_t a=0,std::uint8_t b=0,std::uint8_t page=0) const {
-    return VendorId()==0x379a && (ProductId()==0x1803 || ProductId()==0x1804 || Hator65Wired())
+    return VendorId()==0x379a && (ProductId()==0x1803 || ProductId()==0x1804 || Hator1809Wired())
         ?mg::HatorRequest(op,a,b,page):mg::Request(op,a,b,page);
   }
   bool Match(const mg::Report& r) {
@@ -656,7 +681,23 @@ public:
       mg::Find(mg::Board(r),candidate.attributes.VendorID,candidate.attributes.ProductID);}
   bool Receiver() const{return candidate.receiver;}
   bool Jedel() const{return !Receiver() && mg::JedelKl166Board(board,VendorId(),ProductId());}
-  bool Hator65Wired() const{return !Receiver() && mg::Hator65WiredUsb(VendorId(),ProductId());}
+  bool Akko5075V3() const{return !Receiver() && mg::Akko5075V3Board(board,VendorId(),ProductId());}
+  bool Akko5075Wired() const{return !Receiver() &&
+      ((mg::Akko5075Usb(VendorId(),ProductId()) && !M1V5TmrWired()) || Akko5075V3());}
+  bool M1V5TmrWired() const{return !Receiver() && mg::M1V5TmrBoard(board,VendorId(),ProductId());}
+  bool M1V5TmrUk() const{return !Receiver() && mg::M1V5TmrUkBoard(board,VendorId(),ProductId());}
+  bool Fun60UltraHe() const{return !Receiver() && mg::Fun60UltraHeBoard(board,VendorId(),ProductId());}
+  bool GamaKayTk75Tmr4226() const{return !Receiver() && mg::GamaKayTk75Tmr4226Board(board,VendorId(),ProductId());}
+  const std::uint16_t* roninKeys = nullptr;
+  bool Ronin() const {
+#if defined(HALLJOY_RUST_MAPPING)
+    return roninKeys != nullptr;
+#else
+    return !Receiver() && VendorId()==0x3151 && ProductId()==0x5029 && (board==3669 || board==3934);
+#endif
+  }
+  bool AllowsFactoryFallback() const{return Ronin() || Akko5075Wired() || M1V5TmrWired() || Fun60UltraHe() || GamaKayTk75Tmr4226();}
+  bool Hator1809Wired() const{return !Receiver() && mg::Hator1809Usb(VendorId(),ProductId());}
   bool Fun60Max() const{return !Receiver() && mg::Fun60MaxBoard(board,VendorId(),ProductId());}
   bool Fun87He() const{return !Receiver() && mg::Fun87HeBoard(board,VendorId(),ProductId());}
   bool UrxCore75He() const{return !Receiver() && mg::UrxCore75HeBoard(board,VendorId(),ProductId());}
@@ -664,6 +705,7 @@ public:
   bool JedelAlternate() const{return candidate.jedelAlternate;}
   bool StreamFirstReceiver() const{return Receiver() && halljoy::ry_receiver::StreamFirstTrial(VendorId(),ProductId(),board);}
   const char* ReceiverEvidenceName() const {
+    if(board==4226)return "gamakay_tk75_tmr";
     return halljoy::ry_receiver::Fun60MaxTrial(VendorId(),ProductId(),board) ? "fun60_max" : "he108";
   }
   void ObserveTravel(unsigned slot,unsigned raw){
@@ -686,7 +728,7 @@ public:
       peakHeld=std::max(peakHeld,heldCount);
       char line[144]{};
       _snprintf_s(line,_TRUNCATE,"evidence.%s.travel simultaneous_max=%u releases=%u",
-          board==3719?"womier":UrxCore75He()?"urx_core75he":Fun60Max()?"fun60_max":Hator65Wired()?"hator65":Fun87He()?"fun87_he":"akko5075",peakHeld,releases);
+          board==3719?"womier":UrxCore75He()?"urx_core75he":Fun60Max()?"fun60_max":Hator1809Wired()?"hator1809":Fun87He()?"fun87_he":Fun60UltraHe()?"fun60_ultra_he":Ronin()?"ronin":GamaKayTk75Tmr4226()?"gamakay_tk75_tmr":"akko5075",peakHeld,releases);
       SupportLog_Evidence(line,true);
     }
   }
@@ -810,6 +852,9 @@ bool Proof(Session &s) {
     return false;
   s.model = s.Model(r);
   s.board = mg::Board(r);
+#if defined(HALLJOY_RUST_MAPPING)
+  if(!s.Receiver())s.roninKeys=halljoy_ry_ronin_keys(s.board,s.VendorId(),s.ProductId());
+#endif
   if(s.Receiver() && s.Radio().bootstrap.attempted){
     const auto& bootstrap=s.Radio().bootstrap;char line[192]{};
     _snprintf_s(line,_TRUNCATE,"evidence.rongyuan.rf bootstrap revision=1 confirmed=%u unprimed=%u fallback=%u stage=%u",
@@ -840,7 +885,7 @@ bool Proof(Session &s) {
   }
   mg::Report features{};
   // Old firmware has no E6 reply marker: use its documented version scale.
-  s.Query(
+  if(!s.Akko5075V3() && !s.M1V5TmrUk())s.Query(
       s.Command(0xe6), features,
       [](const auto &x) { return x[1] == 0xe6 && x[2] == 0xaa; }, true);
   s.units = mg::ModelUnits(*s.model, version, features);
@@ -854,7 +899,7 @@ bool Proof(Session &s) {
 }
 bool Map(Session &s) {
   mg::Matrix assigned{};
-  const bool akko5075=mg::Akko5075Usb(s.VendorId(),s.ProductId());
+  const bool factoryFallback=s.AllowsFactoryFallback();
   const bool urx=s.UrxCore75He();
   const bool fun60Max=s.Fun60Max();
   if(s.StreamFirstReceiver()){
@@ -871,8 +916,23 @@ bool Map(Session &s) {
   }else{
     const bool keydous=s.Receiver() && rftrace::Matches(s.VendorId(),s.ProductId(),s.board);
     const auto readAssignments=[&]{
+      const bool optional=(s.board==3719 || factoryFallback || s.Jedel() || urx || fun60Max || s.Hator1809Wired()) && !s.Receiver();
+#if defined(HALLJOY_RUST_MAPPING)
+      struct Transport { Session& session; bool optional; } transport{s, optional};
+      return halljoy_ry_assignments_v1(&transport, [](void* opaque, std::uint8_t op,
+          std::uint8_t a, std::uint8_t b, std::uint8_t page, std::uint8_t* output) {
+        auto& io = *static_cast<Transport*>(opaque);
+        mg::Report reply{};
+        const auto valid = [op](const mg::Report& r) {
+          return op == 0x84 ? r[1] == 0x84 && r[2] < 8 : mg::ValidAssignments(r);
+        };
+        if (!io.session.Query(io.session.Command(op,a,b,page), reply, valid, io.optional))
+          return false;
+        std::copy(reply.begin(),reply.end(),output);
+        return true;
+      }, assigned.data());
+#else
       mg::Report r{};
-      const bool optional=(s.board==3719 || akko5075 || s.Jedel() || urx || fun60Max || s.Hator65Wired()) && !s.Receiver();
       if(!s.Query(s.Command(0x84,255),r,[](const auto& x){return x[1]==0x84 && x[2]<8;},optional))return false;
       const auto profile=r[2];
       for(unsigned page=0;page<8;++page){
@@ -880,6 +940,7 @@ bool Map(Session &s) {
         std::copy(r.begin()+1,r.end(),assigned.begin()+64*page);
       }
       return true;
+#endif
     };
     if((keydous && !s.Radio().ResponseSyncActive()) || !readAssignments()){
       if(s.board==3719 && !s.Receiver()){
@@ -889,16 +950,20 @@ bool Map(Session &s) {
       }else if(s.Jedel()) {
         assigned=s.model->matrix;
         SupportLog_Evidence("evidence.jedel_kl166 mapping=factory reason=assignment_metadata_unavailable",true);
-      }else if(akko5075) {
+      }else if(factoryFallback) {
         assigned=s.model->matrix;
-        SupportLog_Evidence(s.Fun87He()?"evidence.fun87_he mapping=factory reason=assignment_metadata_unavailable":
+        SupportLog_Evidence(s.M1V5TmrWired()?"evidence.m1_v5_tmr mapping=factory reason=assignment_metadata_unavailable":
+            s.Fun87He()?"evidence.fun87_he mapping=factory reason=assignment_metadata_unavailable":
+            s.Fun60UltraHe()?"evidence.fun60_ultra_he mapping=factory reason=assignment_metadata_unavailable":
+            s.Ronin()?"evidence.ronin mapping=factory reason=assignment_metadata_unavailable":
+            s.GamaKayTk75Tmr4226()?"evidence.gamakay_tk75_tmr mapping=factory reason=assignment_metadata_unavailable":
             "evidence.akko5075 mapping=factory reason=assignment_metadata_unavailable",true);
       }else if(fun60Max){
         assigned=s.model->matrix;
         SupportLog_Evidence("evidence.fun60_max mapping=factory reason=assignment_metadata_unavailable",true);
-      }else if(s.Hator65Wired()){
+      }else if(s.Hator1809Wired()){
         assigned=s.model->matrix;
-        SupportLog_Evidence("evidence.hator65 mapping=factory reason=assignment_metadata_unavailable",true);
+        SupportLog_Evidence("evidence.hator1809 mapping=factory reason=assignment_metadata_unavailable",true);
       }else if(urx){
         assigned=s.model->matrix;
         SupportLog_Evidence("evidence.urx_core75he mapping=factory reason=assignment_metadata_unavailable",true);
@@ -915,7 +980,11 @@ bool Map(Session &s) {
   g_slotFactory = {};
   g_slotAssigned = {};
   for (unsigned slot = 0; slot < 128; ++slot) {
-    const auto factory = mg::ModelKey(*s.model,s.model->matrix.data() + slot * 4);
+    const auto factory = s.roninKeys ? s.roninKeys[slot] :
+        mg::ModelKey(*s.model,s.model->matrix.data() + slot * 4);
+#if !defined(HALLJOY_RUST_MAPPING)
+    if(s.Ronin() && slot==10)continue;
+#endif
     if (!factory)
       continue;
     const auto* assignment = assigned.data() + slot * 4;
@@ -952,11 +1021,15 @@ bool Map(Session &s) {
       halljoy::layout_identity::Token("rongyuan-stream", s.model->product);
   const bool layoutPublished=token && halljoy::native_layout::Publish(token,keys.data(),count);
   if(token && !layoutPublished){
-    if(!s.Jedel() && !akko5075 && !urx && !fun60Max && !s.Hator65Wired() && s.board!=3719 && (s.VendorId()!=0x379a || !mg::HatorUltima(s.board)) &&
+    if(!s.Jedel() && !factoryFallback && !urx && !fun60Max && !s.Hator1809Wired() && s.board!=3719 && (s.VendorId()!=0x379a || !mg::HatorUltima(s.board)) &&
        !s.StreamFirstReceiver() && !rftrace::Matches(s.VendorId(),s.ProductId(),s.board))return false;
     SupportLog_Evidence(s.Jedel()?"evidence.jedel_kl166 layout_cache=unavailable analog_continues=1":
         s.Fun87He()?"evidence.fun87_he layout_cache=unavailable analog_continues=1":
-        akko5075?"evidence.akko5075 layout_cache=unavailable analog_continues=1":
+        s.Fun60UltraHe()?"evidence.fun60_ultra_he layout_cache=unavailable analog_continues=1":
+        s.M1V5TmrWired()?"evidence.m1_v5_tmr layout_cache=unavailable analog_continues=1":
+        s.Ronin()?"evidence.ronin layout_cache=unavailable analog_continues=1":
+        s.GamaKayTk75Tmr4226()?"evidence.gamakay_tk75_tmr layout_cache=unavailable analog_continues=1":
+        factoryFallback?"evidence.akko5075 layout_cache=unavailable analog_continues=1":
         urx?"evidence.urx_core75he layout_cache=unavailable analog_continues=1":
         fun60Max?"evidence.fun60_max layout_cache=unavailable analog_continues=1":
         s.board==3719?"evidence.womier layout_cache=unavailable analog_continues=1":s.VendorId()==0x379a?"evidence.hator layout publish_failed=1 analog_continues=1":
@@ -973,17 +1046,17 @@ bool Map(Session &s) {
 bool Publish(const mg::Sample& sample, const mg::Model& model, std::uint64_t now, std::uint16_t& hid, unsigned& milli, bool stream=true, bool retainWhileOnline=false) {
   hid=0;milli=0;
   if(sample.raw>6*g_units.load())return false;
-  if(!mg::ModelKey(model,model.matrix.data()+sample.slot*4))return true; // Known non-key/encoder slots never become analog keys.
+  if(!g_slotFactory[sample.slot])return true; // Known non-key/encoder slots never become analog keys.
   const auto id=static_cast<std::uint8_t>(sample.slot+1);
-  const auto value=mg::Normalize(sample.raw,g_units.load(),model.rangeUm);
-  g_factory.Publish(id,value,now,retainWhileOnline);
-  g_assigned.Publish(id,value,now,retainWhileOnline);
+  const auto value=mg::Depth(sample.raw,g_units.load(),model.rangeUm);
+  g_factory.PublishDepth(id,value,now,retainWhileOnline);
+  g_assigned.PublishDepth(id,value,now,retainWhileOnline);
   if(stream) {
     g_reconcile.Stream(sample.slot,static_cast<std::uint16_t>(sample.raw));
     if(sample.raw && ReconcileEvent())SetEvent(ReconcileEvent());
   }
   hid=(Remapped()?g_slotAssigned:g_slotFactory)[sample.slot];
-  milli=std::min<unsigned>(value,1000);
+  milli=static_cast<unsigned>(value*1000.0f+0.5f);
   g_last.store(now);++g_ok;return true;
 }
 // The 3719 producer reads E5 FE as four LE16 pages. Deltas stay on the HID
@@ -1112,7 +1185,7 @@ void ApplyWomierPages(ReconcilerContext& ctx,bool& awaitingTravel) {
       session.WomierTable(slot,raw,superseded,frame.requestedUs);
       if(superseded)continue;
       const auto previous=g_factory.PhysicalMilli(static_cast<std::uint8_t>(slot+1));
-      if(previous!=mg::Normalize(raw,ctx.units,session.model->rangeUm) || awaitingTravel){
+      if(previous!=mg::Depth(raw,ctx.units,session.model->rangeUm) || awaitingTravel){
         std::uint16_t hid=0;
         unsigned milli=0;
         if(!Publish({slot,raw},*session.model,now,hid,milli,false))continue;
@@ -1579,10 +1652,11 @@ bool RunReceiver(const Candidate& c,bool& identityRejected) {
       }
     }
     {std::lock_guard<std::mutex> lock(stream.publication);
+      const auto acceptedSlots=stream.order.Mask(page,ticket);
       for(unsigned i=0;i<32;++i) {
         const unsigned slot=page*32+i,value=values[i];
         if(!mg::Decode(s.model->matrix.data()+4*slot))continue;
-        const bool accepted=stream.order.Accept(page,i,ticket);
+        const bool accepted=(acceptedSlots&(1u<<i))!=0;
         if(trace)g_rfTrace.slots[slot].Table(value,accepted,g_rfTrace.pages[page].attempts,now);
         if(!accepted){++superseded;continue;}
         const unsigned published=stream.order.Current(slot);
@@ -1726,7 +1800,7 @@ bool BeginWired(Session& s,const Candidate& c,bool& identityRejected,bool& await
   // Wait for a physical slot, including a valid zero-depth report.
   g_wiredReportBytes.store(s.InputBytes());
   awaitingTravel=s.Jedel() || s.board==3719 || (s.board==2634 && s.ProductId()==0x5029) ||
-      mg::Akko5075Usb(s.VendorId(),s.ProductId()) || s.UrxCore75He() || s.Fun60Max() || s.Hator65Wired();
+      s.AllowsFactoryFallback() || s.UrxCore75He() || s.Fun60Max() || s.Hator1809Wired();
   if(s.Jedel())SupportLog_Event("jedel.stream_started",s.InputBytes(),SupportLog_Data(s.JedelAlternate()));
   if(awaitingTravel) {
     g_womierWaiting.store(s.board==3719);
@@ -1747,8 +1821,8 @@ bool ConsumeWired(Session& s,const unsigned char* report,unsigned done,bool& awa
     s.ObserveTravel(sample.slot,sample.raw);
     s.WomierInterrupt(sample.slot,sample.raw,sampleUs);
   }
-  if(published && (mg::Akko5075Usb(s.VendorId(),s.ProductId()) || s.UrxCore75He() || s.Fun60Max() || s.Hator65Wired()) &&
-      mg::ModelKey(*s.model,s.model->matrix.data()+4*sample.slot))
+  if(published && (s.AllowsFactoryFallback() || s.UrxCore75He() || s.Fun60Max() || s.Hator1809Wired()) &&
+      g_slotFactory[sample.slot])
     s.ObserveTravel(sample.slot,sample.raw);
   if(awaitingTravel && published && g_last.load()){
     awaitingTravel=false;
@@ -1842,6 +1916,7 @@ bool Run(const Candidate &c, bool &identityRejected, bool &accessBusy) {
     if(!published) {
       endReason=4;endError=ERROR_INVALID_DATA;
       if(s.Jedel())SupportLog_Event("jedel.invalid_input",done,SupportLog_Data(report[0]==5));
+      if(s.M1V5TmrUk())SupportLog_Event("m1_v5_tmr_uk.invalid_input",done,SupportLog_Data((report[0]==5?1u:0u)|(report[1]==0x1b?2u:0u)));
       ++g_bad;DebugLog_Write(L"[rongyuan.stream] invalid input bytes=%lu; session stopped",done);break;
     }
   }
@@ -2021,6 +2096,14 @@ halljoy::physical_analog::Publication::Value ReadPublished(
                             g_rfLiveness.Streaming());
   return publication.Read(hid,now,kFreshMs);
 }
+float GetDepth(std::uint16_t hid) {
+  if(!Owns(hid)) return 0.0f;
+  const auto& publication = Remapped() ? g_assigned : g_factory;
+  const auto now = GetTickCount64();
+  if(g_receiver.load())
+    return publication.ReadDepth(hid, now, halljoy::ry_receiver::Liveness::kFreshMs, g_rfLiveness.Streaming()).value;
+  return publication.ReadDepth(hid, now, kFreshMs).value;
+}
 std::uint16_t Get(std::uint16_t hid) {
   if(!Owns(hid))return 0;
   return ReadPublished(Remapped() ? g_assigned : g_factory,hid,GetTickCount64()).milli;
@@ -2124,7 +2207,7 @@ RongYuanStream_GetNativeBackendDescriptor() {
       &Connected,
       &Owns,
       &Get,
-      &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_assigned : g_factory).Observations(sink); }};
+      &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_assigned : g_factory).Observations(sink); }, nullptr, &GetDepth};
   return d;
 }
 

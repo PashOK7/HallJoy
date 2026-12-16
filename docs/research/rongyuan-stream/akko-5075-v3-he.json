@@ -1,0 +1,25 @@
+{
+  "board": 2807,
+  "vid": 12625,
+  "pid": 20527,
+  "brand": "Akko",
+  "model": "5075 V3 HE",
+  "product": "RY1B-2807",
+  "range_um": 3500,
+  "precision_enum": false,
+  "package": "Akko Cloud Driver v4 372.2.41 WIN20261113",
+  "package_sha256": "8f1214c68af5e3293d9afc0df3f5f380dedcd186491007ab7fb3eb526512e5b7",
+  "vendor_name": "ry5088_akko5075b_3m_8k_1k_1049es",
+  "vendor_class": "e5",
+  "parent": "i",
+  "geometry": "Common82_SG9000",
+  "matrix_sha256": "91d181135b507ff99de7390bc8ce1e03e231ca63f3012ae060e6e22b2767dbcc",
+  "sources": {
+    "index.14e69e81.js": "d7c1d507061b547a4887207b4b8f646df80a646daf3e5f653f04a9e2d4f29322",
+    "fd425c23.js": "6a9f0492318c446b020a4f83e73bb78374825efa8e35b6457285011f1dfa9f01",
+    "242cebcf.js": "03ec1553b0a59fb702a4e9bf30ca2b01c4295abea09270887384a6aac29eee8c",
+    "2161455e.js": "a5852457dbfd33b498f8e34128b233f61bc15a74bfa312d87dda8a850479b0a1"
+  },
+  "issue": "https://github.com/PashOK7/HallJoy/issues/16",
+  "tester_log_sha256": "d56af8f62d9ca254866e2b6bba9283ec9d23c650b7fe893bb3de0c92e5107cbc"
+}

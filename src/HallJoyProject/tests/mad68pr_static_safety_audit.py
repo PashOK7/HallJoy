@@ -224,12 +224,12 @@ require('[switch]$ExcludeMad68ProRNative' in uap_build and
         '--halljoy-require-no-uap' in native_build and '-ExcludeMad68ProRNative' not in native_build,
         'legacy build provenance must not override native production')
 require(backend_main.count('wooting_analog_uninitialise();') >= 2, 'UAP/Wooting cleanup path disabled')
-require('NativeAnalogBackends_ReadMilli(hidKeycode)' in backend_main and
+require('NativeAnalogBackends_ReadDepth(hidKeycode)' in backend_main and
         'Mad68ProR_GetNativeBackendDescriptor' in catalog,
         'MAD68 is not integrated into the common native analogue source path')
 require('ReadDigitalFallback01' not in backend_main,
         'digital depth emulation must be absent')
-require('result.milli = std::max' in registry and
+require('result.depth = std::max' in registry and
         'cache.wootingReady && (modeCode != 0 ||' in backend_main and
         'cache.providerV2Raw.owned.test(hidKeycode)' in backend_main,
         'registered native protocols do not preserve multi-analogue-device max arbitration')

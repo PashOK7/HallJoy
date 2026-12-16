@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "board": 4226,
+  "vid": 12625,
+  "pid": 20528,
+  "brand": "GamaKay",
+  "model": "TK75 TMR",
+  "product": "RY1B-3590",
+  "shared_geometry_of": 3590,
+  "range_um": 3300,
+  "precision_enum": false,
+  "version_seen": "ID4226_V400",
+  "vendor_name": "ry5088_jk_tk75_v6_us_a_3m_8k_8k",
+  "vendor_layout": "Common82_JK_TK75_US_A",
+  "source_base_url": "https://www.qmk.top/v4/js/",
+  "sources": {
+    ".local/research/gamakay-tk75-tmr-422x-20261212/index.0406f2f2.js": "262bf00883f949215b04502ef1371cd98cf515f6575264dad5813da8613056d2",
+    ".local/research/gamakay-tk75-tmr-422x-20261212/adc55c07.js": "9796818388c653b393bf40ddaf44e803db6a7a7fc2e8453f6958ca72ca7397ca",
+    ".local/research/gamakay-tk75-tmr-422x-20261212/ef7e0582.js": "478dc32526ec12c2d617a1184db6d3d7b17cdcca81cf712651820d7217dbac2f",
+    ".local/research/gamakay-tk75-tmr-422x-20261212/e28fba1a.js": "873649e26c7f0e4cce4e1c8efc87b06427cadadb5021c1186865fdf1c02625ac",
+    ".local/research/gamakay-tk75-tmr-422x-20261212/19feb1a8.js": "8240bbcdf2bbb7175587ce0e5c90d74b77e954abf258ffbf78c16c8cf58864a2",
+    ".local/research/gamakay-tk75-tmr-422x-20261212/efeb8224.js": "29d2e11028270596ec4f864ee3c35635efde04b860d5b473d55b62048e5f3030"
+  },
+  "matrix_sha256": "817fca3e11283d3dbc186aff0a62bc897492f3b3be1258240ab0b137250925ad"
+}

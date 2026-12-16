@@ -4,6 +4,9 @@
 #include <array>
 #include <cmath>
 #include "keyboard_layout.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_keyboard_window_layout.h"
+#endif
 
 inline constexpr const wchar_t* kKeyShapeProperty = L"HallJoyKeyShape";
 inline POINT KeyShape_Get(HWND key) {
@@ -11,8 +14,14 @@ inline POINT KeyShape_Get(HWND key) {
     return POINT{ (LONG)(packed & 65535), (LONG)(packed >> 16) };
 }
 inline std::array<POINT, 6> KeyShape_Points(const RECT& r, POINT notch) {
+#if defined(HALLJOY_RUST_MAPPING)
+    std::array<POINT, 6> points{};
+    halljoy_key_outline_points_v1(&r, notch.x, notch.y, points.data());
+    return points;
+#else
     return {{{r.left,r.top}, {r.right,r.top}, {r.right,r.bottom},
              {r.left+notch.x,r.bottom}, {r.left+notch.x,r.top+notch.y}, {r.left,r.top+notch.y}}};
+#endif
 }
 inline int KeyShape_InnerInset(const RECT& r, POINT notch) {
     return std::max(0,std::min({3,(int)(notch.y-1)/2,(int)(r.right-r.left-notch.x-1)/2}));

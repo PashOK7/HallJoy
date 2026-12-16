@@ -1,6 +1,9 @@
 // MIDI 1.0 touch engine. The Windows host owns acquisition and the output device.
 #[path = "midi_observations.rs"]
 mod observations;
+#[cfg(feature = "portable-hid-catalog")]
+#[path = "midi_desktop.rs"]
+pub mod desktop;
 const SPARSE: u32 = 3;
 const UNRESOLVED: u32 = 4;
 const MOTION_GAP_US: u64 = 50_000;
@@ -8,6 +11,7 @@ const POINTS: usize = 16;
 const HEAD: usize = 4;
 
 #[repr(C)]
+#[derive(Clone, PartialEq, Eq)]
 struct TouchConfig {
     version: u32,
     attack: i32,
@@ -99,9 +103,9 @@ struct AttackState {
     moving: bool,
     previous_observed: bool,
     onset_known: bool,
-    previous: i32,
-    anchor: i32,
-    onset_depth: i32,
+    previous: f32,
+    anchor: f32,
+    onset_depth: f32,
     observed_us: u64,
     anchor_us: u64,
     onset_us: u64,
@@ -119,9 +123,9 @@ impl Default for AttackState {
             moving: false,
             previous_observed: false,
             onset_known: false,
-            previous: 0,
-            anchor: 0,
-            onset_depth: 0,
+            previous: 0.0,
+            anchor: 0.0,
+            onset_depth: 0.0,
             observed_us: 0,
             anchor_us: 0,
             onset_us: 0,
@@ -139,34 +143,48 @@ struct Input {
     snapshot: bool,
     timestamp_known: bool,
     acquired_unchanged: bool,
+    depth: f32,
 }
 
-fn velocity_for_speed(speed: u32, config: &TouchConfig) -> u8 {
-    if config.version == 1 {
-        let reference = u64::from(config.full_speed.max(1));
-        let normalized = ((u64::from(speed) * 1000 + reference / 2) / reference).min(1000);
-        let segment = (normalized / 250).min(3) as usize;
-        let offset = normalized as i32 - segment as i32 * 250;
-        let low = config.level[segment];
-        let high = config.level[segment + 1];
-        let level = low + ((high - low) * offset + 125) / 250;
-        return (1 + (level * 126 + 500) / 1000) as u8;
+impl Input {
+    fn travel_in_milli_units(&self) -> f32 {
+        if self.depth >= 0.0 {
+            self.depth.min(1.0) * 1000.0
+        } else {
+            self.milli.clamp(0, 1000) as f32
+        }
     }
-    if speed < config.speed[0] {
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn halljoy_midi_pressure(depth: f32) -> u8 {
+    (f64::from(depth.clamp(0.0, 1.0)) * 127.0).round() as u8
+}
+
+fn velocity_for_speed(speed: f64, config: &TouchConfig) -> u8 {
+    if config.version == 1 {
+        let travel = (speed / f64::from(config.full_speed.max(1))).clamp(0.0, 1.0) * 4.0;
+        let segment = (travel as usize).min(3);
+        let fraction = travel - segment as f64;
+        let low = f64::from(config.level[segment]);
+        let high = f64::from(config.level[segment + 1]);
+        let level = low + (high - low) * fraction;
+        return (1.0 + level * (126.0 / 1000.0)).round() as u8;
+    }
+    if speed < f64::from(config.speed[0]) {
         return 0;
     }
-    let level = match config.speed.iter().position(|&point| point > speed) {
+    let level = match config.speed.iter().position(|&point| f64::from(point) > speed) {
         Some(high) => {
             let low = high - 1;
-            let width = u64::from(config.speed[high] - config.speed[low]);
-            let offset = u64::from(speed - config.speed[low]);
-            let rise = i64::from(config.level[high]) - i64::from(config.level[low]);
-            i64::from(config.level[low])
-                + (rise * offset as i64 + (width / 2) as i64) / width as i64
+            let fraction = (speed - f64::from(config.speed[low]))
+                / f64::from(config.speed[high] - config.speed[low]);
+            let level = f64::from(config.level[low]);
+            level + f64::from(config.level[high] - config.level[low]) * fraction
         }
-        None => i64::from(config.level[4]),
+        None => f64::from(config.level[4]),
     };
-    ((level * 127 + 500) / 1000) as u8
+    (level * (127.0 / 1000.0)).round() as u8
 }
 
 fn observe(
@@ -177,25 +195,26 @@ fn observe(
     sparse: &mut u64,
     mut trace: Option<&mut MotionTrace>,
 ) -> bool {
+    let depth = input.travel_in_milli_units();
+    let release = config.release as f32;
     if !input.available || (key.timed && input.timestamp_known && now < key.observed_us) {
         *key = AttackState::default();
         if let Some(trace) = trace {
             *trace = MotionTrace::default();
         }
-        if input.available && input.milli.clamp(0, 1000) <= config.release {
+        if input.available && depth <= release {
             key.blocked = false;
-            key.previous = input.milli.clamp(0, 1000);
+            key.previous = depth;
             key.anchor = key.previous;
         }
         return false;
     }
 
-    let depth = input.milli.clamp(0, 1000);
     if key.blocked {
         if let Some(trace) = trace.as_deref_mut() {
             *trace = MotionTrace::default();
         }
-        if depth > config.release {
+        if depth > release {
             return false;
         }
         key.blocked = false;
@@ -204,10 +223,10 @@ fn observe(
     }
 
     if key.down {
-        if depth <= config.release {
+        if depth <= release {
             if let Some(trace) = trace {
                 *trace = MotionTrace::default();
-                trace.add(depth, now, input);
+                trace.add(depth.round() as i32, now, input);
             }
             key.down = false;
             key.moving = false;
@@ -224,11 +243,11 @@ fn observe(
     }
 
     if let Some(trace) = trace.as_deref_mut() {
-        trace.add(depth, now, input);
+        trace.add(depth.round() as i32, now, input);
     }
     let rising = depth > key.previous;
-    let significant = depth - key.previous >= config.noise.max(1);
-    let reversed = key.previous - depth > config.noise;
+    let significant = depth - key.previous >= config.noise.max(1) as f32;
+    let reversed = key.previous - depth > config.noise as f32;
     let gap = key.timed && now.saturating_sub(key.observed_us) > MOTION_GAP_US;
     if reversed || gap {
         key.moving = false;
@@ -254,15 +273,15 @@ fn observe(
         }
     }
 
-    if rising && depth >= config.attack {
+    if rising && depth >= config.attack as f32 {
         let measured = key.observations >= 2 && now > key.anchor_us && input.timestamp_known;
         // A clipped first observation may hide a faster part of the stroke.
         let onset_selected = measured && key.onset_known && {
-            let onset = (key.anchor - key.onset_depth) as u64;
-            let tail = (depth - key.anchor) as u64;
+            let onset = f64::from(key.anchor - key.onset_depth);
+            let tail = f64::from(depth - key.anchor);
             onset > tail
-                && onset * 1_000_000 / (key.anchor_us - key.onset_us)
-                    > tail * 1_000_000 / (now - key.anchor_us)
+                && onset / (key.anchor_us - key.onset_us) as f64
+                    > tail / (now - key.anchor_us) as f64
         };
         let (start, start_us, end, end_us) = if onset_selected {
             (key.onset_depth, key.onset_us, key.anchor, key.anchor_us)
@@ -274,30 +293,30 @@ fn observe(
         let interval_known =
             input.timestamp_known && (measured || prior_timed) && end_us > start_us;
         let elapsed = if interval_known { end_us - start_us } else { 1 };
-        let distance = (end - start).max(0) as u32;
-        let speed = (u64::from(distance) * 1_000_000 + elapsed / 2) / elapsed;
+        let distance = f64::from((end - start).max(0.0));
+        let speed = distance * 1_000_000.0 / elapsed as f64;
         if let Some(trace) = trace {
-            trace.prior_depth = prior_depth;
+            trace.prior_depth = prior_depth.round() as i32;
             trace.prior_us = prior_us;
             trace.prior_timed = prior_timed;
-            trace.anchor_depth = key.anchor;
+            trace.anchor_depth = key.anchor.round() as i32;
             trace.anchor_us = key.anchor_us;
-            trace.start_depth = start;
+            trace.start_depth = start.round() as i32;
             trace.start_us = if interval_known { start_us } else { 0 };
-            trace.trigger_depth = depth;
+            trace.trigger_depth = depth.round() as i32;
             trace.trigger_us = now;
             trace.observations = key.observations;
             trace.measured = measured;
             trace.gap = gap;
             trace.reversed = reversed;
-            trace.onset_depth = key.onset_depth;
+            trace.onset_depth = key.onset_depth.round() as i32;
             trace.onset_us = key.onset_us;
             trace.onset_known = key.onset_known;
             trace.onset_selected = onset_selected;
-            trace.end_depth = end;
+            trace.end_depth = end.round() as i32;
             trace.end_us = end_us;
         }
-        let speed = speed.min(1_000_000_000) as u32;
+        let speed = speed.min(1_000_000_000.0);
         let quality = if !interval_known {
             UNRESOLVED
         } else if !measured || gap {
@@ -307,13 +326,16 @@ fn observe(
         } else {
             1
         };
-        if quality >= SPARSE {
+        let curve_speed = if quality >= SPARSE {
             *sparse += 1;
-        }
-        key.velocity = velocity_for_speed(speed, config);
+            f64::INFINITY
+        } else {
+            speed
+        };
+        key.velocity = velocity_for_speed(curve_speed, config);
         key.last = Report {
-            speed,
-            travel: distance,
+            speed: speed.round() as u32,
+            travel: distance.round() as u32,
             interval_us: if interval_known { elapsed } else { 0 },
             quality,
             velocity: u32::from(key.velocity),
@@ -322,7 +344,7 @@ fn observe(
         key.down = true;
     }
     // Consumer wakes without motion cannot create a new anchor.
-    if significant || reversed || !key.timed || depth <= config.release {
+    if significant || reversed || !key.timed || depth <= release {
         key.previous = depth;
         key.observed_us = now;
         key.timed = input.timestamp_known;
@@ -334,7 +356,7 @@ fn observe(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn halljoy_midi_velocity(speed: u32, config: *const TouchConfig) -> u8 {
     // The host passes a live configuration for the duration of this call.
-    unsafe { config.as_ref() }.map_or(0, |config| velocity_for_speed(speed, config))
+    unsafe { config.as_ref() }.map_or(0, |config| velocity_for_speed(f64::from(speed), config))
 }
 
 #[unsafe(no_mangle)]
@@ -415,10 +437,93 @@ unsafe extern "C" fn halljoy_midi_render_note(
     }
 }
 
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+
+    #[test]
+    fn sparse_and_unresolved_attacks_use_curve_end() {
+        let config = TouchConfig {
+            version: 2,
+            attack: 200,
+            release: 50,
+            noise: 2,
+            full_speed: 70_000,
+            speed: [0, 10_000, 30_000, 50_000, 70_000],
+            level: [0, 100, 300, 450, 600],
+        };
+        let input = |depth, timestamp_known| Input {
+            milli: 0,
+            available: true,
+            snapshot: false,
+            timestamp_known,
+            acquired_unchanged: false,
+            depth,
+        };
+        for timestamp_known in [true, false] {
+            let mut key = AttackState::default();
+            let mut sparse = 0;
+            observe(&mut key, &config, 1000, &input(0.0, true), &mut sparse, None);
+            observe(&mut key, &config, 101_000, &input(0.7, timestamp_known), &mut sparse, None);
+            assert_eq!(key.last.quality, if timestamp_known { SPARSE } else { UNRESOLVED });
+            if timestamp_known {
+                assert_eq!(key.last.interval_us, 100_000);
+                assert_eq!(key.last.speed, 7000);
+            }
+            assert_eq!(key.velocity, 76);
+            assert_eq!(sparse, 1);
+            observe(&mut key, &config, 102_000, &input(0.0, true), &mut sparse, None);
+            assert!(!key.down);
+        }
+
+        let mut key = AttackState::default();
+        let mut sparse = 0;
+        for (now, depth) in [(1000, 0.0), (6000, 0.1), (16_000, 0.2)] {
+            observe(&mut key, &config, now, &input(depth, true), &mut sparse, None);
+        }
+        assert_eq!(key.last.speed, 10_000);
+        assert_eq!(key.velocity, 13);
+        assert_eq!(sparse, 0);
+    }
+
+    #[test]
+    fn stroke_velocity_can_distinguish_two_depths_inside_one_permille_bucket() {
+        let config = TouchConfig {
+            version: 2,
+            attack: 150,
+            release: 40,
+            noise: 1,
+            full_speed: 70_000,
+            speed: [0, 59_500, 60_000, 60_500, 61_000],
+            level: [0, 0, 500, 1000, 1000],
+        };
+        let ends = [0.1598_f32, 0.1602_f32];
+        assert_eq!(ends.map(|depth| (depth * 1000.0).round()), [160.0; 2]);
+        let velocities = ends.map(|end| {
+            let mut key = AttackState::default();
+            let mut sparse = 0;
+            for (now, depth) in [(1000, 0.0), (2000, 0.1), (3000, end)] {
+                let input = Input {
+                    milli: 0,
+                    available: true,
+                    snapshot: false,
+                    timestamp_known: true,
+                    acquired_unchanged: false,
+                    depth,
+                };
+                observe(&mut key, &config, now, &input, &mut sparse, None);
+            }
+            assert_eq!(key.last.interval_us, 1000);
+            key.velocity
+        });
+        assert!(velocities[0] < velocities[1]);
+    }
+}
+
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::size_of::<TouchConfig>() == 60);
-    assert!(std::mem::size_of::<Input>() == 8);
+    assert!(std::mem::size_of::<Input>() == 12);
     assert!(std::mem::size_of::<AttackState>() == 96);
     assert!(std::mem::offset_of!(AttackState, last) == 56);
     assert!(std::mem::size_of::<MotionTrace>() == 352);

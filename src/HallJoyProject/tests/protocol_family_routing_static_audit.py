@@ -124,7 +124,7 @@ checks = {
         and "ReadActiveMapGeneration(defaultKeyMap, &second" in aula_client),
     "Backend accepts any registered native source": (
         "NativeAnalogBackends_AnyProtocolDevicePresent()" in backend
-        and "NativeAnalogBackends_ReadMilli(hidKeycode)" in backend
+        and "NativeAnalogBackends_ReadDepth(hidKeycode)" in backend
         and "Mad68ProR_IsProtocolDevicePresent" in mad_h),
 }
 

@@ -7,6 +7,9 @@
 #include <cstdint>
 #include <array>
 #include <cstring>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_editor_canvas.h"
+#endif
 
 // Rasterize axis coverage once, then combine it into a single opaque grid image.
 // This avoids hundreds of separately blended GDI+ primitives per camera frame.
@@ -17,6 +20,7 @@ struct EditorGrid {
     std::unique_ptr<Gdiplus::Bitmap> bitmap;
     int width = 0, height = 0, step = 0;
     float scale = 0, x = 0, y = 0, opacity = 0;
+#if !defined(HALLJOY_RUST_MAPPING)
     static void Axis(std::vector<float>& coverage, int length, float origin,
         float scale, int majorStep, float minorOpacity) {
         coverage.assign(length, 0);
@@ -39,6 +43,7 @@ struct EditorGrid {
         if (minorOpacity > 0) lines(1, 0.7f, std::round(36 * minorOpacity) / 255.0f, true);
         lines(majorStep, 1.1f, 85.0f / 255.0f, false);
     }
+#endif
     Gdiplus::Bitmap* Get(int w, int h, float newScale, float originX, float originY,
         int majorStep, float minorOpacity) {
         if (w <= 0 || h <= 0) return nullptr;
@@ -50,6 +55,13 @@ struct EditorGrid {
                 reinterpret_cast<BYTE*>(pixels.data()));
         }
         width = w; height = h; scale = newScale; x = originX; y = originY; step = majorStep; opacity = minorOpacity;
+#if defined(HALLJOY_RUST_MAPPING)
+        if (!halljoy_editor_grid(pixels.data(), pixels.size(), w, h,
+                {scale, originX, originY}, {step, opacity})) {
+            bitmap.reset();
+            return nullptr;
+        }
+#else
         Axis(columns, w, originX, scale, step, opacity);
         Axis(rows, h, originY, scale, step, opacity);
         static const auto colors = [] {
@@ -75,6 +87,7 @@ struct EditorGrid {
                 for (int col = 0; col < w; ++col) destination[col] = colors[alpha*256 + columnAlpha[col]];
             }
         }
+#endif
         return bitmap.get();
     }
 };

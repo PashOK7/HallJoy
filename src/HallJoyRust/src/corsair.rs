@@ -1,4 +1,22 @@
 #[unsafe(no_mangle)]
+pub extern "C" fn halljoy_corsair_depth(delta: u16, scale: u16, divisor: u16, curve: &[u16; 41]) -> f32 {
+    if divisor == 0 || scale == 0 { return 0.0; }
+    let raw = u32::from(delta);
+    let at = |step: usize| u32::from(curve[step]) * u32::from(scale) / u32::from(divisor);
+    // The first switch-travel threshold defines the existing rest suppression.
+    if raw <= at(1) { return 0.0; }
+    for step in (1..40).rev() {
+        let low = at(step);
+        if raw > low {
+            let high = at(step + 1);
+            let fraction = crate::halljoy_depth_ratio(raw - low, high.saturating_sub(low));
+            return (step as f32 + fraction) / 40.0;
+        }
+    }
+    1.0
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn halljoy_corsair_curve(
     delta: u16,
     scale: u16,

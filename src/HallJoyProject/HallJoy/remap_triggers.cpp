@@ -41,9 +41,6 @@ static constexpr float    kTopCornerRyOfHeight = 0.85f;
 static constexpr float    kBottomCornerRRatio = 0.12f;
 
 static constexpr bool     kDrawText = true;
-static constexpr float    kTextEmHeightRatio = 0.75f;
-static constexpr float    kTextEmMinPx = 9.0f;
-static constexpr float    kTextEmMaxPx = 16.0f;
 
 static int Clamp255(int v) { return (v < 0) ? 0 : (v > 255) ? 255 : v; }
 
@@ -236,7 +233,7 @@ void RemapTriggers_DrawGlyphAA(HDC hdc, const RECT& rc,
     if (kDrawText)
     {
         const WCHAR* txt = (action == BindAction::Trigger_LT) ? L"LT" : L"RT";
-        float em = std::clamp(trig.Height * kTextEmHeightRatio, kTextEmMinPx, kTextEmMaxPx);
+        float em = trig.Width * 0.50f;
         DrawTextCenteredNoOutline(g, txt, trig, em, textRef);
     }
 }

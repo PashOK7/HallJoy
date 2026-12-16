@@ -1,5 +1,8 @@
 use crate::ui_scene::Rect;
 
+#[path = "combo_icons.rs"]
+pub mod icons;
+
 const DELETE: u32 = 1;
 const RENAME: u32 = 2;
 const CONFIRMING: u32 = 4;
@@ -52,11 +55,30 @@ pub struct Popup {
 #[derive(Default)]
 #[repr(C)]
 pub struct Row {
-    bounds: Rect,
-    text: Rect,
-    edit: Rect,
-    primary: Rect,
-    secondary: Rect,
+    pub bounds: Rect,
+    pub text: Rect,
+    pub edit: Rect,
+    pub primary: Rect,
+    pub secondary: Rect,
+}
+
+impl Row {
+    /// A host with a scrolling viewport can lay out just the visible rows.
+    pub fn preset(width: i32, height: i32, dpi: u32, create: bool) -> Self {
+        let popup = Popup {
+            client: Rect::new(0, 0, width, height),
+            count: 1,
+            rows: 1,
+            top: 0,
+            item_height: height,
+            control_dpi: dpi,
+            popup_dpi: dpi,
+        };
+        let mut row = Row::default();
+        let flags = if create { 0 } else { DELETE | RENAME };
+        halljoy_combo_popup_row_v1(&popup, 0, flags, &mut row);
+        row
+    }
 }
 
 #[derive(Default)]
@@ -70,6 +92,22 @@ pub struct Scrollbar {
 
 fn scale(dpi: u32, px: i32) -> i32 {
     ((i64::from(dpi) * i64::from(px) + 48) / 96) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_combo_item_height_v1(anchor: i32, configured: i32, fallback: i32) -> i32 {
+    if configured > 0 {
+        configured.max(10)
+    } else if anchor > 0 {
+        anchor.max(10)
+    } else {
+        fallback.max(10)
+    }
+}
+
+pub fn row_caption_bounds(row: Rect, dpi: u32) -> Rect {
+    let padding = scale(dpi, 10).min(row.width() / 2);
+    Rect::new(row.left + padding, row.top, row.right - padding, row.bottom)
 }
 
 #[unsafe(no_mangle)]
@@ -228,7 +266,7 @@ pub extern "C" fn halljoy_combo_popup_row_v1(
     let bounds = Rect::new(0, row_top, width, row_bottom);
     let control = |px| scale(popup.control_dpi, px);
     let paint = |px| scale(popup.popup_dpi, px);
-    let mut text = Rect::new(paint(10), row_top, width - paint(10), row_bottom);
+    let mut text = row_caption_bounds(bounds, popup.popup_dpi);
     let mut row = Row {
         bounds,
         text,
@@ -300,13 +338,13 @@ pub extern "C" fn halljoy_combo_popup_row_v1(
 #[derive(Default)]
 #[repr(C)]
 pub struct FaceGeometry {
-    arrow: Rect,
+    pub arrow: Rect,
     arrow_inner: Rect,
-    text: Rect,
-    save: Rect,
-    revert: Rect,
-    save_draw: Rect,
-    revert_draw: Rect,
+    pub text: Rect,
+    pub save: Rect,
+    pub revert: Rect,
+    pub save_draw: Rect,
+    pub revert_draw: Rect,
     radius: i32,
     chevron: i32,
 }
@@ -339,7 +377,7 @@ pub extern "C" fn halljoy_combo_face_geometry_v1(
     progress: f32,
     out: &mut FaceGeometry,
 ) {
-    let arrow_left = bounds.right - scale(dpi, 26).clamp(18, 34);
+    let arrow_left = (bounds.right - scale(dpi, 26).clamp(18, 34)).max(bounds.left);
     let arrow = Rect {
         left: arrow_left,
         ..*bounds
@@ -381,6 +419,153 @@ pub extern "C" fn halljoy_combo_face_geometry_v1(
         out.revert_draw = scaled_icon(out.revert, progress);
         out.text.right = out.revert.left - gap;
     }
+}
+
+/// The closed face and arrow are drawn from the same bounds as the pointer and caption.
+/// `progress` is the current arrow rotation and border accent, from closed to open.
+pub fn raster_face(
+    width: u32,
+    height: u32,
+    dpi: u32,
+    colors: [u32; 5],
+    hovered: bool,
+    arrow_hot: bool,
+    progress: f32,
+) -> Option<tiny_skia::Pixmap> {
+    use crate::ui_raster::{fill, rounded_rect, stroke};
+    use tiny_skia::{PathBuilder, Pixmap, Rect as RasterRect};
+
+    if width < 2 || height < 2 || width.checked_mul(height)? > 4_194_304 {
+        return None;
+    }
+    let [panel, control, border, accent, muted] = colors.map(|color| {
+        let [red, green, blue, _] = color.to_le_bytes();
+        [red, green, blue, 255]
+    });
+    let bounds = Rect::new(0, 0, width as i32, height as i32);
+    let mut geometry = FaceGeometry::default();
+    halljoy_combo_face_geometry_v1(&bounds, dpi, 0, 0.0, &mut geometry);
+    let mut image = Pixmap::new(width, height)?;
+    image.fill(tiny_skia::Color::from_rgba8(
+        panel[0], panel[1], panel[2], 255,
+    ));
+    let face = rounded_rect(
+        RasterRect::from_xywh(0.5, 0.5, width as f32 - 1.0, height as f32 - 1.0)?,
+        geometry.radius as f32 / 2.0,
+    )?;
+    let brighten = |[r, g, b, a]: [u8; 4], step| {
+        [
+            r.saturating_add(step),
+            g.saturating_add(step),
+            b.saturating_add(step),
+            a,
+        ]
+    };
+    let mut target = image.as_mut();
+    fill(&mut target, &face, control, None);
+    if arrow_hot {
+        let r = geometry.arrow_inner;
+        let clip = RasterRect::from_xywh(
+            r.left as f32,
+            r.top as f32,
+            r.width() as f32,
+            r.height() as f32,
+        );
+        if clip.is_some() {
+            fill(&mut target, &face, brighten(control, 10), clip);
+        }
+    }
+    let amount = progress.clamp(0.0, 1.0);
+    let border_base = if hovered {
+        brighten(border, 18)
+    } else {
+        border
+    };
+    let border_color = std::array::from_fn(|i| {
+        lerp(f32::from(border_base[i]), f32::from(accent[i]), amount).round() as u8
+    });
+    stroke(&mut target, &face, border_color, 1.0);
+    let arrow = geometry.arrow;
+    if arrow.left > 0 && height > 4 {
+        let separator = RasterRect::from_xywh(arrow.left as f32, 2.0, 1.0, height as f32 - 4.0)?;
+        fill(
+            &mut target,
+            &PathBuilder::from_rect(separator),
+            border,
+            None,
+        );
+    }
+    let size = geometry
+        .chevron
+        .min((arrow.width() - 3) / 2)
+        .min((bounds.height() - 3) / 2);
+    if size > 0 {
+        let x = ((arrow.left + arrow.right) / 2) as f32;
+        let y = ((arrow.top + arrow.bottom) / 2) as f32;
+        let size = size as f32;
+        let (sin, cos) = (amount * std::f32::consts::PI).sin_cos();
+        let point = |dx: f32, dy: f32| {
+            (
+                x + (dx * cos - dy * sin).round(),
+                y + (dx * sin + dy * cos).round(),
+            )
+        };
+        let mut path = PathBuilder::new();
+        let (px, py) = point(-size, -size / 2.0);
+        path.move_to(px, py);
+        for (dx, dy) in [(0.0, size / 2.0), (size, -size / 2.0)] {
+            let (px, py) = point(dx, dy);
+            path.line_to(px, py);
+        }
+        if let Some(path) = path.finish() {
+            let chevron = if arrow_hot {
+                brighten(muted, 25)
+            } else {
+                muted
+            };
+            stroke(&mut target, &path, chevron, 2.0);
+        }
+    }
+    Some(image)
+}
+
+pub fn row_colors(
+    accent: u32,
+    text: u32,
+    hot: bool,
+    selected: bool,
+    confirming: bool,
+) -> (Option<u32>, u32) {
+    use crate::ui_palette::colorref;
+    let fill = if confirming {
+        Some(colorref([61, 34, 40]))
+    } else if hot {
+        Some(accent)
+    } else if selected {
+        Some(colorref([55; 3]))
+    } else {
+        None
+    };
+    let text = if hot && !confirming {
+        colorref([12; 3])
+    } else {
+        text
+    };
+    (fill, text)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_combo_row_colors_v1(
+    accent: u32,
+    text: u32,
+    hot: bool,
+    selected: bool,
+    confirming: bool,
+    out_text: &mut u32,
+) -> u32 {
+    let (fill, text) = row_colors(accent, text, hot, selected, confirming);
+    *out_text = text;
+    fill.unwrap_or(u32::MAX)
 }
 
 fn fraction(start: u32, now: u32, duration: u32) -> f32 {
@@ -500,6 +685,35 @@ pub extern "C" fn halljoy_combo_selection_frame_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popup_item_metrics_scale_and_leave_safe_bounds_on_narrow_rows() {
+        assert_eq!(halljoy_combo_item_height_v1(24, 0, 28), 24);
+        assert_eq!(halljoy_combo_item_height_v1(24, 3, 28), 10);
+        assert_eq!(halljoy_combo_item_height_v1(0, 0, 28), 28);
+        let row = Rect::new(0, 7, 100, 25);
+        assert_eq!(row_caption_bounds(row, 96), Rect::new(10, 7, 90, 25));
+        assert_eq!(row_caption_bounds(row, 144), Rect::new(15, 7, 85, 25));
+        assert_eq!(
+            row_caption_bounds(Rect::new(3, 7, 9, 25), 192),
+            Rect::new(6, 7, 6, 25)
+        );
+    }
+
+    #[test]
+    fn raster_face_scroll_indicator_rotates_and_keeps_corners() {
+        use crate::ui_palette::{ACCENT, BORDER, CONTROL, MUTED, PANEL, colorref};
+        let palette = [PANEL, CONTROL, BORDER, ACCENT, MUTED].map(colorref);
+        let closed = raster_face(150, 22, 96, palette, false, false, 0.0).unwrap();
+        let open = raster_face(150, 22, 96, palette, true, true, 1.0).unwrap();
+        assert_eq!(closed.pixel(0, 0), open.pixel(0, 0));
+        assert_eq!(closed.pixel(20, 10), open.pixel(20, 10));
+        assert_ne!(closed.pixel(130, 9), open.pixel(130, 9));
+        assert_ne!(closed.data(), open.data());
+        for width in 2..40 {
+            assert!(raster_face(width, 22, 192, palette, false, false, 0.0).is_some());
+        }
+    }
 
     #[test]
     fn face_reserves_space_for_save_and_revert_without_moving_the_arrow() {

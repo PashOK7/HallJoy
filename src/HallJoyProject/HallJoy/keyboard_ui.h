@@ -4,6 +4,7 @@
 
 static constexpr UINT WM_APP_PROFILES_RESUME_VISUAL = WM_APP + 482;
 static constexpr UINT WM_APP_PROFILE_RUNTIME_APPLIED = WM_APP + 483;
+static constexpr UINT WM_APP_MOUSE_SETTINGS_CHANGED = WM_APP + 486;
 
 #include <cstdint>
 
@@ -15,10 +16,8 @@ void KeyboardUI_OnEngineStateChanged();
 bool KeyboardUI_CloseLayoutEditor(bool saveWithoutPrompt = false);
 
 bool KeyboardUI_HasHid(uint16_t hid);
-// The sole UI-side path for an immediate binding mutation: it persists the
-// binding, records dirty state only after confirmed durability, and requests
-// the separately-debounced settings save on the root window.
-bool KeyboardUI_SaveBindingsAfterUserChange(HWND sourceWindow);
+// Binding edits become visible immediately and share the profile autosave.
+void KeyboardUI_QueueBindingSave(HWND sourceWindow);
 
 // NEW: Remap panel tells keyboard UI which key is currently hovered as drop target
 void KeyboardUI_SetDragHoverHid(uint16_t hid); // 0 = none

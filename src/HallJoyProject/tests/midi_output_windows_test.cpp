@@ -11,6 +11,7 @@
 #include <cassert>
 #include <iostream>
 #include <mutex>
+#include <source_location>
 #include <vector>
 
 namespace {
@@ -55,10 +56,17 @@ unsigned Send(std::uintptr_t port, std::uint32_t message) {
 }
 void Close(std::uintptr_t) { ++closes; }
 halljoy::midi::Input Read(void* raw, std::uint16_t hid) { ++readCalls; return (*static_cast<std::array<halljoy::midi::Input, halljoy::keycode::kCount>*>(raw))[hid]; }
-template<class Check> void Wait(Check check) {
+template<class Check> void Wait(Check check, std::source_location caller = std::source_location::current()) {
     const auto deadline = GetTickCount64() + 4000;
     while (!check() && GetTickCount64() < deadline) Sleep(1);
-    assert(check());
+    if (!check()) {
+        std::lock_guard lock(logMutex);
+        std::cerr << "Wait timed out at line " << caller.line() << "; output tail:";
+        for (auto it = sentLog.end() - std::min<std::size_t>(sentLog.size(), 12); it != sentLog.end(); ++it)
+            std::cerr << ' ' << std::hex << it->message;
+        std::cerr << std::dec << '\n';
+        assert(false);
+    }
 }
 MidiTelemetry Snapshot() { MidiTelemetry out; MidiOutput_GetTelemetry(out); return out; }
 }
@@ -108,6 +116,20 @@ int main() {
     assert(!MidiOutput_BlockingProfile() && Snapshot().sentActive == 1);
     config.blockBoundKeys = true; Apply(config); tick();
     assert(MidiOutput_BlockingProfile() && openCalls == opensBeforeToggle);
+    // A live velocity edit cannot change the pending Note Off or reopen the
+    // selected device. The very next attack must use the new curve.
+    const auto beforeEdit = Snapshot();
+    const auto oldCurve = config.velocityCurve;
+    config.velocityCurve.fill(500);
+    Apply(config); tick();
+    assert(Snapshot().generatedActive == 1 && Snapshot().lastGenerated == beforeEdit.lastGenerated);
+    input[4].milli = 0; tick();
+    Wait([] { return Snapshot().sentActive == 0; });
+    input[4].milli = 700; tick();
+    Wait([] { return Snapshot().sentActive == 1; });
+    assert((Snapshot().lastSent >> 12) == 64 && openCalls == opensBeforeToggle);
+    config.velocityCurve = oldCurve; Apply(config); tick();
+    assert(Snapshot().generatedActive == 1 && Snapshot().sentActive == 1);
     // Panic releases the actual sent note even if the realtime consumer is idle.
     MidiOutput_Panic(); Wait([] { return Snapshot().sentActive == 0; });
     tick(); assert(Snapshot().generatedActive == 0);
@@ -268,6 +290,7 @@ int main() {
         event.kind = halljoy::observation::Kind::Sample;
         event.timeUs = start + times[i];
         event.milli = static_cast<std::uint16_t>(depths[i]);
+        event.depth = depths[i] / 1000.0f;
         assert(journal->Push(event));
     }
     journal.reset();
@@ -319,10 +342,12 @@ int main() {
     config.keys[225]=config.keys[224]=0;
     config.keys[58]=kShiftBinding;config.keys[59]=kControlBinding;
     config.keys[60]=SustainBinding(3);
+    config.qwerty->shift[21 - kQwertyFirst] = kSilentLayer; // Legacy Shift+R.
     Apply(config);
     historyBoard.Clear();
-    assert(historyBoard.Bind(1,13) && historyBoard.Bind(2,32));
-    historyBoard.Publish(1,0,50000);historyBoard.Publish(2,0,50000);
+    assert(historyBoard.Bind(1,13) && historyBoard.Bind(2,26) &&
+        historyBoard.Bind(3,21) && historyBoard.Bind(4,24)); // J, W, R, U.
+    for (unsigned physical : {1u,2u,3u,4u}) historyBoard.Publish(physical,0,50000);
     assert(MidiOutput_Start());
     Wait([] {return Snapshot().state==MidiOutputState::Connected;});
     auto consume = [&] { MidiOutput_Tick(Read,&input,VisitHistory); };
@@ -339,52 +364,62 @@ int main() {
     MidiOutput_ObserveDigitalKey(59,true,digitalTick-1); // Delayed duplicate.
     key(58,true);
     historyBoard.Publish(1,950,50002); // Still C8 on this held voice.
-    historyBoard.Publish(2,800,50003); // Shift+3 is silent.
-    historyBoard.Publish(1,0,50004);
+    // A single held Shift produces the chord [Wru].
+    historyBoard.Publish(2,800,50003);
+    historyBoard.Publish(3,800,50004);
+    historyBoard.Publish(4,800,50005);
     key(58,false);
-    historyBoard.Publish(2,0,50005);
+    // Each Note Off keeps the address picked on attack after Shift is released.
+    historyBoard.Publish(1,0,50006);
+    historyBoard.Publish(2,0,50007);
+    historyBoard.Publish(3,0,50008);
+    historyBoard.Publish(4,0,50009);
     key(224,true); // Old hard-wired Ctrl is now unbound.
-    historyBoard.Publish(1,700,50006);historyBoard.Publish(1,0,50007);
+    historyBoard.Publish(1,700,50010);historyBoard.Publish(1,0,50011);
     key(224,false);key(60,false);
     consume();
-    Wait([&] { return Snapshot().sentMessages >= messagesBefore+6; });
+    constexpr std::array<unsigned,4> notes{3*128+108, 3*128+56, 3*128+59, 3*128+64};
+    constexpr unsigned normal = 3*128+81;
+    const auto sentAfterChord = messagesBefore + 12;
+    Wait([&] { return Snapshot().sentMessages >= sentAfterChord; });
     {
         std::lock_guard lock(logMutex);
-        constexpr unsigned top=3*128+108, normal=3*128+81;
-        assert(sentLog.size()==sentBefore+6);
+        assert(sentLog.size()==sentBefore+12);
         assert(sentLog[sentBefore].message==SustainMessage(3,true));
-        assert((sentLog[sentBefore+1].message&0xf0)==0x90 && Address(sentLog[sentBefore+1].message)==top);
-        assert(sentLog[sentBefore+2].message==Message(0x80,top,0));
-        assert((sentLog[sentBefore+3].message&0xf0)==0x90 && Address(sentLog[sentBefore+3].message)==normal);
-        assert(sentLog[sentBefore+4].message==Message(0x80,normal,0));
-        assert(sentLog[sentBefore+5].message==SustainMessage(3,false));
+        for (std::size_t i=0; i<notes.size(); ++i) {
+            const auto attack=sentLog[sentBefore+1+i].message;
+            assert((attack&0xf0)==0x90 && Address(attack)==notes[i]);
+            assert(sentLog[sentBefore+5+i].message==Message(0x80,notes[i],0));
+        }
+        assert((sentLog[sentBefore+9].message&0xf0)==0x90 && Address(sentLog[sentBefore+9].message)==normal);
+        assert(sentLog[sentBefore+10].message==Message(0x80,normal,0));
+        assert(sentLog[sentBefore+11].message==SustainMessage(3,false));
     }
     // A pedal by itself is owned by the output, including Panic and unplug.
     key(44,true);consume();
-    Wait([&] {return Snapshot().sentMessages==messagesBefore+7;});
+    Wait([&] {return Snapshot().sentMessages==sentAfterChord+1;});
     MidiOutput_Panic();
-    Wait([&] {return Snapshot().sentMessages==messagesBefore+8;});
+    Wait([&] {return Snapshot().sentMessages==sentAfterChord+2;});
     {
         std::lock_guard lock(logMutex);
         assert(sentLog.back().message==SustainMessage(3,false));
     }
     consume();key(44,true);consume(); // Held/repeated input after Panic cannot rearm.
     key(44,false);key(44,true);consume();
-    Wait([&] {return Snapshot().sentMessages>=messagesBefore+9;});
-    assert(Snapshot().sentMessages==messagesBefore+9);
+    Wait([&] {return Snapshot().sentMessages>=sentAfterChord+3;});
+    assert(Snapshot().sentMessages==sentAfterChord+3);
     MidiOutput_ReleaseDigitalControls(++digitalTick);consume();
-    Wait([&] {return Snapshot().sentMessages==messagesBefore+10;});
+    Wait([&] {return Snapshot().sentMessages==sentAfterChord+4;});
     {
         std::lock_guard lock(logMutex);
         assert(sentLog.back().message==SustainMessage(3,false));
     }
     // Close a failing destination with both a note and pedal still owned.
     // A replacement port cannot receive a stale attack or sustain-on.
-    constexpr unsigned normal = 3*128+81;
     key(44,false); key(44,true);
     historyBoard.Publish(1,700,50100);
     consume();
-    Wait([&] { return Snapshot().sentMessages==messagesBefore+12 && Snapshot().sentActive==1; });
+    Wait([&] { return Snapshot().sentMessages==sentAfterChord+6 && Snapshot().sentActive==1; });
     std::uintptr_t oldPort;
     {
         std::lock_guard lock(logMutex);
@@ -408,7 +443,7 @@ int main() {
     missing.store(false);
     Wait([] { return Snapshot().state==MidiOutputState::Connected; });
     consume();
-    assert(!Snapshot().sentActive && Snapshot().sentMessages==messagesBefore+14);
+    assert(!Snapshot().sentActive && Snapshot().sentMessages==sentAfterChord+8);
     key(44,false);
     historyBoard.Publish(1,0,50103); consume();
     historyBoard.Publish(1,700,50104); consume();

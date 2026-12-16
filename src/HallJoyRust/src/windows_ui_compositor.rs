@@ -93,6 +93,22 @@ pub extern "C" fn halljoy_ui_compositor_acquire_v1(
     acquire(reference, width, height, damage, output)
 }
 
+pub(super) fn with_surface(token: u32, paint: impl FnOnce(&mut Surface)) -> bool {
+    POOL.with_borrow_mut(|pool| {
+        let Some(slot) = token
+            .checked_sub(1)
+            .and_then(|index| pool.get_mut(index as usize))
+        else {
+            return false;
+        };
+        let Some(surface) = slot.surface.as_mut().filter(|_| slot.saved_dc != 0) else {
+            return false;
+        };
+        paint(surface);
+        true
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn halljoy_ui_compositor_present_v1(token: u32, target: Handle, damage: &Rect) {
     POOL.with(|pool| {

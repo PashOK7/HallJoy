@@ -108,14 +108,20 @@ for marker, description in (
 ):
     require(global_page, marker, description)
 
-for tab in ("Remap", "Configuration", "Gamepad Tester", "Global settings", "Input Overlay", "Mouse settings"):
-    require(keyboard_page, f'L"{tab}"', f"tab inventory includes {tab}")
+tab_table = keyboard_page.split("constexpr SubPageTab kSubPageTabs[] = {", 1)[1].split("};", 1)[0]
+previous = -1
+for tab in ("Remap", "Keyboard", "Mouse", "MIDI", "Gamepad Tester", "Global settings", "Input Overlay", "Profiles"):
+    require(tab_table, f'L"{tab}"', f"tab inventory includes {tab}")
+    index = tab_table.index(f'L"{tab}"')
+    if index <= previous:
+        raise SystemExit(f"FAIL: unexpected position of {tab} in the tab inventory")
+    previous = index
 
 require(remap, "Remap_SetScrollY", "Remap owns themed scrolling")
 require(global_page, "Global_SetScrollY", "Global settings owns themed scrolling")
 require(subpages, "OverlayPage_SetScrollY", "Input Overlay owns themed scrolling")
 require(subpages, "Config_SetScrollY", "Configuration owns themed scrolling")
-require(subpages, "MouseCustom_PageProc", "Mouse settings owns themed scrolling")
+require(subpages, "KeyboardSubpages_MouseSettingsPageProc", "Mouse owns themed scrolling")
 require(subpages, "int cardH = rows ? std::max(1, availH / rows) : 0;", "Gamepad Tester adapts cards and avoids division by zero at 0/4")
 require(subpages, "Backend_GetVirtualGamepadsEnabled() ?", "Gamepad Tester honors disabled gamepads")
 require(subpages, "MidiTester_Draw(hWnd, memDC, midiCard, midi)", "MIDI Tester uses the existing tester surface at 0/4")

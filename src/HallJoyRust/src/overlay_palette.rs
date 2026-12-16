@@ -1,6 +1,9 @@
 use std::mem::{self, MaybeUninit};
 use std::slice;
 
+#[path = "overlay_editor.rs"]
+pub mod editor;
+
 struct Hue {
     mix: f64,
     full_shift: u32,

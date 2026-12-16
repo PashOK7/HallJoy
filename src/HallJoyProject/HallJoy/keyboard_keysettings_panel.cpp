@@ -1,3 +1,4 @@
+#include "display_pacer.h"
 #include "ui_language_win32.h"
 // keyboard_keysettings_panel.cpp
 #define WIN32_LEAN_AND_MEAN
@@ -15,6 +16,8 @@
 #include "keyboard_keysettings_panel_internal.h"
 #include "win_util.h"
 #include "ui_theme.h"
+#include "ui_activity.h"
+#include "ui_popup_menu.h"
 #include "settings.h"
 #include "key_settings.h"
 #include "keyboard_profiles.h"
@@ -28,6 +31,12 @@
 #include "keychron_onboard_client.h"
 
 #include "premium_combo.h"
+#include "../../HallJoyRust/include/halljoy_button_threshold_ui.h"
+
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_configuration_bindings.h"
+#include "halljoy_curve_presets.h"
+#endif
 
 static int S(HWND hwnd, int px) { return WinUtil_ScalePx(hwnd, px); }
 
@@ -51,24 +60,20 @@ static constexpr UINT WM_APP_CONFIG_MARK_SURFACE_DIRTY = WM_APP + 123;
 
 KspCurveMorphState g_kspMorph;
 static constexpr UINT_PTR MORPH_TIMER_ID = 7777;
-
-bool Ksp_Undo();
-bool Ksp_Redo();
+static halljoy::display_pacer::FrameTimer g_morphFrames;
 
 static RECT Ksp_UniqueToggleRect(HWND parent);
 static RECT Ksp_InvertToggleRect(HWND parent);
 static RECT Ksp_InfoRect(HWND parent);
-static RECT Ksp_ModeLabelRect(HWND parent);
-static RECT Ksp_ProfileLabelRect(HWND parent);
-static RECT Ksp_ModeComboRect(HWND parent);
-static RECT Ksp_ProfileComboRect(HWND parent);
-static RECT Ksp_ResetCurveRect(HWND parent);
 static RECT Ksp_ToggleSwitchRect(HWND parent, const RECT& row);
 static RECT Ksp_ToViewRect(HWND parent, RECT rc);
 static bool Ksp_PointInRect(const RECT& rc, POINT pt);
 static void Ksp_InvalidateCustomControls();
 static void Ksp_DrawToggleRow(HWND parent, HDC hdc, Gdiplus::Graphics& g, const RECT& rc, HWND hBtn, const wchar_t* label, bool checked, bool enabled);
-static void Ksp_DrawResetCurveButton(HWND parent, Gdiplus::Graphics& g, const RECT& rc, bool hot, bool pressed, bool enabled);
+#if !defined(HALLJOY_RUST_MAPPING)
+void CurveEditor_DrawResetButton(HWND parent, Gdiplus::Graphics& g, const RECT& rc,
+    bool hot, bool pressed, bool enabled, COLORREF accent = RGB(255, 170, 0));
+#endif
 
 // "Reset curve" button: mouse-only custom control next to the Preset combo.
 static bool g_kspResetHot = false;
@@ -80,7 +85,17 @@ static PremiumCombo::ExtraIconKind g_kspProfileIconHot = PremiumCombo::ExtraIcon
 bool KeySettingsPanel_TestButtonThreshold(HWND page);
 #endif
 namespace {
-struct CurveActionTarget { unsigned pad,action; };
+#if defined(HALLJOY_RUST_MAPPING)
+using CurveActionTarget = HallJoyConfigCurveAction;
+using CurveSelection = HallJoyConfigCurveSelection;
+constexpr auto kShowSeparateToggle = HallJoyConfigCurveShowToggle;
+constexpr auto kShowThreshold = HallJoyConfigCurveShowThreshold;
+#else
+struct CurveActionTarget { unsigned pad, action; };
+struct CurveSelection { int row; unsigned flags; };
+constexpr unsigned kShowSeparateToggle = 1;
+constexpr unsigned kShowThreshold = 2;
+#endif
 unsigned g_curvePad=0,g_curveAction=255;
 std::vector<CurveActionTarget> BoundCurveActions() {
     std::vector<CurveActionTarget> result;
@@ -92,15 +107,43 @@ std::vector<CurveActionTarget> BoundCurveActions() {
     }
     return result;
 }
-bool BindingFirmwareNotice() {
-    return g_kspSelectedHid && KeySettings_Get(g_kspSelectedHid).useUnique &&
-        KeySettings_Get(g_kspSelectedHid).separateBindingCurves && KeychronOnboard_OwnsOutput() &&
-        (halljoy::k4_onboard::K4FirmwareBindingCurves().load()==0 || *KeychronOnboard_ProfileNotice());
+CurveSelection ResolveCurveActions(const KeyDeadzone& key, const std::vector<CurveActionTarget>& actions)
+{
+    const bool overrideEnabled = g_kspSelectedHid && key.useUnique;
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_config_curve_selection(overrideEnabled, key.separateBindingCurves,
+        actions.data(), static_cast<uint32_t>(actions.size()), {g_curvePad, g_curveAction});
+#else
+    int row = -1;
+    if (overrideEnabled && key.separateBindingCurves && !actions.empty()) {
+        const auto found = std::find_if(actions.begin(), actions.end(), [](const auto& action) {
+            return action.pad == g_curvePad && action.action == g_curveAction;
+        });
+        row = found == actions.end() ? 0 : static_cast<int>(found - actions.begin());
+    }
+    const bool showToggle = overrideEnabled && (key.separateBindingCurves || actions.size() > 1);
+    const bool showThreshold = row < 0 || actions[row].action >= static_cast<unsigned>(BindAction::Btn_A);
+    return {row, (showToggle ? kShowSeparateToggle : 0u) | (showThreshold ? kShowThreshold : 0u)};
+#endif
 }
-bool ShowSeparateCurveToggle() {
-    if(!g_kspSelectedHid)return false;
-    const auto key=KeySettings_Get(g_kspSelectedHid);
-    return key.useUnique && (key.separateBindingCurves || BoundCurveActions().size()>1);
+
+void RememberCurveAction(const CurveActionTarget& target)
+{
+    g_curvePad = target.pad;
+    g_curveAction = target.action;
+}
+
+bool BindingFirmwareNotice(const KeyDeadzone& key)
+{
+    return g_kspSelectedHid && key.useUnique && key.separateBindingCurves && KeychronOnboard_OwnsOutput() &&
+        (halljoy::k4_onboard::K4FirmwareBindingCurves().load() == 0 || *KeychronOnboard_ProfileNotice());
+}
+
+bool ShowSeparateCurveToggle(const KeyDeadzone& key)
+{
+    const auto actions = key.useUnique && !key.separateBindingCurves ? BoundCurveActions()
+        : std::vector<CurveActionTarget>{};
+    return (ResolveCurveActions(key, actions).flags & kShowSeparateToggle) != 0;
 }
 void RefreshCurveLayout(HWND parent) {
     RECT client{};GetClientRect(parent,&client);
@@ -108,46 +151,81 @@ void RefreshCurveLayout(HWND parent) {
     Ksp_InvalidateCustomControls();
 }
 }
-bool KeySettingsPanel_ActiveBinding(unsigned* pad,unsigned* action) {
-    if(!g_kspSelectedHid)return false;
-    const auto key=KeySettings_Get(g_kspSelectedHid);
-    if(!key.useUnique || !key.separateBindingCurves)return false;
-    const auto actions=BoundCurveActions();if(actions.empty())return false;
-    const auto found=std::find_if(actions.begin(),actions.end(),[](const auto& a){return a.pad==g_curvePad && a.action==g_curveAction;});
-    if(found==actions.end()){g_curvePad=actions.front().pad;g_curveAction=actions.front().action;}
-    if(pad)*pad=g_curvePad;if(action)*action=g_curveAction;return true;
+bool KeySettingsPanel_ActiveBinding(unsigned* pad,unsigned* action)
+{
+    if (!g_kspSelectedHid) return false;
+    const auto key = KeySettings_Get(g_kspSelectedHid);
+    if (!key.useUnique || !key.separateBindingCurves) return false;
+    const auto actions = BoundCurveActions();
+    const int row = ResolveCurveActions(key, actions).row;
+    if (row < 0) return false;
+    RememberCurveAction(actions[row]);
+    if (pad) *pad = g_curvePad;
+    if (action) *action = g_curveAction;
+    return true;
 }
-void Ksp_CollectBackgroundCurves(std::vector<KeyDeadzone>& out) {
+
+void Ksp_CollectBackgroundCurves(std::vector<KeyDeadzone>& out)
+{
     out.clear();
-    unsigned pad=0,action=0;
-    if(!KeySettingsPanel_ActiveBinding(&pad,&action))return;
-    const auto shared=KeySettings_Get(g_kspSelectedHid);
-    const auto curves=KeySettings_CaptureBindingCurves();
-    for(const auto& target:BoundCurveActions()) {
-        if(target.pad==pad && target.action==action)continue;
-        KeyDeadzone curve=shared;
-        KeySettings_FindBindingCurve(*curves,g_kspSelectedHid,target.pad,target.action,curve);
+    if (!g_kspSelectedHid) return;
+    const auto shared = KeySettings_Get(g_kspSelectedHid);
+    if (!shared.useUnique || !shared.separateBindingCurves) return;
+    const auto actions = BoundCurveActions();
+    const int row = ResolveCurveActions(shared, actions).row;
+    if (row < 0) return;
+    RememberCurveAction(actions[row]);
+    const auto curves = KeySettings_CaptureBindingCurves();
+    for (size_t i = 0; i < actions.size(); ++i) {
+        if (i == static_cast<size_t>(row)) continue;
+        KeyDeadzone curve = shared;
+        KeySettings_FindBindingCurve(*curves, g_kspSelectedHid, actions[i].pad, actions[i].action, curve);
         // Match the editor's inherited-key fallback for newly added assignments.
-        curve.useUnique=true;
+        curve.useUnique = true;
         out.push_back(curve);
     }
 }
-bool StoredSeparateMode() {
-    return g_kspSelectedHid && KeySettings_Get(g_kspSelectedHid).separateBindingCurves && !BoundCurveActions().empty();
+
+void KeySettingsPanel_GetGraphSizePx(HWND parent, int* width, int* extraHeight)
+{
+    const unsigned sidebarCount = g_kspSelectedHid && KeySettings_Get(g_kspSelectedHid).separateBindingCurves
+        ? static_cast<unsigned>(BoundCurveActions().size()) : 0;
+    RECT client{};
+    if (width && sidebarCount) GetClientRect(parent, &client);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto size = halljoy_config_curve_graph_size(WinUtil_GetDpiForWindowCompat(parent), client.right, sidebarCount);
+    if (width) *width = size.width;
+    if (extraHeight) *extraHeight = size.extra_height;
+#else
+    if (width) *width = sidebarCount
+        ? std::clamp(static_cast<int>(client.right) - S(parent,96), S(parent,200), S(parent,520)) : S(parent,520);
+    if (extraHeight) *extraHeight = std::max(0, static_cast<int>(sidebarCount) * S(parent,36) - S(parent,160));
+#endif
 }
-int KeySettingsPanel_GraphWidthPx(HWND parent) {
-    if(!StoredSeparateMode())return S(parent,520);
-    RECT client{};GetClientRect(parent,&client);
-    return std::max(S(parent,200),std::min(S(parent,520),(int)client.right-S(parent,96)));
+
+int KeySettingsPanel_GraphExtraHeightPx(HWND parent)
+{
+    int extra{};
+    KeySettingsPanel_GetGraphSizePx(parent, nullptr, &extra);
+    return extra;
 }
-int KeySettingsPanel_GraphExtraHeightPx(HWND parent) {
-    return StoredSeparateMode()?std::max(0,(int)BoundCurveActions().size()*S(parent,36)-S(parent,160)):0;
+
+int KeySettingsPanel_SeparateCurveSectionHeightPx(HWND parent)
+{
+    if (!g_kspSelectedHid) return 0;
+    const auto key = KeySettings_Get(g_kspSelectedHid);
+    return ShowSeparateCurveToggle(key) ? S(parent, BindingFirmwareNotice(key) ? 56 : 28) : 0;
 }
-int KeySettingsPanel_SeparateCurveSectionHeightPx(HWND parent) {
-    return ShowSeparateCurveToggle()?S(parent,BindingFirmwareNotice()?56:28):0;
-}
-bool KeySettingsPanel_ShowButtonThreshold() {
-    unsigned action=0;return !KeySettingsPanel_ActiveBinding(nullptr,&action) || action>=10;
+
+bool KeySettingsPanel_ShowButtonThreshold()
+{
+    if (!g_kspSelectedHid) return true;
+    const auto key = KeySettings_Get(g_kspSelectedHid);
+    if (!key.useUnique || !key.separateBindingCurves) return true;
+    const auto actions = BoundCurveActions();
+    const auto selection = ResolveCurveActions(key, actions);
+    if (selection.row >= 0) RememberCurveAction(actions[selection.row]);
+    return (selection.flags & kShowThreshold) != 0;
 }
 float KeySettingsPanel_ApplySelectedCurve(float raw) {
     unsigned pad=0,action=0;
@@ -162,6 +240,7 @@ static bool NearlyEq(float a, float b, float eps = 1e-4f)
     return std::fabs(a - b) <= eps;
 }
 
+#if !defined(HALLJOY_RUST_MAPPING)
 static bool IsSameCurve(const KeyDeadzone& a, const KeyDeadzone& b)
 {
     if (a.invert != b.invert) return false;
@@ -179,9 +258,9 @@ static bool IsSameCurve(const KeyDeadzone& a, const KeyDeadzone& b)
 
     if (!NearlyEq(a.cp1_w, b.cp1_w)) return false;
     if (!NearlyEq(a.cp2_w, b.cp2_w)) return false;
-
     return true;
 }
+#endif
 
 // Straight, evenly distributed curve between the current endpoints. Deadzones,
 // anti-deadzone, output cap, invert and curve mode are preserved; only the
@@ -190,6 +269,11 @@ static bool IsSameCurve(const KeyDeadzone& a, const KeyDeadzone& b)
 static KeyDeadzone UniformCurveFor(const KeyDeadzone& ks)
 {
     KeyDeadzone out = ks;
+#if defined(HALLJOY_RUST_MAPPING)
+    auto definition = GraphDefinition(ks);
+    halljoy_curve_editor_reset(&definition);
+    ApplyGraphDefinition(out, definition);
+#else
     const float dx = ks.high - ks.low;
     const float dy = ks.outputCap - ks.antiDeadzone;
     out.cp1_x = ks.low + dx / 3.0f;
@@ -198,6 +282,7 @@ static KeyDeadzone UniformCurveFor(const KeyDeadzone& ks)
     out.cp2_y = ks.antiDeadzone + dy * 2.0f / 3.0f;
     // Neutral weights for the active mode (Smooth uses 0.5 on mode switch).
     out.cp1_w = out.cp2_w = (ks.curveMode == 0) ? 0.5f : 1.0f;
+#endif
     return out;
 }
 
@@ -210,114 +295,176 @@ static bool IsUniformCurve(const KeyDeadzone& ks)
         NearlyEq(ks.cp1_w, u.cp1_w, eps) && NearlyEq(ks.cp2_w, u.cp2_w, eps);
 }
 
-// Returns preset index in g_profileList, or -1 if none.
-static int FindFirstMatchingPresetIndex(const KeyDeadzone& currentKs)
+const KeyboardProfiles::ProfileInfo* KeySettingsPanel_DisplayedPreset(int row)
 {
-    for (int i = 0; i < (int)g_profileList.size(); ++i)
-    {
-        KeyDeadzone pKs{};
-        if (KeyboardProfiles::LoadPreset(g_profileList[i].path, pKs))
-        {
-            if (IsSameCurve(currentKs, pKs))
-                return i; // first match
-        }
-    }
-    return -1;
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_curve_preset_row_kind(row, static_cast<uint32_t>(g_profileList.size())) == HallJoyCurvePresetRowPreset
+        ? &g_profileList[row] : nullptr;
+#else
+    return row >= 0 && static_cast<size_t>(row) < g_profileList.size() ? &g_profileList[row] : nullptr;
+#endif
 }
 
-static void RefreshProfileCombo()
+bool KeySettingsPanel_IsPresetCreateRow(int row)
 {
-    if (!g_kspComboProfile) return;
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_curve_preset_row_kind(row, static_cast<uint32_t>(g_profileList.size())) == HallJoyCurvePresetRowCreate;
+#else
+    return row >= 0 && static_cast<size_t>(row) == g_profileList.size();
+#endif
+}
 
-    KeyboardProfiles::RefreshList(g_profileList);
+#if defined(HALLJOY_RUST_MAPPING)
+static uint32_t ReadPresetCurve(uint32_t row, const HallJoyCurvePresetStamp* previous,
+    HallJoyCurvePresetEntry* output)
+{
+    const auto& path = g_profileList[row].path;
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return HallJoyCurvePresetReadMissing;
 
+    const HallJoyCurvePresetStamp stamp{
+        (uint64_t{info.ftLastWriteTime.dwHighDateTime} << 32) | info.ftLastWriteTime.dwLowDateTime,
+        (uint64_t{info.nFileSizeHigh} << 32) | info.nFileSizeLow
+    };
+    if (previous && previous->modified == stamp.modified && previous->bytes == stamp.bytes)
+        return HallJoyCurvePresetReadUnchanged;
+
+    KeyDeadzone preset{};
+    if (!KeyboardProfiles::LoadPreset(path, preset))
+        return HallJoyCurvePresetReadMissing;
+    *output = {stamp, GraphDefinition(preset)};
+    return HallJoyCurvePresetReadLoaded;
+}
+
+static HallJoyCurvePresetDecision ResolvePresetCurve(const KeyDeadzone& ks, int row)
+{
+    const auto current = GraphDefinition(ks);
+    return halljoy_curve_preset_resolve(&current, row, static_cast<uint32_t>(g_profileList.size()), ReadPresetCurve);
+}
+#endif
+
+static int RefreshProfileCombo()
+{
+    if (!g_kspComboProfile) return -1;
+
+    const int activeRow = KeyboardProfiles::RefreshList(g_profileList);
+#if defined(HALLJOY_RUST_MAPPING)
+    halljoy_curve_preset_catalog_reset();
+#endif
     PremiumCombo::Clear(g_kspComboProfile);
-
-    // Add presets
-    for (int i = 0; i < (int)g_profileList.size(); ++i)
+    for (const auto& preset : g_profileList)
     {
-        int idx = PremiumCombo::AddString(g_kspComboProfile, g_profileList[i].name.c_str());
-        PremiumCombo::SetItemButtonKind(g_kspComboProfile, idx, PremiumCombo::ItemButtonKind::Rename);
-        PremiumCombo::SetItemButtonKind(g_kspComboProfile, idx, PremiumCombo::ItemButtonKind::Delete);
+        const int row = PremiumCombo::AddString(g_kspComboProfile, preset.name.c_str());
+        PremiumCombo::SetItemButtonKind(g_kspComboProfile, row, PremiumCombo::ItemButtonKind::Rename);
+        PremiumCombo::SetItemButtonKind(g_kspComboProfile, row, PremiumCombo::ItemButtonKind::Delete);
     }
-
-    // Add create new row (last, starts with '+', PremiumCombo logic uses that)
     PremiumCombo::AddUiString(g_kspComboProfile, L"+ Create New Preset...");
+    return activeRow;
 }
 
-// This is the exact behavior you requested:
-// - On key selection change:
-//    * auto-select first matching preset
-//    * else show placeholder "Custom" (curSel=-1)
-//    * never show Save icon in Custom state
+static void SetPresetComboRow(int row)
+{
+    PremiumCombo::SetCurSel(g_kspComboProfile, row, false);
+    const auto* preset = KeySettingsPanel_DisplayedPreset(row);
+    KeyboardProfiles::SetActiveProfileName(preset ? preset->name : L"");
+    KeyboardProfiles::SetDirty(false);
+    PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
+}
+
 static void ApplyAutoPresetOrCustom_OnKeySelection(const KeyDeadzone& ks)
 {
     if (!g_kspComboProfile) return;
 
-    int matchIdx = FindFirstMatchingPresetIndex(ks);
-
-    if (matchIdx >= 0)
+#if defined(HALLJOY_RUST_MAPPING)
+    SetPresetComboRow(ResolvePresetCurve(ks, INT32_MIN).row);
+#else
+    for (int row = 0; row < static_cast<int>(g_profileList.size()); ++row)
     {
-        PremiumCombo::SetCurSel(g_kspComboProfile, matchIdx, false);
-
-        KeyboardProfiles::SetActiveProfileName(g_profileList[matchIdx].name);
-        KeyboardProfiles::SetDirty(false);
-
-        PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
-        return;
+        KeyDeadzone preset{};
+        if (KeyboardProfiles::LoadPreset(g_profileList[row].path, preset) && IsSameCurve(ks, preset))
+        {
+            SetPresetComboRow(row);
+            return;
+        }
     }
-
-    // Custom (no matching preset)
-    PremiumCombo::SetCurSel(g_kspComboProfile, -1, false);
-    KeyboardProfiles::SetActiveProfileName(L"");
-    KeyboardProfiles::SetDirty(false);
-
-    // NO save icon in Custom state (user must create new preset)
-    PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
+    SetPresetComboRow(-1);
+#endif
 }
 
-// During editing (not selection): keep current selection as-is.
-// If a preset is selected, we can show Save icon when curve differs.
-// If Custom (curSel==-1), we never show Save icon.
+void KeySettingsPanel_RefreshPresetCatalog(bool preferActive)
+{
+    if (!g_kspComboProfile) return;
+    const int activeRow = RefreshProfileCombo();
+    if (preferActive && KeySettingsPanel_DisplayedPreset(activeRow))
+        SetPresetComboRow(activeRow);
+    else
+        ApplyAutoPresetOrCustom_OnKeySelection(Ksp_GetActiveSettings());
+    g_kspProfileIconHot = PremiumCombo::ExtraIconKind::None;
+    Ksp_InvalidateCustomControls();
+}
+
 static void UpdateDirtyIcon_ForCurrentSelection(const KeyDeadzone& ks)
 {
     if (!g_kspComboProfile) return;
+    const int row = PremiumCombo::GetCurSel(g_kspComboProfile);
 
-    int sel = PremiumCombo::GetCurSel(g_kspComboProfile);
-    int count = PremiumCombo::GetCount(g_kspComboProfile);
-    bool isCreateRow = (count > 0 && sel == count - 1);
-
-    if (sel < 0 || isCreateRow)
-    {
-        // Custom (no selection) or create row: no save icon
-        KeyboardProfiles::SetDirty(false);
-        PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
-        return;
-    }
-
-    if (sel >= 0 && sel < (int)g_profileList.size())
-    {
-        KeyDeadzone pKs{};
-        if (!KeyboardProfiles::LoadPreset(g_profileList[sel].path, pKs))
-        {
-            KeyboardProfiles::SetDirty(false);
-            PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
-            return;
-        }
-
-        bool dirty = !IsSameCurve(ks, pKs);
-        KeyboardProfiles::SetActiveProfileName(g_profileList[sel].name);
-        KeyboardProfiles::SetDirty(dirty);
-
-        // Unsaved edits of a saved preset: Save, and Revert to discard them.
-        PremiumCombo::SetExtraIcon(g_kspComboProfile,
-            dirty ? PremiumCombo::ExtraIconKind::SaveAndRevert : PremiumCombo::ExtraIconKind::None);
-        return;
-    }
-
-    KeyboardProfiles::SetDirty(false);
-    PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto decision = ResolvePresetCurve(ks, row);
+    const bool dirty = decision.dirty != 0;
+    const auto* comparable = KeySettingsPanel_DisplayedPreset(decision.row);
+#else
+    KeyDeadzone disk{};
+    const auto* comparable = KeySettingsPanel_DisplayedPreset(row);
+    if (comparable && !KeyboardProfiles::LoadPreset(comparable->path, disk))
+        comparable = nullptr;
+    const bool dirty = comparable && !IsSameCurve(ks, disk);
+#endif
+    if (comparable)
+        KeyboardProfiles::SetActiveProfileName(comparable->name);
+    KeyboardProfiles::SetDirty(dirty);
+    PremiumCombo::SetExtraIcon(g_kspComboProfile,
+        dirty ? PremiumCombo::ExtraIconKind::SaveAndRevert : PremiumCombo::ExtraIconKind::None);
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool KeySettingsPanel_TestRustPresetCatalog()
+{
+    wchar_t directory[MAX_PATH]{}, path[MAX_PATH]{};
+    const DWORD count = GetTempPathW(MAX_PATH, directory);
+    if (!count || count >= MAX_PATH || !GetTempFileNameW(directory, L"hjc", 0, path)) return false;
+
+    auto saved = std::move(g_profileList);
+    g_profileList = {{L"Missing", std::wstring(path) + L".missing"}, {L"Probe", path}, {L"Duplicate", path}};
+    halljoy_curve_preset_catalog_reset();
+
+    bool ok = WritePrivateProfileStringW(L"Curve", L"OutputCap", L"400", path) != FALSE;
+    KeyDeadzone first{};
+    ok &= KeyboardProfiles::LoadPreset(path, first);
+    auto decision = ResolvePresetCurve(first, INT32_MIN);
+    ok &= decision.row == 1 && decision.dirty == 0;
+    decision = ResolvePresetCurve(first, 2);
+    ok &= decision.row == 2 && decision.dirty == 0;
+    ok &= KeySettingsPanel_DisplayedPreset(2) &&
+        KeySettingsPanel_DisplayedPreset(2)->name == L"Duplicate" &&
+        KeySettingsPanel_IsPresetCreateRow(3) && !KeySettingsPanel_DisplayedPreset(3);
+
+    ok &= WritePrivateProfileStringW(L"Curve", L"OutputCap", L"700", path) != FALSE &&
+        WritePrivateProfileStringW(L"Probe", L"FileChanged", L"1", path) != FALSE;
+    decision = ResolvePresetCurve(first, 1);
+    ok &= decision.row == 1 && decision.dirty == 1;
+    KeyDeadzone second{};
+    ok &= KeyboardProfiles::LoadPreset(path, second);
+    ok &= ResolvePresetCurve(second, INT32_MIN).row == 1;
+
+    ok &= DeleteFileW(path) != FALSE;
+    ok &= ResolvePresetCurve(second, INT32_MIN).row == -1;
+    g_profileList = std::move(saved);
+    halljoy_curve_preset_catalog_reset();
+    return ok;
+}
+#endif
 
 static bool ToggleHitTest_SwitchOnly(HWND hBtn, POINT ptClient)
 {
@@ -373,7 +520,7 @@ static void ToggleAnim_Start(HWND hBtn, bool checked, bool animate)
         st->from = target;
         st->to = target;
         st->running = false;
-        st->startTick = GetTickCount();
+        st->startTick = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
         InvalidateRect(hBtn, nullptr, FALSE);
         Ksp_InvalidateCustomControls();
         return;
@@ -382,11 +529,11 @@ static void ToggleAnim_Start(HWND hBtn, bool checked, bool animate)
     st->checked = checked;
     st->from = st->t;
     st->to = target;
-    st->startTick = GetTickCount();
+    st->startTick = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
     st->durationMs = 140;
     st->running = true;
 
-    SetTimer(hBtn, 1, 15, nullptr);
+    st->frames.Start(hBtn, 1, 15);
     InvalidateRect(hBtn, nullptr, FALSE);
     Ksp_InvalidateCustomControls();
 }
@@ -394,9 +541,10 @@ static void ToggleAnim_Start(HWND hBtn, bool checked, bool animate)
 static void ToggleAnim_Tick(HWND hBtn)
 {
     KspToggleAnimState* st = ToggleAnim_Get(hBtn);
-    if (!st || !st->running) { KillTimer(hBtn, 1); return; }
+    if (!st) return;
+    if (!st->running) { st->frames.Stop(); return; }
 
-    DWORD now = GetTickCount();
+    DWORD now = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
     DWORD dt = now - st->startTick;
     float x = (st->durationMs > 0) ? (float)dt / (float)st->durationMs : 1.0f;
     x = Clamp01(x);
@@ -408,7 +556,7 @@ static void ToggleAnim_Tick(HWND hBtn)
     {
         st->t = st->to;
         st->running = false;
-        KillTimer(hBtn, 1);
+        st->frames.Stop();
     }
     InvalidateRect(hBtn, nullptr, FALSE);
     Ksp_InvalidateCustomControls();
@@ -442,7 +590,6 @@ static LRESULT CALLBACK ToggleSwitchOnly_SubclassProc(HWND hBtn, UINT msg, WPARA
 
     case WM_NCDESTROY:
     {
-        KillTimer(hBtn, 1);
         if (auto* st = ToggleAnim_Get(hBtn)) { ToggleAnim_Set(hBtn, nullptr); delete st; }
         RemoveWindowSubclass(hBtn, ToggleSwitchOnly_SubclassProc, 2);
         break;
@@ -462,7 +609,7 @@ static float EaseInOut(float t)
 
 static void StopMorphTimer()
 {
-    if (g_kspParent) KillTimer(g_kspParent, MORPH_TIMER_ID);
+    g_morphFrames.Stop();
 }
 
 void Ksp_StartCurveMorph(const KeyDeadzone& newKs, bool animate, bool keepSelectionFade)
@@ -482,9 +629,9 @@ void Ksp_StartCurveMorph(const KeyDeadzone& newKs, bool animate, bool keepSelect
     else
     {
         g_kspMorph.running = true;
-        g_kspMorph.startTick = GetTickCount();
-        g_kspMorph.durationMs = 250;
-        if (g_kspParent) SetTimer(g_kspParent, MORPH_TIMER_ID, 15, nullptr);
+        g_kspMorph.startTick = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
+        g_kspMorph.durationMs = kCurveMorphDurationMs;
+        if (g_kspParent) g_morphFrames.Start(g_kspParent, MORPH_TIMER_ID, 15);
     }
 
     if (g_kspParent)
@@ -500,8 +647,8 @@ KeyDeadzone Ksp_GetVisualCurve()
     if (!g_kspMorph.running)
         return Ksp_GetActiveSettings();
 
-    DWORD now = GetTickCount();
-    DWORD dt = now - g_kspMorph.startTick;
+    const DWORD now = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
+    const DWORD dt = now - g_kspMorph.startTick;
     float t = (g_kspMorph.durationMs > 0) ? (float)dt / (float)g_kspMorph.durationMs : 1.0f;
     t = Clamp01(t);
 
@@ -564,10 +711,10 @@ void KeySettingsPanel_SetSelectedHid(uint16_t hid)
     g_kspMorph.fromKs = visualNow;
     g_kspMorph.toKs = newTarget;
     g_kspMorph.running = true;
-    g_kspMorph.startTick = GetTickCount();
+    g_kspMorph.startTick = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
     g_kspMorph.durationMs = 250;
 
-    if (g_kspParent) SetTimer(g_kspParent, MORPH_TIMER_ID, 15, nullptr);
+    if (g_kspParent) g_morphFrames.Start(g_kspParent, MORPH_TIMER_ID, 15);
 
     Ksp_SyncUI();
     if (g_kspParent) InvalidateRect(g_kspParent, nullptr, FALSE);
@@ -576,7 +723,7 @@ void KeySettingsPanel_SetSelectedHid(uint16_t hid)
 void KeySettingsPanel_Create(HWND parent, HINSTANCE hInst)
 {
     g_kspParent = parent;
-    HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT hFont = (HFONT)GetStockObject(SYSTEM_FONT);
 
     int x = S(parent, 12);
     int w = S(parent, 520);
@@ -623,8 +770,8 @@ void KeySettingsPanel_Create(HWND parent, HINSTANCE hInst)
     g_kspComboMode = PremiumCombo::Create(parent, hInst,
         cx, yControls, modeComboW, comboH, KSP_ID_MODE, WS_CHILD | WS_VISIBLE | WS_TABSTOP);
     PremiumCombo::SetFont(g_kspComboMode, hFont, true);
-    PremiumCombo::AddUiString(g_kspComboMode, L"Smooth (Bezier)");
-    PremiumCombo::AddUiString(g_kspComboMode, L"Linear (Segments)");
+    PremiumCombo::AddUiString(g_kspComboMode, L"Smooth");
+    PremiumCombo::AddUiString(g_kspComboMode, L"Linear");
     PremiumCombo::SetCurSel(g_kspComboMode, 1, false);
     PremiumCombo::SetDropMaxVisible(g_kspComboMode, 8);
     cx += modeComboW + S(parent, 20);
@@ -642,10 +789,7 @@ void KeySettingsPanel_Create(HWND parent, HINSTANCE hInst)
     // NEW: placeholder text shown when curSel == -1
     PremiumCombo::SetPlaceholderText(g_kspComboProfile, L"Custom");
 
-    RefreshProfileCombo();
-
-    // initial: no key selected => use global curve, attempt to auto-match or show Custom
-    ApplyAutoPresetOrCustom_OnKeySelection(Ksp_GetActiveSettings());
+    KeySettingsPanel_RefreshPresetCatalog(false);
 
     KeySettingsPanel_SetSelectedHid(0);
 }
@@ -696,7 +840,16 @@ bool KeySettingsPanel_CustomControlsEnabled()
 
 void KeySettingsPanel_UpdateCustomControlsLayout(HWND parent)
 {
-    (void)parent;
+    if (!parent || g_kspCustomControls) return;
+    const auto layout = KeySettingsPanel_GetEditorLayout(parent);
+    const auto place = [](HWND control, const HallJoyConfigLayoutRect& rc) {
+        if (control) SetWindowPos(control, nullptr, rc.left, rc.top,
+            rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    place(g_kspLblMode, layout.mode_label);
+    place(g_kspComboMode, layout.mode);
+    place(g_kspLblProfile, layout.preset_label);
+    place(g_kspComboProfile, layout.preset);
 }
 
 void KeySettingsPanel_CancelComboFacePress()
@@ -721,24 +874,109 @@ void KeySettingsPanel_CloseCustomPopups()
 }
 
 
-// A drag edits only its threshold. Never restore an old draft into a new profile.
 namespace {
-struct ButtonThresholdDrag {
-    bool active = false;
-    uint16_t hid = 0;
-    float original = .1f;
-    bool originalOverride = false;
-    uint64_t revision = 0;
-} g_buttonDrag;
-RECT ButtonRow(HWND parent, int y, int height) {
-    RECT rc{ S(parent,12), S(parent,y)-KeySettingsPanel_HeaderOffsetPx(parent)+KeySettingsPanel_GraphExtraHeightPx(parent),
-        S(parent,532), S(parent,y+height)-KeySettingsPanel_HeaderOffsetPx(parent)+KeySettingsPanel_GraphExtraHeightPx(parent) };
-    return rc;
+constexpr int kThresholdMin = 1;
+constexpr int kThresholdMax = 1000;
+HallJoyThresholdDrag g_buttonDrag{};
+
+RECT ThresholdRect(const HallJoyThresholdRect& rect)
+{
+    return {rect.left, rect.top, rect.right, rect.bottom};
 }
-bool ButtonOverride() {
-    return !g_kspSelectedHid || KeySettings_Get(g_kspSelectedHid).useUniqueButtonThreshold;
+
+HallJoyThresholdLayout ButtonThresholdLayout(HWND parent, int* extraHeight = nullptr)
+{
+    const int offset = KeySettingsPanel_GraphExtraHeightPx(parent) - KeySettingsPanel_HeaderOffsetPx(parent)
+        + KeySettingsPanel_EditorControlsExtraHeightPx(parent);
+#if defined(HALLJOY_RUST_MAPPING)
+    auto layout = halljoy_config_threshold_layout(WinUtil_GetDpiForWindowCompat(parent), offset, g_kspSelectedHid != 0);
+#else
+    const auto row = [&](int top, int height) {
+        return HallJoyThresholdRect{ S(parent,12), S(parent,top) + offset,
+            S(parent,532), S(parent,top + height) + offset };
+    };
+    HallJoyThresholdLayout layout{row(310, 22), row(340, 24), row(374, 24),
+        g_kspSelectedHid ? row(402, 20) : row(368, 18)};
+#endif
+    RECT client{};
+    GetClientRect(parent, &client);
+    const int left = layout.label.left;
+    const int maxRight = std::max(left + 1, static_cast<int>(client.right) - S(parent, 21));
+    const auto language = halljoy::ui_language::Get();
+    const auto dpi = WinUtil_GetDpiForWindowCompat(parent);
+    static int cachedRight = -1;
+    static UINT cachedDpi{};
+    static auto cachedLanguage = halljoy::ui_language::Language::Count;
+    static int labelHeight{}, right{}, hintHeight{};
+    if (maxRight != cachedRight || language != cachedLanguage || dpi != cachedDpi) {
+        const CustomPageTextMetrics text(parent);
+        wchar_t selected[180]{}, global[180]{};
+        swprintf_s(selected, UiText(L"Gamepad button threshold: %.1f%%"), 100.0);
+        swprintf_s(global, UiText(L"Global gamepad button threshold: %.1f%%"), 100.0);
+        const int labelWidth = std::max(text.Width(selected), text.Width(global));
+        right = std::min(maxRight, std::max(layout.slider.right, left + labelWidth));
+        labelHeight = std::max(text.WrappedHeight(selected, right - left), text.WrappedHeight(global, right - left));
+        hintHeight = std::max({text.WrappedHeight(UiCompose(L"K4 firmware update required for thresholds other than {0}.", {L"10%"}), right - left),
+            text.WrappedHeight(UiText(L"This threshold is above the curve output: buttons cannot activate."), right - left),
+            text.WrappedHeight(UiText(L"Drag to set this key's threshold. Curve Override is independent."), right - left)});
+        cachedRight = maxRight;
+        cachedDpi = dpi;
+        cachedLanguage = language;
+    }
+    const int labelExtra = std::max(0, labelHeight - (layout.label.bottom - layout.label.top));
+    layout.label.right = right;
+    layout.label.bottom += labelExtra;
+    for (auto* rect : {&layout.slider, &layout.toggle_row, &layout.hint}) {
+        rect->top += labelExtra;
+        rect->bottom += labelExtra;
+        rect->right = right;
+    }
+    const int hintExtra = std::max(0, hintHeight - (layout.hint.bottom - layout.hint.top));
+    layout.hint.bottom += hintExtra;
+    if (extraHeight) *extraHeight = labelExtra + hintExtra;
+    return layout;
 }
-void SetButtonThreshold(uint16_t hid, float value) {
+
+uint32_t ButtonPointerAction(const HallJoyThresholdLayout& layout, const HallJoyThresholdRect& toggle,
+    const HallJoyThresholdPointer& input)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_config_threshold_pointer(&layout, &toggle, &g_buttonDrag, &input);
+#else
+    const bool visible = (input.flags & HallJoyThresholdVisible) != 0;
+    if (g_buttonDrag.active) {
+        if (g_buttonDrag.revision != input.revision || g_buttonDrag.hid != input.hid ||
+            !(input.flags & HallJoyThresholdCaptured) || !visible)
+            return HallJoyThresholdCancel;
+        if (input.event == HallJoyThresholdMove) return HallJoyThresholdUpdate;
+        if (input.event == HallJoyThresholdUp) return HallJoyThresholdCommit;
+        return HallJoyThresholdIgnore;
+    }
+    if (!visible || input.event != HallJoyThresholdDown) return HallJoyThresholdIgnore;
+    const POINT point{input.x, input.y};
+    if (input.hid && Ksp_PointInRect(ThresholdRect(toggle), point)) return HallJoyThresholdToggle;
+    if (Ksp_PointInRect(ThresholdRect(layout.slider), point)) return HallJoyThresholdBegin;
+    return HallJoyThresholdIgnore;
+#endif
+}
+
+RECT ButtonThresholdBounds(HWND parent, const HallJoyThresholdLayout& layout)
+{
+    return Ksp_ToViewRect(parent, {layout.label.left, layout.label.top, layout.hint.right, layout.hint.bottom});
+}
+
+void InvalidateButtonThreshold(HWND parent, const HallJoyThresholdLayout& layout)
+{
+    if (!parent) return;
+    const auto controls = ButtonThresholdBounds(parent, layout);
+    InvalidateRect(parent, &controls, FALSE);
+    RECT graph{};
+    if (KeySettingsPanel_GetGraphRect(parent, &graph))
+        InvalidateRect(parent, &graph, FALSE);
+}
+
+void SetButtonThreshold(uint16_t hid, float value)
+{
     if (!hid) Settings_SetButtonPressThreshold(value);
     else {
         auto settings = KeySettings_Get(hid);
@@ -747,156 +985,296 @@ void SetButtonThreshold(uint16_t hid, float value) {
         KeySettings_Set(hid, settings);
     }
 }
-void CancelButtonDrag() {
+
+void FinishButtonDrag(HWND parent, bool commit)
+{
     if (!g_buttonDrag.active) return;
     const auto drag = g_buttonDrag;
+    const auto revision = halljoy::profile_runtime::revision.load(std::memory_order_acquire);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto finish = halljoy_config_threshold_finish(&g_buttonDrag, revision, commit);
+#else
     g_buttonDrag.active = false;
-    if (drag.revision == halljoy::profile_runtime::revision.load(std::memory_order_acquire)) {
+    const auto finish = drag.revision != revision ? HallJoyThresholdFinishDiscard
+        : commit ? HallJoyThresholdFinishCommit : HallJoyThresholdFinishRestore;
+#endif
+    // State is already idle when ReleaseCapture synchronously calls back.
+    if (finish == HallJoyThresholdFinishRestore) {
         if (!drag.hid) Settings_SetButtonPressThreshold(drag.original);
         else {
-            auto settings=KeySettings_Get(drag.hid);
-            settings.buttonPressThreshold=drag.original;
-            settings.useUniqueButtonThreshold=drag.originalOverride;
-            KeySettings_Set(drag.hid,settings);
+            auto settings = KeySettings_Get(drag.hid);
+            settings.buttonPressThreshold = drag.original;
+            settings.useUniqueButtonThreshold = drag.original_override != 0;
+            KeySettings_Set(drag.hid, settings);
         }
-        if (g_kspParent) Ksp_RequestSave(g_kspParent);
     }
-    if (g_kspParent && GetCapture() == g_kspParent) ReleaseCapture();
-    Ksp_InvalidateCustomControls();
+    if (parent) {
+        if (finish == HallJoyThresholdFinishRestore || finish == HallJoyThresholdFinishCommit)
+            Ksp_RequestSave(parent);
+        if (GetCapture() == parent) ReleaseCapture();
+        InvalidateButtonThreshold(parent, ButtonThresholdLayout(parent));
+    }
 }
 }
-int KeySettingsPanel_ButtonThresholdSectionHeightPx(HWND parent) { return KeySettingsPanel_ShowButtonThreshold()?S(parent,140):0; }
-float KeySettingsPanel_ButtonThreshold() {
+
+int KeySettingsPanel_ButtonThresholdSectionHeightPx(HWND parent)
+{
+    if (!KeySettingsPanel_ShowButtonThreshold()) return 0;
+    int extra{};
+    ButtonThresholdLayout(parent, &extra);
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_config_threshold_section_height(WinUtil_GetDpiForWindowCompat(parent), g_kspSelectedHid != 0) + extra;
+#else
+    return S(parent, g_kspSelectedHid ? 116 : 80) + extra;
+#endif
+}
+
+float KeySettingsPanel_ButtonThreshold()
+{
     if (g_kspSelectedHid) {
         const auto ks = KeySettings_Get(g_kspSelectedHid);
         if (ks.useUniqueButtonThreshold) return ks.buttonPressThreshold;
     }
     return Settings_GetButtonPressThreshold();
 }
-void KeySettingsPanel_CancelButtonThresholdDrag() { CancelButtonDrag(); }
-bool KeySettingsPanel_ButtonThresholdDragging() { return g_buttonDrag.active; }
-static void DrawButtonThreshold(HWND parent, HDC hdc, Gdiplus::Graphics& g) {
-    if(!KeySettingsPanel_ShowButtonThreshold())return;
-    wchar_t label[180]{};
-    const bool enabled = ButtonOverride();
-    swprintf_s(label, UiText(enabled ? L"Gamepad button threshold: %.1f%%" : L"Global gamepad button threshold: %.1f%%"),
-        KeySettingsPanel_ButtonThreshold()*100.0f);
-    RECT text = ButtonRow(parent,310,22); text.right -= S(parent,90);
-    CustomPage_DrawText(hdc,label,Ksp_ToViewRect(parent,text),UiTheme::Color_Text(),DT_SINGLELINE|DT_VCENTER);
-    RECT reset = ButtonRow(parent,310,24); reset.left = reset.right-S(parent,82);
-    CustomPage_DrawButton(g,hdc,Ksp_ToViewRect(parent,reset),UiCompose(L"Reset {0}", {L"10%"}),false,false,true);
-    const RECT slider = Ksp_ToViewRect(parent,ButtonRow(parent,340,24));
-    CustomPage_DrawSlider(g,parent,slider,1,1000,
-        (int)std::lround(KeySettingsPanel_ButtonThreshold()*1000.0f));
-    if (g_kspSelectedHid)
-        Ksp_DrawToggleRow(parent,hdc,g,Ksp_ToViewRect(parent,ButtonRow(parent,374,24)),nullptr,
-            UiText(L"Override button threshold for this key"),enabled,true);
+
+void KeySettingsPanel_CancelButtonThresholdDrag() { FinishButtonDrag(g_kspParent, false); }
+bool KeySettingsPanel_ButtonThresholdDragging() { return g_buttonDrag.active != 0; }
+
+static std::wstring ButtonThresholdCaption(bool enabled, float threshold)
+{
+    wchar_t caption[180]{};
+    swprintf_s(caption, UiText(enabled ? L"Gamepad button threshold: %.1f%%" : L"Global gamepad button threshold: %.1f%%"),
+        threshold * 100.0f);
+    return caption;
+}
+
+static void DrawButtonThreshold(HWND parent, HDC hdc, const RECT& paint)
+{
+    if (!KeySettingsPanel_ShowButtonThreshold()) return;
+    const auto layout = ButtonThresholdLayout(parent);
+    const auto bounds = ButtonThresholdBounds(parent, layout);
+    RECT visible{};
+    if (!IntersectRect(&visible, &bounds, &paint)) return;
+
+    Gdiplus::Graphics g(hdc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+
+    const auto key = KeySettings_Get(g_kspSelectedHid);
+    const bool selected = g_kspSelectedHid != 0;
+    const bool enabled = !selected || key.useUniqueButtonThreshold;
+    const float threshold = enabled && selected ? key.buttonPressThreshold : Settings_GetButtonPressThreshold();
+    const auto view = [&](const HallJoyThresholdRect& row) { return Ksp_ToViewRect(parent, ThresholdRect(row)); };
+    const auto label = ButtonThresholdCaption(enabled, threshold);
+    const UINT labelFlags = layout.label.bottom - layout.label.top > S(parent, 22) ?
+        DT_LEFT | DT_WORDBREAK : DT_LEFT | DT_SINGLELINE | DT_VCENTER;
+    CustomPage_DrawText(hdc, label, view(layout.label), UiTheme::Color_Text(), labelFlags);
+    CustomPage_DrawSlider(g, parent, view(layout.slider), kThresholdMin, kThresholdMax,
+        static_cast<int>(std::lround(threshold * kThresholdMax)));
+    if (selected)
+        Ksp_DrawToggleRow(parent, hdc, g, view(layout.toggle_row), nullptr,
+            UiText(L"Override button threshold for this key"), enabled, true);
     const bool oldK4 = KeychronOnboard_OwnsOutput() &&
         halljoy::k4_onboard::K4FirmwareButtonThresholds().load() == 0;
     const auto curve = Ksp_GetActiveSettings();
-    const float maxOutput = std::max({curve.antiDeadzone,curve.outputCap,curve.cp1_y,curve.cp2_y});
-    const auto hint = oldK4 ? UiCompose(L"K4 firmware update required for thresholds other than {0}.", {L"10%"}) :
-        std::wstring(UiText(KeySettingsPanel_ButtonThreshold() > maxOutput
-            ? L"This threshold is above the curve output: buttons cannot activate."
-            : g_kspSelectedHid && !enabled ? L"Drag to set this key's threshold. Curve Override is independent."
-            : L"After the curve. Digital buttons and D-pad only; sticks and triggers stay analog."));
-    CustomPage_DrawText(hdc,hint,Ksp_ToViewRect(parent,ButtonRow(parent,410,25)),
-        UiTheme::Color_TextMuted(),DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
-}
-static bool HandleButtonThresholdMouse(HWND parent, UINT msg, LPARAM lp) {
-    if(!KeySettingsPanel_ShowButtonThreshold())return false;
-    if (g_buttonDrag.active && (g_buttonDrag.hid != g_kspSelectedHid ||
-        g_buttonDrag.revision != halljoy::profile_runtime::revision.load(std::memory_order_acquire))) CancelButtonDrag();
-    POINT pt{(short)LOWORD(lp),(short)HIWORD(lp)};
-    const RECT slider = ButtonRow(parent,340,24);
-    RECT reset = ButtonRow(parent,310,24); reset.left = reset.right-S(parent,82);
-    const RECT toggle = Ksp_ToggleSwitchRect(parent,ButtonRow(parent,374,24));
-    if (msg == WM_LBUTTONDOWN && g_kspSelectedHid && PtInRect(&toggle,pt)) {
-        CancelButtonDrag();
-        auto ks = KeySettings_Get(g_kspSelectedHid);
-        ks.useUniqueButtonThreshold = !ks.useUniqueButtonThreshold;
-        if (ks.useUniqueButtonThreshold) ks.buttonPressThreshold = Settings_GetButtonPressThreshold();
-        KeySettings_Set(g_kspSelectedHid,ks);
-        Ksp_RequestSave(parent); Ksp_InvalidateCustomControls(); return true;
-    }
-    if (msg == WM_LBUTTONDOWN && PtInRect(&reset,pt)) {
-        CancelButtonDrag(); SetButtonThreshold(g_kspSelectedHid,.1f);
-        Ksp_RequestSave(parent); Ksp_InvalidateCustomControls(); return true;
-    }
-    if (msg == WM_LBUTTONDOWN && PtInRect(&slider,pt)) {
-        // Focus/capture setup can synchronously send cancel/focus messages.
-        // Begin the draft only after those messages and successful capture.
-        SetFocus(parent); SetCapture(parent);
-        if (GetCapture()!=parent) return true;
-        const auto stored=KeySettings_Get(g_kspSelectedHid);
-        g_buttonDrag = {true,g_kspSelectedHid,
-            g_kspSelectedHid?stored.buttonPressThreshold:Settings_GetButtonPressThreshold(),
-            stored.useUniqueButtonThreshold,halljoy::profile_runtime::revision.load(std::memory_order_acquire)};
-    } else if (!g_buttonDrag.active) return false;
-    if (msg == WM_LBUTTONDOWN || msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP) {
-        SetButtonThreshold(g_buttonDrag.hid,
-            CustomPage_SliderValueFromPoint(parent,slider,1,1000,pt.x)/1000.0f);
-        Ksp_InvalidateCustomControls();
-        if (msg == WM_LBUTTONUP) {
-            g_buttonDrag.active=false;
-            if (GetCapture()==parent) ReleaseCapture();
-            Ksp_RequestSave(parent);
-        }
-        return true;
-    }
-    return false;
+    const float maxOutput = std::max({curve.antiDeadzone, curve.outputCap, curve.cp1_y, curve.cp2_y});
+    std::wstring hint;
+    if (oldK4)
+        hint = UiCompose(L"K4 firmware update required for thresholds other than {0}.", {L"10%"});
+    else if (threshold > maxOutput)
+        hint = UiText(L"This threshold is above the curve output: buttons cannot activate.");
+    else if (selected && !enabled)
+        hint = UiText(L"Drag to set this key's threshold. Curve Override is independent.");
+    if (!hint.empty())
+        CustomPage_DrawText(hdc, hint, view(layout.hint), UiTheme::Color_TextMuted(),
+            DT_WORDBREAK);
 }
 
-static RECT SeparateCurveToggleRect(HWND parent) {
-    const int y=S(parent,40);
-    return RECT{S(parent,12),y,S(parent,532),y+S(parent,26)};
+static bool HandleButtonThresholdMouse(HWND parent, UINT msg, LPARAM lp)
+{
+    if (msg != WM_LBUTTONDOWN && msg != WM_SETCURSOR &&
+        (!g_buttonDrag.active || (msg != WM_MOUSEMOVE && msg != WM_LBUTTONUP)))
+        return false;
+    const bool visible = KeySettingsPanel_ShowButtonThreshold();
+    if (!visible && !g_buttonDrag.active) return false;
+
+    const auto layout = ButtonThresholdLayout(parent);
+    if (msg == WM_LBUTTONDOWN || msg == WM_SETCURSOR) {
+        const POINT point{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
+        const auto label = ThresholdRect(layout.label);
+        if (visible && !g_buttonDrag.active && PtInRect(&label, point)) {
+            const auto hid = g_kspSelectedHid;
+            const auto key = KeySettings_Get(hid);
+            const bool enabled = !hid || key.useUniqueButtonThreshold;
+            const float threshold = enabled && hid ? key.buttonPressThreshold : Settings_GetButtonPressThreshold();
+            const auto caption = ButtonThresholdCaption(enabled, threshold);
+            wchar_t number[24]{};
+            swprintf_s(number, L"%.1f%%", threshold * 100.0f);
+            const auto value = CustomPage_SliderCaptionValueBounds(parent, label, caption,
+                caption.rfind(number), wcslen(number), label.bottom - label.top > S(parent, 22));
+            if (PtInRect(&value, point)) {
+                if (msg == WM_SETCURSOR) {
+                    SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+                    return true;
+                }
+                CustomPage_BeginSliderEdit(parent, Ksp_ToViewRect(parent, value),
+                    static_cast<int>(std::lround(threshold * kThresholdMax)), kThresholdMin, kThresholdMax, 1,
+                    [parent, hid](int ticks) {
+                        if (hid != g_kspSelectedHid) return;
+                        SetButtonThreshold(hid, static_cast<float>(ticks) / kThresholdMax);
+                        Ksp_RequestSave(parent);
+                        InvalidateButtonThreshold(parent, ButtonThresholdLayout(parent));
+                    });
+                return true;
+            }
+        }
+        if (msg == WM_SETCURSOR) return false;
+    }
+    const auto switchRect = Ksp_ToggleSwitchRect(parent, ThresholdRect(layout.toggle_row));
+    const HallJoyThresholdRect toggle{switchRect.left, switchRect.top, switchRect.right, switchRect.bottom};
+    const auto event = static_cast<uint8_t>(msg == WM_LBUTTONDOWN ? HallJoyThresholdDown
+        : msg == WM_MOUSEMOVE ? HallJoyThresholdMove : HallJoyThresholdUp);
+    const uint8_t flags = (visible ? HallJoyThresholdVisible : 0) |
+        (GetCapture() == parent ? HallJoyThresholdCaptured : 0);
+    const HallJoyThresholdPointer input{halljoy::profile_runtime::revision.load(std::memory_order_acquire),
+        static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)), g_kspSelectedHid, event, flags};
+
+    const auto action = ButtonPointerAction(layout, toggle, input);
+    switch (action)
+    {
+    case HallJoyThresholdCancel:
+        FinishButtonDrag(parent, false);
+        return true;
+    case HallJoyThresholdToggle:
+    {
+        auto ks = KeySettings_Get(input.hid);
+        ks.useUniqueButtonThreshold = !ks.useUniqueButtonThreshold;
+        if (ks.useUniqueButtonThreshold) ks.buttonPressThreshold = Settings_GetButtonPressThreshold();
+        KeySettings_Set(input.hid, ks);
+        Ksp_RequestSave(parent);
+        InvalidateButtonThreshold(parent, layout);
+        return true;
+    }
+    case HallJoyThresholdBegin:
+    {
+        // Focus/capture setup may synchronously cancel a gesture or change the target.
+        SetFocus(parent);
+        SetCapture(parent);
+        if (GetCapture() != parent) return true;
+        if (input.hid != g_kspSelectedHid ||
+            input.revision != halljoy::profile_runtime::revision.load(std::memory_order_acquire))
+        {
+            ReleaseCapture();
+            return true;
+        }
+        const auto key = KeySettings_Get(input.hid);
+        g_buttonDrag = {input.revision, input.hid ? key.buttonPressThreshold : Settings_GetButtonPressThreshold(),
+            input.hid, static_cast<uint8_t>(key.useUniqueButtonThreshold), 1};
+    }
+        [[fallthrough]];
+    case HallJoyThresholdUpdate:
+    case HallJoyThresholdCommit:
+    {
+        const int milli = CustomPage_SliderValueFromPoint(parent, ThresholdRect(layout.slider),
+            kThresholdMin, kThresholdMax, input.x);
+        SetButtonThreshold(g_buttonDrag.hid, static_cast<float>(milli) / kThresholdMax);
+        if (action == HallJoyThresholdCommit) FinishButtonDrag(parent, true);
+        else InvalidateButtonThreshold(parent, layout);
+        return true;
+    }
+    default:
+        return false;
+    }
 }
-static RECT CurveActionRect(HWND parent,unsigned row) {
-    RECT graph{};KeySettingsPanel_GetGraphRect(parent,&graph);
-    // GetGraphRect is viewport geometry; sidebar hit tests use content geometry.
-    const int scroll=(int)(INT_PTR)GetPropW(parent,L"DD_ConfigScrollY");
-    return RECT{graph.right+S(parent,8),graph.top+scroll+(int)row*S(parent,36),
-        graph.right+S(parent,72),graph.top+scroll+(int)row*S(parent,36)+S(parent,32)};
+
+static RECT SeparateCurveToggleRect(HWND parent)
+{
+    return ConfigNativeRect(KeySettingsPanel_GetEditorLayout(parent).separate);
 }
+// Paint and pointer input share content-space rectangles.
+static POINT CurveActionAnchor(HWND parent)
+{
+    RECT graph{};
+    KeySettingsPanel_GetGraphRect(parent, &graph);
+    const int scroll = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(parent, L"DD_ConfigScrollY")));
+    return {graph.right, graph.top + scroll};
+}
+
+static RECT CurveActionRect(HWND parent, POINT anchor, unsigned row)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto rect = halljoy_config_curve_row_rect(WinUtil_GetDpiForWindowCompat(parent), anchor.x, anchor.y, row);
+    return {rect.left, rect.top, rect.right, rect.bottom};
+#else
+    const auto top = anchor.y + static_cast<int>(row) * S(parent,36);
+    return {anchor.x + S(parent,8), top, anchor.x + S(parent,72), top + S(parent,32)};
+#endif
+}
+
+static int CurveActionRowAt(HWND parent, POINT anchor, unsigned count, POINT point)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_config_curve_row_at(WinUtil_GetDpiForWindowCompat(parent), anchor.x, anchor.y, count, point.x, point.y);
+#else
+    for (unsigned row = 0; row < count; ++row) {
+        const auto rect = CurveActionRect(parent, anchor, row);
+        if (PtInRect(&rect, point)) return static_cast<int>(row);
+    }
+    return -1;
+#endif
+}
+
 static void DrawCurveActions(HWND parent,HDC hdc,Gdiplus::Graphics& g) {
-    if(ShowSeparateCurveToggle())
+    if (!g_kspSelectedHid) return;
+    const auto key = KeySettings_Get(g_kspSelectedHid);
+    if (!key.useUnique) return;
+    const auto targets = BoundCurveActions();
+    const auto selection = ResolveCurveActions(key, targets);
+    if (selection.flags & kShowSeparateToggle)
         Ksp_DrawToggleRow(parent,hdc,g,Ksp_ToViewRect(parent,SeparateCurveToggleRect(parent)),nullptr,
-            UiText(L"Separate curve for each gamepad action"),KeySettings_Get(g_kspSelectedHid).separateBindingCurves,true);
-    if(BindingFirmwareNotice()) {
-        const auto toggle=SeparateCurveToggleRect(parent);
-        RECT notice{S(parent,12),toggle.top+S(parent,30),S(parent,532),toggle.top+S(parent,56)};
+            UiText(L"Separate curve for each gamepad action"),key.separateBindingCurves,true);
+    if (BindingFirmwareNotice(key)) {
+        const RECT notice = ConfigNativeRect(KeySettingsPanel_GetEditorLayout(parent).separate_notice);
         const auto status=KeychronOnboard_ProfileNotice();
         CustomPage_DrawText(hdc,*status?status:UiText(L"Update K4 firmware to use distinct action curves."),Ksp_ToViewRect(parent,notice),
             UiTheme::Color_TextMuted(),DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     }
-    unsigned pad=0,action=0;if(!KeySettingsPanel_ActiveBinding(&pad,&action))return;
-    const auto targets=BoundCurveActions();
-    for(unsigned row=0;row<targets.size();++row) {
-        const auto& target=targets[row];
-        RECT rc=Ksp_ToViewRect(parent,CurveActionRect(parent,row));
-        const bool selected=pad==target.pad && action==target.action;
+    if (selection.row < 0) return;
+    RememberCurveAction(targets[selection.row]);
+    const auto anchor = CurveActionAnchor(parent);
+    const bool multiplePads = Settings_GetVirtualGamepadCount() > 1;
+    for (unsigned row = 0; row < targets.size(); ++row) {
+        const auto& target = targets[row];
+        RECT rc = Ksp_ToViewRect(parent, CurveActionRect(parent, anchor, row));
+        const bool selected = row == static_cast<unsigned>(selection.row);
         CustomPage_DrawRoundRect(g,rc,UiTheme::Color_ControlBg(),selected?UiTheme::Color_Accent():UiTheme::Color_Border(),4.f);
         RECT number=rc;number.right=number.left+S(parent,21);
-        const auto caption=std::to_wstring(row+1)+(Settings_GetVirtualGamepadCount()>1?L"\nP"+std::to_wstring(target.pad+1):L"");
+        const auto caption=std::to_wstring(row+1)+(multiplePads?L"\nP"+std::to_wstring(target.pad+1):L"");
         CustomPage_DrawText(hdc,caption,number,UiTheme::Color_Text(),
-            Settings_GetVirtualGamepadCount()>1?DT_CENTER|DT_WORDBREAK:DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            multiplePads?DT_CENTER|DT_WORDBREAK:DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         RECT glyph=rc;glyph.left+=S(parent,23);glyph.right-=S(parent,3);glyph.top+=S(parent,2);glyph.bottom-=S(parent,2);
         for(int icon=0;icon<RemapIcons_Count();++icon)if((unsigned)RemapIcons_Get(icon).action==target.action) {
             RemapIcons_DrawGlyphAA(hdc,glyph,icon,selected,.08f,
-                Settings_GetVirtualGamepadCount()>1?Bindings_GetPadStyleVariant(target.pad):0);break;
+                multiplePads?Bindings_GetPadStyleVariant(target.pad):0);break;
         }
     }
 }
 static bool HandleCurveActionsMouse(HWND parent,UINT msg,LPARAM lp) {
     // A graph/other slider drag keeps ownership even when crossing the selector.
-    if(GetCapture()==parent)return false;
+    if (GetCapture() == parent || !g_kspSelectedHid) return false;
+    auto key = KeySettings_Get(g_kspSelectedHid);
+    if (!key.useUnique) return false;
+    if (msg != WM_MOUSEMOVE && msg != WM_SETCURSOR && msg != WM_LBUTTONDOWN) return false;
+    const auto targets = BoundCurveActions();
+    const auto selection = ResolveCurveActions(key, targets);
     POINT pt{(short)LOWORD(lp),(short)HIWORD(lp)};
-    const RECT toggleSwitch=Ksp_ToggleSwitchRect(parent,SeparateCurveToggleRect(parent));
-    const bool toggle=ShowSeparateCurveToggle() && PtInRect(&toggleSwitch,pt);
-    int row=-1;
-    if(KeySettingsPanel_ActiveBinding(nullptr,nullptr)) {
-        const auto targets=BoundCurveActions();
-        for(unsigned i=0;i<targets.size();++i){const auto rc=CurveActionRect(parent,i);if(PtInRect(&rc,pt)){row=(int)i;break;}}
+    const RECT toggleSwitch = Ksp_ToggleSwitchRect(parent, SeparateCurveToggleRect(parent));
+    const bool toggle = (selection.flags & kShowSeparateToggle) && PtInRect(&toggleSwitch, pt);
+    int row = -1;
+    if (selection.row >= 0) {
+        RememberCurveAction(targets[selection.row]);
+        row = CurveActionRowAt(parent, CurveActionAnchor(parent), static_cast<unsigned>(targets.size()), pt);
     }
     if((msg==WM_MOUSEMOVE || msg==WM_SETCURSOR) && (toggle || row>=0)) {
         g_kspResetHot=false;g_kspResetPressed=false;
@@ -906,9 +1284,8 @@ static bool HandleCurveActionsMouse(HWND parent,UINT msg,LPARAM lp) {
     KeySettingsPanel_CancelButtonThresholdDrag();KeySettingsPanel_CloseCustomPopups();
     bool selectionFade=false;
     if(toggle) {
-        auto key=KeySettings_Get(g_kspSelectedHid);
         if(!key.separateBindingCurves)
-            for(const auto& target:BoundCurveActions()) {
+            for(const auto& target:targets) {
                 KeyDeadzone existing{};
                 if(!KeySettings_GetBindingCurve(g_kspSelectedHid,target.pad,target.action,existing))
                     KeySettings_SetBindingCurve(g_kspSelectedHid,target.pad,target.action,key);
@@ -916,16 +1293,111 @@ static bool HandleCurveActionsMouse(HWND parent,UINT msg,LPARAM lp) {
         key.separateBindingCurves=!key.separateBindingCurves;
         KeySettings_Set(g_kspSelectedHid,key);Ksp_RequestSave(parent);
     } else {
-        const auto targets=BoundCurveActions();
-        if(g_curvePad==targets[row].pad && g_curveAction==targets[row].action)return true;
-        selectionFade=Ksp_GraphBeginSelectionFade();
-        g_curvePad=targets[row].pad;g_curveAction=targets[row].action;
+        if (row == selection.row) return true;
+        selectionFade = Ksp_GraphBeginSelectionFade();
+        RememberCurveAction(targets[row]);
     }
     Ksp_StartCurveMorph(Ksp_GetActiveSettings(),false,selectionFade);
-    if(selectionFade)SetTimer(parent,MORPH_TIMER_ID,15,nullptr);
+    if(selectionFade)g_morphFrames.Start(parent, MORPH_TIMER_ID, 15);
     ApplyAutoPresetOrCustom_OnKeySelection(Ksp_GetActiveSettings());
     Ksp_SyncUI();RefreshCurveLayout(parent);return true;
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool KeySettingsPanel_TestRustCurveActions()
+{
+    constexpr uint16_t hid = 4;
+    HWND page = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 460, 420, nullptr, nullptr, nullptr, nullptr);
+    if (!page) return false;
+    const auto savedHid = g_kspSelectedHid;
+    const CurveActionTarget savedAction{g_curvePad, g_curveAction};
+    const auto savedKey = KeySettings_Get(hid);
+    const auto savedPadCount = Settings_GetVirtualGamepadCount();
+    auto savedCurves = KeySettings_CaptureBindingCurves();
+    halljoy::profile_runtime::Changed();
+    BindingsSnapshot savedBindings{};
+    Bindings_Capture(savedBindings);
+
+    BindingsSnapshot bindings{};
+    bindings.axes[0][1].plusHids[0] = hid;
+    bindings.buttons[0][0][0] = bindings.buttons[0][1][0] = bindings.buttons[0][2][0] =
+        bindings.buttons[1][0][0] = uint64_t{1} << hid;
+    Bindings_Apply(bindings);
+    Settings_SetVirtualGamepadCount(2);
+    g_kspSelectedHid = hid;
+    RememberCurveAction({0, 255});
+    KeyDeadzone key = savedKey;
+    key.useUnique = true;
+    key.separateBindingCurves = false;
+    KeySettings_Set(hid, key);
+    bool ok = ShowSeparateCurveToggle(key) && !KeySettingsPanel_ActiveBinding(nullptr, nullptr) &&
+        KeySettingsPanel_ShowButtonThreshold();
+    key.separateBindingCurves = true;
+    KeySettings_Set(hid, key);
+
+    const POINT anchor = CurveActionAnchor(page);
+    const auto last = CurveActionRect(page, anchor, 4);
+    ok &= BoundCurveActions().size() == 5 && KeySettingsPanel_GraphExtraHeightPx(page) > 0;
+    ok &= CurveActionRowAt(page, anchor, 5, {last.left, last.top}) == 4;
+    ok &= CurveActionRowAt(page, anchor, 5, {last.left, last.top - 1}) == -1;
+    const int scroll = S(page, 40);
+    ok &= SetPropW(page, L"DD_ConfigScrollY", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(scroll))) != FALSE;
+    const POINT scrolledAnchor = CurveActionAnchor(page);
+    const auto scrolledRow = CurveActionRect(page, scrolledAnchor, 4);
+    const auto view = Ksp_ToViewRect(page, scrolledRow);
+    ok &= view.top == last.top - scroll && scrolledAnchor.y == anchor.y;
+    ok &= CurveActionRowAt(page, scrolledAnchor, 5, {view.left, view.top + scroll}) == 4;
+    RemovePropW(page, L"DD_ConfigScrollY");
+    const CurveActionTarget first{0, static_cast<unsigned>(BindAction::Axis_LY_Plus)};
+    ok &= !KeySettingsPanel_ShowButtonThreshold();
+
+    RememberCurveAction({1, 10});
+    unsigned pad{}, action{};
+    ok &= KeySettingsPanel_ActiveBinding(&pad, &action) && pad == 1 && action == 10;
+    ok &= KeySettingsPanel_ShowButtonThreshold();
+
+    auto sibling = key;
+    sibling.outputCap = 0.75f;
+    KeySettings_SetBindingCurve(hid, 0, 10, sibling);
+    auto active = key;
+    active.outputCap = 0.85f;
+    KeySettings_SetBindingCurve(hid, 1, 10, active);
+    auto edited = Ksp_GetActiveSettings();
+    ok &= edited.outputCap == active.outputCap;
+    edited.outputCap = 0.65f;
+    Ksp_SaveActiveSettings(edited);
+    KeyDeadzone stored{};
+    ok &= Ksp_GetActiveSettings().outputCap == edited.outputCap;
+    ok &= Ksp_Undo() && Ksp_GetActiveSettings().outputCap == active.outputCap;
+    ok &= Ksp_Redo() && Ksp_GetActiveSettings().outputCap == edited.outputCap;
+    ok &= KeySettings_GetBindingCurve(hid, 0, 10, stored) && stored.outputCap == sibling.outputCap;
+    ok &= KeySettings_Get(hid).outputCap == key.outputCap;
+    RememberCurveAction({0, 10});
+    ok &= Ksp_GetActiveSettings().outputCap == sibling.outputCap && Ksp_CurveHistoryAvailable() == 0;
+    RememberCurveAction({1, 10});
+
+    key.useUnique = false;
+    KeySettings_Set(hid, key);
+    ok &= !ShowSeparateCurveToggle(key) && !KeySettingsPanel_ActiveBinding(nullptr, nullptr);
+    key.useUnique = true;
+    KeySettings_Set(hid, key);
+    ok &= KeySettingsPanel_ActiveBinding(&pad, &action) && pad == 1 && action == 10;
+
+    bindings.buttons[1][0][0] = 0;
+    Bindings_Apply(bindings);
+    ok &= KeySettingsPanel_ActiveBinding(&pad, &action) && pad == first.pad && action == first.action;
+
+    halljoy::profile_runtime::Changed();
+    KeySettings_ApplyBindingCurveSnapshot(savedCurves);
+    Bindings_Apply(savedBindings);
+    Settings_SetVirtualGamepadCount(savedPadCount);
+    KeySettings_Set(hid, savedKey);
+    g_kspSelectedHid = savedHid;
+    RememberCurveAction(savedAction);
+    DestroyWindow(page);
+    return ok;
+}
+#endif
 
 const wchar_t* KeySettingsPanel_HelpAt(HWND parent, POINT point)
 {
@@ -944,29 +1416,25 @@ void KeySettingsPanel_DrawControls(HWND parent, HDC hdc)
     Gdiplus::Graphics g(hdc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+    const auto layout = KeySettingsPanel_GetEditorLayout(parent);
+    const auto view = [parent](const HallJoyConfigLayoutRect& rect) { return Ksp_ToViewRect(parent, ConfigNativeRect(rect)); };
 
     if (Ksp_IsKeySelected())
     {
-        Ksp_DrawToggleRow(parent, hdc, g, Ksp_ToViewRect(parent, Ksp_UniqueToggleRect(parent)), g_kspChkUnique,
+        Ksp_DrawToggleRow(parent, hdc, g, view(layout.unique), g_kspChkUnique,
             UiText(L"Override curve settings for this key"),
             Ksp_IsOverrideOnForKey(),
             true);
     }
 
-    Ksp_DrawToggleRow(parent, hdc, g, Ksp_ToViewRect(parent, Ksp_InvertToggleRect(parent)), g_kspChkInvert,
+    Ksp_DrawToggleRow(parent, hdc, g, view(layout.invert), g_kspChkInvert,
         UiText(L"Invert axis (press to release)"),
         Ksp_GetActiveSettings().invert,
         true);
 
-    wchar_t info[256]{};
-    if (g_kspTxtInfo && IsWindow(g_kspTxtInfo))
-        GetWindowTextW(g_kspTxtInfo, info, (int)_countof(info));
-    CustomPage_DrawText(hdc, info, Ksp_ToViewRect(parent, Ksp_InfoRect(parent)), UiTheme::Color_Text(),
+    CustomPage_DrawText(hdc, UiText(L"Mode:"), view(layout.mode_label), UiTheme::Color_Text(),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-    CustomPage_DrawText(hdc, UiText(L"Mode:"), Ksp_ToViewRect(parent, Ksp_ModeLabelRect(parent)), UiTheme::Color_Text(),
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    CustomPage_DrawText(hdc, UiText(L"Preset:"), Ksp_ToViewRect(parent, Ksp_ProfileLabelRect(parent)), UiTheme::Color_Text(),
+    CustomPage_DrawText(hdc, UiText(L"Preset:"), view(layout.preset_label), UiTheme::Color_Text(),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     auto drawCombo = [&](HWND combo, RECT rc, const wchar_t* placeholder)
@@ -976,19 +1444,129 @@ void KeySettingsPanel_DrawControls(HWND parent, HDC hdc)
             PremiumCombo::PaintRetainedFace(combo, hdc, rc, false,
                 combo == g_kspComboProfile ? g_kspProfileIconHot : PremiumCombo::ExtraIconKind::None);
         else
-            CustomPage_DrawText(hdc, placeholder ? placeholder : L"", rc,
+            CustomPage_DrawText(hdc, UiText(placeholder), rc,
                 UiTheme::Color_TextMuted(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     };
-    drawCombo(g_kspComboMode, Ksp_ModeComboRect(parent), L"Linear (Segments)");
-    drawCombo(g_kspComboProfile, Ksp_ProfileComboRect(parent), L"Custom");
+    drawCombo(g_kspComboMode, ConfigNativeRect(layout.mode), L"Linear");
+    drawCombo(g_kspComboProfile, ConfigNativeRect(layout.preset), L"Custom");
 
     DrawCurveActions(parent,hdc,g);
-    DrawButtonThreshold(parent,hdc,g);
-    const bool resetEnabled = !IsUniformCurve(Ksp_GetActiveSettings());
-    Ksp_DrawResetCurveButton(parent, g, Ksp_ToViewRect(parent, Ksp_ResetCurveRect(parent)),
-        g_kspResetHot && resetEnabled, g_kspResetPressed && resetEnabled, resetEnabled);
-
 }
+
+void KeySettingsPanel_DrawCurveFeedback(HWND parent, HDC hdc, const RECT& paint)
+{
+    if (!g_kspCustomControls || !parent || !hdc) return;
+    DrawButtonThreshold(parent, hdc, paint);
+
+    const auto layout = KeySettingsPanel_GetEditorLayout(parent);
+    const RECT infoRect = Ksp_ToViewRect(parent, ConfigNativeRect(layout.info));
+    RECT visible{};
+    if (IntersectRect(&visible, &infoRect, &paint))
+    {
+        wchar_t info[256]{};
+        if (g_kspTxtInfo && IsWindow(g_kspTxtInfo))
+            GetWindowTextW(g_kspTxtInfo, info, (int)_countof(info));
+        CustomPage_DrawText(hdc, info, infoRect, UiTheme::Color_Text(),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    const RECT reset = Ksp_ToViewRect(parent, ConfigNativeRect(layout.reset));
+    if (IntersectRect(&visible, &reset, &paint))
+    {
+        const bool enabled = !IsUniformCurve(Ksp_GetActiveSettings());
+#if defined(HALLJOY_RUST_MAPPING)
+        if (halljoy_curve_reset_draw(hdc, &reset, WinUtil_GetDpiForWindowCompat(parent),
+            RGB(255, 170, 0), g_kspResetHot, g_kspResetPressed, enabled)) return;
+#endif
+        Gdiplus::Graphics g(hdc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        CurveEditor_DrawResetButton(parent, g, reset, g_kspResetHot && enabled, g_kspResetPressed && enabled, enabled);
+    }
+}
+
+void Ksp_InvalidateCurveFeedback(HWND parent)
+{
+    if (!g_kspCustomControls) return;
+
+    const auto layout = KeySettingsPanel_GetEditorLayout(parent);
+    const RECT info = Ksp_ToViewRect(parent, ConfigNativeRect(layout.info));
+    const RECT reset = Ksp_ToViewRect(parent, ConfigNativeRect(layout.reset));
+    InvalidateRect(parent, &info, FALSE);
+    InvalidateRect(parent, &reset, FALSE);
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool KeySettingsPanel_TestRustButtonThreshold(HWND page)
+{
+    constexpr uint16_t hid = 4;
+    const auto savedGlobal = Settings_GetButtonPressThreshold();
+    const auto savedKey = KeySettings_Get(hid);
+    const auto savedHid = g_kspSelectedHid;
+    const auto click = [&](UINT msg, const RECT& content, int x) {
+        const auto view = Ksp_ToViewRect(page, content);
+        SendMessageW(page, msg, msg == WM_LBUTTONUP ? 0 : MK_LBUTTON, MAKELPARAM(x, (view.top + view.bottom) / 2));
+    };
+
+    g_kspSelectedHid = 0;
+    Settings_SetButtonPressThreshold(0.1f);
+    auto layout = ButtonThresholdLayout(page);
+    auto slider = ThresholdRect(layout.slider);
+    click(WM_LBUTTONDOWN, slider, (slider.left + slider.right) / 2);
+    bool ok = KeySettingsPanel_ButtonThresholdDragging() && Settings_GetButtonPressThreshold() > 0.45f;
+    UpdateWindow(page);
+    click(WM_MOUSEMOVE, slider, slider.left - 10);
+    RECT dirty{};
+    ok &= Settings_GetButtonPressThreshold() == 0.001f &&
+        GetUpdateRect(page, &dirty, FALSE) != FALSE && dirty.top > 0;
+    click(WM_LBUTTONUP, slider, slider.right + 10);
+    ok &= !KeySettingsPanel_ButtonThresholdDragging() && Settings_GetButtonPressThreshold() == 1.0f;
+
+    g_kspSelectedHid = hid;
+    auto key = savedKey;
+    key.useUnique = false;
+    key.separateBindingCurves = false;
+    key.useUniqueButtonThreshold = false;
+    key.buttonPressThreshold = 0.37017f;
+    KeySettings_Set(hid, key);
+    const auto dormantThreshold = KeySettings_Get(hid).buttonPressThreshold;
+    layout = ButtonThresholdLayout(page);
+    slider = ThresholdRect(layout.slider);
+    click(WM_LBUTTONDOWN, slider, (slider.left + slider.right) / 2);
+    ok &= KeySettings_Get(hid).useUniqueButtonThreshold && !KeySettings_Get(hid).useUnique &&
+        Settings_GetButtonPressThreshold() == 1.0f;
+    SendMessageW(page, WM_CANCELMODE, 0, 0);
+    ok &= !KeySettingsPanel_ButtonThresholdDragging() && !KeySettings_Get(hid).useUniqueButtonThreshold &&
+        KeySettings_Get(hid).buttonPressThreshold == dormantThreshold;
+
+    const auto label = ThresholdRect(layout.label);
+    click(WM_LBUTTONDOWN, label, label.right - 2);
+    click(WM_LBUTTONUP, label, label.right - 2);
+    ok &= !KeySettings_Get(hid).useUniqueButtonThreshold &&
+        KeySettings_Get(hid).buttonPressThreshold == dormantThreshold;
+    const auto toggle = Ksp_ToggleSwitchRect(page, ThresholdRect(layout.toggle_row));
+    click(WM_LBUTTONDOWN, toggle, toggle.left + 2);
+    click(WM_LBUTTONUP, toggle, toggle.left + 2);
+    ok &= KeySettings_Get(hid).useUniqueButtonThreshold;
+    click(WM_LBUTTONDOWN, toggle, toggle.left + 2);
+    click(WM_LBUTTONUP, toggle, toggle.left + 2);
+    ok &= !KeySettings_Get(hid).useUniqueButtonThreshold && KeySettingsPanel_ButtonThreshold() == 1.0f;
+
+    g_kspSelectedHid = 0;
+    slider = ThresholdRect(ButtonThresholdLayout(page).slider);
+    click(WM_LBUTTONDOWN, slider, (slider.left + slider.right) / 2);
+    halljoy::profile_runtime::Changed();
+    Settings_SetButtonPressThreshold(0.25f);
+    click(WM_MOUSEMOVE, slider, slider.right - 5);
+    ok &= Settings_GetButtonPressThreshold() == 0.25f && GetCapture() != page &&
+        !KeySettingsPanel_ButtonThresholdDragging();
+
+    Settings_SetButtonPressThreshold(savedGlobal);
+    KeySettings_Set(hid, savedKey);
+    g_kspSelectedHid = savedHid;
+    return ok;
+}
+#endif
 
 #if defined(HALLJOY_ANALOG_SIMULATOR)
 #include "app_paths.h"
@@ -1022,10 +1600,10 @@ bool KeySettingsPanel_TestButtonThreshold(HWND page) {
     KeySettingsPanel_CancelButtonThresholdDrag();
     check(!KeySettings_Get(4).useUniqueButtonThreshold && KeySettings_Get(4).buttonPressThreshold==.37f,12);
     mouse(WM_LBUTTONDOWN,500,322);mouse(WM_LBUTTONUP,500,322);
-    check(KeySettings_Get(4).useUniqueButtonThreshold && KeySettings_Get(4).buttonPressThreshold==.1f &&
+    check(!KeySettings_Get(4).useUniqueButtonThreshold && KeySettings_Get(4).buttonPressThreshold==.37f &&
         !KeySettings_Get(4).useUnique && Settings_GetButtonPressThreshold()==globalBefore,13);
     mouse(WM_LBUTTONDOWN,24,386);mouse(WM_LBUTTONUP,24,386);
-    check(!KeySettings_Get(4).useUniqueButtonThreshold,14);
+    check(KeySettings_Get(4).useUniqueButtonThreshold,14);
     mouse(WM_LBUTTONDOWN,270,352);mouse(WM_LBUTTONUP,270,352);check(KeySettings_Get(4).useUniqueButtonThreshold,6);
     check(KeySettings_Get(4).useUniqueButtonThreshold && !KeySettings_Get(4).useUnique,7);
     mouse(WM_LBUTTONDOWN,270,352);mouse(WM_LBUTTONUP,270,352);
@@ -1064,7 +1642,7 @@ bool KeySettingsPanel_TestBindingCurves(HWND page) {
     Bindings_Apply(test);Settings_SetVirtualGamepadCount(2);
     auto key=KeyDeadzone{};key.useUnique=true;key.low=0;key.high=1;key.outputCap=1;
     KeySettings_Set(4,key);KeySettingsPanel_SetSelectedHid(4);
-    check(ShowSeparateCurveToggle() && !KeySettingsPanel_ActiveBinding(nullptr,nullptr),"eligible_off");
+    check(ShowSeparateCurveToggle(KeySettings_Get(g_kspSelectedHid)) && !KeySettingsPanel_ActiveBinding(nullptr,nullptr),"eligible_off");
     std::vector<KeyDeadzone> backgrounds;
     Ksp_CollectBackgroundCurves(backgrounds);
     check(backgrounds.empty(),"shared_mode_has_no_background_curves");
@@ -1077,7 +1655,7 @@ bool KeySettingsPanel_TestBindingCurves(HWND page) {
     check(backgrounds.size()==3,"four_actions_show_three_background_curves");
     auto select=[&](unsigned pad,unsigned action) {
         const auto list=BoundCurveActions();
-        for(unsigned i=0;i<list.size();++i)if(list[i].pad==pad && list[i].action==action){click(CurveActionRect(page,i));return true;}
+        for(unsigned i=0;i<list.size();++i)if(list[i].pad==pad && list[i].action==action){click(CurveActionRect(page,CurveActionAnchor(page),i));return true;}
         return false;
     };
     unsigned pad=99,action=99;
@@ -1108,7 +1686,7 @@ bool KeySettingsPanel_TestBindingCurves(HWND page) {
     check(backgrounds.size()==4 && std::count_if(backgrounds.begin(),backgrounds.end(),
         [](const auto& c){return c.outputCap==1;})==4,"backgrounds_follow_bound_actions_and_shared_fallback");
     KeySettingsPanel_HandleCommand(page,MAKEWPARAM(KSP_ID_UNIQUE,BN_CLICKED),0);
-    check(!KeySettingsPanel_ActiveBinding(nullptr,nullptr) && !ShowSeparateCurveToggle(),"global_inheritance_disables_separate");
+    check(!KeySettingsPanel_ActiveBinding(nullptr,nullptr) && !ShowSeparateCurveToggle(KeySettings_Get(g_kspSelectedHid)),"global_inheritance_disables_separate");
     Ksp_CollectBackgroundCurves(backgrounds);
     check(backgrounds.empty(),"global_inheritance_hides_background_curves");
     KeySettingsPanel_HandleCommand(page,MAKEWPARAM(KSP_ID_UNIQUE,BN_CLICKED),0);
@@ -1131,25 +1709,29 @@ bool KeySettingsPanel_TestBindingCurves(HWND page) {
 
 #endif
 
-bool KeySettingsPanel_RevertPresetEdits(HWND parent)
+static bool ApplySelectedPreset(HWND parent, int row, bool enableOverride)
 {
-    if (!g_kspComboProfile) return false;
-    const int sel = PremiumCombo::GetCurSel(g_kspComboProfile);
-    if (sel < 0 || sel >= (int)g_profileList.size()) return false;
+    const auto* item = KeySettingsPanel_DisplayedPreset(row);
+    if (!item) return false;
+
     KeyDeadzone preset{};
-    if (!KeyboardProfiles::LoadPreset(g_profileList[sel].path, preset)) return false;
-    // Same path as choosing the preset: undo history, morph, clean state.
+    // Explicit apply and revert always open the displayed file again.
+    if (!KeyboardProfiles::LoadPreset(item->path, preset)) return false;
+    if (enableOverride) EnsureOverrideOnForSelectedKey(parent);
     Ksp_StartCurveMorph(preset, true);
     Ksp_SaveActiveSettings(preset);
-    KeyboardProfiles::SetActiveProfileName(g_profileList[sel].name);
-    KeyboardProfiles::SetDirty(false);
-    PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
+    SetPresetComboRow(row);
     g_kspProfileIconHot = PremiumCombo::ExtraIconKind::None;
     Ksp_SyncUI();
-    InvalidateRect(parent, nullptr, FALSE);
     Ksp_InvalidateCustomControls();
     Ksp_RequestSave(parent);
     return true;
+}
+
+bool KeySettingsPanel_RevertPresetEdits(HWND parent)
+{
+    return g_kspComboProfile &&
+        ApplySelectedPreset(parent, PremiumCombo::GetCurSel(g_kspComboProfile), false);
 }
 
 bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -1160,18 +1742,21 @@ bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wP
     if (!KeySettingsPanel_ButtonThresholdDragging() && HandleCurveActionsMouse(parent,msg,lParam))return true;
     if (HandleButtonThresholdMouse(parent,msg,lParam)) return true;
     POINT pt{ (short)LOWORD(lParam), (short)HIWORD(lParam) };
-    RECT unique = Ksp_ToggleSwitchRect(parent, Ksp_UniqueToggleRect(parent));
-    RECT invert = Ksp_ToggleSwitchRect(parent, Ksp_InvertToggleRect(parent));
+    const auto layout = KeySettingsPanel_GetEditorLayout(parent);
+    const RECT unique = Ksp_ToggleSwitchRect(parent, ConfigNativeRect(layout.unique));
+    const RECT invert = Ksp_ToggleSwitchRect(parent, ConfigNativeRect(layout.invert));
+    const RECT mode = ConfigNativeRect(layout.mode);
+    const RECT profile = ConfigNativeRect(layout.preset);
 
     bool overUnique = Ksp_IsKeySelected() && Ksp_PointInRect(unique, pt);
     bool overInvert = Ksp_PointInRect(invert, pt);
-    bool overMode = Ksp_PointInRect(Ksp_ModeComboRect(parent), pt);
-    bool overProfile = Ksp_PointInRect(Ksp_ProfileComboRect(parent), pt);
-    const bool overReset = msg != WM_MOUSELEAVE && Ksp_PointInRect(Ksp_ResetCurveRect(parent), pt);
+    bool overMode = Ksp_PointInRect(mode, pt);
+    bool overProfile = Ksp_PointInRect(profile, pt);
+    const bool overReset = msg != WM_MOUSELEAVE && Ksp_PointInRect(ConfigNativeRect(layout.reset), pt);
     const bool resetEnabled = !IsUniformCurve(Ksp_GetActiveSettings());
     // Save/Revert icons inside the retained Preset face act as their own buttons.
     const PremiumCombo::ExtraIconKind profileIcon = msg != WM_MOUSELEAVE && overProfile && g_kspComboProfile
-        ? PremiumCombo::HitTestRetainedExtraIcon(g_kspComboProfile, Ksp_ProfileComboRect(parent), pt)
+        ? PremiumCombo::HitTestRetainedExtraIcon(g_kspComboProfile, profile, pt)
         : PremiumCombo::ExtraIconKind::None;
 
     enum Face { NoFace, ModeFace, PresetFace, SaveIcon, RevertIcon };
@@ -1201,13 +1786,13 @@ bool KeySettingsPanel_HandleCustomControlsMouse(HWND parent, UINT msg, WPARAM wP
 
         if (profileIcon != PremiumCombo::ExtraIconKind::None)
         {
-            PostMessageW(parent, PremiumCombo::MsgExtraIcon(),
+            SendMessageW(parent, PremiumCombo::MsgExtraIcon(),
                 MAKEWPARAM((UINT)profileIcon, (UINT)KSP_ID_PROFILE), (LPARAM)g_kspComboProfile);
             return true;
         }
 
         KeySettingsPanel_CloseCustomPopups();
-        const RECT view = Ksp_ToViewRect(parent, overMode ? Ksp_ModeComboRect(parent) : Ksp_ProfileComboRect(parent));
+        const RECT view = Ksp_ToViewRect(parent, overMode ? mode : profile);
         SetWindowPos(combo, HWND_TOP, view.left, view.top,
             std::max(1L, view.right - view.left), std::max(1L, view.bottom - view.top),
             SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -1316,6 +1901,12 @@ void KeySettingsPanel_HandleTimer(HWND parent, UINT_PTR timerId)
 {
     if (timerId == MORPH_TIMER_ID)
     {
+        if (halljoy::display_pacer::FrameTimersEnabled() && !HallJoyUiVisible(parent)) {
+            g_kspMorph.running = false;
+            Ksp_GraphCancelSelectionFade();
+            StopMorphTimer();
+            return;
+        }
         RECT gr{};
         if (KeySettingsPanel_GetGraphRect(parent, &gr))
             InvalidateRect(parent, &gr, FALSE);
@@ -1377,17 +1968,7 @@ bool KeySettingsPanel_HandleCommand(HWND parent, WPARAM wParam, LPARAM lParam)
         if (sel < 0) sel = 0;
         if (sel > 1) sel = 1;
 
-        // BUG #3 FIX: morph must start BEFORE storage changes, otherwise from==to and it snaps.
-        KeyDeadzone target = Ksp_GetActiveSettings();
-        uint8_t newMode = (uint8_t)((sel == 0) ? 0 : 1);
-        bool modeChanged = (target.curveMode != newMode);
-        target.curveMode = newMode;
-        if (modeChanged && newMode == 0)
-        {
-            // Smooth starts from neutral CP influence by default.
-            target.cp1_w = 0.5f;
-            target.cp2_w = 0.5f;
-        }
+        const auto target = Ksp_CurveWithMode(Ksp_GetActiveSettings(), static_cast<unsigned>(sel));
 
         Ksp_StartCurveMorph(target, true);
         Ksp_SaveActiveSettings(target);
@@ -1402,53 +1983,27 @@ bool KeySettingsPanel_HandleCommand(HWND parent, WPARAM wParam, LPARAM lParam)
 
     if (id == KSP_ID_PROFILE && code == CBN_SELCHANGE)
     {
-        int sel = PremiumCombo::GetCurSel(g_kspComboProfile);
-        int count = PremiumCombo::GetCount(g_kspComboProfile);
-
-        // last row is "+ Create New Preset..."
-        if (count > 0 && sel == count - 1)
+        const int row = PremiumCombo::GetCurSel(g_kspComboProfile);
+        if (KeySettingsPanel_IsPresetCreateRow(row))
         {
-            // Config page normally intercepts this and starts inline create.
-            // Here we just ensure no Save icon.
             PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
             KeyboardProfiles::SetDirty(false);
             return true;
         }
 
-        if (sel >= 0 && sel < (int)g_profileList.size())
+        if (KeySettingsPanel_DisplayedPreset(row))
         {
-            KeyDeadzone preset{};
-            if (KeyboardProfiles::LoadPreset(g_profileList[sel].path, preset))
-            {
-                EnsureOverrideOnForSelectedKey(parent);
-
-                Ksp_StartCurveMorph(preset, true);
-                Ksp_SaveActiveSettings(preset);
-
-                KeyboardProfiles::SetActiveProfileName(g_profileList[sel].name);
-                KeyboardProfiles::SetDirty(false);
-                PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
-
-                Ksp_SyncUI();
-                InvalidateRect(parent, nullptr, FALSE);
-                Ksp_RequestSave(parent);
-            }
-            return true;
+            if (!ApplySelectedPreset(parent, row, true))
+                UpdateDirtyIcon_ForCurrentSelection(Ksp_GetActiveSettings());
         }
-
-        // sel == -1 => Custom placeholder, no Save icon
-        PremiumCombo::SetExtraIcon(g_kspComboProfile, PremiumCombo::ExtraIconKind::None);
-        KeyboardProfiles::SetDirty(false);
-        KeyboardProfiles::SetActiveProfileName(L"");
+        else
+            SetPresetComboRow(-1);
         return true;
     }
 
     if (id == 9999)
     {
-        RefreshProfileCombo();
-
-        // After list change, re-auto-select on current curve (as per your spec)
-        ApplyAutoPresetOrCustom_OnKeySelection(Ksp_GetActiveSettings());
+        KeySettingsPanel_RefreshPresetCatalog(false);
         return true;
     }
 
@@ -1460,11 +2015,6 @@ bool KeySettingsPanel_HandleMouse(HWND parent, UINT msg, WPARAM wParam, LPARAM l
 {
     bool res = Ksp_GraphHandleMouse(parent, msg, wParam, lParam);
 
-    // BUG #2 will be fixed in the next file: we will ensure hint updates immediately.
-    // For now, we at least ensure the page repaints on wheel events.
-    if (res && msg == WM_MOUSEWHEEL)
-        InvalidateRect(parent, nullptr, FALSE);
-
     if (res && (msg == WM_LBUTTONUP || msg == WM_MOUSEWHEEL))
     {
         Ksp_StartCurveMorph(Ksp_GetActiveSettings(), false);
@@ -1474,50 +2024,47 @@ bool KeySettingsPanel_HandleMouse(HWND parent, UINT msg, WPARAM wParam, LPARAM l
     return res;
 }
 
-bool KeySettingsPanel_HandleKey(HWND parent, UINT msg, WPARAM wParam, LPARAM lParam)
+bool KeySettingsPanel_HandleCurveContextMenu(HWND parent, LPARAM lParam)
 {
-    (void)lParam;
-    if (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN) return false;
+    if (parent != g_kspParent || KeySettingsPanel_CurveDragging()) return false;
+    const POINT screen{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    if (screen.x == -1 && screen.y == -1) return false;
 
-    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    POINT client = screen;
+    RECT graph{}, viewport{};
+    if (!ScreenToClient(parent, &client) || !GetClientRect(parent, &viewport) ||
+        !KeySettingsPanel_GetGraphRect(parent, &graph) ||
+        !PtInRect(&viewport, client) || !PtInRect(&graph, client))
+        return false;
 
-    if (!ctrl) return false;
-
-    if (wParam == 'Z' || wParam == 'Y')
-    {
-        bool redo = (wParam == 'Y') || (wParam == 'Z' && shift);
-        bool ok = redo ? Ksp_Redo() : Ksp_Undo();
-
-        if (ok)
-        {
-            KeyDeadzone ks = Ksp_GetActiveSettings();
-            Ksp_StartCurveMorph(ks, true);
-
-            UpdateDirtyIcon_ForCurrentSelection(ks);
-
-            Ksp_SyncUI();
-            InvalidateRect(parent, nullptr, FALSE);
-            Ksp_RequestSave(parent);
-        }
+    KeySettingsPanel_CloseCustomPopups();
+    const auto revision = halljoy::profile_runtime::revision.load(std::memory_order_acquire);
+    const auto target = Ksp_CurveHistoryTarget();
+    const auto available = Ksp_CurveHistoryAvailable();
+    constexpr UINT undo = 1, redo = 2;
+    const UINT selected = halljoy::ui_menu::Track(parent, {
+        {undo, UiText(L"Undo"), {}, nullptr, (available & 1u) != 0},
+        {redo, UiText(L"Redo"), {}, nullptr, (available & 2u) != 0},
+    }, screen);
+    if (!selected || parent != g_kspParent || !IsWindowVisible(parent) ||
+        revision != halljoy::profile_runtime::revision.load(std::memory_order_acquire) ||
+        target != Ksp_CurveHistoryTarget())
         return true;
+
+    if (selected == redo ? Ksp_Redo() : Ksp_Undo())
+    {
+        UpdateDirtyIcon_ForCurrentSelection(Ksp_GetActiveSettings());
+        Ksp_SyncUI();
+        Ksp_InvalidateCustomControls();
+        InvalidateRect(parent, nullptr, FALSE);
+        Ksp_RequestSave(parent);
     }
-    return false;
+    return true;
 }
 
 void KeySettingsPanel_DrawGraph(HDC hdc, const RECT& rc)
 {
     Ksp_GraphDraw(hdc, rc);
-}
-
-void KeySettingsPanel_DrawGraphRetainedContent(HDC hdc, const RECT& rc)
-{
-    Ksp_GraphDrawRetainedContent(hdc, rc);
-}
-
-void KeySettingsPanel_DrawGraphViewportOverlay(HDC hdc, const RECT& rc)
-{
-    Ksp_GraphDrawViewportOverlay(hdc, rc);
 }
 
 bool KeySettingsPanel_HandleDrawItem(const DRAWITEMSTRUCT* dis)
@@ -1536,74 +2083,115 @@ bool KeySettingsPanel_HandleMeasureItem(MEASUREITEMSTRUCT* mis)
     return Ksp_StyleHandleMeasureItem(mis);
 }
 
-static RECT Ksp_Rect(int x, int y, int w, int h)
+int KeySettingsPanel_HeaderOffsetPx(HWND parent)
 {
-    return RECT{ x, y, x + w, y + h };
+    const bool compact = g_kspCustomControls && !Ksp_IsKeySelected();
+    const int separateHeight = KeySettingsPanel_SeparateCurveSectionHeightPx(parent);
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_config_header_offset(WinUtil_GetDpiForWindowCompat(parent), compact, separateHeight);
+#else
+    return (compact ? S(parent, 28) : 0) - separateHeight;
+#endif
+}
+
+static HallJoyConfigEditorWidths Ksp_EditorWidths(HWND parent, UINT dpi)
+{
+    static UINT cachedDpi{};
+    static auto cachedLanguage = halljoy::ui_language::Language::Count;
+    static HallJoyConfigEditorWidths widths{};
+    const auto language = halljoy::ui_language::Get();
+    if (dpi != cachedDpi || language != cachedLanguage) {
+        const CustomPageTextMetrics text(parent);
+        widths = { text.Width(UiText(L"Mode:")), text.Width(UiText(L"Preset:")),
+            std::max(text.Width(UiText(L"Smooth")), text.Width(UiText(L"Linear"))) + S(parent, 48),
+            text.Width(UiText(L"Custom")) + S(parent, 64) };
+        cachedDpi = dpi;
+        cachedLanguage = language;
+    }
+    return widths;
+}
+
+int KeySettingsPanel_EditorControlsExtraHeightPx(HWND parent)
+{
+    const auto layout = KeySettingsPanel_GetEditorLayout(parent);
+    return layout.preset.top - layout.mode.top;
+}
+
+HallJoyConfigEditorLayout KeySettingsPanel_GetEditorLayout(HWND parent)
+{
+    RECT client{};
+    GetClientRect(parent, &client);
+    const int offset = KeySettingsPanel_HeaderOffsetPx(parent);
+    int graphWidth{}, extra{};
+    KeySettingsPanel_GetGraphSizePx(parent, &graphWidth, &extra);
+    const auto dpi = WinUtil_GetDpiForWindowCompat(parent);
+    const auto widths = Ksp_EditorWidths(parent, dpi);
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_config_editor_layout(dpi, client.right, offset, graphWidth, extra, &widths);
+#else
+    const auto scale = [&](int px) { return S(parent, px); };
+    const auto rect = [](int x, int y, int w, int h) -> HallJoyConfigLayoutRect { return {x, y, x + w, y + h}; };
+    const int left = scale(12);
+    const int y = scale(252) - offset + extra;
+    const int size = scale(28);
+    const int gap = scale(8), labelGap = scale(4), groupGap = scale(20);
+    const int available = std::max(0, static_cast<int>(client.right) - left - scale(21));
+    const int modeLabelW = std::max(scale(45), widths.mode_label + labelGap);
+    const int presetLabelW = std::max(scale(64), widths.preset_label + labelGap);
+    const int modeW = std::max(scale(160), widths.mode);
+    const int preferred = modeLabelW + modeW + groupGap + presetLabelW +
+        std::max(scale(120), widths.preset) + gap + size;
+    const bool stacked = preferred > available;
+    const int rows = stacked ? size + gap : 0;
+    const int right = left + std::min(std::max(preferred, scale(520)), available);
+    const int resetX = std::max(left, right - size);
+    const int modeX = left + std::min(modeLabelW, std::max(0, available - size));
+    const int modeRight = std::min(modeX + modeW, right);
+    const int presetLabelX = stacked ? left : modeRight + groupGap;
+    const int presetRight = std::max(presetLabelX, resetX - gap);
+    const int presetX = std::min(presetLabelX + presetLabelW, std::max(presetLabelX, presetRight - size));
+    return {
+        rect(left, scale(12), scale(520), scale(26)),
+        {left, scale(40), scale(532), scale(40) + scale(26)},
+        {left, scale(40) + scale(30), scale(532), scale(40) + scale(56)},
+        rect(left, scale(40) - offset, scale(520), scale(26)),
+        rect(left, scale(70) - offset, scale(520), scale(20)),
+        rect(left, scale(86) - offset, graphWidth, scale(160) + extra),
+        rect(left, scale(286) - offset + extra + rows, std::max(static_cast<int>(client.right) - 2 * left, scale(60)), scale(20)),
+        rect(left, y + scale(6), std::max(0, modeX - left - labelGap), scale(20)),
+        rect(presetLabelX, y + scale(6) + rows, std::max(0, presetX - presetLabelX - labelGap), scale(20)),
+        rect(modeX, y, modeRight - modeX, size),
+        rect(presetX, y + rows, presetRight - presetX, size),
+        rect(resetX, y + rows, right - resetX, size),
+    };
+#endif
 }
 
 static RECT Ksp_UniqueToggleRect(HWND parent)
 {
-    return Ksp_Rect(S(parent, 12), S(parent, 12), S(parent, 520), S(parent, 26));
-}
-
-int KeySettingsPanel_HeaderOffsetPx(HWND parent)
-{
-    const int globalOffset=g_kspCustomControls && !Ksp_IsKeySelected()?S(parent,28):0;
-    return globalOffset-KeySettingsPanel_SeparateCurveSectionHeightPx(parent);
+    return ConfigNativeRect(KeySettingsPanel_GetEditorLayout(parent).unique);
 }
 
 static RECT Ksp_InvertToggleRect(HWND parent)
 {
-    return Ksp_Rect(S(parent, 12), (S(parent, 40) - KeySettingsPanel_HeaderOffsetPx(parent)), S(parent, 520), S(parent, 26));
+    return ConfigNativeRect(KeySettingsPanel_GetEditorLayout(parent).invert);
 }
 
 static RECT Ksp_InfoRect(HWND parent)
 {
-    return Ksp_Rect(S(parent, 12), (S(parent, 70) - KeySettingsPanel_HeaderOffsetPx(parent)), S(parent, 520), S(parent, 20));
-}
-
-static RECT Ksp_ModeLabelRect(HWND parent)
-{
-    return Ksp_Rect(S(parent, 12), (S(parent, 252) - KeySettingsPanel_HeaderOffsetPx(parent) + KeySettingsPanel_GraphExtraHeightPx(parent)) + S(parent, 6), S(parent, 45), S(parent, 20));
-}
-
-static RECT Ksp_ProfileLabelRect(HWND parent)
-{
-    int x = S(parent, 12) + S(parent, 45) + S(parent, 8) - S(parent, 8) + S(parent, 160) + S(parent, 20);
-    return Ksp_Rect(x, (S(parent, 252) - KeySettingsPanel_HeaderOffsetPx(parent) + KeySettingsPanel_GraphExtraHeightPx(parent)) + S(parent, 6), S(parent, 64), S(parent, 20));
-}
-
-static RECT Ksp_ModeComboRect(HWND parent)
-{
-    int x = S(parent, 12) + S(parent, 45);
-    return Ksp_Rect(x, (S(parent, 252) - KeySettingsPanel_HeaderOffsetPx(parent) + KeySettingsPanel_GraphExtraHeightPx(parent)), S(parent, 160), S(parent, 28));
-}
-
-static RECT Ksp_ProfileComboRect(HWND parent)
-{
-    RECT label = Ksp_ProfileLabelRect(parent);
-    int x = label.right;
-    // Leave room for the reset button, right-aligned with the graph edge.
-    const RECT reset = Ksp_ResetCurveRect(parent);
-    const int w = std::max(S(parent, 120), (int)reset.left - S(parent, 8) - x);
-    return Ksp_Rect(x, (S(parent, 252) - KeySettingsPanel_HeaderOffsetPx(parent) + KeySettingsPanel_GraphExtraHeightPx(parent)), w, S(parent, 28));
+    return ConfigNativeRect(KeySettingsPanel_GetEditorLayout(parent).info);
 }
 
 #if defined(HALLJOY_RUST_MAPPING)
 RECT KeySettingsPanel_TestComboFaceRect(HWND parent, bool preset)
 {
-    return preset ? Ksp_ProfileComboRect(parent) : Ksp_ModeComboRect(parent);
+    const auto layout = KeySettingsPanel_GetEditorLayout(parent);
+    return ConfigNativeRect(preset ? layout.preset : layout.mode);
 }
 #endif
 
-static RECT Ksp_ResetCurveRect(HWND parent)
-{
-    const int size = S(parent, 28);
-    const int right = S(parent, 12) + S(parent, 520); // graph right edge
-    return Ksp_Rect(right - size, (S(parent, 252) - KeySettingsPanel_HeaderOffsetPx(parent) + KeySettingsPanel_GraphExtraHeightPx(parent)), size, size);
-}
-
-static void Ksp_DrawResetCurveButton(HWND parent, Gdiplus::Graphics& g, const RECT& rc, bool hot, bool pressed, bool enabled)
+void CurveEditor_DrawResetButton(HWND parent, Gdiplus::Graphics& g, const RECT& rc,
+    bool hot, bool pressed, bool enabled, COLORREF accent)
 {
     auto brighten = [](COLORREF c, int d) {
         return RGB(std::min(255, GetRValue(c) + d), std::min(255, GetGValue(c) + d), std::min(255, GetBValue(c) + d));
@@ -1623,7 +2211,10 @@ static void Ksp_DrawResetCurveButton(HWND parent, Gdiplus::Graphics& g, const RE
         std::max(1.0f, w - inset * 2.0f), std::max(1.0f, h - inset * 2.0f));
     const BYTE lineAlpha = enabled ? (hot ? 255 : 200) : 70;
     const BYTE topAlpha = enabled ? 200 : 60, bottomAlpha = enabled ? 25 : 10;
-    const Gdiplus::Color topC(topAlpha, 255, 170, 0), bottomC(bottomAlpha, 255, 170, 0);
+    const auto color = [accent](BYTE alpha) {
+        return Gdiplus::Color(alpha, GetRValue(accent), GetGValue(accent), GetBValue(accent));
+    };
+    const auto topC = color(topAlpha), bottomC = color(bottomAlpha);
 
     const Gdiplus::PointF triangle[3] = {
         Gdiplus::PointF(plot.X, plot.GetBottom()),          // start: bottom-left
@@ -1635,11 +2226,19 @@ static void Ksp_DrawResetCurveButton(HWND parent, Gdiplus::Graphics& g, const RE
     Gdiplus::LinearGradientBrush fillBrush(gradientRect, topC, bottomC, Gdiplus::LinearGradientModeVertical);
     g.FillPolygon(&fillBrush, triangle, 3);
 
-    Gdiplus::Pen line(Gdiplus::Color(lineAlpha, 255, 170, 0), std::max(1.5f, (float)S(parent, 2)));
+    Gdiplus::Pen line(color(lineAlpha), std::max(1.5f, (float)S(parent, 2)));
     line.SetStartCap(Gdiplus::LineCapRound);
     line.SetEndCap(Gdiplus::LineCapRound);
     g.DrawLine(&line, triangle[0], triangle[1]);
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+void CurveEditor_DrawSwitch(HWND parent, HDC hdc, Gdiplus::Graphics& g, const RECT& rc,
+    const wchar_t* label, bool checked)
+{
+    Ksp_DrawToggleRow(parent, hdc, g, rc, nullptr, label, checked, true);
+}
+#endif
 
 static float KspToggleAnimT(HWND hBtn, bool checkedFallback)
 {
@@ -1652,11 +2251,16 @@ static float KspToggleAnimT(HWND hBtn, bool checkedFallback)
 
 static RECT Ksp_ToggleSwitchRect(HWND parent, const RECT& row)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    const HallJoyConfigLayoutRect bounds{row.left, row.top, row.right, row.bottom};
+    return ConfigNativeRect(halljoy_config_curve_switch(&bounds));
+#else
     int h = row.bottom - row.top;
     int sw = (int)std::lround(std::clamp((float)h * 1.55f, 36.0f, 54.0f));
     int sh = (int)std::lround(std::clamp((float)h * 0.78f, 18.0f, 28.0f));
     int sy = row.top + (h - sh) / 2;
     return RECT{ row.left, sy, row.left + sw, sy + sh };
+#endif
 }
 
 static bool Ksp_PointInRect(const RECT& rc, POINT pt)

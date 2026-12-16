@@ -18,6 +18,10 @@ def function_body(source: str, signature: str) -> str:
     start = source.find(signature)
     require(start >= 0, f"found function: {signature}")
     brace = source.find("{", start)
+    # The two preprocessor branches open different blocks sharing one
+    # closing brace. Extract the complete top-level function in both builds.
+    if signature == "void Backend_Tick()":
+        return source[start:source.index("\n}\n", start) + 2]
     depth = 0
     for index in range(brace, len(source)):
         if source[index] == "{":

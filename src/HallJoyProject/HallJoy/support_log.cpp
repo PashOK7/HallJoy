@@ -65,6 +65,7 @@ std::atomic<SupportLogDeviceEvidenceProvider> rongyuanEvidenceProvider{nullptr};
 std::atomic<SupportLogDeviceEvidenceProvider> aulaF75EvidenceProvider{nullptr};
 std::atomic<SupportLogDeviceEvidenceProvider> mchoseGt75EvidenceProvider{nullptr};
 std::atomic<SupportLogDeviceEvidenceProvider> sparkEvidenceProvider{nullptr};
+std::atomic<SupportLogDeviceEvidenceProvider> hero84EvidenceProvider{nullptr};
 std::atomic<SupportLogDeviceEvidenceProvider> midiEvidenceProvider{nullptr};
 HANDLE worker = nullptr, stopEvent = nullptr;
 std::wstring testMirrorDirectory;
@@ -128,10 +129,46 @@ void BusReportedName(HDEVINFO devices, SP_DEVINFO_DATA& info, char* out, int siz
     if (!WideCharToMultiByte(CP_UTF8, 0, clean, -1, out, size, nullptr, nullptr)) out[0] = 0;
 #endif
 }
+// Compare present USB devnodes with the HID inventory on the log worker.
+// Only keep aggregate counts. No instance paths or device opens.
+void OtiimInventory(unsigned hidCount, unsigned matches, unsigned mi01) {
+    auto usb = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+    DWORD error = usb == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    unsigned us = 0, br = 0, unknown = 0, scanned = 0;
+    if (usb != INVALID_HANDLE_VALUE) {
+        for (; scanned < 512 && !stopping.load(); ++scanned) {
+            SP_DEVINFO_DATA info{sizeof(info)};
+            if (!SetupDiEnumDeviceInfo(usb, scanned, &info)) {
+                error = GetLastError();
+                if (error == ERROR_NO_MORE_ITEMS) error = ERROR_SUCCESS;
+                break;
+            }
+            wchar_t ids[1024]{};
+            if (!SetupDiGetDeviceRegistryPropertyW(usb, &info, SPDRP_HARDWAREID, nullptr,
+                reinterpret_cast<BYTE*>(ids), sizeof(ids) - sizeof(wchar_t), nullptr)) {
+                ++unknown;
+                continue;
+            }
+            _wcsupr_s(ids);
+            if (wcsstr(ids, L"&MI_")) continue;
+            if (wcsstr(ids, L"VID_19F5&PID_FB3A")) ++us;
+            if (wcsstr(ids, L"VID_19F5&PID_FB52")) ++br;
+        }
+        SetupDiDestroyDeviceInfoList(usb);
+    }
+    char line[256]{};
+    sprintf_s(line, "inventory.otiim usb_fb3a=%u usb_fb52=%u usb_scanned=%u usb_unknown=%u "
+        "usb_error=%lu usb_limit=%u hid_total=%u hid_matches=%u hid_mi01=%u remote_session=%d",
+        us, br, scanned, unknown, error, unsigned(scanned == 512), hidCount, matches, mi01,
+        GetSystemMetrics(SM_REMOTESESSION));
+    Enqueue(line);
+}
+
 void Inventory() {
     GUID guid{}; HidD_GetHidGuid(&guid);
     HDEVINFO devices = SetupDiGetClassDevsW(&guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (devices == INVALID_HANDLE_VALUE) { SupportLog_Event("inventory.enumeration_failed", 0,SupportLog_Win32(GetLastError())); return; }
+    if (devices == INVALID_HANDLE_VALUE) { SupportLog_Event("inventory.enumeration_failed", 0,SupportLog_Win32(GetLastError())); OtiimInventory(0,0,0); return; }
+    unsigned seen = 0, otiim = 0, mi01 = 0;
     // Read Windows metadata only. No device opens, feature reports or probes.
     for (DWORD index = 0; index < 256 && !stopping.load(); ++index) {
         SP_DEVINFO_DATA info{sizeof(info)};
@@ -139,6 +176,7 @@ void Inventory() {
             if (GetLastError() != ERROR_NO_MORE_ITEMS) SupportLog_Event("inventory.enum_error", index,SupportLog_Win32(GetLastError()));
             break;
         }
+        ++seen;
         wchar_t ids[2048]{}; DWORD type = 0;
         if (!SetupDiGetDeviceRegistryPropertyW(devices, &info, SPDRP_HARDWAREID, &type,
             reinterpret_cast<BYTE*>(ids), sizeof(ids) - sizeof(wchar_t), nullptr)) {
@@ -152,6 +190,10 @@ void Inventory() {
         unsigned v = vid ? wcstoul(vid + 4, nullptr, 16) & 0xffff : 0;
         unsigned p = pid ? wcstoul(pid + 4, nullptr, 16) & 0xffff : 0;
         unsigned m = mi ? wcstoul(mi + 3, nullptr, 16) & 0xff : 0xff;
+        if (v == 0x19f5 && (p == 0xfb3a || p == 0xfb52)) {
+            ++otiim;
+            if (m == 1) ++mi01;
+        }
         char name[160]{};
         BusReportedName(devices, info, name, sizeof(name));
         char line[320]{};
@@ -159,6 +201,7 @@ void Inventory() {
         Enqueue(line);
     }
     SetupDiDestroyDeviceInfoList(devices);
+    OtiimInventory(seen, otiim, mi01);
     Enqueue("inventory.complete limit=256; HID candidates include mice and other devices, not proof of analogue capability");
 }
 const char* LifecycleName(unsigned state) noexcept {
@@ -171,6 +214,7 @@ void Snapshot() {
     if (const auto provider=aulaF75EvidenceProvider.load()) provider();
     if (const auto provider=mchoseGt75EvidenceProvider.load()) provider();
     if (const auto provider=sparkEvidenceProvider.load()) provider();
+    if (const auto provider=hero84EvidenceProvider.load()) provider();
     if (const auto provider=midiEvidenceProvider.load()) provider();
     BackendAnalogTelemetry t{}; Backend_GetAnalogDiagnosticTelemetry(&t);
     char line[kLineBytes]{};
@@ -576,6 +620,9 @@ void SupportLog_SetMidiEvidenceProvider(SupportLogDeviceEvidenceProvider provide
 }
 void SupportLog_SetSparkEvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept {
     sparkEvidenceProvider.store(provider);
+}
+void SupportLog_SetHero84EvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept {
+    hero84EvidenceProvider.store(provider);
 }
 void SupportLog_SetMchoseGt75EvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept {
     mchoseGt75EvidenceProvider.store(provider);

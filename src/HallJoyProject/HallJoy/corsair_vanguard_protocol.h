@@ -1,4 +1,5 @@
 #pragma once
+#include <type_traits>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -138,7 +139,8 @@ inline std::uint16_t Normalize(std::uint16_t raw,const Calibration& c) noexcept 
     return 0;
 #endif
 }
-inline bool Snapshot(const Frame& reply,const Profile& profile,std::array<std::uint16_t,100>& values,Reject* why=nullptr) noexcept {
+template<typename Value>
+inline bool Snapshot(const Frame& reply,const Profile& profile,std::array<Value,100>& values,Reject* why=nullptr) noexcept {
 #if defined(HALLJOY_RUST_MAPPING)
     if (!profile.layout) return Rejected(why, Reject::SnapshotTail);
     std::array<std::uint16_t, 100> raw{};
@@ -148,19 +150,29 @@ inline bool Snapshot(const Frame& reply,const Profile& profile,std::array<std::u
     case 3: return Rejected(why, Reject::SnapshotSentinel);
     default: return Rejected(why, Reject::SnapshotTail);
     }
-    std::array<std::uint16_t, 100> candidate{};
-    for (unsigned i = 0; i < profile.layout->count; ++i)
-        if (profile.layout->hid[i]) candidate[i] = Normalize(raw[i], profile.calibration[i]);
+    std::array<Value, 100> candidate{};
+    for (unsigned i = 0; i < profile.layout->count; ++i) {
+        if (!profile.layout->hid[i]) continue;
+        const auto& c = profile.calibration[i];
+        if constexpr (std::is_same_v<Value,float>) {
+            if (raw[i] < c.rest && c.scale && c.curve < 18)
+                candidate[i] = halljoy_corsair_depth(c.rest - raw[i], c.scale, 10, kCurves[c.curve]);
+        } else {
+            candidate[i] = Normalize(raw[i], c);
+        }
+    }
 #else
     if(!profile.layout || !ZeroTail(reply,5+profile.layout->count*2))return Rejected(why,Reject::SnapshotTail);
-    std::array<std::uint16_t,100> candidate{};
+    std::array<Value,100> candidate{};
     for(unsigned i=0;i<profile.layout->count;++i)if(profile.layout->hid[i]) {
         const auto raw=U16(reply.data()+5+2*i);
         // The reviewed sensor producer rejects 0 and 3FFF. An uninitialized
         // array is not a live all-released keyboard snapshot.
         if(!raw)return Rejected(why,Reject::SnapshotZero);
         if(raw>=0x3fff)return Rejected(why,Reject::SnapshotSentinel);
-        candidate[i]=Normalize(raw,profile.calibration[i]);
+        const auto milli = Normalize(raw,profile.calibration[i]);
+        if constexpr (std::is_same_v<Value,float>) candidate[i] = milli / 1000.0f;
+        else candidate[i] = milli;
     }
 #endif
     values=candidate;return true;

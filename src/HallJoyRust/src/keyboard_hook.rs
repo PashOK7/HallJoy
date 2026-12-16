@@ -10,7 +10,6 @@ type Handle = *mut c_void;
 type Hook = unsafe extern "system" fn(i32, usize, isize) -> isize;
 type Initialize = extern "C" fn();
 
-const WH_KEYBOARD_LL: i32 = 13;
 const WM_QUIT: u32 = 0x0012;
 const WM_USER: u32 = 0x0400;
 const PM_NOREMOVE: u32 = 0;
@@ -61,6 +60,7 @@ impl Drop for OwnedHandle {
 }
 
 struct Startup {
+    kind: i32,
     ready: Handle,
     callback: Option<Hook>,
     initialize: Option<Initialize>,
@@ -83,7 +83,7 @@ unsafe extern "system" fn run(context: *mut c_void) -> u32 {
         let (ready, hook) = {
             let startup = &*context.cast::<Startup>();
             let hook = SetWindowsHookExW(
-                WH_KEYBOARD_LL,
+                startup.kind,
                 startup.callback,
                 GetModuleHandleW(ptr::null()),
                 0,
@@ -114,8 +114,9 @@ unsafe extern "system" fn run(context: *mut c_void) -> u32 {
 /// The app's UI thread owns Start and Stop. A worker only borrows the startup
 /// context up to the readiness signal and owns the hook until it exits.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn halljoy_keyboard_hook_start_v1(
+unsafe extern "C" fn halljoy_low_level_hook_start_v1(
     owner: &mut *mut Owner,
+    kind: i32,
     callback: Option<Hook>,
     initialize: Option<Initialize>,
 ) -> u32 {
@@ -128,6 +129,7 @@ unsafe extern "C" fn halljoy_keyboard_hook_start_v1(
     }
     let _ready = OwnedHandle(ready);
     let mut startup = Startup {
+        kind,
         ready,
         callback,
         initialize,
@@ -155,7 +157,7 @@ unsafe extern "C" fn halljoy_keyboard_hook_start_v1(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn halljoy_keyboard_hook_stop_v1(owner: *mut Owner) {
+unsafe extern "C" fn halljoy_low_level_hook_stop_v1(owner: *mut Owner) {
     if !owner.is_null() {
         let owner = unsafe { Box::from_raw(owner) };
         unsafe {

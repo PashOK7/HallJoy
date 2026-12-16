@@ -16,7 +16,8 @@ static bool Global_SavePauseSettings(HWND hWnd,const unsigned (&shortcuts)[3],bo
     const bool oldSeparate=Settings_GetPauseSeparate();
     for(unsigned i=0;i<3;++i) Settings_SetPauseShortcut(i,shortcuts[i]);
     Settings_SetPauseSeparate(separate);
-    if(SettingsIni_SaveWindow(AppPaths_SettingsIni().c_str())) return true;
+    if (SettingsIni_QueueAutosave(GetAncestor(hWnd, GA_ROOT),
+        AppPaths_SettingsIni().c_str(), GlobalProfiles_GetActiveName())) return true;
     for(unsigned i=0;i<3;++i) Settings_SetPauseShortcut(i,old[i]);
     Settings_SetPauseSeparate(oldSeparate);
     MessageBoxW(hWnd,UiText(L"Could not save shortcuts. The previous settings are unchanged."),L"HallJoy",MB_OK|MB_ICONWARNING);
@@ -54,6 +55,21 @@ static bool Global_PauseCommand(HWND hWnd,GlobalSettingsPageState* st,WPARAM com
     const auto id=LOWORD(command);
     const int previous=st->pauseCaptureSlot;
     Global_StopPauseCapture(hWnd,st);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto plan = halljoy_pause_edit_v1(previous, id == GLOB_ID_PAUSE_SEPARATE ? 6 :
+        id - GLOB_ID_PAUSE_KEY, Settings_GetPauseSeparate());
+    if (plan.split != Settings_GetPauseSeparate()) {
+        unsigned shortcuts[3]{Settings_GetPauseShortcut(0),Settings_GetPauseShortcut(1),Settings_GetPauseShortcut(2)};
+        Global_SavePauseSettings(hWnd,shortcuts,plan.split);
+        Global_Layout(hWnd,st);
+    } else if (plan.clear >= 0) {
+        Global_SavePauseShortcut(hWnd, static_cast<unsigned>(plan.clear), 0);
+    } else if (plan.capture >= 0) {
+        st->pauseCaptureSlot=plan.capture;
+        SetFocus(hWnd);
+        App_BeginShortcutCapture(hWnd);
+    }
+#else
     if(id==GLOB_ID_PAUSE_SEPARATE) {
         unsigned shortcuts[3]{Settings_GetPauseShortcut(0),Settings_GetPauseShortcut(1),Settings_GetPauseShortcut(2)};
         Global_SavePauseSettings(hWnd,shortcuts,!Settings_GetPauseSeparate());
@@ -67,6 +83,7 @@ static bool Global_PauseCommand(HWND hWnd,GlobalSettingsPageState* st,WPARAM com
         SetFocus(hWnd);
         App_BeginShortcutCapture(hWnd);
     }
+#endif
     CustomPageSurface_MarkDirty(hWnd,&st->surface);
     return true;
 }

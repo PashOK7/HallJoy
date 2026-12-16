@@ -399,6 +399,7 @@ void MchoseAce68Diagnostic_RecordRawKeyboardEvent(
 
 const NativeAnalogBackendDescriptor& MchoseAce68Diagnostic_GetNativeBackendDescriptor()
 {
-    static const NativeAnalogBackendDescriptor descriptor{kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor), "mchose-ace68-diagnostic", L"MCHOSE Ace 68 diagnostic (no input ownership)", NativeAnalogProtocol::MchoseAce68Diagnostic, NativeAnalogStartPhase::BeforeUap, NativeAnalogBackendFlag_StreamTransport | NativeAnalogBackendFlag_ReversibleControlProbe, &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry};
+    static const NativeAnalogBackendDescriptor descriptor{kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor), "mchose-ace68-diagnostic", L"MCHOSE Ace 68 diagnostic (no input ownership)", NativeAnalogProtocol::MchoseAce68Diagnostic, NativeAnalogStartPhase::BeforeUap, NativeAnalogBackendFlag_StreamTransport | NativeAnalogBackendFlag_ReversibleControlProbe, &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, nullptr, nullptr,
+        +[](std::uint16_t) { return 0.0f; }};
     return descriptor;
 }

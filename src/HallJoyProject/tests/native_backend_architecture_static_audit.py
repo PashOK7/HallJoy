@@ -49,7 +49,7 @@ def main() -> int:
             "AfterRawInput catalog phase missing")
     require("NativeAnalogBackends_StartPhase(NativeAnalogStartPhase::BeforeUap)" in backend,
             "BeforeUap catalog phase missing")
-    require("NativeAnalogBackends_ReadMilli(hidKeycode)" in backend,
+    require("NativeAnalogBackends_ReadDepth(hidKeycode)" in backend,
             "common native value aggregation missing")
     require("NativeAnalogBackends_GetTelemetry" in backend and "nativeProtocolCount" in ui,
             "generic native UI telemetry route missing")

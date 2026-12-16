@@ -134,7 +134,12 @@ public:
     bool ReadActiveMap(
         const KeyMap& defaultKeyMap,
         ActiveMapSnapshot* out,
-        Failure* failure = nullptr);
+        Failure* failure = nullptr,
+        std::uint32_t board = 0);
+    enum class RefreshStep { Pending, Ready, Retain, Failed };
+    static bool DirectPoll(std::uint32_t board, const KeyMap& factory) noexcept;
+    RefreshStep RefreshActiveMap(const KeyMap& factory, std::uint32_t board,
+        ActiveMapSnapshot* out, Failure* failure);
     bool ReadTravelMatrix(
         const CapabilityProof& proof,
         TravelMatrix* out,
@@ -148,10 +153,22 @@ public:
     }
 
 private:
+#if defined(HALLJOY_RUST_MAPPING) && !defined(HALLJOY_AULA_AGGRESSIVE_TRACE)
+    // Mirrors Rust AssignmentScan. A new exclusive session owns a new Client.
+    struct AssignmentScan {
+        KeyFunctionMap first{}, second{};
+        std::uint8_t next{};
+    } refresh_;
+    static_assert(sizeof(AssignmentScan) == 506 && offsetof(AssignmentScan, next) == 504);
+    struct RoundContext { Client* client; Failure* failure; };
+    static bool ReadPayload(void* context, std::uint8_t command, std::uint8_t index,
+        const std::uint8_t* query, std::uint8_t* response);
+#else
     bool ReadActiveMapGeneration(
         const KeyMap& defaultKeyMap,
         ActiveMapSnapshot* out,
         Failure* failure);
+#endif
     bool ReadResponse(
         const char* label,
         std::uint8_t requestCommand,

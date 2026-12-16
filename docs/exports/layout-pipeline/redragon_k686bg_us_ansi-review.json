@@ -1205,7 +1205,7 @@
     },
     "factory": {
       "path": "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp",
-      "sha256": "b1eea29053b81f96bb07dfb3c49e6b4c54213e6028c753eebbee687ad1659536"
+      "sha256": "3f8b4fd43e456572d260827c8ab2c0657299ac8949bdcabc94093a4db7e89093"
     }
   },
   "scale": "42/35, absolute edges rounded half-up; origin removed; CSS Enter contour",

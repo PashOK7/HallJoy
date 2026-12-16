@@ -260,16 +260,22 @@ inline int KeydousRf() {
     return ok?0:96;
 }
 
-inline bool StreamFirstRfCase(unsigned scenario,bool fun60Max=false) {
+enum class StreamFirstModel { He108, Fun60Max, Tk75Tmr };
+inline bool StreamFirstRfCase(unsigned scenario,StreamFirstModel target=StreamFirstModel::He108) {
+    const bool fun60Max=target==StreamFirstModel::Fun60Max;
+    const bool tk75=target==StreamFirstModel::Tk75Tmr;
     if(scenario>=11){
+        if(tk75)return scenario==11 && !ry_receiver::Model(4226,0x3151,0x502b) &&
+            !ry_receiver::Model(4226,0x3151,0x5030) && !ry_receiver::Model(4227,0x3151,0x5038) &&
+            !ry_receiver::Model(3590,0x3151,0x5038);
         if(!fun60Max)return receiver_sync_cases::He108Restart(scenario-11);
         return scenario==11 && !ry_receiver::Candidate(0x3151,0x5030) &&
             !ry_receiver::Model(2306,0x3151,0x5038) && !ry_receiver::Model(3365,0x3151,0x502b) &&
             !ry_receiver::Model(2307,0x3151,0x502b);
     }
     constexpr unsigned vid=0x3151;
-    const unsigned pid=fun60Max?0x502b:0x5038,board=fun60Max?2306:3365;
-    const unsigned units=fun60Max?100:200;
+    const unsigned pid=fun60Max?0x502b:0x5038,board=tk75?4226:fun60Max?2306:3365;
+    const unsigned units=(fun60Max || tk75)?100:200;
     HatorRadio io;
     io.hator=false;
     io.board=scenario==3?3496:board;
@@ -292,7 +298,7 @@ inline bool StreamFirstRfCase(unsigned scenario,bool fun60Max=false) {
     }
     const auto token=layout_identity::Token("rongyuan-stream",model?model->product:"");
     const auto* preset=layout_identity::Match(token);
-    const wchar_t* name=fun60Max?L"MonsGeek FUN60 Max ANSI":L"EPOMAKER HE108 ANSI";
+    const wchar_t* name=tk75?L"GamaKay TK75 TMR ANSI":fun60Max?L"MonsGeek FUN60 Max ANSI":L"EPOMAKER HE108 ANSI";
     if(!proof || !preset || std::wcscmp(preset,name) ||
        model->rangeUm!=(fun60Max?4000u:3300u))return false;
     const bool sync=radio.ResponseSyncActive() || radio.BeginResponseSync();
@@ -335,9 +341,9 @@ inline bool StreamFirstRfCase(unsigned scenario,bool fun60Max=false) {
         if(hid==4)a=slot;
         if(hid==26)w=slot;
     }
-    if(a==128 || w==128 || mapped!=(fun60Max?61u:104u))return false;
+    if(a==128 || w==128 || mapped!=(tk75?81u:fun60Max?61u:104u))return false;
     const auto notice=keyboard_support::NativeNotice(22,token,true,pid);
-    if(fun60Max){
+    if(fun60Max || tk75){
         if(!(notice&65536u))return false;
     }else if(notice || keyboard_support::ResearchNotice(22,vid,pid,true,false,false,L"EPOMAKER HE108") ||
               keyboard_support::ResearchNotice(22,vid,pid,true,true,false,L"EPOMAKER HE108"))return false;
@@ -399,11 +405,22 @@ inline int He108Rf() {
 
 inline int Fun60MaxRf() {
     unsigned positives=0,negatives=0;
-    for(unsigned scenario=0;scenario<12;++scenario)if(StreamFirstRfCase(scenario,true)){
+    for(unsigned scenario=0;scenario<12;++scenario)if(StreamFirstRfCase(scenario,StreamFirstModel::Fun60Max)){
         if(scenario<3 || (scenario>=6 && scenario<=9))++positives;else ++negatives;
     }
     const bool ok=positives==7 && negatives==5;
     wprintf(L"FUN60_MAX_RF_SELF_TEST=%ls scenarios=%u negatives=%u proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout_auto=1 hardware_opened=0 physical_channels=61 stream_before_table=1\n",
+        ok?L"PASS":L"FAIL",positives,negatives);
+    return ok?0:97;
+}
+
+inline int GamaKayTk75Rf() {
+    unsigned positives=0,negatives=0;
+    for(unsigned scenario=0;scenario<12;++scenario)if(StreamFirstRfCase(scenario,StreamFirstModel::Tk75Tmr)){
+        if(scenario<3 || (scenario>=6 && scenario<=9))++positives;else ++negatives;
+    }
+    const bool ok=positives==7 && negatives==5;
+    wprintf(L"GAMAKAY_TK75_TMR_RF_SELF_TEST=%ls scenarios=%u negatives=%u proof_to_subscribe=1 first_sample=1 multikey=1 release=1 cleanup=1 layout_auto=1 hardware_opened=0 physical_channels=81 stream_before_table=1\n",
         ok?L"PASS":L"FAIL",positives,negatives);
     return ok?0:97;
 }

@@ -120,6 +120,9 @@ public:
     std::uint16_t Get(std::uint16_t code) const {
         return Connected() ? values_.Read(code, GetTickCount64(), 500, true).milli : 0;
     }
+    float GetDepth(std::uint16_t code) const {
+        return Connected() ? values_.ReadDepth(code, GetTickCount64(), 500, true).value : 0.0f;
+    }
     void Observe(halljoy::observation::Sink sink) const {
         if (Connected()) values_.Observations(sink);
     }
@@ -272,13 +275,16 @@ private:
                 const DWORD error = self.ReadSession(*source);
                 self.Clear();
                 // The driver can report ERROR_OPERATION_ABORTED on unplug.
-                // Only the route's own stop event ends the worker.
-                if (WaitForSingleObject(self.cancel_, 0) != WAIT_TIMEOUT) break;
+                // Only the route's own stop event ends a proven worker.
+                const auto flags = (WaitForSingleObject(self.cancel_, 0) != WAIT_TIMEOUT ? 1u : 0u) |
+                    (!self.confirmed_ ? 2u : 0u) | (self.updates_.load() != priorUpdates ? 4u : 0u);
+                const auto decision = halljoy_hid_recovery_v1(flags, error, previousError, Stream::prerequisitePeriodMs);
+                if (!decision.retry && !decision.release) break;
                 self.failures_.fetch_add(1);
-                if (error != previousError || self.updates_.load() != priorUpdates)
+                if (decision.log)
                     SupportLog_Event(Stream::streamLog, source->pid, SupportLog_Win32(error));
-                const auto retryMs = halljoy_hid_retry_delay_v1(error, !self.confirmed_, Stream::prerequisitePeriodMs);
-                if (retryMs == INFINITE) {
+                const auto retryMs = decision.delay_ms;
+                if (decision.release) {
                     self.ReleaseUnproven(*source);
                     break;
                 }
@@ -345,7 +351,8 @@ const NativeAnalogBackendDescriptor& DescribeRoute() {
         +[](NativeAnalogBackendTelemetry* out) { route<Stream>.Telemetry(out); },
         nullptr,
         +[](halljoy::observation::Sink sink) { route<Stream>.Observe(sink); },
-        +[](std::span<const std::string> paths) { route<Stream>.ReprobeBeforeUapRestart(paths); }
+        +[](std::span<const std::string> paths) { route<Stream>.ReprobeBeforeUapRestart(paths); },
+        +[](std::uint16_t code) { return route<Stream>.GetDepth(code); }
     };
     return descriptor;
 }

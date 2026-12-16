@@ -42,9 +42,9 @@ static std::atomic<uint64_t>      g_sparkExactInterfaceId{ 0 };
 static std::atomic<uint64_t>      g_sparkPublicationSequence{ 0 };
 static std::atomic<ULONGLONG>     g_sparkLastPacketMs{ 0 };
 static ULONGLONG                  g_sparkLastReconnectTryMs = 0;
-static std::array<std::atomic<uint16_t>, kSparkKeyCount> g_sparkAnalogMilli{};
+static std::array<std::atomic<float>, kSparkKeyCount> g_sparkAnalogDepth{};
 static std::array<std::atomic<uint16_t>, kSparkKeyCount> g_sparkObservedRouteRaw{};
-static std::array<std::array<std::atomic<uint16_t>, kSparkKeyCount>, kSparkMaxRows> g_sparkRowHidMilli{};
+static std::array<std::array<std::atomic<float>, kSparkKeyCount>, kSparkMaxRows> g_sparkRowHidDepth{};
 static std::array<std::atomic<uint16_t>, kSparkMaxRows * kSparkColsPerRow> g_sparkRowColToHid{};
 static std::array<std::atomic<uint8_t>, kSparkMaxRows> g_sparkRowActive{};
 static std::array<std::atomic<bool>, kSparkMaxRows> g_sparkRowFresh{};
@@ -167,21 +167,21 @@ static void SparkPublicationEnd() noexcept
 static std::atomic<std::uint64_t> g_sparkModelToken{0};
 static std::atomic<std::uint32_t> g_sparkBoard{0},g_sparkApp{0},g_sparkPcb{0};
 static std::atomic<unsigned> g_sparkIdentity{0},g_sparkLayoutMissing{0};
-static std::array<std::atomic<std::uint16_t>,126> g_sparkPhysicalMilli{};
+static std::array<std::atomic<float>,126> g_sparkPhysicalDepth{};
 static std::atomic<std::uint64_t> g_sparkPhysicalSamples{0},g_sparkPhysicalReleases{0};
 
 static void Spark_ResetKeyState()
 {
     halljoy::native_layout::Clear(g_sparkModelToken.exchange(0));
-    for(auto& v:g_sparkPhysicalMilli)v.store(0);
+    for(auto& v:g_sparkPhysicalDepth)v.store(0);
     g_sparkPhysicalSamples.store(0);g_sparkPhysicalReleases.store(0);g_sparkLayoutMissing.store(0);
     g_sparkObservation.Clear();
     SparkPublicationBegin();
-    for (auto& m : g_sparkAnalogMilli)
+    for (auto& m : g_sparkAnalogDepth)
         m.store(0, std::memory_order_relaxed);
     for (auto& r : g_sparkObservedRouteRaw)
         r.store(kSparkObservedRouteRawDefault, std::memory_order_relaxed);
-    for (auto& row : g_sparkRowHidMilli)
+    for (auto& row : g_sparkRowHidDepth)
         for (auto& value : row)
             value.store(0, std::memory_order_relaxed);
     for (auto& c : g_sparkRowColToHid)
@@ -216,14 +216,14 @@ static bool SparkReleasePublishedInput() noexcept
 {
     SparkPublicationBegin();
     bool releasedAny = false;
-    for (auto& m : g_sparkAnalogMilli)
+    for (auto& m : g_sparkAnalogDepth)
     {
         if (m.exchange(0, std::memory_order_relaxed) != 0)
             releasedAny = true;
     }
 
     halljoy::native_layout::Clear(g_sparkModelToken.exchange(0));
-    for(auto& v:g_sparkPhysicalMilli)v.store(0);
+    for(auto& v:g_sparkPhysicalDepth)v.store(0);
     g_sparkConnected.store(false, std::memory_order_release);
     g_sparkLastPacketMs.store(0, std::memory_order_relaxed);
     if (releasedAny)
@@ -316,7 +316,7 @@ static void SparkRecordRouteResult(uint8_t row, bool ok, ULONGLONG nowMs)
     SparkAtomicMax(g_sparkMaxRouteIntervalUs, intervalUs);
 }
 
-static uint16_t SparkNormalizeRouteToMilli(uint16_t hid, uint16_t routeRaw);
+static float SparkNormalizeDepth(uint16_t hid, uint16_t routeRaw);
 
 static bool SparkRowFresh(uint8_t row, ULONGLONG nowMs, int effectiveRows)
 {
@@ -329,6 +329,35 @@ static bool SparkRowFresh(uint8_t row, ULONGLONG nowMs, int effectiveRows)
 }
 
 
+#if defined(HALLJOY_RUST_MAPPING)
+// Match the reviewed wired board and firmware before sending the optional query.
+static bool SparkSu75DiagnosticIdentity(std::uint32_t identity, std::uint32_t board,
+                                        std::uint32_t app) noexcept
+{
+    return identity == 0x1CA63007u && board == 0x00300007u && app == 0x00000600u;
+}
+
+static bool SparkSu75DiagnosticsActive() noexcept
+{
+    return g_sparkConnected.load(std::memory_order_acquire) &&
+        SparkSu75DiagnosticIdentity(g_sparkIdentity.load(), g_sparkBoard.load(), g_sparkApp.load());
+}
+
+struct SparkSu75MovementKey
+{
+    const char* name;
+    uint8_t row;
+    uint8_t column;
+    uint16_t factoryHid;
+};
+
+static constexpr std::array<SparkSu75MovementKey, 4> kSparkSu75Movement{{
+    {"W", 2, 2, 26}, {"A", 3, 1, 4}, {"S", 3, 2, 22}, {"D", 3, 3, 7}
+}};
+
+static void SparkSu75ObserveOutput() noexcept;
+#endif
+
 static void SparkEvidence() noexcept {
     char line[480]{};
     sprintf_s(line,"evidence.spark identity=%08X board=%08X app_be=%08X pcb_be=%08X layout_token=%llu connected=%u rows=%d layout_missing_mask=%u route_ok=%u route_fail=%u physical_samples=%llu physical_release_events=%llu; cached_only=1 raw_payload=0",
@@ -336,6 +365,10 @@ static void SparkEvidence() noexcept {
         (unsigned long long)g_sparkModelToken.load(),unsigned(g_sparkConnected.load()),g_sparkRowCount.load(),g_sparkLayoutMissing.load(),g_sparkRouteOkSeq.load(),g_sparkRouteFailSeq.load(),
         (unsigned long long)g_sparkPhysicalSamples.load(),(unsigned long long)g_sparkPhysicalReleases.load());
     SupportLog_Evidence(line,false);
+#if defined(HALLJOY_RUST_MAPPING)
+    if (SparkSu75DiagnosticsActive())
+        SparkSu75ObserveOutput();
+#endif
 }
 static std::uint32_t SparkBE32(const std::uint8_t* p) noexcept {
     return (std::uint32_t(p[0])<<24)|(std::uint32_t(p[1])<<16)|(std::uint32_t(p[2])<<8)|p[3];
@@ -350,19 +383,19 @@ static void SparkObserveInfo(unsigned vid,unsigned pid,const std::uint8_t* rsp) 
 }
 // Physical cells are retained independently of current assignments. Automatic uses
 // live remaps; Manual uses factory positions, including disabled/unknown bindings.
-static std::uint16_t SparkModelValue(std::uint16_t hid,bool* owned=nullptr) {
+static float SparkModelValue(std::uint16_t hid,bool* owned=nullptr) {
     if(owned)*owned=false;
     const auto token=g_sparkModelToken.load(std::memory_order_acquire);
     if(!token || !g_sparkConnected.load(std::memory_order_acquire))return 0;
     const bool remap=halljoy::native_layout::UsesRemapping(token);
-    const auto now=GetTickCount64();std::uint16_t value=0;
+    const auto now=GetTickCount64();float value=0.0f;
     const auto* factoryMap = halljoy::sparklink::model_layout::Factory(token);
     for (std::size_t index = 0; index < factoryMap->size(); ++index) {
         const auto row=std::uint8_t(index/kSparkColsPerRow);
         if(!SparkRowFresh(row,now,6))continue;
         const auto factory = halljoy::sparklink::model_layout::FactoryHid(factoryMap, index);
         const auto key=remap?g_sparkRowColToHid[index].load():factory;
-        if(factory && key==hid){if(owned)*owned=true;value=std::max(value,g_sparkPhysicalMilli[index].load());}
+        if(factory && key==hid){if(owned)*owned=true;value=std::max(value,g_sparkPhysicalDepth[index].load());}
     }
     return value;
 }
@@ -370,17 +403,17 @@ static std::uint16_t SparkModelValue(std::uint16_t hid,bool* owned=nullptr) {
 static bool SparkRecomputePublishedHid(uint16_t hid, ULONGLONG nowMs, int effectiveRows)
 {
     if (hid == 0) return false;
-    uint16_t aggregate = 0;
+    float aggregate = 0.0f;
     for (int row = 0; row < effectiveRows; ++row)
     {
         if (!SparkRowFresh((uint8_t)row, nowMs, effectiveRows))
             continue;
         aggregate = std::max(aggregate,
-            g_sparkRowHidMilli[(size_t)row][hid].load(std::memory_order_relaxed));
+            g_sparkRowHidDepth[(size_t)row][hid].load(std::memory_order_relaxed));
     }
-    const auto previous=g_sparkAnalogMilli[hid].exchange(aggregate, std::memory_order_relaxed);
+    const auto previous=g_sparkAnalogDepth[hid].exchange(aggregate, std::memory_order_relaxed);
     if(!g_sparkModelToken.load() || halljoy::native_layout::UsesRemapping(g_sparkModelToken.load()))
-        g_sparkObservation.Publish(hid,hid,aggregate,previous);
+        g_sparkObservation.PublishDepth(hid,hid,aggregate,previous);
     return previous != aggregate;
 }
 
@@ -431,7 +464,7 @@ static bool SparkCommitRouteRow(uint8_t row,
     bool physicalChanged=false;
     const auto modelToken = g_sparkModelToken.load();
     const auto* factoryMap = halljoy::sparklink::model_layout::Factory(modelToken);
-    std::array<uint16_t, kSparkKeyCount> rowValues{};
+    std::array<float, kSparkKeyCount> rowValues{};
     std::array<bool, kSparkKeyCount> touched{};
     for (int col = 0; col < kSparkColsPerRow; ++col)
     {
@@ -439,10 +472,10 @@ static bool SparkCommitRouteRow(uint8_t row,
         if (factoryMap) {
             const auto factory = halljoy::sparklink::model_layout::FactoryHid(factoryMap, index);
             if(factory) {
-                const auto value=SparkNormalizeRouteToMilli(factory,route[(size_t)col]);
-                const auto previous=g_sparkPhysicalMilli[index].exchange(value);
+                const auto value=SparkNormalizeDepth(factory,route[(size_t)col]);
+                const auto previous=g_sparkPhysicalDepth[index].exchange(value);
                 physicalChanged=physicalChanged || previous!=value;
-                if(!halljoy::native_layout::UsesRemapping(modelToken))g_sparkObservation.Publish(factory,factory,value,previous);
+                if(!halljoy::native_layout::UsesRemapping(modelToken))g_sparkObservation.PublishDepth(factory,factory,value,previous);
                 if(previous && !value)g_sparkPhysicalReleases.fetch_add(1);
                 g_sparkPhysicalSamples.fetch_add(1);
             }
@@ -451,11 +484,11 @@ static bool SparkCommitRouteRow(uint8_t row,
         if (hid == 0) continue;
         touched[hid] = true;
         rowValues[hid] = std::max(rowValues[hid],
-            factoryMap && index<g_sparkPhysicalMilli.size()?g_sparkPhysicalMilli[index].load():SparkNormalizeRouteToMilli(hid, route[(size_t)col]));
+            factoryMap && index<g_sparkPhysicalDepth.size()?g_sparkPhysicalDepth[index].load():SparkNormalizeDepth(hid, route[(size_t)col]));
     }
     for (uint16_t hid = 1; hid < kSparkKeyCount; ++hid)
         if (touched[hid])
-            g_sparkRowHidMilli[(size_t)row][hid].store(rowValues[hid], std::memory_order_relaxed);
+            g_sparkRowHidDepth[(size_t)row][hid].store(rowValues[hid], std::memory_order_relaxed);
     g_sparkRowFresh[(size_t)row].store(true, std::memory_order_relaxed);
     bool changed = false;
     for (uint16_t hid = 1; hid < kSparkKeyCount; ++hid)
@@ -786,7 +819,7 @@ static void SparkDecodeRow(const uint8_t* payload, std::array<uint16_t, kSparkCo
 #endif
 }
 
-static bool SparkWritePacket(const uint8_t payload[kSparkPayloadSize])
+static bool SparkWritePacket(const uint8_t payload[kSparkPayloadSize], DWORD diagnosticTimeoutMs = 0)
 {
     if (!payload || !g_sparkHandle) return false;
     if (g_sparkOutputReportLen < kSparkPayloadSize) return false;
@@ -812,9 +845,12 @@ static bool SparkWritePacket(const uint8_t payload[kSparkPayloadSize])
     if (out && offset + kSparkPayloadSize <= outSize)
     {
         memcpy(out + offset, payload, kSparkPayloadSize);
-        if (SparkWriteFileOverlapped(g_sparkHandle, out, (DWORD)outSize, 250, &lastErr))
+        if (SparkWriteFileOverlapped(g_sparkHandle, out, (DWORD)outSize,
+                                     diagnosticTimeoutMs ? diagnosticTimeoutMs : 250, &lastErr))
             return true;
     }
+    if (diagnosticTimeoutMs)
+        return false; // The optional read never tries the slower fallback transports.
 
     uint8_t* outRid = buffers.writeRid.data();
     memset(outRid, 0, buffers.writeRid.size());
@@ -845,14 +881,16 @@ static bool SparkTransact(
     int b0,
     int b1,
     int b2 = -1,
-    int b3 = -1)
+    int b3 = -1,
+    bool diagnostic = false)
 {
     if (!payload || !outResponse || !g_sparkHandle)
         return false;
-    if (!SparkWritePacket(payload))
-        return false;
-
     ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    if (!SparkWritePacket(payload, diagnostic ? timeoutMs : 0))
+        return false;
+    if (!diagnostic)
+        deadline = GetTickCount64() + timeoutMs;
     SparkThreadBuffers& buffers = SparkGetThreadBuffers();
     size_t inSize = (size_t)std::max<uint16_t>(g_sparkInputReportLen, (uint16_t)(kSparkPayloadSize + 1u));
     uint8_t* inBuf = nullptr;
@@ -924,6 +962,71 @@ static bool SparkQueryLayoutRow(uint8_t row, std::array<uint16_t, kSparkColsPerR
     SparkDecodeRow(rsp, outCodes);
     return true;
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+enum class SparkSu75PerformanceResult { Unavailable, Invalid, Valid };
+
+static SparkSu75PerformanceResult SparkReadSu75Performance(
+    uint8_t row, uint8_t column, std::array<uint16_t, 8>& fields)
+{
+    constexpr DWORD timeoutMs = 12;
+    uint8_t request[kSparkPayloadSize]{};
+    uint8_t response[kSparkPayloadSize]{};
+    SparkFillPacket({0x04, 0x01, row, column}, request);
+    if (!SparkTransact(request, response, timeoutMs, 0x04, 0x01, row, column, true))
+        return SparkSu75PerformanceResult::Unavailable;
+    return halljoy_spark_su75_performance(response, row, column, fields.data())
+        ? SparkSu75PerformanceResult::Valid : SparkSu75PerformanceResult::Invalid;
+}
+
+struct SparkSu75PerformancePoll
+{
+    struct Sample
+    {
+        std::array<uint16_t, 8> last{};
+        SparkSu75PerformanceResult result = SparkSu75PerformanceResult::Unavailable;
+        ULONGLONG lastLogged = 0;
+    };
+
+    std::array<Sample, kSparkSu75Movement.size()> samples{};
+    size_t index = 0;
+    ULONGLONG nextRead = 0;
+
+    void Poll(ULONGLONG now)
+    {
+        if (now < nextRead)
+            return;
+        const auto& key = kSparkSu75Movement[index];
+        auto& sample = samples[index];
+        index = (index + 1) % samples.size();
+        std::array<uint16_t, 8> fields{};
+        const auto result = SparkReadSu75Performance(key.row, key.column, fields);
+        nextRead = now + (result == SparkSu75PerformanceResult::Valid ? 500 : 4000);
+        if (result == sample.result && fields == sample.last && sample.lastLogged &&
+            now - sample.lastLogged < 15000)
+            return;
+
+        sample.result = result;
+        sample.last = fields;
+        sample.lastLogged = now;
+        char line[320]{};
+        if (result == SparkSu75PerformanceResult::Valid)
+        {
+            sprintf_s(line, "evidence.su75.performance key=%s row=%u col=%u result=ok mode=%u actuation_um=%u normal_release_reply_um=%u rt_first_um=%u rt_press_um=%u rt_release_um=%u press_deadstroke_um=%u release_deadstroke_um=%u",
+                key.name, unsigned(key.row), unsigned(key.column), unsigned(fields[0]),
+                unsigned(fields[1]), unsigned(fields[2]), unsigned(fields[3]),
+                unsigned(fields[4]), unsigned(fields[5]), unsigned(fields[6]), unsigned(fields[7]));
+        }
+        else
+        {
+            sprintf_s(line, "evidence.su75.performance key=%s row=%u col=%u result=%s",
+                key.name, unsigned(key.row), unsigned(key.column),
+                result == SparkSu75PerformanceResult::Invalid ? "invalid_reply" : "no_matching_reply");
+        }
+        SupportLog_Evidence(line, false);
+    }
+};
+#endif
 
 static bool SparkQueryRouteRow(uint8_t row, std::array<uint16_t, kSparkColsPerRow>& outValues)
 {
@@ -1021,7 +1124,7 @@ static int SparkQueryRouteRowsBurst(
     return got;
 }
 
-static uint16_t SparkNormalizeRouteToMilli(uint16_t hid, uint16_t routeRaw)
+static float SparkNormalizeDepth(uint16_t hid, uint16_t routeRaw)
 {
     if (hid == 0 || routeRaw == 0)
         return 0;
@@ -1029,7 +1132,7 @@ static uint16_t SparkNormalizeRouteToMilli(uint16_t hid, uint16_t routeRaw)
     uint16_t observed = g_sparkObservedRouteRaw[hid].load(std::memory_order_relaxed);
 #if defined(HALLJOY_RUST_MAPPING)
     const auto previous = observed;
-    const auto value = halljoy_spark_normalize(routeRaw, &observed);
+    const auto value = halljoy_spark_depth(routeRaw, &observed);
     if (observed != previous)
         g_sparkObservedRouteRaw[hid].store(observed, std::memory_order_relaxed);
     return value;
@@ -1042,7 +1145,7 @@ static uint16_t SparkNormalizeRouteToMilli(uint16_t hid, uint16_t routeRaw)
     }
 
     float v01 = (float)routeRaw / (float)std::max<uint16_t>(observed, 1);
-    return (uint16_t)std::clamp((int)std::lround(Clamp01(v01) * 1000.0f), 0, 1000);
+    return Clamp01(v01);
 #endif
 }
 
@@ -1416,6 +1519,12 @@ static DWORD SparkPollThreadProcImpl()
     int failStreak = 0;
     bool endedByFailures = false;
     uint8_t nextRouteRow = 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    SparkSu75PerformancePoll performance;
+    ULONGLONG nextOutputEvidence = 0;
+    const bool su75DiagnosticFirmware = SparkSu75DiagnosticIdentity(
+        g_sparkIdentity.load(), SparkBE32(devInfo + 4), SparkBE32(devInfo + 8));
+#endif
     while (WaitForSingleObject(g_sparkStopEvent, 0) != WAIT_OBJECT_0)
     {
         rowCount = std::clamp(g_sparkRowCount.load(std::memory_order_relaxed), 0, kSparkMaxRows);
@@ -1532,12 +1641,24 @@ static DWORD SparkPollThreadProcImpl()
             RealtimeLoop_NotifyInputChanged();
         }
 
+#if defined(HALLJOY_RUST_MAPPING)
+        if (su75DiagnosticFirmware && g_sparkConnected.load(std::memory_order_acquire))
+        {
+            if (nowMs >= nextOutputEvidence)
+            {
+                nextOutputEvidence = nowMs + 200;
+                SparkSu75ObserveOutput();
+            }
+            performance.Poll(nowMs);
+        }
+#endif
+
         ULONGLONG lastActiveLog = g_sparkLastActiveLogMs.load(std::memory_order_relaxed);
         if (nowMs - lastActiveLog >= 1200)
         {
             std::array<uint16_t, kSparkKeyCount> snapshot{};
             for (uint16_t hid = 1; hid < kSparkKeyCount; ++hid)
-                snapshot[hid] = g_sparkAnalogMilli[hid].load(std::memory_order_relaxed);
+                snapshot[hid] = static_cast<std::uint16_t>(g_sparkAnalogDepth[hid].load(std::memory_order_relaxed) * 1000.0f + 0.5f);
             g_sparkLastActiveLogMs.store(nowMs, std::memory_order_relaxed);
             SparkLogActiveKeys(snapshot);
         }

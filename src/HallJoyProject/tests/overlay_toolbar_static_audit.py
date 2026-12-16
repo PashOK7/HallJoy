@@ -7,11 +7,11 @@ assert layout.index('const int actionIds[]') < layout.index('bool compactTop') <
 assert 'L"Copy URL"' not in layout
 assert 'const int actionIds[] = { OVERLAY_ID_TOGGLE, OVERLAY_ID_OPEN };' in layout
 assert 'L"Open overlay"' in layout
-assert 'actionX + btnW > x + w' in layout
+assert 'lastAction = actions.Place(actionWidth)' in layout and 'halljoy_overlay_actions(' in layout
 assert 'i != 1 || running' in layout
 assert 'OverlayCustom_BuildUrl(st)' in layout
 assert 'OverlayServer_GetLastError()' in layout
-assert 'DT_CALCRECT | DT_WORDBREAK' in layout
+assert 'text.WrappedHeight(serverError, w)' in layout and 'text.WrappedHeight(UiText(addressHint), w)' in layout
 assert 'L"Server status"' not in layout
 # Exercise the exact wrapping geometry at supported logical widths and DPIs.
 for scale in (1, 1.25, 1.5, 2):
@@ -38,7 +38,7 @@ for scale in (1, 1.25, 1.5, 2):
         for a,b,c,d in rectangles:
             assert c <= address[0] or d <= address[1]
 assert 'x + w - actionX < addressMinWidth' in layout
-assert 'RECT{ actionX, y, x + w, y + S(hWnd, 32) }' in layout
+assert 'RECT{ actionX, y, x + w, y + addressHeight }' in layout and 'w < addressTextWidth ? 52 : 32' in layout
 assert 'OverlayCustomKind::CopyAddress' in layout
 assert 'L"Click to copy"' in source
 assert 'IDC_HAND' in source

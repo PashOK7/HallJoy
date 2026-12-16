@@ -7,6 +7,7 @@
 // Settings/bindings stubs: this test links only the header-only runtime.
 static unsigned g_block = 0, g_pause[3]{};
 static bool g_separate = false;
+UINT Settings_GetMouseBlockShortcut() { return 0; }
 UINT Settings_GetBlockKeysHotkey() { return g_block; }
 unsigned Settings_GetPauseShortcut(unsigned slot) { return slot < 3 ? g_pause[slot] : 0; }
 bool Settings_GetPauseSeparate() { return g_separate; }

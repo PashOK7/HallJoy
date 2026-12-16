@@ -3,6 +3,7 @@
 // clang-format off: Windows HID headers require this dependency order.
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -335,9 +336,9 @@ void Publish(unsigned half, const mg::Values &values, std::uint64_t now) {
     if (!mg::kFactoryActions[slot])
       continue;
     const auto id = static_cast<std::uint8_t>(slot + 1);
-    const auto value = mg::Normalize(values[i]);
-    g_factory.Publish(id, value, now);
-    g_assigned.Publish(id, value, now);
+    const auto value = halljoy_depth_ratio(values[i],mg::kRange);
+    g_factory.PublishDepth(id, value, now);
+    g_assigned.PublishDepth(id, value, now);
   }
   g_last.store(now);
   ++g_ok;
@@ -521,6 +522,9 @@ bool Connected() { return g_connected.load(); }
 bool Owns(std::uint16_t hid) {
   return Connected() && (Remapped() ? g_assigned : g_factory).Owns(hid);
 }
+float GetDepth(std::uint16_t hid) {
+  return Owns(hid) ? (Remapped() ? g_assigned : g_factory).ReadDepth(hid, GetTickCount64(), kFreshMs).value : 0.0f;
+}
 std::uint16_t Get(std::uint16_t hid) {
   return Owns(hid) ? (Remapped() ? g_assigned : g_factory)
                          .Read(hid, GetTickCount64(), kFreshMs)
@@ -578,6 +582,6 @@ const NativeAnalogBackendDescriptor &Slice75_GetNativeBackendDescriptor() {
       &Connected,
       &Owns,
       &Get,
-      &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_assigned : g_factory).Observations(sink); }};
+      &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_assigned : g_factory).Observations(sink); }, nullptr, &GetDepth};
   return d;
 }

@@ -6,6 +6,19 @@
 
 namespace halljoy::overlay_edit {
 enum class Kind { Port, Hex };
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" std::uint32_t halljoy_overlay_field_v1(const wchar_t*, std::size_t, unsigned, unsigned);
+static_assert(sizeof(wchar_t) == 2);
+inline bool DraftAllowed(const std::wstring& text, Kind kind) {
+    return halljoy_overlay_field_v1(text.data(), text.size(), kind == Kind::Hex, 0) != UINT32_MAX;
+}
+inline bool Value(const std::wstring& text, Kind kind, std::uint32_t& value) {
+    const auto parsed = halljoy_overlay_field_v1(text.data(), text.size(), kind == Kind::Hex, 1);
+    if (parsed == UINT32_MAX) return false;
+    value = parsed;
+    return true;
+}
+#else
 inline bool DraftAllowed(const std::wstring& s, Kind kind) {
     if (s.size() > (kind == Kind::Port ? 5u : 7u)) return false;
     for (size_t i = 0; i < s.size(); ++i) {
@@ -30,6 +43,7 @@ inline bool Value(const std::wstring& s, Kind kind, std::uint32_t& value) {
     value = n;
     return true;
 }
+#endif
 class Editor {
     struct State { std::wstring text; size_t caret = 0, anchor = 0; };
     State state;

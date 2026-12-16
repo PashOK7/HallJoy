@@ -12,7 +12,7 @@
 #include "keychron_far_backend.h"
 #include "keychron_far_maps.h"
 #include "keychron_layout_identities.h"
-#include "keychron_onboard_channel.h"
+#include "keychron_travel_port.h"
 #include "native_analog_backend.h"
 #include "physical_analog_state.h"
 #include "polled_hid_route.h"
@@ -36,7 +36,7 @@ using k4_onboard::Channel;
 using k4_onboard::Device;
 using k4_onboard::Packet;
 using k4_onboard::WindowsChannel;
-using Travel = std::array<std::uint16_t, HALLJOY_KEYCHRON_FAR_MAX_SLOTS>;
+using Travel = std::array<float, HALLJOY_KEYCHRON_FAR_MAX_SLOTS>;
 using LegacySlots = std::array<std::uint8_t, HALLJOY_KEYCHRON_FAR_MAX_SLOTS>;
 constexpr auto kProtocol = NativeAnalogProtocol::KeychronTravel;
 constexpr std::uint16_t kUsagePage = 0xff60;
@@ -46,7 +46,7 @@ static_assert(Packet{}.size() == HALLJOY_KEYCHRON_FAR_PACKET_BYTES);
 
 struct Reader {
     std::uint32_t protocol = 0;
-    std::uint8_t version = 0;
+    HallJoyKeychronStockTravel stock{};
     unsigned group = 0;
     LegacySlots raw{};
 };
@@ -158,69 +158,24 @@ std::vector<Target> Discover() {
     return targets;
 }
 
-bool MatchReply(Channel& channel, const Packet& request, Packet& reply, std::uint64_t started) {
-    // The vendor interface can carry other replies as well. A bounded skip
-    // preserves UAP's command matching without waiting on unbounded traffic.
-    for (unsigned skipped = 0; ; ++skipped) {
-        if (channel.Cancelled() || channel.NowMs() - started > 200) return false;
-        if (reply[0] == request[0] && reply[1] == request[1]) return true;
-        if (skipped == 7 || !channel.Read(reply)) return false;
-    }
-}
-
-bool ReadVersion(Channel& channel, const Model& model, Reader& reader) {
-    Packet command{}, reply{};
-    const auto started = channel.NowMs();
-    if (!halljoy_keychron_far_request_v1(0, command.data()) ||
-        !channel.Exchange(command, reply) || !MatchReply(channel, command, reply, started)) return false;
+template<class Wire>
+bool ReadVersion(Wire& channel, const Model& model, Reader& reader) {
     reader = {};
-    reader.protocol = halljoy_keychron_version_v1(reply.data(), &reader.version);
-    return reader.protocol == HALLJOY_KEYCHRON_VERSION_FAR ||
-        (!model.farOnly && reader.protocol == HALLJOY_KEYCHRON_VERSION_LEGACY);
+    auto port = k4_onboard::TravelPort(channel);
+    std::uint8_t rejected = 0;
+    reader.protocol = halljoy_keychron_open_v2(&port, model.vid, model.pid,
+        model.farOnly, &reader.stock, &rejected);
+    if (rejected) SupportLog_Event("keychron.travel.stock_format", rejected, SupportLog_Data(model.pid));
+    return reader.protocol != 0;
 }
 
 unsigned Slots(const Model& model) { return unsigned(model.rows) * model.columns; }
 
-bool ReadFarFrame(Channel& channel, const Model& model, Travel& travel) {
-    Packet command{}, reply{};
-    std::uint8_t packets[HALLJOY_KEYCHRON_FAR_MAX_PAGES][HALLJOY_KEYCHRON_FAR_PACKET_BYTES];
-    const unsigned slots = Slots(model);
-    const unsigned count = slots / HALLJOY_KEYCHRON_FAR_PAGE_BYTES + 1;
-    if (!slots || slots > travel.size() || count > std::size(packets)) return false;
-    const auto started = channel.NowMs();
-    if (!halljoy_keychron_far_request_v1(1, command.data()) || !channel.Exchange(command, reply)) return false;
-    for (unsigned i = 0; i < count; ++i) {
-        if ((i && !channel.Read(reply)) || !MatchReply(channel, command, reply, started)) return false;
-        std::copy(reply.begin(), reply.end(), packets[i]);
-    }
-    return halljoy_keychron_far_decode_v1(model.rows, model.columns, packets, count, travel.data(), slots) != 0;
-}
-
 template<class Wire>
 bool ReadRound(Wire& channel, const Model& model, Reader& reader, Travel& travel, const LegacySlots& down) {
-    if (reader.protocol == HALLJOY_KEYCHRON_VERSION_FAR)
-        return channel.FlushReadQueue() && ReadFarFrame(channel, model, travel);
-    if (reader.protocol != HALLJOY_KEYCHRON_VERSION_LEGACY) return false;
-
-    LegacySlots due{};
-    const unsigned slots = Slots(model);
-    const auto count = halljoy_keychron_legacy_schedule_v1(slots, reader.group,
-        model.hids, down.data(), reader.raw.data(), due.data());
-    auto depth = travel;
-    auto raw = reader.raw;
-    for (unsigned i = 0; i < count; ++i) {
-        const auto slot = due[i];
-        Packet command{}, reply{};
-        const auto started = channel.NowMs();
-        if (!halljoy_keychron_legacy_request_v1(model.rows, model.columns, slot, command.data()) ||
-            !channel.FlushReadQueue() || !channel.Exchange(command, reply) ||
-            !MatchReply(channel, command, reply, started) ||
-            !halljoy_keychron_legacy_reply_v1(reply.data(), reader.version, &raw[slot], &depth[slot])) return false;
-    }
-    travel = depth;
-    reader.raw = raw;
-    reader.group = reader.group == slots / 4 ? 0 : reader.group + 1;
-    return true;
+    auto port = k4_onboard::TravelPort(channel);
+    return halljoy_keychron_round_v2(&port, model.rows, model.columns, model.hids, reader.protocol,
+        &reader.stock, &reader.group, down.data(), reader.raw.data(), travel.data());
 }
 
 void Bind(physical_analog::Publication& publication, const Model& model) {
@@ -232,7 +187,7 @@ bool Publish(physical_analog::Publication& publication, const Model& model, cons
     std::uint64_t now) {
     bool changed = false;
     for (unsigned slot = 0; slot < Slots(model); ++slot)
-        if (model.hids[slot]) changed |= publication.Publish(static_cast<std::uint8_t>(slot + 1), travel[slot], now);
+        if (model.hids[slot]) changed |= publication.PublishDepth(static_cast<std::uint8_t>(slot + 1), travel[slot], now);
     return changed;
 }
 
@@ -241,7 +196,7 @@ enum class Stage : unsigned { Ready, Open = 2, Version, Frame, CommandLock = 6 }
 template<typename Wire>
 Stage CheckProbe(Wire& channel, const Model& model) {
     Reader reader{};
-    if (!channel.FlushReadQueue() || !ReadVersion(channel, model, reader)) return Stage::Version;
+    if (!ReadVersion(channel, model, reader)) return Stage::Version;
     Travel travel{};
     return ReadRound(channel, model, reader, travel, {}) ? Stage::Ready : Stage::Frame;
 }
@@ -278,11 +233,13 @@ struct RouteDriver {
     bool Connected() const { return connected.load(); }
     bool Owns(std::uint16_t code) const { return values.Owns(code); }
     std::uint16_t Get(std::uint16_t code) const { return values.Read(code, GetTickCount64(), 250).milli; }
+    float GetDepth(std::uint16_t code) const { return values.ReadDepth(code, GetTickCount64(), 250).value; }
     void Observe(halljoy::observation::Sink sink) const { values.Observations(sink); }
 
     void Clear() noexcept {
         const bool wasConnected = connected.exchange(false);
         lastFrame.store(0);
+        stockLevels.store(0);
         if (values.Clear() || wasConnected) RealtimeLoop_NotifyInputChanged();
     }
 
@@ -303,9 +260,15 @@ struct RouteDriver {
         {
             const CommandLock command(mutex.value, cancel);
             if (!command) return ERROR_BUSY;
-            if (!channel.FlushReadQueue() || !ReadVersion(channel, model, reader)) return ERROR_INVALID_DATA;
+            if (!ReadVersion(channel, model, reader)) return ERROR_INVALID_DATA;
         }
         Bind(values, model);
+        const auto stockMaximum = reader.stock.maximum;
+        if (stockMaximum) {
+            stockLevels.store(unsigned(stockMaximum) - reader.stock.floor + (reader.stock.floor ? 2 : 1));
+            SupportLog_Event("keychron.travel.stock", model.pid,
+                SupportLog_Data((unsigned(reader.stock.version) << 16) | stockMaximum));
+        }
         Travel travel{};
         while (!channel.Cancelled()) {
             const auto started = std::chrono::steady_clock::now();
@@ -350,7 +313,9 @@ struct RouteDriver {
         const auto now = GetTickCount64();
         out->activeKeys = values.Active(now);
         out->inputReportBytes = out->outputReportBytes = HALLJOY_KEYCHRON_FAR_PACKET_BYTES + 1;
-        out->nominalRawLevels = 236;
+        const auto levels = stockLevels.load();
+        out->nominalRawLevels = levels ? levels : 236;
+        out->lowQualityStock = out->connected && levels != 0;
         out->successfulUpdates = updates.load();
         out->failedUpdates = failures.load();
         const auto last = lastFrame.load();
@@ -360,6 +325,7 @@ struct RouteDriver {
 private:
     physical_analog::Publication values;
     std::atomic<bool> present{false}, connected{false}, accessBusy{false};
+    std::atomic<unsigned> stockLevels{0};
     std::atomic<std::uint64_t> updates{0}, failures{0}, lastFrame{0};
 };
 
@@ -369,7 +335,12 @@ rust_hid_stream::PolledHidRoutes<RouteDriver> route;
 
 struct Replay final : Channel {
     std::vector<Packet> pages;
-    LegacySlots legacyRaw{}, legacyReads{};
+    std::array<std::uint16_t, HALLJOY_KEYCHRON_FAR_MAX_SLOTS> legacyRaw{};
+    LegacySlots legacyReads{};
+    std::uint16_t axisMaximum = 3350;
+    std::uint8_t unit = 3;
+    bool deviceMaximum = true;
+    bool corruptPosition = false;
     unsigned page = 0;
     unsigned columns = 0;
     unsigned failSlot = HALLJOY_KEYCHRON_FAR_MAX_SLOTS;
@@ -382,6 +353,17 @@ struct Replay final : Channel {
         if (request[1] == 0x01) {
             reply = {0xa9, 0x01, legacyVersion};
             if (farVersion) reply.back() = 0x45;
+            if (legacyVersion == 5 && deviceMaximum) reply[4] = 1;
+            return true;
+        }
+        if (!farVersion && legacyVersion == 5 && request[1] == 0x10) {
+            reply = {0xa9, 0x10};
+            reply[8] = unit;
+            return true;
+        }
+        if (!farVersion && legacyVersion == 5 && request[1] == 0x50 && deviceMaximum) {
+            reply = {0xa9, 0x50, 0, static_cast<std::uint8_t>(axisMaximum),
+                static_cast<std::uint8_t>(axisMaximum >> 8)};
             return true;
         }
         if (request[1] == 0x30 && !farVersion && columns && request[3] < columns) {
@@ -390,7 +372,18 @@ struct Replay final : Channel {
             ++legacyReads[slot];
             // Distinct values fail the test if a decoder reads the wrong field.
             reply = {0xa9, 0x30, 0, 235, 0, 0, 235};
-            reply[legacyVersion >= 4 ? 6 : 3] = legacyRaw[slot];
+            if (legacyVersion >= 4) {
+                reply[3] = request[2];
+                reply[4] = request[3] + (corruptPosition ? 1 : 0);
+                if (legacyVersion == 5) {
+                    reply[5] = static_cast<std::uint8_t>(legacyRaw[slot]);
+                    reply[6] = static_cast<std::uint8_t>(legacyRaw[slot] >> 8);
+                } else {
+                    reply[6] = static_cast<std::uint8_t>(legacyRaw[slot]);
+                }
+            } else {
+                reply[3] = static_cast<std::uint8_t>(legacyRaw[slot]);
+            }
             ++now;
             return true;
         }
@@ -533,7 +526,7 @@ int SelfTest() {
             if (!publication.Clear() || publication.Owns(firstKey)) return 16;
         }
     }
-    unsigned additional = 0;
+    unsigned additional = 0, stockCount = 0;
     for (const auto& model : models) {
         const auto covered = std::find_if(std::begin(identities), std::end(identities), [&](const auto& known) {
             return known.vid == model.vid && known.pid == model.pid;
@@ -542,7 +535,7 @@ int SelfTest() {
         const auto match = std::find_if(std::begin(layout_selection::kKeychronLayouts),
             std::end(layout_selection::kKeychronLayouts), [&](const auto& known) { return known.pid == model.pid; });
         const auto* name = MatchLayout(LayoutToken(model.vid, model.pid));
-        if (model.vid != 0x3434 || !model.farOnly || !name ||
+        if (model.vid != 0x3434 || !name ||
             match == std::end(layout_selection::kKeychronLayouts) ||
             model.rows != match->rows || model.columns != match->columns ||
             std::wstring_view(name) != match->name) return 21;
@@ -553,10 +546,58 @@ int SelfTest() {
         for (auto& page : replay.pages) page[2] = 235;
         if (CheckProbe(replay, model) != Stage::Ready) return 23;
         replay.farVersion = false;
-        if (CheckProbe(replay, model) != Stage::Version) return 24;
+        const bool k3 = model.pid >= 0x0e30 && model.pid <= 0x0e32;
+        const bool he8k = (model.pid >= 0x1010 && model.pid <= 0x1012) ||
+            (model.pid >= 0x1030 && model.pid <= 0x1032) || model.pid == 0x1050 || model.pid == 0x1060;
+        if (!k3 && !he8k) {
+            if (!model.farOnly || CheckProbe(replay, model) != Stage::Version) return 24;
+        } else {
+            if (model.farOnly) return 26;
+            replay.columns = model.columns;
+            replay.legacyVersion = k3 ? 4 : 5;
+            replay.axisMaximum = 3600;
+            const auto* end = model.hids + slotCount;
+            const auto a = std::find(model.hids, end, 4) - model.hids;
+            const auto d = std::find(model.hids, end, 7) - model.hids;
+            if (a == slotCount || d == slotCount || CheckProbe(replay, model) != Stage::Ready) return 27;
+            Reader stock{};
+            if (!ReadVersion(replay, model, stock)) return 28;
+            Travel travel{};
+            LegacySlots down{};
+            down[a] = down[d] = 1;
+            replay.legacyRaw[a] = k3 ? 174 : 3600;
+            replay.legacyRaw[d] = k3 ? 5 : 42;
+            physical_analog::Publication publication;
+            Bind(publication, model);
+            if (!ReadRound(replay, model, stock, travel, down) ||
+                !Publish(publication, model, travel, replay.now) ||
+                publication.Read(4, replay.now).milli != 1000 ||
+                publication.Read(7, replay.now).milli != (k3 ? 29u : 12u)) return 29;
+            down = {};
+            replay.legacyRaw[a] = 0;
+            if (!ReadRound(replay, model, stock, travel, down) ||
+                !Publish(publication, model, travel, replay.now) ||
+                publication.Read(4, replay.now).milli != 0 ||
+                publication.Read(7, replay.now).milli == 0) return 30;
+            const auto prior = travel;
+            replay.corruptPosition = true;
+            if (ReadRound(replay, model, stock, travel, down) || travel != prior ||
+                !publication.Clear() || publication.Owns(7)) return 31;
+            replay.corruptPosition = false;
+            if (he8k) {
+                replay.deviceMaximum = false;
+                replay.unit = 2;
+                if (!ReadVersion(replay, model, stock) || stock.stock.maximum != 335) return 32;
+                replay.unit = 0;
+                if (CheckProbe(replay, model) != Stage::Version) return 33;
+            }
+            replay.legacyVersion = k3 ? 5 : 4;
+            if (CheckProbe(replay, model) != Stage::Version) return 34;
+            ++stockCount;
+        }
         ++additional;
     }
-    return additional == 27 ? 0 : 25;
+    return additional == 27 && stockCount == 11 ? 0 : 25;
 }
 }
 
@@ -574,7 +615,8 @@ const NativeAnalogBackendDescriptor& KeychronFar_GetNativeBackendDescriptor() {
         +[](std::uint16_t code) { return route.Get(code); },
         +[](NativeAnalogBackendTelemetry* out) { route.Telemetry(out); },
         nullptr, +[](halljoy::observation::Sink sink) { route.Observe(sink); },
-        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); }
+        +[](std::span<const std::string> paths) { route.ReprobeBeforeUapRestart(paths); },
+        +[](std::uint16_t code) { return route.GetDepth(code); }
     };
     return descriptor;
 }

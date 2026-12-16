@@ -132,7 +132,7 @@ struct Travel {
         }
         const unsigned maximum = limits[slot] ? limits[slot] : SwitchLimit[0];
         const auto scaled = jet75::DepthMilli(std::min(depth, maximum), maximum);
-        value = {Slots[slot], scaled};
+        value = {Slots[slot], scaled, halljoy_depth_ratio(depth, maximum)};
         ++samples;
         if (!seen[slot]) { seen[slot] = true; ++channels; }
         if (current[slot] && !scaled) { --active; ++releases; }

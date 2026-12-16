@@ -125,8 +125,15 @@ def main() -> int:
             supervisor_impl.find("PrepareProviderPlaneForChild"),
             "standby waits without polling and tries native discovery before fallback launch")
     registry = (HALL / "native_analog_backend_registry.cpp").read_text(encoding="utf-8-sig")
-    worker = function_body(registry, "DWORD WINAPI DiscoveryThread(")
-    require("std::try_to_lock" in worker and "ReprobeNativeRoutes(last)" in worker and
+    discovery = (ROOT.parent / "HallJoyRust/src/hid_discovery.rs").read_text(encoding="utf-8-sig")
+    start = function_body(discovery, "fn halljoy_discovery_start_v1(")
+    worker = function_body(registry, "unsigned ScanNativeDevices(")
+    gate = worker.find("std::unique_lock gate(g_discoveryGate, std::try_to_lock)")
+    locked = worker.find("if (!gate.owns_lock() || halljoy_discovery_stopping_v1(cancel)) return 0u;")
+    require("halljoy_discovery_start_v1(ScanNativeDevices)" in function_body(registry, "bool StartDiscovery()") and
+            "Worker::new(move |cancel|" in start and "scan(cancel, first.into())" in start and
+            0 <= gate < locked < worker.find("ReadPresentInterfaces(paths)") <
+            worker.find("ReprobeNativeRoutes(present)") < worker.find("last = std::move(present)") and
             "NativeAnalogBackends_RequestDiscovery()" in backend and
             supervisor_impl.index("NativeAnalogBackends_LockDiscoveryForFallback()") <
             supervisor_impl.index("NativeAnalogRouting_CreateUapChild") and

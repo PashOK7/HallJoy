@@ -557,3 +557,7 @@ successful opens on the exact vendor collection as well as HallJoy's
 failed open, with Process Monitor collection started during boot if
 necessary. Experimental status remains appropriate while the access
 conflict is unresolved.
+
+### Supported scope, 2026-12-05
+
+The owner approved Supported for the wired `373B:106D` NANO68 Pro ANSI on stock firmware 1.08 and 1.10. The successful 1.10 hardware run confirms analog on the tester's keyboard. Version 1.08 is covered by firmware analysis and production-path replay. The HID-busy diagnostic still applies when another handle prevents the write needed to activate the stream.

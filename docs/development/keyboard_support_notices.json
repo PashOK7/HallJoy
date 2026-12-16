@@ -3,6 +3,39 @@
   "meaning": "Implemented input path; hardware testing or minor range validation outstanding. A tester is not an admission prerequisite.",
   "groups": [
     {
+      "id": "KeychronStock",
+      "flag": 17592186044416,
+      "protocol": 38,
+      "runtime": "backend-telemetry",
+      "models": [
+        {
+          "brand": "Keychron",
+          "model": "K3 HE",
+          "status": "Implemented; awaiting hardware testing; low quality expected"
+        },
+        {
+          "brand": "Keychron",
+          "model": "Q1 HE 8K",
+          "status": "Implemented; awaiting hardware testing; low quality expected"
+        },
+        {
+          "brand": "Keychron",
+          "model": "Q3 HE 8K",
+          "status": "Implemented; awaiting hardware testing; low quality expected"
+        },
+        {
+          "brand": "Keychron",
+          "model": "Q5 HE 8K",
+          "status": "Implemented; awaiting hardware testing; low quality expected"
+        },
+        {
+          "brand": "Keychron",
+          "model": "Q6 HE 8K",
+          "status": "Implemented; awaiting hardware testing; low quality expected"
+        }
+      ]
+    },
+    {
       "id": "AttackShark",
       "flag": 256,
       "protocol": 17,
@@ -51,11 +84,6 @@
         {
           "brand": "ATTACK SHARK",
           "model": "R98 GT",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "ATTACK SHARK",
-          "model": "R98 HE",
           "status": "Implemented; awaiting hardware testing"
         },
         {
@@ -162,11 +190,6 @@
       "models": [
         {
           "brand": "AULA",
-          "model": "HERO84 HE",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "AULA",
           "model": "HERO 68 HE",
           "status": "Implemented; awaiting hardware testing"
         },
@@ -190,6 +213,14 @@
           "model": "HERO 99 HE",
           "status": "Implemented; awaiting hardware testing"
         }
+      ],
+      "confirmed_devices": [
+        {
+          "token": "807144C7C28D2E67",
+          "pid": 4158,
+          "brand": "AULA",
+          "model": "HERO84 HE"
+        }
       ]
     },
     {
@@ -199,11 +230,13 @@
       "tokens": [
         "70ED6CA4FED0C9F6"
       ],
-      "models": [
+      "models": [],
+      "confirmed_devices": [
         {
+          "token": "70ED6CA4FED0C9F6",
+          "pid": 50021,
           "brand": "AULA",
-          "model": "WIN 68 HE",
-          "status": "Implemented; awaiting hardware testing"
+          "model": "WIN 68 HE"
         }
       ]
     },
@@ -364,6 +397,20 @@
           "brand": "Redragon",
           "model": "K617 HE",
           "status": "Implemented; awaiting hardware testing"
+        },
+        {
+          "brand": "Redragon",
+          "model": "Otiim Magnetic K729RGB-M",
+          "status": "Implemented; awaiting hardware testing"
+        }
+      ],
+      "additional_routes": [
+        {
+          "protocol": 41,
+          "tokens": [
+            "C2A26E67751B29E6",
+            "100C191BF397B97E"
+          ]
         }
       ]
     },
@@ -430,6 +477,13 @@
       "protocol": 22,
       "retained_trial_devices": [
         {
+          "token": "06863BCDC5493C14",
+          "pid": 20528,
+          "board": 2536,
+          "brand": "MonsGeek",
+          "model": "M1 V5 TMR"
+        },
+        {
           "token": "58D32FE0DD99F70E",
           "pid": 20528,
           "board": 2811,
@@ -442,6 +496,13 @@
           "brand": "Akko",
           "model": "TAC75 HE",
           "board": 2782
+        },
+        {
+          "token": "64B61C8FB7AB25FF",
+          "pid": 20525,
+          "brand": "MonsGeek",
+          "model": "FUN60 Ultra",
+          "board": 2381
         }
       ],
       "additional_routes": [
@@ -461,6 +522,11 @@
         }
       ],
       "models": [
+        {
+          "brand": "Akko",
+          "model": "5075 V3 HE",
+          "status": "Implemented; awaiting hardware testing"
+        },
         {
           "brand": "Akko",
           "model": "5075 V5 HE",
@@ -484,11 +550,6 @@
         {
           "brand": "GamaKay",
           "model": "TK75 HE",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "GamaKay",
-          "model": "TK75 TMR",
           "status": "Implemented; awaiting hardware testing"
         },
         {
@@ -758,22 +819,12 @@
         },
         {
           "brand": "HATOR",
-          "model": "Skyfall 65 MAG Ultima 8K Wireless",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "HATOR",
           "model": "Skyfall 65 MAG Ultra 8K",
           "status": "Implemented; awaiting hardware testing"
         },
         {
           "brand": "HATOR",
           "model": "Skyfall 80 MAG Ultima 8K Wireless",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "HATOR",
-          "model": "Skyfall 80 MAG Ultra 8K",
           "status": "Implemented; awaiting hardware testing"
         },
         {
@@ -1434,6 +1485,77 @@
           "brand": "MonsGeek",
           "model": "FUN87 HE",
           "board": 4088
+        },
+        {
+          "token": "DF565CA13AF8DDEF",
+          "pid": 6147,
+          "brand": "HATOR",
+          "model": "Skyfall 65 MAG Ultima 8K Wireless",
+          "board": 2876,
+          "vid": 14234
+        },
+        {
+          "token": "5203F134AE62A4C7",
+          "pid": 6147,
+          "brand": "HATOR",
+          "model": "Skyfall 65 MAG Ultima 8K Wireless",
+          "board": 2920,
+          "vid": 14234
+        },
+        {
+          "token": "DF565CA13AF8DDEF",
+          "pid": 6153,
+          "brand": "HATOR",
+          "model": "Skyfall 65 MAG Ultima 8K Wireless",
+          "board": 2876,
+          "vid": 14234
+        },
+        {
+          "token": "5203F134AE62A4C7",
+          "pid": 6153,
+          "brand": "HATOR",
+          "model": "Skyfall 65 MAG Ultima 8K Wireless",
+          "board": 2920,
+          "vid": 14234
+        },
+        {
+          "token": "64B61C8FB7AB25FF",
+          "pid": 20528,
+          "brand": "MonsGeek",
+          "model": "FUN60 Ultra",
+          "board": 2387
+        },
+        {
+          "token": "0884A952116B4BCF",
+          "pid": 6147,
+          "brand": "HATOR",
+          "model": "Skyfall 80 MAG Ultra 8K",
+          "board": 2853,
+          "vid": 14234
+        },
+        {
+          "token": "0884A952116B4BCF",
+          "pid": 6147,
+          "brand": "HATOR",
+          "model": "Skyfall 80 MAG Ultra 8K",
+          "board": 2856,
+          "vid": 14234
+        },
+        {
+          "token": "0884A952116B4BCF",
+          "pid": 6153,
+          "brand": "HATOR",
+          "model": "Skyfall 80 MAG Ultra 8K",
+          "board": 2853,
+          "vid": 14234
+        },
+        {
+          "token": "0884A952116B4BCF",
+          "pid": 6153,
+          "brand": "HATOR",
+          "model": "Skyfall 80 MAG Ultra 8K",
+          "board": 2856,
+          "vid": 14234
         }
       ]
     },
@@ -1676,6 +1798,12 @@
         "B20BD447BB53432F",
         "B8F5B1060E7934B6",
         "CD46342E663772DF"
+      ],
+      "confirmed_devices": [
+        {
+          "token": "879AE0EED47B9613",
+          "pid": 4912
+        }
       ],
       "models": [
         {
@@ -1956,11 +2084,89 @@
       "tokens": [
         "70E2D18C65DFBD64"
       ],
+      "models": [],
+      "confirmed_devices": [
+        {
+          "token": "70E2D18C65DFBD64",
+          "pid": 4205,
+          "brand": "MADLIONS",
+          "model": "NANO68 Pro"
+        }
+      ]
+    },
+    {
+      "id": "FirePhoenixBkX68",
+      "flag": 70368744177664,
+      "protocol": 46,
+      "tokens": [
+        "824F292E99556FA0"
+      ],
+      "models": [],
+      "note": "Fire Phoenix BK-X68 USB — No firmware. Keep the existing runtime warning for the wired test path. See docs/current/FIRE_PHOENIX_BK_X68_2026-12-12.md."
+    },
+    {
+      "id": "EpomakerHe80",
+      "flag": 8796093022208,
+      "protocol": 43,
+      "tokens": [
+        "A3582822BAADE4E6"
+      ],
       "models": [
         {
-          "brand": "MADLIONS",
-          "model": "NANO68 Pro",
+          "brand": "EPOMAKER",
+          "model": "HE80",
           "status": "Implemented; awaiting hardware testing"
+        }
+      ]
+    },
+    {
+      "id": "EpomakerMagcore87",
+      "flag": 35184372088832,
+      "protocol": 45,
+      "tokens": [
+        "E46C4E9CA80E1CD6"
+      ],
+      "models": [],
+      "confirmed_devices": [
+        {
+          "token": "E46C4E9CA80E1CD6",
+          "pid": 176,
+          "brand": "EPOMAKER",
+          "model": "Magcore 87"
+        }
+      ]
+    },
+    {
+      "id": "DarkProjectGamma",
+      "flag": 140737488355328,
+      "protocol": 6,
+      "tokens": [
+        "64DDFB0DDDAA2AAA"
+      ],
+      "models": [],
+      "confirmed_devices": [
+        {
+          "token": "64DDFB0DDDAA2AAA",
+          "pid": 257,
+          "brand": "Dark Project",
+          "model": "ALU87B Gamma"
+        }
+      ]
+    },
+    {
+      "id": "CritHit",
+      "flag": 17179869184,
+      "protocol": 41,
+      "tokens": [
+        "F961381747CA0BEA"
+      ],
+      "models": [],
+      "confirmed_devices": [
+        {
+          "token": "F961381747CA0BEA",
+          "pid": 36948,
+          "brand": "CritHit",
+          "model": "C-LAVA 81 PRO"
         }
       ]
     }

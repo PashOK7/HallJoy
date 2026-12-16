@@ -58,11 +58,15 @@ def main() -> int:
     require("cancel_ && cancel_->load(std::memory_order_acquire)" in request and
             "Session session(candidate, &g_stop);" in session,
             "the worker request loop observes cooperative stop before issuing another read")
-    request_call = session.index("const bool received = session.Request(")
-    post_request_stop = session.index(
-        "if (g_stop.load(std::memory_order_acquire)) return true;", request_call
+    polling = function_body(hex80, "bool PollSession(")
+    require("PollSession(candidate, session)" in session and
+            "g_depth[entry.hid].exchange" in polling,
+            "the owned session publishes float travel through PollSession")
+    request_call = polling.index("const bool received = session.Request(")
+    post_request_stop = polling.index(
+        "if (session.Cancelled()) return -1;", request_call
     )
-    publish = session.index("g_milli[entry.hid].exchange", request_call)
+    publish = polling.index("publish(entries, count,", request_call)
     require(request_call < post_request_stop < publish,
             "a completed request cannot publish input after stop begins")
     require("Session session(candidate, &g_stop);" in session and

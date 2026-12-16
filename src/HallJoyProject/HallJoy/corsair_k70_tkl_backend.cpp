@@ -205,6 +205,7 @@ private:
     }
 };
 
+#if !defined(HALLJOY_RUST_MAPPING)
 bool Calibration(Transport& io, const k70::Layout& layout, k70::Profile& profile) {
     k70::Frame reply{};
     k70::Samples rest{}, bottom{}, verify{};
@@ -224,6 +225,8 @@ bool Calibration(Transport& io, const k70::Layout& layout, k70::Profile& profile
     return invalid == 0;
 }
 
+#endif
+
 struct TravelStats {
     k70::Samples previous{}, previousRaw{};
     std::uint64_t start = GetTickCount64(), next = start + 30000;
@@ -238,6 +241,75 @@ struct TravelStats {
             "evidence.k70.travel revision=2 attempt=%llu frames=%llu elapsed_ms=%llu hz_x10=%llu raw_changes=%llu value_changes=%llu releases=%llu max_active=%u",
             g_attempt, frames, elapsed, frames * 10000 / elapsed, rawChanges, changes, releases, maximumActive);
         SupportLog_Evidence(line, false);
+    }
+};
+
+struct Publication {
+    Transport& io;
+    const std::wstring& path;
+    TravelStats stats{};
+    const k70::Layout* layout = nullptr;
+    std::uint64_t token = 0;
+
+    bool Bind(unsigned region, std::size_t count) {
+        layout = k70::FindLayout(region);
+        if (!layout || layout->count != count) return false;
+        token = halljoy::layout_identity::Token(kBackendId, layout->product);
+        if (!token) {
+            Log("missing_preset", region);
+            return false;
+        }
+        for (std::size_t i = 0; i < layout->count; ++i) {
+            if (!layout->hid[i]) continue;
+            if (!g_values.Bind(static_cast<std::uint8_t>(i + 1), layout->hid[i])) {
+                Log("map_rejected", region);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool Submit(unsigned region, const std::uint16_t* raw, const float* depths, std::size_t count) {
+        if (io.Cancelled()) return false;
+        if (!layout && !Bind(region, count)) return false;
+        if (!stats.frames && !NativeAnalogRouting_Claim(k70::kVid, k70::kPid, path.c_str(), kProtocol) &&
+            !NativeAnalogRouting_IsClaimedBy(path.c_str(), kProtocol)) {
+            Log("claim");
+            return false;
+        }
+        const auto now = GetTickCount64();
+        unsigned active = 0;
+        bool changed = false;
+        for (std::size_t i = 0; i < layout->count; ++i) {
+            if (!layout->hid[i]) continue;
+            const float depth = depths[i];
+            const auto milli = static_cast<std::uint16_t>(depth * 1000.0f + 0.5f);
+            active += milli != 0;
+            stats.rawChanges += stats.frames && stats.previousRaw[i] != raw[i];
+            stats.changes += stats.previous[i] != milli;
+            stats.releases += stats.previous[i] != 0 && milli == 0;
+            stats.previous[i] = milli;
+            stats.previousRaw[i] = raw[i];
+            changed = g_values.PublishDepth(static_cast<std::uint8_t>(i + 1), depth, now) || changed;
+        }
+        if (!stats.frames++) {
+            g_mapped.store(layout->count - 2);
+            g_token.store(token);
+            g_connected.store(true);
+            Log("live", region, layout->count - 2);
+        }
+        g_last.store(now);
+        ++g_good;
+        if (changed) RealtimeLoop_NotifyInputChanged();
+        stats.maximumActive = std::max(stats.maximumActive, active);
+        const unsigned milestones = 1u | (stats.rawChanges ? 2u : 0u) | (active ? 4u : 0u) |
+            (stats.releases ? 8u : 0u) | (stats.maximumActive >= 2 ? 16u : 0u);
+        if ((milestones & ~stats.milestones) || now >= stats.next) {
+            stats.LogSummary();
+            stats.milestones |= milestones;
+            stats.next = now + 30000;
+        }
+        return true;
     }
 };
 
@@ -269,6 +341,24 @@ Outcome Run(const std::wstring& path) {
         return Outcome::ProofFailed;
     }
     Transport io(handle.value);
+    Publication host{io, path};
+    auto& stats = host.stats;
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto rejected = halljoy_k70_run_v1(&host,
+        [](void* context, std::uint8_t property, std::uint8_t sub, std::uint8_t* out) {
+            auto& channel = static_cast<Publication*>(context)->io;
+            k70::Frame reply{};
+            if (!channel.Read(static_cast<k70::Property>(property), reply, sub) || channel.Cancelled())
+                return false;
+            std::copy(reply.begin(), reply.end(), out);
+            return true;
+        },
+        [](const char* stage, std::uint32_t a, std::uint32_t b) { Log(stage, a, b); },
+        [](void* context, std::uint32_t region, const std::uint16_t* raw, const float* depths, std::size_t count) {
+            return static_cast<Publication*>(context)->Submit(region, raw, depths, count);
+        });
+    if (rejected && !io.Cancelled()) return Outcome::Rejected;
+#else
     k70::Frame reply{};
     const auto property = [&](k70::Property selector, std::uint32_t& value) {
         if (!io.Read(selector, reply)) return false;
@@ -288,21 +378,9 @@ Outcome Run(const std::wstring& path) {
         Log(firmware != k70::kFirmware ? "firmware_rejected" : "region_rejected", firmware, region);
         return Outcome::Rejected;
     }
-    const auto token = halljoy::layout_identity::Token(kBackendId, layout->product);
-    if (!token) {
-        Log("missing_preset", region);
-        return Outcome::Rejected;
-    }
     k70::Profile profile{};
     if (!Calibration(io, *layout, profile)) return io.Cancelled() ? Outcome::Retry : Outcome::ProofFailed;
-    for (std::size_t i = 0; i < layout->count; ++i) {
-        if (!layout->hid[i]) continue;
-        if (!g_values.Bind(static_cast<std::uint8_t>(i + 1), layout->hid[i])) {
-            Log("map_rejected", region);
-            return Outcome::Rejected;
-        }
-    }
-    TravelStats stats{};
+
     while (!io.Cancelled()) {
         if (!io.Read(k70::Property::Snapshot, reply)) break;
         k70::Samples raw{};
@@ -320,43 +398,13 @@ Outcome Run(const std::wstring& path) {
             Log("snapshot_invalid", zero, outOfRange);
             break;
         }
-        if (!stats.frames && !NativeAnalogRouting_Claim(k70::kVid, k70::kPid, path.c_str(), kProtocol) &&
-            !NativeAnalogRouting_IsClaimedBy(path.c_str(), kProtocol)) {
-            Log("claim");
+        std::array<float, k70::kMaxSensors> depths{};
+        for (std::size_t i = 0; i < layout->count; ++i)
+            if (layout->hid[i]) depths[i] = k70::Normalize(raw[i], profile, i) / 1000.0f;
+        if (!host.Submit(region, raw.data(), depths.data(), layout->count) && !io.Cancelled())
             return Outcome::Rejected;
-        }
-        const auto now = GetTickCount64();
-        unsigned active = 0;
-        bool changed = false;
-        for (std::size_t i = 0; i < layout->count; ++i) {
-            if (!layout->hid[i]) continue;
-            const auto milli = k70::Normalize(raw[i], profile, i);
-            active += milli != 0;
-            stats.rawChanges += stats.frames && stats.previousRaw[i] != raw[i];
-            stats.changes += stats.previous[i] != milli;
-            stats.releases += stats.previous[i] != 0 && milli == 0;
-            stats.previous[i] = milli;
-            stats.previousRaw[i] = raw[i];
-            changed = g_values.Publish(static_cast<std::uint8_t>(i + 1), milli, now) || changed;
-        }
-        if (!stats.frames++) {
-            g_mapped.store(layout->count - 2);
-            g_token.store(token);
-            g_connected.store(true);
-            Log("live", region, layout->count - 2);
-        }
-        g_last.store(now);
-        ++g_good;
-        if (changed) RealtimeLoop_NotifyInputChanged();
-        stats.maximumActive = std::max(stats.maximumActive, active);
-        const unsigned milestones = 1u | (stats.rawChanges ? 2u : 0u) | (active ? 4u : 0u) |
-            (stats.releases ? 8u : 0u) | (stats.maximumActive >= 2 ? 16u : 0u);
-        if ((milestones & ~stats.milestones) || now >= stats.next) {
-            stats.LogSummary();
-            stats.milestones |= milestones;
-            stats.next = now + 30000;
-        }
     }
+#endif
     const bool cancelled = io.Cancelled();
     if (!cancelled) ++g_bad;
     stats.LogSummary();
@@ -453,6 +501,7 @@ void Notify() {
 bool Present() { return g_present.load(); }
 bool Connected() { return g_connected.load(); }
 bool Owns(std::uint16_t hid) { return Connected() && g_values.Owns(hid); }
+float GetDepth(std::uint16_t hid) { return Owns(hid) ? g_values.ReadDepth(hid, GetTickCount64(), 100).value : 0.0f; }
 std::uint16_t Get(std::uint16_t hid) {
     return Owns(hid) ? g_values.Read(hid, GetTickCount64(), 100).milli : 0;
 }
@@ -490,6 +539,6 @@ const NativeAnalogBackendDescriptor& CorsairK70Tkl_GetNativeBackendDescriptor() 
         kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor), kBackendId,
         L"CORSAIR K70 PRO TKL", kProtocol, NativeAnalogStartPhase::AfterRealtime,
         NativeAnalogBackendFlag_PolledTransport | NativeAnalogBackendFlag_ReadOnlyProbe,
-        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }};
+        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }, nullptr, &GetDepth};
     return descriptor;
 }

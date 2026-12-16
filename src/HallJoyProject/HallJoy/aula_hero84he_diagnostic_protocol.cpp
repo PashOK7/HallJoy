@@ -104,6 +104,30 @@ bool BuildDirectRead(const std::uint16_t* positions, std::size_t count,
             static_cast<std::uint8_t>(count * 2), out);
 }
 
+bool BuildSavedRangeRead(const std::uint16_t* positions, std::size_t count, Report* out)
+{
+    return UniquePositions(positions, count) &&
+        Build(0x94, 0x05, positions, count, static_cast<std::uint8_t>(count * 2), out);
+}
+
+bool ParseSavedRangeResponse(const Report& report,
+    const std::uint16_t* expectedPositions, std::size_t expectedCount,
+    std::array<SavedRange, kMaxPositions>* ranges)
+{
+    if (!ranges || !UniquePositions(expectedPositions, expectedCount) ||
+        !ResponseRecords(report, 0x94, 0x05, expectedCount) ||
+        !CorrelatePositions(report, expectedPositions, expectedCount)) return false;
+    ranges->fill({});
+    for (std::size_t i = 0; i < expectedCount; ++i)
+    {
+        const auto offset = kData + i * 6;
+        (*ranges)[i] = {expectedPositions[i],
+            static_cast<std::uint16_t>(report[offset + 2] << 8 | report[offset + 3]),
+            static_cast<std::uint16_t>(report[offset + 4] << 8 | report[offset + 5])};
+    }
+    return true;
+}
+
 bool HasValidChecksum(const Report& report)
 {
     std::uint32_t sum = 0;

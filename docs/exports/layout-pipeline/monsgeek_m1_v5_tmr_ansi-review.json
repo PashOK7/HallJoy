@@ -668,7 +668,10 @@
   "identity": {
     "protocol": "rongyuan-stream",
     "products": [
-      "RY1B-2949"
+      "RY1B-2247",
+      "RY1B-2679",
+      "RY1B-2949",
+      "RY1B-4212"
     ]
   },
   "sources": [
@@ -679,6 +682,7 @@
     }
   ],
   "notes": [
-    "Shares manufacturer M1 V5 geometry and exact physical key inventory. No local hardware test."
+    "Shares manufacturer M1 V5 geometry and exact physical key inventory. No local hardware test.",
+    "Official MonsGeek driver board IDs select this physical layout. Stream slots and modifier ordering use the exact firmware matrix for each board."
   ]
 }

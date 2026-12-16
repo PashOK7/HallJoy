@@ -52,6 +52,42 @@ void PollScheduler::SetBound(std::uint16_t hidUsage, bool bound)
     }
 }
 
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" {
+void halljoy_addressed_plan_v1(void*, std::size_t, std::uint64_t, std::size_t, std::uint64_t*, PollPlan*);
+void halljoy_addressed_stats_v1(const void*, std::size_t, std::uint64_t, std::uint64_t, PollSchedulerStats*);
+void halljoy_addressed_observe_v1(void*, std::size_t, std::uint8_t, std::uint16_t, std::uint16_t, std::uint64_t, bool);
+}
+
+void PollScheduler::OnQueried(std::uint8_t id, std::uint64_t now)
+{
+    halljoy_addressed_observe_v1(keys_.data(), count_, id, 0, 0, now, false);
+}
+
+void PollScheduler::OnSample(std::uint8_t id, std::uint16_t raw, std::uint16_t activity, std::uint64_t now)
+{
+    halljoy_addressed_observe_v1(keys_.data(), count_, id, raw, activity, now, true);
+}
+
+PollPlan PollScheduler::BuildPlan(std::uint64_t now, std::size_t capacity)
+{
+    static_assert(kMaxPhysicalKeys == 255 && kMaxKeysPerPacket == 9);
+    static_assert(sizeof(KeyState) == 40 && offsetof(KeyState, lastPollUs) == 8);
+    static_assert(offsetof(KeyState, initialised) == 32 && offsetof(KeyState, selected) == 34);
+    static_assert(offsetof(PollPlan, classes) == 9 && offsetof(PollPlan, count) == (sizeof(void*) == 8 ? 24 : 20));
+    PollPlan plan{};
+    halljoy_addressed_plan_v1(keys_.data(), count_, now, capacity, &deadlineMisses_, &plan);
+    return plan;
+}
+
+PollSchedulerStats PollScheduler::GetStats(std::uint64_t now) const
+{
+    static_assert(sizeof(PollSchedulerStats) == 56 && offsetof(PollSchedulerStats, maxBoundAgeUs) == 24);
+    PollSchedulerStats result{};
+    halljoy_addressed_stats_v1(keys_.data(), count_, now, deadlineMisses_, &result);
+    return result;
+}
+#else
 void PollScheduler::OnQueried(std::uint8_t keyId, std::uint64_t nowUs)
 {
     for (std::size_t i = 0; i < count_; ++i)
@@ -338,6 +374,8 @@ PollSchedulerStats PollScheduler::GetStats(std::uint64_t nowUs) const
     }
     return out;
 }
+
+#endif
 
 std::uint16_t PollScheduler::HidForKeyId(std::uint8_t keyId) const
 {

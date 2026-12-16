@@ -9,6 +9,14 @@
 #include <string>
 #include <utility>
 
+#if defined(HALLJOY_RUST_MAPPING)
+struct MidiBounds { unsigned min, max; };
+struct MidiPoint { unsigned speed; int level; };
+extern "C" MidiBounds halljoy_midi_limits_v1(unsigned, unsigned, unsigned, unsigned, unsigned);
+extern "C" MidiPoint halljoy_midi_point_v1(unsigned, unsigned, int, unsigned, unsigned, int, int, unsigned);
+extern "C" MidiPoint halljoy_midi_legacy_point_v1(unsigned, const int*, unsigned);
+extern "C" unsigned halljoy_midi_full_speed_v1(unsigned, unsigned);
+#endif
 namespace halljoy::midi {
 constexpr unsigned kNoteCount = 128, kChannelCount = 16;
 constexpr unsigned kAddressCount = kNoteCount * kChannelCount;
@@ -26,7 +34,8 @@ constexpr std::uint16_t kQwertyFirst = 4, kQwertyCount = 36;
 constexpr std::uint16_t kSilentLayer = kAddressCount + 1;
 enum Modifier : std::uint8_t { Shift = 1, Control = 2 };
 struct QwertyLayers {
-    // Zero inherits the base assignment; kSilentLayer deliberately plays nothing.
+    // Zero inherits the base assignment. kSilentLayer mutes Ctrl; older
+    // presets also used it to mark absent black notes on the Shift layer.
     std::array<std::uint16_t, kQwertyCount> shift{}, control{};
     bool operator==(const QwertyLayers&) const = default;
 };
@@ -98,8 +107,12 @@ inline bool DecodePort(const std::wstring& encoded, std::wstring& port) {
 }
 inline unsigned FullVelocitySpeed(const Profile& value) noexcept {
     if(value.touchVersion==2)return value.velocitySpeed.back();
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_midi_full_speed_v1(value.fullSpeedMilli, value.touch);
+#else
     if (value.fullSpeedMilli) return value.fullSpeedMilli;
     return value.touch == 0 ? 15000u : value.touch == 2 ? 65000u : 35000u;
+#endif
 }
 inline unsigned LegacyCurveMilli(unsigned speed,const Profile& value) noexcept {
     const std::uint64_t reference=(std::max)(1u,FullVelocitySpeed(value));
@@ -111,11 +124,19 @@ inline unsigned LegacyCurveMilli(unsigned speed,const Profile& value) noexcept {
 }
 inline unsigned CurveSpeed(const Profile& value,unsigned point) noexcept {
     if(value.touchVersion==2)return value.velocitySpeed[point];
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_midi_legacy_point_v1(FullVelocitySpeed(value), value.velocityCurve.data(), point).speed;
+#else
     return static_cast<unsigned>(std::uint64_t((std::max)(4u,FullVelocitySpeed(value)))*point/4);
+#endif
 }
 inline int CurveLevel(const Profile& value,unsigned point) noexcept {
     if(value.touchVersion==2)return value.velocityCurve[point];
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_midi_legacy_point_v1(FullVelocitySpeed(value), value.velocityCurve.data(), point).level;
+#else
     return static_cast<int>((1000+126*LegacyCurveMilli(CurveSpeed(value,point),value)+63)/127);
+#endif
 }
 inline unsigned CurveAxisMaximum(const Profile& value) noexcept {
     return value.velocityAxisMaximum;
@@ -187,20 +208,23 @@ inline std::uint16_t NoteForModifiers(const Profile& value, std::uint16_t hid, s
 #if defined(HALLJOY_RUST_MAPPING)
     return halljoy_midi_resolve_note(base, value.qwerty->shift[slot], value.qwerty->control[slot], modifiers);
 #else
-    const auto code = (modifiers & Control) ? value.qwerty->control[slot] : value.qwerty->shift[slot];
-    return code ? (IsNoteBinding(code) ? code : 0) : base;
+    const bool control = (modifiers & Control) != 0;
+    const auto code = control ? value.qwerty->control[slot] : value.qwerty->shift[slot];
+    if (!code || (!control && code == kSilentLayer)) return base;
+    return IsNoteBinding(code) ? code : 0;
 #endif
+}
+inline void SetBinding(Profile& value, std::uint16_t hid, unsigned encoded) {
+    value.keys[hid] = static_cast<std::uint16_t>(encoded);
+    if (value.qwerty && hid >= kQwertyFirst && hid < kQwertyFirst + kQwertyCount) {
+        const auto slot = hid - kQwertyFirst;
+        value.qwerty->shift[slot] = value.qwerty->control[slot] = 0;
+        if (*value.qwerty == QwertyLayers{}) value.qwerty.reset();
+    }
 }
 inline void Bind(std::uint16_t hid, unsigned encoded) {
     if (!keycode::IsSupported(hid) || encoded > kLastBinding) return;
-    Edit([&](Profile& value) {
-        value.keys[hid] = static_cast<std::uint16_t>(encoded);
-        if (value.qwerty && hid >= kQwertyFirst && hid < kQwertyFirst + kQwertyCount) {
-            const auto slot = hid - kQwertyFirst;
-            value.qwerty->shift[slot] = value.qwerty->control[slot] = 0;
-            if (*value.qwerty == QwertyLayers{}) value.qwerty.reset();
-        }
-    });
+    Edit([&](Profile& value) { SetBinding(value, hid, encoded); });
 }
 inline std::wstring NoteName(unsigned note) {
     static constexpr const wchar_t* names[] = {L"C", L"C#", L"D", L"D#", L"E", L"F", L"F#", L"G", L"G#", L"A", L"A#", L"B"};
@@ -208,7 +232,30 @@ inline std::wstring NoteName(unsigned note) {
     return std::wstring(names[note % 12]) + std::to_wstring(static_cast<int>(note / 12) - 1);
 }
 // Common chromatic QWERTY piano map; physical HID positions work across OS layouts.
+#if defined(HALLJOY_RUST_MAPPING)
+struct RemapPiano {
+    std::uint16_t base[230], shift[36], control[36];
+};
+static_assert(sizeof(RemapPiano) == 604 && kQwertyCount == 36 && keycode::kCount >= 230);
+extern "C" RemapPiano halljoy_remap_piano_v1(int channel, int octave, bool virtualPiano);
+inline void ApplyRemapPiano(Profile& value, bool layered) {
+    const auto preset = halljoy_remap_piano_v1(value.paletteChannel, value.paletteOctave, layered);
+    value.keys.fill(0);
+    for (unsigned i = 0; i < 230; ++i) value.keys[i] = preset.base[i];
+    value.qwerty.reset();
+    if (layered) {
+        auto& layers = value.qwerty.emplace();
+        for (unsigned i = 0; i < kQwertyCount; ++i) {
+            layers.shift[i] = preset.shift[i];
+            layers.control[i] = preset.control[i];
+        }
+    }
+}
+#endif
 inline void PianoPreset(Profile& value) {
+#if defined(HALLJOY_RUST_MAPPING)
+    ApplyRemapPiano(value, false);
+#else
     static constexpr std::uint16_t lower[] = {0x1D,0x16,0x1B,0x07,0x06,0x19,0x0A,0x05,0x0B,0x11,0x0D,0x10};
     static constexpr std::uint16_t upper[] = {0x14,0x1F,0x1A,0x20,0x08,0x15,0x22,0x17,0x23,0x1C,0x24,0x18,0x0C};
     const unsigned base = (value.paletteOctave + 1) * 12;
@@ -218,6 +265,7 @@ inline void PianoPreset(Profile& value) {
         value.keys[lower[i]] = static_cast<std::uint16_t>(value.paletteChannel * 128 + base + i + 1);
     for (unsigned i = 0; i < 13 && base + i + 12 < 128; ++i)
         value.keys[upper[i]] = static_cast<std::uint16_t>(value.paletteChannel * 128 + base + i + 13);
+#endif
 }
 
 inline void InstallVirtualPianoControls(Profile& value, unsigned channel) noexcept {
@@ -227,6 +275,9 @@ inline void InstallVirtualPianoControls(Profile& value, unsigned channel) noexce
 }
 
 inline void VirtualPianoPreset(Profile& value) {
+#if defined(HALLJOY_RUST_MAPPING)
+    ApplyRemapPiano(value, true);
+#else
     struct Key { char qwerty; int white; bool black; int control; };
     static constexpr Key keys[] = {
         {'1', 36, true,  21}, {'2', 38, true,  22}, {'3', 40, false, 23},
@@ -252,8 +303,9 @@ inline void VirtualPianoPreset(Profile& value) {
         const unsigned hid = key.qwerty == '0' ? 39u :
             key.qwerty <= '9' ? 30u + (key.qwerty - '1') : 4u + (key.qwerty - 'A');
         value.keys[hid] = encode(key.white);
-        layers.shift[hid - kQwertyFirst] = encode(key.black ? key.white + 1 : -1);
+        layers.shift[hid - kQwertyFirst] = key.black ? encode(key.white + 1) : 0;
         layers.control[hid - kQwertyFirst] = encode(key.control);
     }
+#endif
 }
 }

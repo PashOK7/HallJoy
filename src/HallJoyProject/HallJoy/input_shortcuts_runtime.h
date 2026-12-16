@@ -40,6 +40,7 @@ inline Bindings CurrentBindings() noexcept {
     Bindings b{};
     for (unsigned i = 0; i < profileBindings.size(); ++i) b[4 + i] = profileBindings[i].load();
     b[0] = Settings_GetBlockKeysHotkey();
+    b[BindingIndex(Action::MouseBlockToggle)] = Settings_GetMouseBlockShortcut();
 #ifndef HALLJOY_DISABLE_MIDI
     b[BindingIndex(Action::MidiBlockToggle)] = halljoy::midi::blockKeysShortcut.load(std::memory_order_acquire);
 #endif

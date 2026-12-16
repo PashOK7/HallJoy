@@ -1,0 +1,818 @@
+{
+  "schema": 1,
+  "id": "epomaker_magcore87_ansi",
+  "brand": "EPOMAKER",
+  "model": "Magcore 87",
+  "variant": "ANSI",
+  "name": "EPOMAKER Magcore 87 ANSI",
+  "status": "ready",
+  "unresolved": [],
+  "keys": [
+    {
+      "hid": 41,
+      "label": "Esc",
+      "x": 0,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 40
+    },
+    {
+      "hid": 58,
+      "label": "F1",
+      "x": 57,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 41
+    },
+    {
+      "hid": 59,
+      "label": "F2",
+      "x": 100,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 42
+    },
+    {
+      "hid": 60,
+      "label": "F3",
+      "x": 150,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 49
+    },
+    {
+      "hid": 61,
+      "label": "F4",
+      "x": 197,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 57
+    },
+    {
+      "hid": 62,
+      "label": "F5",
+      "x": 251,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 58
+    },
+    {
+      "hid": 63,
+      "label": "F6",
+      "x": 298,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 65
+    },
+    {
+      "hid": 64,
+      "label": "F7",
+      "x": 345,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 73
+    },
+    {
+      "hid": 65,
+      "label": "F8",
+      "x": 391,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 88
+    },
+    {
+      "hid": 66,
+      "label": "F9",
+      "x": 447,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 81
+    },
+    {
+      "hid": 67,
+      "label": "F10",
+      "x": 494,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 90
+    },
+    {
+      "hid": 68,
+      "label": "F11",
+      "x": 540,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 25
+    },
+    {
+      "hid": 69,
+      "label": "F12",
+      "x": 586,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 16
+    },
+    {
+      "hid": 127,
+      "label": "Mute",
+      "x": 643,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 21
+    },
+    {
+      "hid": 70,
+      "label": "Print",
+      "x": 702,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 22
+    },
+    {
+      "hid": 71,
+      "label": "Scroll",
+      "x": 747,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 17
+    },
+    {
+      "hid": 72,
+      "label": "Pause",
+      "x": 793,
+      "y": 0,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 2
+    },
+    {
+      "hid": 53,
+      "label": "~",
+      "x": 0,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 39
+    },
+    {
+      "hid": 30,
+      "label": "1",
+      "x": 47,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 32
+    },
+    {
+      "hid": 31,
+      "label": "2",
+      "x": 93,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 33
+    },
+    {
+      "hid": 32,
+      "label": "3",
+      "x": 139,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 35
+    },
+    {
+      "hid": 33,
+      "label": "4",
+      "x": 185,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 48
+    },
+    {
+      "hid": 34,
+      "label": "5",
+      "x": 231,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 56
+    },
+    {
+      "hid": 35,
+      "label": "6",
+      "x": 277,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 51
+    },
+    {
+      "hid": 36,
+      "label": "7",
+      "x": 323,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 72
+    },
+    {
+      "hid": 37,
+      "label": "8",
+      "x": 369,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 74
+    },
+    {
+      "hid": 38,
+      "label": "9",
+      "x": 415,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 75
+    },
+    {
+      "hid": 39,
+      "label": "0",
+      "x": 461,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 80
+    },
+    {
+      "hid": 45,
+      "label": "-",
+      "x": 507,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 82
+    },
+    {
+      "hid": 46,
+      "label": "=",
+      "x": 553,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 83
+    },
+    {
+      "hid": 42,
+      "label": "Bksp",
+      "x": 598,
+      "y": 57,
+      "w": 74,
+      "h": 32,
+      "physicalIndex": 24
+    },
+    {
+      "hid": 73,
+      "label": "Ins",
+      "x": 702,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 7
+    },
+    {
+      "hid": 74,
+      "label": "Home",
+      "x": 747,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 8
+    },
+    {
+      "hid": 75,
+      "label": "PgUp",
+      "x": 793,
+      "y": 57,
+      "w": 29,
+      "h": 32,
+      "physicalIndex": 9
+    },
+    {
+      "hid": 43,
+      "label": "Tab",
+      "x": 0,
+      "y": 103,
+      "w": 55,
+      "h": 33,
+      "physicalIndex": 38
+    },
+    {
+      "hid": 20,
+      "label": "Q",
+      "x": 72,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 47
+    },
+    {
+      "hid": 26,
+      "label": "W",
+      "x": 116,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 34
+    },
+    {
+      "hid": 8,
+      "label": "E",
+      "x": 162,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 55
+    },
+    {
+      "hid": 21,
+      "label": "R",
+      "x": 208,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 63
+    },
+    {
+      "hid": 23,
+      "label": "T",
+      "x": 254,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 50
+    },
+    {
+      "hid": 28,
+      "label": "Y",
+      "x": 300,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 64
+    },
+    {
+      "hid": 24,
+      "label": "U",
+      "x": 346,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 66
+    },
+    {
+      "hid": 12,
+      "label": "I",
+      "x": 392,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 67
+    },
+    {
+      "hid": 18,
+      "label": "O",
+      "x": 438,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 68
+    },
+    {
+      "hid": 19,
+      "label": "P",
+      "x": 484,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 89
+    },
+    {
+      "hid": 47,
+      "label": "[",
+      "x": 530,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 91
+    },
+    {
+      "hid": 48,
+      "label": "]",
+      "x": 575,
+      "y": 103,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 84
+    },
+    {
+      "hid": 49,
+      "label": "\\",
+      "x": 621,
+      "y": 103,
+      "w": 49,
+      "h": 33,
+      "physicalIndex": 19
+    },
+    {
+      "hid": 76,
+      "label": "Delete",
+      "x": 702,
+      "y": 104,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 0
+    },
+    {
+      "hid": 77,
+      "label": "End",
+      "x": 747,
+      "y": 104,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 1
+    },
+    {
+      "hid": 78,
+      "label": "PgDn",
+      "x": 793,
+      "y": 104,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 3
+    },
+    {
+      "hid": 57,
+      "label": "Caps",
+      "x": 0,
+      "y": 150,
+      "w": 66,
+      "h": 33,
+      "physicalIndex": 45
+    },
+    {
+      "hid": 4,
+      "label": "A",
+      "x": 82,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 46
+    },
+    {
+      "hid": 22,
+      "label": "S",
+      "x": 128,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 43
+    },
+    {
+      "hid": 7,
+      "label": "D",
+      "x": 174,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 54
+    },
+    {
+      "hid": 9,
+      "label": "F",
+      "x": 219,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 62
+    },
+    {
+      "hid": 10,
+      "label": "G",
+      "x": 266,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 59
+    },
+    {
+      "hid": 11,
+      "label": "H",
+      "x": 312,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 78
+    },
+    {
+      "hid": 13,
+      "label": "J",
+      "x": 358,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 69
+    },
+    {
+      "hid": 14,
+      "label": "K",
+      "x": 403,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 76
+    },
+    {
+      "hid": 15,
+      "label": "L",
+      "x": 449,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 94
+    },
+    {
+      "hid": 51,
+      "label": ";",
+      "x": 495,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 92
+    },
+    {
+      "hid": 52,
+      "label": "'",
+      "x": 541,
+      "y": 150,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 85
+    },
+    {
+      "hid": 40,
+      "label": "Enter",
+      "x": 587,
+      "y": 147,
+      "w": 85,
+      "h": 36,
+      "physicalIndex": 23
+    },
+    {
+      "hid": 225,
+      "label": "Shift",
+      "x": 0,
+      "y": 195,
+      "w": 89,
+      "h": 33,
+      "physicalIndex": 37
+    },
+    {
+      "hid": 29,
+      "label": "Z",
+      "x": 103,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 60
+    },
+    {
+      "hid": 27,
+      "label": "X",
+      "x": 149,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 53
+    },
+    {
+      "hid": 6,
+      "label": "C",
+      "x": 195,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 61
+    },
+    {
+      "hid": 25,
+      "label": "V",
+      "x": 241,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 79
+    },
+    {
+      "hid": 5,
+      "label": "B",
+      "x": 287,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 70
+    },
+    {
+      "hid": 17,
+      "label": "N",
+      "x": 333,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 77
+    },
+    {
+      "hid": 16,
+      "label": "M",
+      "x": 379,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 95
+    },
+    {
+      "hid": 54,
+      "label": ",",
+      "x": 425,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 87
+    },
+    {
+      "hid": 55,
+      "label": ".",
+      "x": 471,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 93
+    },
+    {
+      "hid": 56,
+      "label": "/",
+      "x": 517,
+      "y": 195,
+      "w": 29,
+      "h": 33,
+      "physicalIndex": 20
+    },
+    {
+      "hid": 229,
+      "label": "Shift",
+      "x": 563,
+      "y": 195,
+      "w": 108,
+      "h": 33,
+      "physicalIndex": 18
+    },
+    {
+      "hid": 82,
+      "label": "Up",
+      "x": 745,
+      "y": 195,
+      "w": 31,
+      "h": 33,
+      "physicalIndex": 10
+    },
+    {
+      "hid": 224,
+      "label": "Ctrl",
+      "x": 0,
+      "y": 241,
+      "w": 43,
+      "h": 33,
+      "physicalIndex": 44
+    },
+    {
+      "hid": 227,
+      "label": "Win",
+      "x": 59,
+      "y": 241,
+      "w": 41,
+      "h": 33,
+      "physicalIndex": 36
+    },
+    {
+      "hid": 226,
+      "label": "Alt",
+      "x": 117,
+      "y": 241,
+      "w": 38,
+      "h": 33,
+      "physicalIndex": 52
+    },
+    {
+      "hid": 44,
+      "label": "Space",
+      "x": 173,
+      "y": 241,
+      "w": 271,
+      "h": 33,
+      "physicalIndex": 71
+    },
+    {
+      "hid": 230,
+      "label": "Alt",
+      "x": 461,
+      "y": 241,
+      "w": 39,
+      "h": 33,
+      "physicalIndex": 86
+    },
+    {
+      "hid": 1033,
+      "label": "Fn",
+      "x": 518,
+      "y": 241,
+      "w": 39,
+      "h": 33,
+      "physicalIndex": 13
+    },
+    {
+      "hid": 101,
+      "label": "Menu",
+      "x": 575,
+      "y": 241,
+      "w": 39,
+      "h": 33,
+      "physicalIndex": 6
+    },
+    {
+      "hid": 228,
+      "label": "Ctrl",
+      "x": 631,
+      "y": 241,
+      "w": 39,
+      "h": 33,
+      "physicalIndex": 12
+    },
+    {
+      "hid": 80,
+      "label": "Left",
+      "x": 700,
+      "y": 241,
+      "w": 31,
+      "h": 33,
+      "physicalIndex": 5
+    },
+    {
+      "hid": 81,
+      "label": "Down",
+      "x": 745,
+      "y": 241,
+      "w": 31,
+      "h": 33,
+      "physicalIndex": 11
+    },
+    {
+      "hid": 79,
+      "label": "Right",
+      "x": 791,
+      "y": 241,
+      "w": 31,
+      "h": 33,
+      "physicalIndex": 4
+    }
+  ],
+  "identity": {
+    "protocol": "iton-magcore87",
+    "products": [
+      "MAGCORE87-369B-00B0"
+    ],
+    "requiresVerifiedSession": true
+  },
+  "sources": [],
+  "notes": [
+    "Physical positions and matrix coordinates use the wired PID 00B0 layout from the official Sziton configurator.",
+    "All 88 coordinate IDs match the stock desktop driver's keys_layer0 table. The desktop table supplies the factory HID assignments.",
+    "HallJoy uses its physical Fn identity and keyboard-page Mute for the dedicated volume-mute position.",
+    "X and Y coordinates are normalized separately from the vendor overlay to the common key pitch."
+  ]
+}

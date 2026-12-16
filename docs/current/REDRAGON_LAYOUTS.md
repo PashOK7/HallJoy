@@ -1,5 +1,7 @@
 # Redragon layout batch, 2026-09-09
 
+2026-12-14 [Otiim K729RGB-M](REDRAGON_OTIIM_K729_2026-12-14.md) adds two reviewed ET-7452 layouts to the same catalog. Their passive A0 identity is separate from W669.
+
 > 2026-09-19: [K673 BR resolved](REDRAGON_K673_BR_LAYOUT_2026-09-19.md): exact manufacturer ABNT2 image confirms a wide /? key, not Right Shift. ABNT2 preset and verified-product selection added; native analog unchanged. Earlier BR deferral is superseded.
 
 2026-09-10: owner accepted both layouts. Overall count: `LAYOUT_PROGRESS.md`.

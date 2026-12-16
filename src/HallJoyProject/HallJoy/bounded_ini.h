@@ -12,6 +12,10 @@
 #include <map>
 #if defined(HALLJOY_RUST_MAPPING)
 #include "halljoy_profile_storage.h"
+#include "halljoy_mapping.h"
+using HallJoyIniEntry = bool(*)(void*,const wchar_t*,const wchar_t*,const wchar_t*);
+extern "C" bool halljoy_profile_snapshot_v1(const wchar_t*,size_t,void*,HallJoyIniEntry,HallJoyMappingConfigV1*);
+extern "C" bool halljoy_profile_fixture_v1(const wchar_t*,size_t);
 #endif
 
 namespace halljoy::ini {
@@ -39,6 +43,31 @@ public:
     ReadFile(const ReadFile&) = delete;
     ReadFile& operator=(const ReadFile&) = delete;
     explicit operator bool() const { return handle_ != INVALID_HANDLE_VALUE; }
+#if defined(HALLJOY_RUST_MAPPING)
+    bool Text(std::wstring& result) const {
+        LARGE_INTEGER size{};
+        if (!GetFileSizeEx(handle_,&size) || size.QuadPart<=0 || size.QuadPart>static_cast<LONGLONG>(kMaxFileBytes)) return false;
+        std::string bytes(static_cast<size_t>(size.QuadPart),0);
+        DWORD got=0;
+        if (!::ReadFile(handle_,bytes.data(),static_cast<DWORD>(bytes.size()),&got,nullptr) || got!=bytes.size()) return false;
+        if (bytes.compare(0,2,"\xff\xfe")==0) {
+            if (bytes.size()%2) return false;
+            result.resize((bytes.size()-2)/2);
+            memcpy(result.data(),bytes.data()+2,bytes.size()-2);
+        } else {
+            const bool utf8=bytes.compare(0,3,"\xef\xbb\xbf")==0;
+            const auto code=utf8?CP_UTF8:CP_ACP;
+            const auto data=bytes.data()+(utf8?3:0);
+            const int count=static_cast<int>(bytes.size())-(utf8?3:0);
+            const int n=MultiByteToWideChar(code,MB_ERR_INVALID_CHARS,data,count,nullptr,0);
+            if (!n) return false;
+            result.resize(n);
+            if (MultiByteToWideChar(code,MB_ERR_INVALID_CHARS,data,count,result.data(),n)!=n) return false;
+        }
+        while (!result.empty() && !result.back()) result.pop_back();
+        return !result.empty();
+    }
+#endif
 };
 struct CaseInsensitiveLess {
     bool operator()(const std::wstring& a, const std::wstring& b) const {
@@ -99,13 +128,39 @@ public:
             if (path && !s->path_.empty() && _wcsicmp(s->path_.c_str(), path) == 0) return s;
         return nullptr;
     }
+#if defined(HALLJOY_RUST_MAPPING)
+    bool Load(const ReadFile& file, HallJoyMappingConfigV1* pads=nullptr) {
+        std::wstring text;
+        if(!file.Text(text))return false;
+        auto receive=[](void* context,const wchar_t* section,const wchar_t* key,const wchar_t* value) noexcept -> bool {
+            try {
+                auto& map=static_cast<ReadSnapshot*>(context)->sections_;
+                map[section].emplace(key,value);
+                return true;
+            } catch (...) { return false; }
+        };
+        return halljoy_profile_snapshot_v1(text.data(),text.size(),this,receive,pads);
+    }
+    bool Has(const wchar_t* section) const {return sections_.find(section)!=sections_.end();}
+    void Keys(const wchar_t* section,std::vector<std::wstring>& out) const {
+        const auto it=sections_.find(section);
+        if(it==sections_.end())return;
+        out.reserve(it->second.size());
+        for (const auto& pair:it->second) out.push_back(pair.first);
+    }
+#endif
     // Same contract as Read(): false when the value would not fit `maximum`.
     bool Get(const wchar_t* section, const wchar_t* key, std::wstring& out, std::size_t maximum) {
         auto found = sections_.find(section);
         if (found == sections_.end()) {
+#if defined(HALLJOY_RUST_MAPPING)
+            out.clear();
+            return true;
+#else
             SectionValues values;
             if (!LoadSectionValues(path_.c_str(), section, values)) return false;
             found = sections_.emplace(section, std::move(values)).first;
+#endif
         }
         // Win32 also trims spaces (not tabs) around the requested key name.
         std::wstring name(key);

@@ -56,14 +56,25 @@ static std::wstring GetDisplayTextForSel(State* st, int sel, bool& outIsPlacehol
     return L"";
 }
 
-static void DrawTextGpEllipsis(Graphics& g, HDC hdc, HFONT hFont,
+static LOGFONTW ComboAnimationFont(HFONT source)
+{
+    LOGFONTW font{};
+    GetObjectW(source, sizeof(font), &font);
+    // GDI+ cannot animate the bitmap System face. Match its size and weight
+    // with an installed scalable face for the duration of the animation.
+    if (source == GetStockObject(SYSTEM_FONT)) {
+        wcscpy_s(font.lfFaceName, L"Segoe UI");
+        font.lfOutPrecision = OUT_TT_PRECIS;
+    }
+    return font;
+}
+
+static void DrawTextGpEllipsis(Graphics& g, const Font& font,
     const std::wstring& text, const RectF& r, const Color& c)
 {
     if (text.empty()) return;
 
     g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-
-    Font font(hdc, hFont ? hFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
 
     StringFormat fmt;
     fmt.SetAlignment(StringAlignmentNear);
@@ -168,8 +179,11 @@ namespace FloppyCfg
 // -----------------------------------------------------------------------------
 // Icons
 // -----------------------------------------------------------------------------
-static void DrawIconSave(HDC hdc, const RECT& rr, COLORREF /*colorOverride*/)
+static void DrawIconSave(HDC hdc, const RECT& rr, COLORREF color)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled() && halljoy_combo_icon_draw_v1(hdc, &rr, HallJoyComboIcon::Save, color)) return;
+#endif
     int w = rr.right - rr.left;
     int h = rr.bottom - rr.top;
     if (w < 6 || h < 6) return;
@@ -245,6 +259,9 @@ static void DrawIconSave(HDC hdc, const RECT& rr, COLORREF /*colorOverride*/)
 // Revert ("undo") icon: counter-clockwise arc ending in an arrowhead.
 static void DrawIconRevert(HDC hdc, const RECT& rr, COLORREF color)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled() && halljoy_combo_icon_draw_v1(hdc, &rr, HallJoyComboIcon::Revert, color)) return;
+#endif
     const int w = rr.right - rr.left, h = rr.bottom - rr.top;
     if (w < 6 || h < 6) return;
     const float s = (float)std::min(w, h);
@@ -329,6 +346,9 @@ static void DrawChevronRotated(HDC hdc, int cx, int cy, int sizePx, float t01, C
 
 static void DrawIconDelete(HDC hdc, const RECT& r, COLORREF color)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled() && halljoy_combo_icon_draw_v1(hdc, &r, HallJoyComboIcon::Delete, color)) return;
+#endif
     int w = r.right - r.left;
     int h = r.bottom - r.top;
     int cx = (r.left + r.right) / 2;
@@ -351,6 +371,9 @@ static void DrawIconDelete(HDC hdc, const RECT& r, COLORREF color)
 
 static void DrawIconRename(HDC hdc, const RECT& r, COLORREF color)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled() && halljoy_combo_icon_draw_v1(hdc, &r, HallJoyComboIcon::Rename, color)) return;
+#endif
     int w = r.right - r.left;
     int h = r.bottom - r.top;
     if (w < 6 || h < 6) return;
@@ -476,47 +499,59 @@ static void PaintCombo_Impl(HWND hwndCombo, State* st, HDC hdc, const RECT* targ
     const UINT dpi = WinUtil_GetDpiForWindowCompat(hwndCombo);
     const auto faceGeometry = GetFaceGeometry(rc, dpi, icons, iconProgress);
 
-    // Paint the outside corners with the parent surface, then fill only the
-    // rounded face. The arrow's hover fill uses the same outer clipping region.
-    FillRect(hdc, &rc, UiTheme::Brush_PanelBg());
-    const int radius = faceGeometry.radius;
-    HRGN face = CreateRoundRectRgn(rc.left,rc.top,rc.right+1,rc.bottom+1,radius,radius);
-    const int savedClip = SaveDC(hdc);
-    ExtSelectClipRgn(hdc,face,RGN_AND);
-    FillRect(hdc, &rc, UiTheme::Brush_ControlBg());
-
     const RECT& rcArrow = faceGeometry.arrow;
     RECT rcText = faceGeometry.text;
+    bool sharedFace = false;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (RustPopupEnabled())
+    {
+        const uint32_t colors[] = { UiTheme::Color_PanelBg(), UiTheme::Color_ControlBg(),
+            UiTheme::Color_Border(), UiTheme::Color_Accent(), UiTheme::Color_TextMuted() };
+        sharedFace = halljoy_combo_face_draw_v1(hdc, &rc, dpi, colors, hovered, arrowHot && enabled, accentT);
+    }
+#endif
+    if (!sharedFace)
+    {
+        // Paint the outside corners with the parent surface, then fill only the
+        // rounded face. The arrow's hover fill uses the same outer clipping region.
+        FillRect(hdc, &rc, UiTheme::Brush_PanelBg());
+        const int radius = faceGeometry.radius;
+        HRGN face = CreateRoundRectRgn(rc.left,rc.top,rc.right+1,rc.bottom+1,radius,radius);
+        const int savedClip = SaveDC(hdc);
+        ExtSelectClipRgn(hdc,face,RGN_AND);
+        FillRect(hdc, &rc, UiTheme::Brush_ControlBg());
+
+        if (arrowHot && enabled)
+        {
+            HBRUSH br = CreateSolidBrush(Brighten(UiTheme::Color_ControlBg(), 10));
+            FillRect(hdc, &faceGeometry.arrow_inner, br);
+            DeleteObject(br);
+        }
+
+        COLORREF baseBorder = UiTheme::Color_Border();
+        if (hovered)
+            baseBorder = Brighten(baseBorder, 18);
+
+        COLORREF borderC = LerpColor(baseBorder, UiTheme::Color_Accent(), accentT);
+
+        RestoreDC(hdc,savedClip);
+        DeleteObject(face);
+        DrawRoundBorder(hdc, rc, radius, borderC, 1);
+
+        {
+            HPEN p2 = CreatePen(PS_SOLID, 1, UiTheme::Color_Border());
+            HGDIOBJ op = SelectObject(hdc, p2);
+            MoveToEx(hdc, rcArrow.left, rc.top + 2, nullptr);
+            LineTo(hdc, rcArrow.left, rc.bottom - 2);
+            SelectObject(hdc, op);
+            DeleteObject(p2);
+        }
+    }
+
     if ((icons == Icon::Save || icons == Icon::SaveAndRevert) && !IsRectEmpty(&faceGeometry.save))
         DrawIconSave(hdc, faceGeometry.save_draw, saveHot ? UiTheme::Color_Accent() : UiTheme::Color_TextMuted());
     if (!IsRectEmpty(&faceGeometry.revert))
         DrawIconRevert(hdc, faceGeometry.revert_draw, revertHot ? UiTheme::Color_Accent() : UiTheme::Color_TextMuted());
-
-    if (arrowHot && enabled)
-    {
-        HBRUSH br = CreateSolidBrush(Brighten(UiTheme::Color_ControlBg(), 10));
-        FillRect(hdc, &faceGeometry.arrow_inner, br);
-        DeleteObject(br);
-    }
-
-    COLORREF baseBorder = UiTheme::Color_Border();
-    if (hovered)
-        baseBorder = Brighten(baseBorder, 18);
-
-    COLORREF borderC = LerpColor(baseBorder, UiTheme::Color_Accent(), accentT);
-
-    RestoreDC(hdc,savedClip);
-    DeleteObject(face);
-    DrawRoundBorder(hdc, rc, radius, borderC, 1);
-
-    {
-        HPEN p2 = CreatePen(PS_SOLID, 1, UiTheme::Color_Border());
-        HGDIOBJ op = SelectObject(hdc, p2);
-        MoveToEx(hdc, rcArrow.left, rc.top + 2, nullptr);
-        LineTo(hdc, rcArrow.left, rc.bottom - 2);
-        SelectObject(hdc, op);
-        DeleteObject(p2);
-    }
 
     // ---------------- TEXT (static or animated scroll) ----------------
     HFONT hFont = UiLocaleFont(GetFont(st), dpi);
@@ -532,10 +567,19 @@ static void PaintCombo_Impl(HWND hwndCombo, State* st, HDC hdc, const RECT* targ
             return UiTheme::Color_Text();
         };
 
+    const auto drawCaption = [&](RECT bounds, const wchar_t* label, int size, COLORREF ink) {
+#if defined(HALLJOY_RUST_MAPPING)
+        if (const auto font = RustPopupEnabled() ? UiRustCaptionFont(hdc) : UiCaptionFont{};
+            font && halljoy_ui_caption_draw_v1(hdc, &bounds, label, size,
+                font.em, font.weight, ink, HallJoyCaptionEllipsis)) return;
+#endif
+        DrawTextW(hdc, label, size, &bounds, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    };
+
     // Animate only in closed state
     if (!retained && st && st->selAnimRunning && !st->dropped)
     {
-        const auto frame = SampleSelection(st, GetTickCount());
+        const auto frame = SampleSelection(st, static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds()));
         if (frame.finished)
         {
             st->selAnimRunning = false;
@@ -545,8 +589,7 @@ static void PaintCombo_Impl(HWND hwndCombo, State* st, HDC hdc, const RECT* targ
             HFONT oldFont = (HFONT)SelectObject(hdc, hFont);
             SetTextColor(hdc, tc);
 
-            DrawTextW(hdc, curText.c_str(), (int)curText.size(), &rcText,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            drawCaption(rcText, curText.c_str(), static_cast<int>(curText.size()), tc);
 
             SelectObject(hdc, oldFont);
         }
@@ -582,8 +625,10 @@ static void PaintCombo_Impl(HWND hwndCombo, State* st, HDC hdc, const RECT* targ
             Color oldCol((BYTE)frame.old_alpha, GetRValue(oldCRef), GetGValue(oldCRef), GetBValue(oldCRef));
             Color newCol((BYTE)frame.new_alpha, GetRValue(newCRef), GetGValue(newCRef), GetBValue(newCRef));
 
-            DrawTextGpEllipsis(g, hdc, hFont, oldText, rOld, oldCol);
-            DrawTextGpEllipsis(g, hdc, hFont, newText, rNew, newCol);
+            const auto description = ComboAnimationFont(hFont);
+            const Font font(hdc, &description);
+            DrawTextGpEllipsis(g, font, oldText, rOld, oldCol);
+            DrawTextGpEllipsis(g, font, newText, rNew, newCol);
 
             g.Restore(stSave);
         }
@@ -597,12 +642,12 @@ static void PaintCombo_Impl(HWND hwndCombo, State* st, HDC hdc, const RECT* targ
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, tc);
 
-        DrawTextW(hdc, curText.c_str(), (int)curText.size(), &rcText,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        drawCaption(rcText, curText.c_str(), static_cast<int>(curText.size()), tc);
 
         SelectObject(hdc, oldFont);
     }
 
+    if (!sharedFace)
     {
         int cx = (rcArrow.left + rcArrow.right) / 2;
         int cy = (rcArrow.top + rcArrow.bottom) / 2;
@@ -650,6 +695,21 @@ static void PaintPopup_Impl(HWND hwndPopup, State* st, HDC hdc)
 
     HFONT oldFont = (HFONT)SelectObject(hdc, UiLocaleFont(GetFont(st), WinUtil_GetDpiForWindowCompat(hwndPopup)));
     SetBkMode(hdc, TRANSPARENT);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto captionFont = rustPopup ? UiRustCaptionFont(hdc) : UiCaptionFont{};
+#endif
+    const auto drawCaption = [&](RECT bounds, const wchar_t* text, COLORREF ink, bool centered) {
+        if (IsRectEmpty(&bounds)) return;
+        const int length = lstrlenW(text);
+#if defined(HALLJOY_RUST_MAPPING)
+        const uint32_t flags = HallJoyCaptionEllipsis | (centered ? HallJoyCaptionCentered : 0u);
+        if (captionFont && halljoy_ui_caption_draw_v1(hdc, &bounds, text, length,
+            captionFont.em, captionFont.weight, ink, flags)) return;
+#endif
+        SetTextColor(hdc, ink);
+        const UINT format = centered ? DT_CENTER : DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX;
+        DrawTextW(hdc, text, length, &bounds, format | DT_VCENTER | DT_SINGLELINE);
+    };
 
     int y = 0;
     for (int r = 0; r < rows; ++r)
@@ -672,10 +732,21 @@ static void PaintPopup_Impl(HWND hwndPopup, State* st, HDC hdc)
         bool sel = (idx == st->curSel);
         const bool confirming = idx == st->deleteConfirmation;
 
-        if (hotRow || sel || confirming)
+        uint32_t rowText = UiTheme::Color_Text();
+        uint32_t rowFill = UINT32_MAX;
+#if defined(HALLJOY_RUST_MAPPING)
+        if (rustPopup)
+            rowFill = halljoy_combo_row_colors_v1(UiTheme::Color_Accent(), rowText, hotRow, sel, confirming, &rowText);
+        else
+#endif
         {
-            COLORREF c = confirming ? RGB(61, 34, 40) : hotRow ? UiTheme::Color_Accent() : RGB(55, 55, 55);
-            HBRUSH br = CreateSolidBrush(c);
+            if (hotRow || sel || confirming)
+                rowFill = confirming ? RGB(61, 34, 40) : hotRow ? UiTheme::Color_Accent() : RGB(55, 55, 55);
+            if (hotRow && !confirming) rowText = RGB(12, 12, 12);
+        }
+        if (rowFill != UINT32_MAX)
+        {
+            HBRUSH br = CreateSolidBrush(rowFill);
             FillRect(hdc, &row, br);
             DeleteObject(br);
         }
@@ -712,8 +783,7 @@ static void PaintPopup_Impl(HWND hwndPopup, State* st, HDC hdc)
                 HGDIOBJ oldBrush = SelectObject(hdc, brush), oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
                 RoundRect(hdc, button.left, button.top, button.right, button.bottom, S(hwndPopup, 6), S(hwndPopup, 6));
                 SelectObject(hdc, oldPen); SelectObject(hdc, oldBrush); DeleteObject(brush);
-                SetTextColor(hdc, UiTheme::Color_Text());
-                DrawTextW(hdc, UiText(destructive ? L"Delete" : L"Cancel"), -1, &button, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                drawCaption(button, UiText(destructive ? L"Delete" : L"Cancel"), UiTheme::Color_Text(), true);
             }
         }
         else if (mask != BTN_NONE)
@@ -754,17 +824,9 @@ static void PaintPopup_Impl(HWND hwndPopup, State* st, HDC hdc)
             }
         }
 
-        if (hotRow && !confirming)
-            SetTextColor(hdc, RGB(12, 12, 12));
-        else
-            SetTextColor(hdc, UiTheme::Color_Text());
-
-        bool editingThisRow = (st->hwndEdit && st->editIndex == idx);
+        const bool editingThisRow = st->hwndEdit && st->editIndex == idx;
         if (!editingThisRow)
-        {
-            DrawTextW(hdc, st->uiItems[idx] ? UiText(st->items[idx].c_str()) : st->items[idx].c_str(), -1, &textRc,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        }
+            drawCaption(textRc, st->uiItems[idx] ? UiText(st->items[idx].c_str()) : st->items[idx].c_str(), rowText, false);
 
         y += ih;
         if (y >= h) break;
@@ -893,6 +955,17 @@ bool PremiumCombo_TestRustFace()
     GdiplusStartupInput input;
     if (GdiplusStartup(&gdi.token, &input, nullptr) != Ok) return false;
 
+    const auto body = ComboAnimationFont(static_cast<HFONT>(GetStockObject(SYSTEM_FONT)));
+    HDC fontDc = GetDC(nullptr);
+    if (!fontDc) return false;
+    bool fontAvailable = false;
+    {
+        const Font animated(fontDc, &body);
+        fontAvailable = animated.GetLastStatus() == Ok;
+    }
+    ReleaseDC(nullptr, fontDc);
+    if (!fontAvailable) return false;
+
     return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyComboFace", [] {
         struct RestoreMode {
             bool previous = RustPopupEnabled();
@@ -951,7 +1024,43 @@ bool PremiumCombo_TestRustFace()
                         std::memset(bits, 0x7d, sizeof(reference));
                         PremiumCombo::PaintRetainedFace(combo, dc, bounds, enabled, Icon::Revert);
                         GdiFlush();
-                        if (rust) ok &= std::memcmp(reference.data(), bits, sizeof(reference)) == 0;
+                        if (rust)
+                        {
+                            // Both faces preserve text, action icons and their clipping. The
+                            // software rasterizer antialiases the outer edge and chevron.
+                            const auto geometry = GetFaceGeometry(bounds, WinUtil_GetDpiForWindowCompat(combo), icon, 1.0f);
+                            const auto* actual = static_cast<const uint32_t*>(bits);
+                            // The legacy icons use GDI+ coverage. Compare their contrast against
+                            // the original without relaxing the pixel check on the caption.
+                            for (const RECT iconRect : {geometry.save_draw, geometry.revert_draw}) {
+                                if (IsRectEmpty(&iconRect)) continue;
+                                int changed = 0, totalError = 0, pixels = 0;
+                                for (int iy = iconRect.top; iy < iconRect.bottom; ++iy)
+                                    for (int ix = iconRect.left; ix < iconRect.right; ++ix) {
+                                        const auto p = actual[iy * width + ix], q = reference[iy * width + ix];
+                                        for (int shift : {0, 8, 16}) {
+                                            const int value = (p >> shift) & 255;
+                                            totalError += std::abs(value - int((q >> shift) & 255));
+                                            changed += value > 70;
+                                        }
+                                        ++pixels;
+                                    }
+                                ok &= changed >= pixels / 6 && totalError < pixels * 3 * 40;
+                            }
+                            for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x)
+                            {
+                                const bool border = x < bounds.left + 5 || x >= bounds.right - 5 ||
+                                    y < bounds.top + 5 || y >= bounds.bottom - 5;
+                                const bool arrow = x >= geometry.arrow.left && x < bounds.right &&
+                                    y >= bounds.top && y < bounds.bottom;
+                                const bool inside = x >= bounds.left && x < bounds.right &&
+                                    y >= bounds.top && y < bounds.bottom;
+                                const POINT at{x, y};
+                                if (inside && (border || arrow || PtInRect(&geometry.save_draw, at) ||
+                                               PtInRect(&geometry.revert_draw, at))) continue;
+                                ok &= ((actual[y * width + x] ^ reference[y * width + x]) & 0x00ffffff) == 0;
+                            }
+                        }
                         else std::memcpy(reference.data(), bits, sizeof(reference));
                         ok &= static_cast<const uint32_t*>(bits)[bounds.top * width + bounds.left + 5] != 0x7d7d7d7du;
                     }

@@ -141,7 +141,8 @@ In Remap, enable MIDI and select the MIDI channel. Open **Piano preset →
 Virtual Piano (88 notes)**. The preset uses physical QWERTY positions and
 covers A0 through C8 on the chosen channel. Press the number and letter keys
 for the middle white notes, hold Shift for their black keys, or hold Ctrl for
-the low and high ranges. Ctrl takes precedence if both modifiers are held.
+the low and high ranges. With Shift held, a position with no black key plays
+its ordinary white note. Ctrl takes precedence if both modifiers are held.
 Ctrl+J adds C8 to the layout supplied by Heker. The chosen octave applies
 to the separate **Chromatic piano** preset.
 
@@ -151,7 +152,8 @@ on the same MIDI address. The preview shows the unmodified assignments.
 Editing one of those positions manually replaces its modifier assignments with
 the new single note. Profile saves and exports include the modifier layers.
 MIDI key blocking uses the physical binding. For example, Shift+3 plays
-nothing and the bound 3 still stays blocked wherever MIDI blocking applies.
+the same MIDI note as 3, and the bound 3 stays blocked wherever MIDI
+blocking applies.
 Modifier edges come from both the keyboard hook and Raw Input, including
 while HallJoy is focused. Older queued edges cannot undo a newer transition.
 
@@ -167,11 +169,28 @@ The original preset build was 1.6.19.1, 13,421,056 bytes, SHA-256
 Follow-up on 2026-12-03: the owner reported that modifier layers only worked
 out of focus and that Shift plus the Russian keys К, А, Ф and Ч typed normally.
 The latter came from consulting the active MIDI layer in the blocking hook.
-Regression tests cover those silent positions and modifier transitions from
+Regression tests cover those physical bindings and modifier transitions from
 different input routes, including a delayed duplicate. The Rust suite, five
 MIDI fixtures and 38 working-image checks passed. Live keyboard behavior after
 the change still needs physical confirmation. Working EXE SHA-256
 `736ac400ce86bc2cb867107467cfbd4072349a34b042bc6611802feca46336c5`.
+
+### Shift chords
+
+On 2026-12-08, the Virtual Piano preset changed its missing black-key
+assignments to inherit the base note. The Rust resolver also treats the
+old Shift-only silence marker as missing, so saved and imported profiles
+work without reapplying the preset. The Ctrl layer retains its priority
+and its explicitly silent positions. The output fixture checks that
+Shift+W+R+U sends G#3, B3 and E4 together, and that releasing Shift while
+the notes are held leaves their Note Off addresses intact.
+
+168 Rust tests and five linked MIDI fixtures passed. The Windows MIDI
+fixture now supplies both native depth and its integer representation for
+the earlier velocity test. Its captured baseline previously held native
+depth at zero despite changing the integer field. The checked working
+EXE passed profile readback and all 38 admission checks. SHA-256
+`6b48df1931e2a377d98ee94ad92c0e20beeb99b36ef3c875b190edcc05ed8cee`.
 
 ## Assignable MIDI controls
 

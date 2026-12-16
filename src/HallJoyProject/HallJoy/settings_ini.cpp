@@ -1,3 +1,7 @@
+#if defined(HALLJOY_RUST_MAPPING)
+#include "../../HallJoyRust/include/halljoy_settings_pages.h"
+#include "../../HallJoyRust/include/halljoy_overlay_palette.h"
+#endif
 #include "ui_language.h"
 // settings_ini.cpp
 #include "perf_trace.h"
@@ -14,9 +18,15 @@
 #include <unordered_set>
 #include <algorithm>
 #include <limits>
+#include <condition_variable>
+#include <cstdio>
+#include <mutex>
+#include <optional>
+#include <thread>
 
 #include "settings_ini.h"
 #include "settings.h"
+#include "backend.h"
 #include "key_settings.h"
 #include "ini_util.h"
 #include "ini_write_batch.h"
@@ -88,6 +98,7 @@ static int IniReadI32(const wchar_t* section, const wchar_t* key, int def, const
     return static_cast<int>(value);
 }
 
+#if !defined(HALLJOY_RUST_MAPPING)
 static int OverlayClampStrengthPercent(int value)
 {
     return std::clamp(value, 0, 100);
@@ -111,6 +122,8 @@ static int OverlayLegacyGlassToMaterialScale(int value)
         return 50;
     return OverlayClampStrengthPercent(50 + (value / 2));
 }
+
+#endif
 
 static bool OverlaySettingsIni_SaveToSettingsIni(const wchar_t* path)
 {
@@ -144,6 +157,12 @@ static bool ReadSectionKeys(const wchar_t* section, const wchar_t* path, std::ve
     keysOut.clear();
     if (!section || !path) return false;
 
+#if defined(HALLJOY_RUST_MAPPING)
+    if (const auto* snapshot=halljoy::ini::ReadSnapshot::For(path)) {
+        snapshot->Keys(section,keysOut);
+        return true;
+    }
+#endif
     // GetPrivateProfileSectionW truncates output if buffer is too small.
     // If truncated, return value is typically (cap - 2).
     // We grow the buffer until it fits or we hit a sane limit.
@@ -421,10 +440,30 @@ static bool ValidateProfileNumbers(const wchar_t* path, bool complete)
     std::wstring buttonThresholdText;std::uint32_t buttonThresholdNumber=0;
     if (!halljoy::ini::Read(path,L"Input",L"ButtonPressThreshold",buttonThresholdText) ||
         (!buttonThresholdText.empty() && !halljoy::ini::Unsigned(buttonThresholdText,INT_MAX,buttonThresholdNumber)))return false;
+    const auto optionalMouseNumber = [&](const wchar_t* name, unsigned maximum, const wchar_t* section = L"Main") {
+        std::wstring text;
+        std::uint32_t number = 0;
+        return halljoy::ini::Read(path, section, name, text) &&
+            (text.empty() || halljoy::ini::Unsigned(text, maximum, number));
+    };
+    if (!optionalMouseNumber(L"MouseSpeedSmoothingMs", kMouseSpeedMaxSmoothingMs) ||
+        !optionalMouseNumber(L"MouseSpeedReturnMs", kMouseSpeedMaxReturnMs) ||
+        !optionalMouseNumber(L"MouseStickHold", 1) ||
+        !optionalMouseNumber(L"BlockBoundMouseButtons", 1, L"Input") ||
+        !optionalMouseNumber(L"MouseCurveStartX", kMouseCurveScale - 1) ||
+        !optionalMouseNumber(L"MouseCurveStartY", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveFirstX", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveFirstY", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveSecondX", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveSecondY", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveEndX", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveEndY", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveFirstWeight", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveSecondWeight", kMouseCurveScale) ||
+        !optionalMouseNumber(L"MouseCurveLinear", 1)) return false;
     return validate(L"Main", {L"VirtualGamepads",
         L"VirtualGamepadsEnabled", L"SparkPollMode", L"SparkRowLimit",
-        L"MouseToStickEnabled", L"MouseToStickTarget", L"MouseToStickSensitivity",
-        L"MouseToStickAggressiveness", L"MouseToStickMaxOffset", L"MouseToStickFollowSpeed"}) &&
+        L"MouseToStickEnabled", L"MouseToStickTarget", L"MouseToStickSensitivity"}) &&
         validate(L"Input", {L"DeadzoneLow", L"DeadzoneHigh", L"AntiDeadzone", L"OutputCap",
         L"Cp1X", L"Cp1Y", L"Cp2X", L"Cp2Y", L"Cp1W", L"Cp2W", L"CurveMode",
         L"Invert", L"SnappyJoystick", L"LastKeyPriority", L"LastKeyPrioritySensitivity",
@@ -438,8 +477,10 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
 
     halljoy::ini::ReadFile inputFile(path);
     if (!inputFile) return false;
-    // The lease pins the file: serve every key from one parse per section.
     halljoy::ini::ReadSnapshot snapshot(path);
+#if defined(HALLJOY_RUST_MAPPING)
+    if(!snapshot.Load(inputFile))return false;
+#endif
     std::wstring schema, kind, bundle;
     if (!halljoy::ini::Read(path, L"HallJoyPersistence", L"SchemaVersion", schema) ||
         !halljoy::ini::Read(path, L"HallJoyPersistence", L"Kind", kind) ||
@@ -457,7 +498,7 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
     const bool profileOnly = (!loadWindow && !loadLayout && !loadActiveProfileKey);
     // Optional application preference, never part of a gameplay profile schema.
     std::uint32_t diagnosticLogging = 0, blockAllowAltTab = 1, blockHotkey = 0;
-    std::uint32_t midiAllowAltTab = 1, midiBlockHotkey = 0;
+    std::uint32_t midiAllowAltTab = 1, midiBlockHotkey = 0, mouseBlockShortcut = 0, mouseKeepLeftButton = 1;
     if (!profileOnly) {
         std::wstring text;
         if (!halljoy::ini::Read(path, L"Main", L"DiagnosticLogging", text) ||
@@ -470,6 +511,11 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         if (!halljoy::ini::Read(path, L"Window", L"MidiBlockKeysShortcut", text) ||
             (!text.empty() && !halljoy::ini::Unsigned(text, 4095, midiBlockHotkey)) ||
             !halljoy::shortcuts::Valid(midiBlockHotkey)) return false;
+        if (!halljoy::ini::Read(path, L"Window", L"MouseKeepLeftButton", text) ||
+            (!text.empty() && !halljoy::ini::Unsigned(text, 1, mouseKeepLeftButton))) return false;
+        if (!halljoy::ini::Read(path, L"Window", L"MouseBlockShortcut", text) ||
+            (!text.empty() && !halljoy::ini::Unsigned(text, 4095, mouseBlockShortcut)) ||
+            !halljoy::shortcuts::Valid(mouseBlockShortcut)) return false;
         // Current format: HID key + modifiers. The legacy virtual-key chord is
         // converted once so an existing shortcut keeps working after update.
         if (!halljoy::ini::Read(path, L"Main", L"BlockKeysShortcut", text)) return false;
@@ -503,7 +549,6 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
     int lkpDef = profileOnly ? 0 : (Settings_GetLastKeyPriority() ? 1 : 0);
     float lkpSensDef = profileOnly ? 0.12f : Settings_GetLastKeyPrioritySensitivity();
     int blockDef = profileOnly ? 0 : (Settings_GetBlockBoundKeys() ? 1 : 0);
-    int blockMouseDef = profileOnly ? 0 : (Settings_GetBlockMouseInput() ? 1 : 0);
     int padsDef = profileOnly ? 1 : Settings_GetVirtualGamepadCount();
     int padsEnabledDef = profileOnly ? 1 : (Settings_GetVirtualGamepadsEnabled() ? 1 : 0);
     UINT sparkPollModeDef = profileOnly ? 0u : Settings_GetSparkPollMode();
@@ -511,9 +556,6 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
     int mouseToStickEnabledDef = profileOnly ? 0 : (Settings_GetMouseToStickEnabled() ? 1 : 0);
     int mouseToStickTargetDef = profileOnly ? 1 : Settings_GetMouseToStickTarget();
     float mouseToStickSensDef = profileOnly ? 1.0f : Settings_GetMouseToStickSensitivity();
-    float mouseToStickAggDef = profileOnly ? 1.0f : Settings_GetMouseToStickAggressiveness();
-    float mouseToStickMaxOffsetDef = profileOnly ? 2.5f : Settings_GetMouseToStickMaxOffset();
-    float mouseToStickFollowSpeedDef = profileOnly ? 1.0f : Settings_GetMouseToStickFollowSpeed();
     int overlayAutoStartDef = OverlayServer_GetAutoStart() ? 1 : 0;
     int overlayUseRawDepthDef = OverlayServer_GetUseRawDepth() ? 1 : 0;
     UINT overlayPortDef = OverlayServer_GetConfiguredPort();
@@ -556,7 +598,8 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         L"Input", L"LastKeyPrioritySensitivity",
         lkpSensDef, path);
     int blockBoundKeys = IniReadI32(L"Input", L"BlockBoundKeys", blockDef, path);
-    int blockMouseInput = IniReadI32(L"Input", L"BlockMouseInput", blockMouseDef, path);
+    const bool blockBoundMouse = IniReadI32(L"Input", L"BlockBoundMouseButtons", 0, path) != 0;
+    const bool mouseStickHold = IniReadI32(L"Main", L"MouseStickHold", 0, path) != 0;
 
     int vpadCount = IniReadI32(L"Main", L"VirtualGamepads", padsDef, path);
     int vpadEnabled = IniReadI32(L"Main", L"VirtualGamepadsEnabled", padsEnabledDef, path);
@@ -565,9 +608,38 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
     int mouseToStickEnabled = IniReadI32(L"Main", L"MouseToStickEnabled", mouseToStickEnabledDef, path);
     int mouseToStickTarget = IniReadI32(L"Main", L"MouseToStickTarget", mouseToStickTargetDef, path);
     float mouseToStickSensitivity = IniReadFloat1000(L"Main", L"MouseToStickSensitivity", mouseToStickSensDef, path);
-    float mouseToStickAggressiveness = IniReadFloat1000(L"Main", L"MouseToStickAggressiveness", mouseToStickAggDef, path);
-    float mouseToStickMaxOffset = IniReadFloat1000(L"Main", L"MouseToStickMaxOffset", mouseToStickMaxOffsetDef, path);
-    float mouseToStickFollowSpeed = IniReadFloat1000(L"Main", L"MouseToStickFollowSpeed", mouseToStickFollowSpeedDef, path);
+    const int mouseSpeedSmoothingMs = IniReadI32(L"Main", L"MouseSpeedSmoothingMs", 0, path);
+    const int mouseSpeedReturnMs = IniReadI32(L"Main", L"MouseSpeedReturnMs", 0, path);
+    const int mouseCurveMode = IniReadI32(L"Main", L"MouseCurveLinear", -1, path);
+    MouseSpeedCurve mouseCurve{
+        IniReadI32(L"Main", L"MouseCurveStartX", 0, path),
+        IniReadI32(L"Main", L"MouseCurveStartY", 0, path),
+        IniReadI32(L"Main", L"MouseCurveFirstX", HallJoyMouseCurveFirst, path),
+        IniReadI32(L"Main", L"MouseCurveFirstY", HallJoyMouseCurveFirst, path),
+        IniReadI32(L"Main", L"MouseCurveSecondX", HallJoyMouseCurveSecond, path),
+        IniReadI32(L"Main", L"MouseCurveSecondY", HallJoyMouseCurveSecond, path),
+        IniReadI32(L"Main", L"MouseCurveEndX", kMouseCurveScale, path),
+        IniReadI32(L"Main", L"MouseCurveEndY", kMouseCurveScale, path),
+        IniReadI32(L"Main", L"MouseCurveFirstWeight", kMouseCurveScale, path),
+        IniReadI32(L"Main", L"MouseCurveSecondWeight", kMouseCurveScale, path),
+        mouseCurveMode != 0,
+    };
+#if defined(HALLJOY_RUST_MAPPING)
+    halljoy_mouse_restore_curve_v1(mouseCurve, mouseCurveMode);
+#else
+    if (mouseCurveMode < 0)
+    {
+        // Older mouse profiles stored middle points relative to their start.
+        const auto absolute = [](int start, int relative) {
+            start = std::clamp(start, 0, kMouseCurveScale);
+            return start + MulDiv(std::clamp(relative, 0, kMouseCurveScale), kMouseCurveScale - start, kMouseCurveScale);
+        };
+        mouseCurve.firstX = absolute(mouseCurve.startX, mouseCurve.firstX);
+        mouseCurve.firstY = absolute(mouseCurve.startY, mouseCurve.firstY);
+        mouseCurve.secondX = absolute(mouseCurve.startX, mouseCurve.secondX);
+        mouseCurve.secondY = absolute(mouseCurve.startY, mouseCurve.secondY);
+    }
+#endif
     int overlayAutoStart = overlayAutoStartDef;
     int overlayUseRawDepth = overlayUseRawDepthDef;
     UINT overlayPort = overlayPortDef;
@@ -607,6 +679,30 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         overlayLabelSize = IniReadI32(L"InputOverlay", L"LabelSizePx", overlayLabelSizeDef, path);
         overlayLabelShadow = IniReadI32(L"InputOverlay", L"LabelShadow", overlayLabelShadowDef, path);
         overlayLabelColor = IniReadU32(L"InputOverlay", L"LabelColor", overlayLabelColorDef, path);
+#if defined(HALLJOY_RUST_MAPPING)
+        // An INI that predates Input Overlay has no legacy values to convert.
+        if (overlayStrengthScaleVersion < 5) {
+            const wchar_t* markers[] = {L"Port", L"EffectFlags", L"StrengthSmoothing", L"StrengthGlass",
+                L"StrengthBloom", L"StrengthEdgeSweep", L"StrengthMicroScale", L"StrengthLabelContrast",
+                L"StrengthGlassRimLight"};
+            bool present = false;
+            for (const auto* key : markers) {
+                wchar_t probe[3]{};
+                if (GetPrivateProfileStringW(L"InputOverlay", key, L"", probe, 3, path)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) overlayStrengthScaleVersion = 5;
+        }
+        int32_t values[] = {overlaySmooth, overlayGlass, overlayBloom, overlayEdge,
+            overlayScale, overlayLabel, overlayRimLight};
+        overlayEffects = halljoy_overlay_strengths_v1(overlayStrengthScaleVersion, overlayEffects,
+            overlayRimLightDef, values);
+        overlaySmooth = values[0]; overlayGlass = values[1]; overlayBloom = values[2];
+        overlayEdge = values[3]; overlayScale = values[4]; overlayLabel = values[5];
+        overlayRimLight = values[6];
+#else
         if (overlayStrengthScaleVersion < 2)
         {
             overlayGlass = OverlayClampStrengthPercent(overlayGlass);
@@ -629,6 +725,7 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         {
             overlayGlass = OverlayLegacyGlassToMaterialScale(overlayGlass);
         }
+#endif
     }
     int winW = Settings_GetMainWindowWidthPx();
     int winH = Settings_GetMainWindowHeightPx();
@@ -636,6 +733,7 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
     int winY = std::numeric_limits<int>::min();
     int winVersion = 0, winDpi = 0, winMaximized = 0;
     bool minimizeToTray = false, closeToTray = false;
+    int k4OnboardPreference = -1;
     auto language = halljoy::ui_language::Language::English;
     unsigned pauseShortcuts[3]{};
     bool pauseSeparate = false;
@@ -644,6 +742,7 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         wchar_t languageCode[32]{};
         GetPrivateProfileStringW(L"Window", L"Language", L"en", languageCode, _countof(languageCode), path);
         language = halljoy::ui_language::Parse(languageCode);
+        k4OnboardPreference = IniReadI32(L"Window", L"K4OnboardMode", -1, path);
         winW = IniReadI32(L"Window", L"Width", Settings_GetMainWindowWidthPx(), path);
         winH = IniReadI32(L"Window", L"Height", Settings_GetMainWindowHeightPx(), path);
         winX = IniReadI32(L"Window", L"PosX", std::numeric_limits<int>::min(), path);
@@ -654,6 +753,14 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         // Current format: one packed shortcut per slot. The legacy value held
         // three single keys (8 bits each) plus the separate-mode flag (bit 24).
         static const wchar_t* const kPauseKeys[3] = {L"PauseShortcutToggle", L"PauseShortcutPause", L"PauseShortcutResume"};
+#if defined(HALLJOY_RUST_MAPPING)
+        const int slots[3] = { IniReadI32(L"Window", kPauseKeys[0], -1, path),
+            IniReadI32(L"Window", kPauseKeys[1], 0, path), IniReadI32(L"Window", kPauseKeys[2], 0, path) };
+        const auto pause = halljoy_pause_settings_v1(slots, IniReadI32(L"Window", L"PauseSeparate", 0, path),
+            static_cast<unsigned>(IniReadI32(L"Window", L"PauseHotkeys", 0, path)));
+        for (int i = 0; i < 3; ++i) pauseShortcuts[i] = pause.keys[i];
+        pauseSeparate = pause.split != 0;
+#else
         if (IniReadI32(L"Window", kPauseKeys[0], -1, path) >= 0) {
             for (unsigned i = 0; i < 3; ++i) {
                 const int value = IniReadI32(L"Window", kPauseKeys[i], 0, path);
@@ -669,6 +776,7 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
             }
             pauseSeparate = (legacy & (1u << 24)) != 0;
         }
+#endif
         minimizeToTray = IniReadI32(L"Window", L"MinimizeToTray", 0, path) == 1;
         closeToTray = IniReadI32(L"Window", L"CloseToTray", 0, path) == 1;
     }
@@ -695,22 +803,41 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
     Settings_SetLastKeyPriority(lastKeyPriority != 0);
     Settings_SetLastKeyPrioritySensitivity(lastKeyPrioritySensitivity);
     Settings_SetBlockBoundKeys(blockBoundKeys != 0);
-    Settings_SetBlockMouseInput(blockMouseInput != 0);
+    Settings_SetBlockMouseInput(false);
+    Settings_SetBlockBoundMouseButtons(blockBoundMouse);
     halljoy::perf::Mark("apply.input");
 
     Settings_SetVirtualGamepadCount(vpadCount);
     Settings_SetVirtualGamepadsEnabled(vpadEnabled != 0);
     Settings_SetSparkPollMode(sparkPollMode);
     Settings_SetSparkRowLimit(sparkRowLimit);
+    Settings_SetMouseSpeedSmoothingMs(mouseSpeedSmoothingMs);
+    Settings_SetMouseSpeedReturnMs(mouseSpeedReturnMs);
+    Settings_SetMouseStickHold(mouseStickHold);
+    Settings_SetMouseSpeedCurve(mouseCurve);
     Settings_SetMouseToStickEnabled(mouseToStickEnabled != 0);
     Settings_SetMouseToStickTarget(mouseToStickTarget);
     Settings_SetMouseToStickSensitivity(mouseToStickSensitivity);
-    Settings_SetMouseToStickAggressiveness(mouseToStickAggressiveness);
-    Settings_SetMouseToStickMaxOffset(mouseToStickMaxOffset);
-    Settings_SetMouseToStickFollowSpeed(mouseToStickFollowSpeed);
+    Backend_RequestMouseMotionReset();
     halljoy::perf::Mark("apply.pads");
     if (!profileOnly)
     {
+#if defined(HALLJOY_RUST_MAPPING)
+        const auto wheel = halljoy_wheel_settings_v1(
+            IniReadI32(L"Window", L"ShowMouseBindings", mouseToStickEnabled != 0, path),
+            IniReadI32(L"Window", L"MouseWheelPressMs", kMouseWheelDefaultPressMs, path),
+            IniReadI32(L"Window", L"MouseWheelStepPercent", kMouseWheelDefaultStepPercent, path),
+            IniReadI32(L"Window", L"MouseWheelDecay", kMouseWheelDefaultDecay, path));
+        Settings_SetMouseBindingsPreview(wheel.visible);
+        Settings_SetMouseWheelPressMs(wheel.pressMs);
+        Settings_SetMouseWheelStepPercent(wheel.step);
+        Settings_SetMouseWheelDecay(wheel.decay);
+#else
+        Settings_SetMouseBindingsPreview(IniReadI32(L"Window", L"ShowMouseBindings", mouseToStickEnabled != 0, path) != 0);
+        Settings_SetMouseWheelPressMs(IniReadI32(L"Window", L"MouseWheelPressMs", kMouseWheelDefaultPressMs, path));
+        Settings_SetMouseWheelStepPercent(IniReadI32(L"Window", L"MouseWheelStepPercent", kMouseWheelDefaultStepPercent, path));
+        Settings_SetMouseWheelDecay(IniReadI32(L"Window", L"MouseWheelDecay", kMouseWheelDefaultDecay, path));
+#endif
         OverlayServer_SetAutoStart(overlayAutoStart != 0);
         wchar_t overlayLayoutName[260]{};
         GetPrivateProfileStringW(L"InputOverlay", L"LayoutPresetName", L"",
@@ -721,6 +848,8 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         Settings_SetDiagnosticLogging(diagnosticLogging != 0);
         Settings_SetBlockKeysAllowAltTab(blockAllowAltTab != 0);
         Settings_SetBlockKeysHotkey(blockHotkey);
+        Settings_SetMouseBlockShortcut(mouseBlockShortcut);
+        Settings_SetMouseKeepLeftButton(mouseKeepLeftButton != 0);
         halljoy::midi::blockKeysAllowAltTab.store(midiAllowAltTab != 0, std::memory_order_release);
         halljoy::midi::blockKeysShortcut.store(midiBlockHotkey, std::memory_order_release);
         OverlayServer_SetUseRawDepth(overlayUseRawDepth != 0);
@@ -754,6 +883,7 @@ static bool SettingsIni_Load_Core(const wchar_t* path, bool loadWindow, bool loa
         Settings_SetMainWindowPlacementMeta(winVersion, winDpi, winMaximized == 1);
         for (unsigned i = 0; i < 3; ++i) Settings_SetPauseShortcut(i, pauseShortcuts[i]);
         Settings_SetPauseSeparate(pauseSeparate);
+        Settings_SetK4OnboardPreference(k4OnboardPreference);
         Settings_SetMinimizeToTray(minimizeToTray);
         Settings_SetCloseToTray(closeToTray);
     }
@@ -807,8 +937,15 @@ static bool SettingsIni_WriteWindow(const wchar_t* tmpPath)
     ok &= IniWriteI32(L"Window", L"PauseSeparate", Settings_GetPauseSeparate() ? 1 : 0, tmpPath);
     ok &= IniWriteI32(L"Window", L"MidiBlockKeysAllowAltTab", halljoy::midi::blockKeysAllowAltTab.load(), tmpPath);
     ok &= IniWriteI32(L"Window", L"MidiBlockKeysShortcut", static_cast<int>(halljoy::midi::blockKeysShortcut.load()), tmpPath);
+    ok &= IniWriteI32(L"Window", L"MouseBlockShortcut", static_cast<int>(Settings_GetMouseBlockShortcut()), tmpPath);
+    ok &= IniWriteI32(L"Window", L"MouseKeepLeftButton", Settings_GetMouseKeepLeftButton() ? 1 : 0, tmpPath);
     // The legacy single-key value is superseded; drop it so it cannot shadow.
     ok &= halljoy::ini::WriteBatch::Put(L"Window", L"PauseHotkeys", nullptr, tmpPath) != FALSE;
+    const int k4OnboardPreference = Settings_GetK4OnboardPreference();
+    if (k4OnboardPreference >= 0)
+        ok &= IniWriteI32(L"Window", L"K4OnboardMode", k4OnboardPreference, tmpPath);
+    else
+        ok &= halljoy::ini::WriteBatch::Put(L"Window", L"K4OnboardMode", nullptr, tmpPath) != FALSE;
     ok &= IniWriteI32(L"Window", L"Width", Settings_GetMainWindowWidthPx(), tmpPath);
     ok &= IniWriteI32(L"Window", L"Height", Settings_GetMainWindowHeightPx(), tmpPath);
     const int x = Settings_GetMainWindowPosXPx(), y = Settings_GetMainWindowPosYPx();
@@ -821,6 +958,10 @@ static bool SettingsIni_WriteWindow(const wchar_t* tmpPath)
     ok &= IniWriteI32(L"Window", L"Maximized", Settings_GetMainWindowMaximized() ? 1 : 0, tmpPath);
     ok &= IniWriteI32(L"Window", L"MinimizeToTray", Settings_GetMinimizeToTray() ? 1 : 0, tmpPath);
     ok &= IniWriteI32(L"Window", L"CloseToTray", Settings_GetCloseToTray() ? 1 : 0, tmpPath);
+    ok &= IniWriteI32(L"Window", L"ShowMouseBindings", Settings_GetMouseBindingsPreview() ? 1 : 0, tmpPath);
+    ok &= IniWriteI32(L"Window", L"MouseWheelPressMs", Settings_GetMouseWheelPressMs(), tmpPath);
+    ok &= IniWriteI32(L"Window", L"MouseWheelStepPercent", Settings_GetMouseWheelStepPercent(), tmpPath);
+    ok &= IniWriteI32(L"Window", L"MouseWheelDecay", Settings_GetMouseWheelDecay(), tmpPath);
     return ok;
 }
 
@@ -859,6 +1000,7 @@ static bool SettingsIni_Save_Internal(
     ok &= IniWriteFloat1000(L"Input", L"LastKeyPrioritySensitivity", Settings_GetLastKeyPrioritySensitivity(), tmpPath);
     ok &= IniWriteI32(L"Input", L"BlockBoundKeys", Settings_GetBlockBoundKeys() ? 1 : 0, tmpPath);
     ok &= IniWriteI32(L"Input", L"BlockMouseInput", Settings_GetBlockMouseInput() ? 1 : 0, tmpPath);
+    ok &= IniWriteI32(L"Input", L"BlockBoundMouseButtons", Settings_GetBlockBoundMouseButtons() ? 1 : 0, tmpPath);
 
     ok &= halljoy::ini::WriteBatch::Put(L"Main", L"PollingMs", nullptr, tmpPath) != FALSE;
     ok &= halljoy::ini::WriteBatch::Put(L"Main", L"UIRefreshMs", nullptr, tmpPath) != FALSE;
@@ -871,11 +1013,23 @@ static bool SettingsIni_Save_Internal(
     ok &= halljoy::ini::WriteBatch::Put(L"Main", L"SparkExperimentFlags", nullptr, tmpPath) != FALSE;
     ok &= halljoy::ini::WriteBatch::Put(L"Main", L"VendorProtocolMode", nullptr, tmpPath) != FALSE;
     ok &= IniWriteI32(L"Main", L"MouseToStickEnabled", Settings_GetMouseToStickEnabled() ? 1 : 0, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseSpeedSmoothingMs", Settings_GetMouseSpeedSmoothingMs(), tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseSpeedReturnMs", Settings_GetMouseSpeedReturnMs(), tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseStickHold", Settings_GetMouseStickHold() ? 1 : 0, tmpPath);
+    const auto mouseCurve = Settings_GetMouseSpeedCurve();
+    ok &= IniWriteI32(L"Main", L"MouseCurveStartX", mouseCurve.startX, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveStartY", mouseCurve.startY, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveFirstX", mouseCurve.firstX, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveFirstY", mouseCurve.firstY, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveSecondX", mouseCurve.secondX, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveSecondY", mouseCurve.secondY, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveEndX", mouseCurve.endX, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveEndY", mouseCurve.endY, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveFirstWeight", mouseCurve.firstWeight, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveSecondWeight", mouseCurve.secondWeight, tmpPath);
+    ok &= IniWriteI32(L"Main", L"MouseCurveLinear", mouseCurve.linear, tmpPath);
     ok &= IniWriteI32(L"Main", L"MouseToStickTarget", Settings_GetMouseToStickTarget(), tmpPath);
     ok &= IniWriteFloat1000(L"Main", L"MouseToStickSensitivity", Settings_GetMouseToStickSensitivity(), tmpPath);
-    ok &= IniWriteFloat1000(L"Main", L"MouseToStickAggressiveness", Settings_GetMouseToStickAggressiveness(), tmpPath);
-    ok &= IniWriteFloat1000(L"Main", L"MouseToStickMaxOffset", Settings_GetMouseToStickMaxOffset(), tmpPath);
-    ok &= IniWriteFloat1000(L"Main", L"MouseToStickFollowSpeed", Settings_GetMouseToStickFollowSpeed(), tmpPath);
     if (saveWindow)
         ok &= OverlaySettingsIni_SaveToSettingsIni(tmpPath);
     if (saveActiveProfileKey)
@@ -979,7 +1133,8 @@ namespace
         if (context->kind == SettingsTransactionKind::WindowUpdate) {
             const wchar_t* names[] = {L"Width", L"Height", L"PosX", L"PosY", L"PlacementVersion", L"Dpi", L"Maximized", L"MinimizeToTray", L"CloseToTray",
                 L"PauseShortcutToggle", L"PauseShortcutPause", L"PauseShortcutResume", L"PauseSeparate",
-                L"MidiBlockKeysAllowAltTab", L"MidiBlockKeysShortcut"};
+                L"MidiBlockKeysAllowAltTab", L"MidiBlockKeysShortcut", L"MouseBlockShortcut", L"MouseKeepLeftButton", L"K4OnboardMode"};
+            const int k4OnboardPreference = Settings_GetK4OnboardPreference();
             const int values[] = {Settings_GetMainWindowWidthPx(), Settings_GetMainWindowHeightPx(),
                 Settings_GetMainWindowPosXPx(), Settings_GetMainWindowPosYPx(), Settings_GetMainWindowPlacementVersion(),
                 Settings_GetMainWindowDpi(), Settings_GetMainWindowMaximized() ? 1 : 0,
@@ -987,7 +1142,9 @@ namespace
                 static_cast<int>(Settings_GetPauseShortcut(0)), static_cast<int>(Settings_GetPauseShortcut(1)),
                 static_cast<int>(Settings_GetPauseShortcut(2)), Settings_GetPauseSeparate() ? 1 : 0,
                 halljoy::midi::blockKeysAllowAltTab.load() ? 1 : 0,
-                static_cast<int>(halljoy::midi::blockKeysShortcut.load())};
+                static_cast<int>(halljoy::midi::blockKeysShortcut.load()),
+                static_cast<int>(Settings_GetMouseBlockShortcut()), Settings_GetMouseKeepLeftButton() ? 1 : 0,
+                k4OnboardPreference >= 0 ? k4OnboardPreference : std::numeric_limits<int>::min()};
             bool valid = ReadExpectedIniValue(temporaryPath, L"Window", L"Language", halljoy::ui_language::Code());
             for (size_t i = 0; i < _countof(names); ++i) {
                 wchar_t expected[32]{};
@@ -1031,20 +1188,28 @@ namespace
         return ok;
     }
 
+    HallJoyPersistence::SaveResult PreserveLegacyBundle(const wchar_t* path)
+    {
+        if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES || halljoy::ini::HasBundle(path))
+            return {};
+        const std::wstring backup = std::wstring(path) + L".pre-bundle.bak";
+        if (!CopyFileW(path, backup.c_str(), TRUE) && GetLastError() != ERROR_FILE_EXISTS)
+            return {HallJoyPersistence::SaveStage::Prepare, GetLastError()};
+        return {};
+    }
+
     bool SaveSettingsTransaction(const wchar_t* path, SettingsTransactionKind kind, const wchar_t* displayKind,
         bool preserveLegacy = true)
     {
         if (IniUtil_IsSessionReadOnly()) return false;
         if (!path || !*path) return false;
-        // Preserve the readable legacy document before its first bundle commit.
-        // Legacy bindings remain untouched beside it; no rollback needs an older EXE.
-        if (preserveLegacy && kind != SettingsTransactionKind::OverlayUpdate && kind != SettingsTransactionKind::WindowUpdate &&
-            kind != SettingsTransactionKind::LayoutUpdate &&
-            GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES && !halljoy::ini::HasBundle(path)) {
-            const std::wstring backup = std::wstring(path) + L".pre-bundle.bak";
-            if (!CopyFileW(path, backup.c_str(), TRUE) && GetLastError() != ERROR_FILE_EXISTS) {
-                IniUtil_ReportSaveFailure(displayKind, path,
-                    {HallJoyPersistence::SaveStage::Prepare, GetLastError()});
+        SettingsIni_WaitForAutosave();
+        // Keep the readable legacy document before its first bundle commit.
+        if (preserveLegacy && (kind == SettingsTransactionKind::FullSettings ||
+            kind == SettingsTransactionKind::ProfileSettings)) {
+            const auto backup = PreserveLegacyBundle(path);
+            if (!backup.Succeeded()) {
+                IniUtil_ReportSaveFailure(displayKind, path, backup);
                 return false;
             }
         }
@@ -1061,6 +1226,285 @@ namespace
         return true;
     }
 }
+
+namespace
+{
+    struct AutosaveSnapshot {
+        HWND notifyWindow = nullptr;
+        std::wstring basePath;
+        std::wstring profileName;
+        std::wstring profileDocument;
+        halljoy::ini::WriteBatch::Patch basePatch;
+    };
+
+    bool CaptureAutosave(AutosaveSnapshot& snapshot)
+    {
+        constexpr wchar_t captureTarget[] = L"settings-snapshot";
+        const bool defaultProfile = GlobalProfiles_IsDefault(snapshot.profileName);
+        {
+            halljoy::ini::WriteBatch batch(captureTarget);
+            const auto kind = defaultProfile ? SettingsTransactionKind::FullSettings :
+                SettingsTransactionKind::ProfileSettings;
+            if (!SettingsIni_Save_Internal(captureTarget, defaultProfile, defaultProfile,
+                defaultProfile, PersistenceKindName(kind)) ||
+                !batch.Render(snapshot.profileDocument, nullptr))
+                return false;
+        }
+        if (defaultProfile) return true;
+
+        // A named profile keeps Default's mappings intact. Capture only the base
+        // fields that are shared between profiles, including explicit key removals.
+        halljoy::ini::WriteBatch batch(captureTarget, &snapshot.basePatch);
+        return IniWriteI32(L"HallJoyPersistence", L"SchemaVersion", 1, captureTarget) &&
+            halljoy::ini::WriteBatch::Put(L"HallJoyPersistence", L"Kind", L"Settings", captureTarget) &&
+            halljoy::ini::WriteBatch::Put(L"Main", L"ActiveGlobalProfile", snapshot.profileName.c_str(), captureTarget) &&
+            OverlaySettingsIni_SaveToSettingsIni(captureTarget) &&
+            SettingsIni_WriteWindow(captureTarget) &&
+            KeyboardLayout_SaveToIni(captureTarget);
+    }
+
+    HallJoyPersistence::SaveResult WriteAutosaveDocument(AutosaveSnapshot& snapshot, const wchar_t* path)
+    {
+        using HallJoyPersistence::SaveStage;
+        if (!path || !*path) return {SaveStage::Prepare, ERROR_INVALID_NAME};
+        const auto backup = PreserveLegacyBundle(path);
+        if (!backup.Succeeded()) return backup;
+        struct DocumentRequest {
+            const std::wstring& document;
+            SettingsTransactionContext transaction;
+        } request{snapshot.profileDocument, {path, snapshot.basePatch.empty() ?
+            SettingsTransactionKind::FullSettings : SettingsTransactionKind::ProfileSettings}};
+        const auto write = [](const wchar_t* temp, void* context, DWORD* error) {
+            const auto& request = *static_cast<const DocumentRequest*>(context);
+            return halljoy::layout_storage::WriteUtf16(temp, request.document, error);
+        };
+        const auto validate = [](const wchar_t* temp, void* context, DWORD* error) {
+            auto& request = *static_cast<DocumentRequest*>(context);
+            return SettingsTransactionValidate(temp, &request.transaction, error);
+        };
+        return IniUtil_SaveAtomic(path, write, validate, &request);
+    }
+
+    HallJoyPersistence::SaveResult WriteAutosaveBasePatch(AutosaveSnapshot& snapshot)
+    {
+        const auto write = [](const wchar_t* temp, void* context, DWORD* error) {
+            const auto& save = *static_cast<const AutosaveSnapshot*>(context);
+            if (!IniUtil_CopyExistingForUpdate(save.basePath.c_str(), temp, error)) return false;
+            for (const auto& change : save.basePatch) {
+                if (!WritePrivateProfileStringW(change.section.c_str(),
+                    change.key ? change.key->c_str() : nullptr,
+                    change.value ? change.value->c_str() : nullptr, temp))
+                {
+                    if (error) *error = GetLastError();
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto validate = [](const wchar_t* temp, void* context, DWORD* error) {
+            const auto& save = *static_cast<const AutosaveSnapshot*>(context);
+            std::wstring profile;
+            const bool valid = halljoy::ini::Read(temp, L"Main", L"ActiveGlobalProfile", profile) &&
+                profile == save.profileName &&
+                ReadExpectedIniValue(temp, L"HallJoyPersistence", L"Kind", L"Settings") &&
+                ReadExpectedIniValue(temp, L"InputOverlay", L"StrengthScaleVersion", L"5");
+            if (!valid && error) *error = ERROR_INVALID_DATA;
+            return valid;
+        };
+        return IniUtil_SaveAtomic(snapshot.basePath.c_str(), write, validate,
+            &snapshot);
+    }
+
+    struct AutosaveFailure {
+        std::wstring path;
+        HallJoyPersistence::SaveResult result;
+    };
+
+    std::optional<AutosaveFailure> CommitAutosave(AutosaveSnapshot& snapshot)
+    {
+        const bool defaultProfile = snapshot.basePatch.empty();
+        auto path = defaultProfile ? snapshot.basePath :
+            GlobalProfiles_GetSettingsPath(snapshot.profileName);
+        auto result = WriteAutosaveDocument(snapshot, path.c_str());
+        if (!result.Succeeded()) return AutosaveFailure{std::move(path), result};
+        if (!defaultProfile) {
+            result = WriteAutosaveBasePatch(snapshot);
+            if (!result.Succeeded())
+                return AutosaveFailure{std::move(snapshot.basePath), result};
+        }
+        return std::nullopt;
+    }
+
+    class AutosaveWorker {
+    public:
+        ~AutosaveWorker()
+        {
+            {
+                std::lock_guard lock(mutex_);
+                stopping_ = true;
+            }
+            changed_.notify_all();
+            if (worker_.joinable()) worker_.join();
+        }
+
+        void Submit(AutosaveSnapshot snapshot)
+        {
+            {
+                std::lock_guard lock(mutex_);
+                if (!worker_.joinable()) worker_ = std::thread(&AutosaveWorker::Run, this);
+                pending_ = std::move(snapshot);
+            }
+            changed_.notify_all();
+        }
+
+        void WaitForIdle()
+        {
+            std::unique_lock lock(mutex_);
+            changed_.wait(lock, [this] { return !pending_ && !writing_; });
+        }
+
+        std::optional<AutosaveFailure> TakeFailure()
+        {
+            std::lock_guard lock(mutex_);
+            return std::exchange(failure_, std::nullopt);
+        }
+
+    private:
+        void Run()
+        {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            for (;;) {
+                AutosaveSnapshot snapshot;
+                {
+                    std::unique_lock lock(mutex_);
+                    changed_.wait(lock, [this] { return pending_ || stopping_; });
+                    if (!pending_) return;
+                    snapshot = std::move(*pending_);
+                    pending_.reset();
+                    writing_ = true;
+                }
+
+                const ULONGLONG started = GetTickCount64();
+                std::optional<AutosaveFailure> failure;
+                try {
+                    failure = CommitAutosave(snapshot);
+                } catch (...) {
+                    failure = AutosaveFailure{std::move(snapshot.basePath),
+                        {HallJoyPersistence::SaveStage::UnexpectedException, ERROR_UNHANDLED_EXCEPTION}};
+                }
+                StabilityTrace_Write(failure ? L"WARN" : L"INFO", L"settings", L"autosave.complete",
+                    L"duration_ms=%llu success=%d", GetTickCount64() - started, failure ? 0 : 1);
+                const bool failed = failure.has_value();
+                {
+                    std::lock_guard lock(mutex_);
+                    if (failed) failure_ = std::move(failure);
+                    writing_ = false;
+                }
+                if (failed && snapshot.notifyWindow)
+                    PostMessageW(snapshot.notifyWindow, WM_APP_SETTINGS_AUTOSAVE_FAILED, 0, 0);
+                changed_.notify_all();
+            }
+        }
+
+        std::mutex mutex_;
+        std::condition_variable changed_;
+        std::optional<AutosaveSnapshot> pending_;
+        std::optional<AutosaveFailure> failure_;
+        bool writing_ = false;
+        bool stopping_ = false;
+        std::thread worker_;
+    };
+
+    AutosaveWorker& SaveWorker()
+    {
+        static AutosaveWorker worker;
+        return worker;
+    }
+}
+
+bool SettingsIni_QueueAutosave(HWND notifyWindow, const wchar_t* basePath, const std::wstring& activeProfile)
+{
+    if (!basePath || !*basePath || IniUtil_IsSessionReadOnly()) return false;
+    try {
+        halljoy::perf::Scope captureScope("settings.autosave.capture");
+        AutosaveSnapshot snapshot{notifyWindow, basePath, activeProfile};
+        if (!CaptureAutosave(snapshot)) return false;
+        SaveWorker().Submit(std::move(snapshot));
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+void SettingsIni_ReportAutosaveFailure()
+{
+    if (const auto failure = SaveWorker().TakeFailure())
+        IniUtil_ReportSaveFailure(L"settings", failure->path.c_str(), failure->result);
+}
+
+void SettingsIni_WaitForAutosave()
+{
+    SaveWorker().WaitForIdle();
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool SettingsIni_TestAutosave()
+{
+    wchar_t folder[MAX_PATH]{}, path[MAX_PATH]{};
+    const DWORD length = GetTempPathW(_countof(folder), folder);
+    if (!length || length >= _countof(folder) || !GetTempFileNameW(folder, L"hjs", 0, path))
+        return false;
+    DeleteFileW(path);
+
+    const int original = Settings_GetK4OnboardPreference();
+    Settings_SetK4OnboardPreference(0);
+    const bool first = SettingsIni_QueueAutosave(nullptr, path, L"Default");
+    Settings_SetK4OnboardPreference(1);
+    const bool last = SettingsIni_QueueAutosave(nullptr, path, L"Default");
+    Settings_SetK4OnboardPreference(0);
+    SettingsIni_WaitForAutosave();
+    const bool saved = ReadExpectedIniValue(path, L"Window", L"K4OnboardMode", L"1");
+    const bool seeded = WritePrivateProfileStringW(L"Input", L"DeadzoneLow", L"123", path) != FALSE;
+    AutosaveSnapshot named{nullptr, path, L"Autosave test profile"};
+    const bool namedSaved = CaptureAutosave(named) && WriteAutosaveBasePatch(named).Succeeded() &&
+        ReadExpectedIniValue(path, L"Main", L"ActiveGlobalProfile", L"Autosave test profile") &&
+        ReadExpectedIniValue(path, L"Input", L"DeadzoneLow", L"123") &&
+        ReadExpectedIniValue(path, L"Window", L"K4OnboardMode", L"0");
+    const bool initialSaveSucceeded = !SaveWorker().TakeFailure();
+    bool previousFileKept = false;
+    const HANDLE locked = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (locked != INVALID_HANDLE_VALUE) {
+        Settings_SetK4OnboardPreference(1);
+        const bool queued = SettingsIni_QueueAutosave(nullptr, path, L"Default");
+        SettingsIni_WaitForAutosave();
+        CloseHandle(locked);
+        const auto failure = SaveWorker().TakeFailure();
+        previousFileKept = queued && failure &&
+            failure->result.stage == HallJoyPersistence::SaveStage::Replace &&
+            ReadExpectedIniValue(path, L"Window", L"K4OnboardMode", L"0");
+    }
+    Settings_SetK4OnboardPreference(original);
+    DeleteFileW(path);
+    // Load the bytes produced by the Linux exporter in the Windows host.
+    std::function<void()> prepared;
+    BindingsSnapshot imported;
+    const bool fixture=halljoy_profile_fixture_v1(path,wcslen(path));
+    extern bool ProfilesPage_TestPortable(const wchar_t*);
+    const bool portable=fixture && SettingsIni_PrepareProfile(path,prepared) &&
+        Profile_PrepareIni(path,imported) && imported.axes[0][0].plusHids[0]==26 &&
+        imported.axes[0][0].plusHids[1]==7 && imported.buttons[0][0][0]==48 &&
+        ReadExpectedIniValue(path,L"HallJoyExport",L"Name",L"Профиль A") &&
+        ReadExpectedIniValue(path,L"Input",L"DeadzoneLow",L"80") &&
+        ProfilesPage_TestPortable(path);
+    if (fixture) DeleteFileW(path);
+    std::printf("PROFILE_PORTABLE_BUNDLE=%s\n",portable?"PASS":"FAIL");
+    const bool ok = portable && first && last && saved && seeded && namedSaved &&
+        initialSaveSucceeded && previousFileKept;
+    std::printf("SETTINGS_AUTOSAVE_SNAPSHOT=%s\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+#endif
 
 bool SettingsIni_Save(const wchar_t* path)
 {

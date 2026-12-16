@@ -20,7 +20,12 @@
 #pragma comment(lib, "dwrite.lib")
 
 #include "keyboard_render.h"
+#include "mouse_bind_codes.h"
 #include "keyboard_canvas.h"
+#include "../../HallJoyRust/include/halljoy_remap_drop.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_keyboard_window_layout.h"
+#endif
 #if defined(HALLJOY_RUST_MAPPING)
 #include "test_thread_desktop.h"
 #endif
@@ -110,7 +115,10 @@ static float SelAnim_GetT(uint16_t hid, bool selected, DWORD now)
     if (!selected && mode == SEL_NONE) return 0.0f;
 
     DWORD dt = now - g_selStartTick[hid];
-
+#if defined(HALLJOY_RUST_MAPPING)
+    if (dt >= (mode == SEL_IN ? IN_MS : OUT_MS)) g_selMode[hid] = SEL_NONE;
+    return halljoy_key_selection_v1(mode == SEL_IN, dt);
+#else
     if (mode == SEL_IN)
     {
         float t = EaseOutCubic((float)dt / (float)IN_MS);
@@ -125,6 +133,7 @@ static float SelAnim_GetT(uint16_t hid, bool selected, DWORD now)
     }
 
     return selected ? 1.0f : 0.0f;
+#endif
 }
 
 // ---------------- gear anim (UI thread only) ----------------
@@ -156,6 +165,19 @@ static void GearAnim_NotifyOverrideState(uint16_t hid, bool overrideOn, DWORD no
     }
 
     g_lastOverride[hid] = cur;
+}
+
+// Preview frames can outpace WM_TIMER. Expire the one-shot on either
+// clock so an already finished gear never asks for another frame.
+static bool GearAnim_Active(uint16_t hid, DWORD now)
+{
+    const auto mode = g_gearMode[hid];
+    if (mode == GEAR_NONE) return false;
+    constexpr DWORD appearWithSpinMs = 1000, disappearMs = 160;
+    if (now - g_gearStartTick[hid] < (mode == GEAR_APPEAR ? appearWithSpinMs : disappearMs))
+        return true;
+    g_gearMode[hid] = GEAR_NONE;
+    return false;
 }
 
 // ---------------- IMPACT FLASH ANIM (NEW) ----------------
@@ -194,13 +216,24 @@ static float ImpactAnim_GetAlpha(uint16_t hid, DWORD now)
         return 0.0f;
     }
 
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_key_impact_v1(dt);
+#else
     float t = (float)dt / (float)FLASH_MS;
     // Fast attack, slow decay
     // t=0 -> alpha=1.0, t=1 -> alpha=0.0
     return 1.0f - EaseOutQuad(t);
+#endif
 }
 
 // ---------------- GEAR WOW SPIN (NEW) ----------------
+#if defined(HALLJOY_RUST_MAPPING)
+static constexpr uint16_t GSPIN_NONE = 0;
+static HallJoyGearSpin g_gspin{};
+static void GearSpin_Start(uint16_t hid, DWORD now) { halljoy_remap_spin_v1(g_gspin, 1, hid, now); }
+static void GearSpin_BeginStop(DWORD now) { halljoy_remap_spin_v1(g_gspin, 2, 0, now); }
+static void GearSpin_Tick(DWORD now) { halljoy_remap_spin_v1(g_gspin, 0, 0, now); }
+#else
 enum GearSpinPhase : uint8_t
 {
     GSPIN_NONE = 0,
@@ -345,6 +378,7 @@ static void GearSpin_Tick(DWORD now)
     g_gspin.angle = WrapAngleRad(g_gspin.angle + g_gspin.vel * dt);
 }
 
+#endif
 static float GearSpin_GetAngle(uint16_t hid)
 {
     if (!halljoy::keycode::IsSupported(hid)) return 0.0f;
@@ -362,6 +396,33 @@ static bool IsDigitalDownByHid(uint16_t hid)
 }
 
 // ------------------------------------------------
+
+struct DropHoverFade
+{
+    DWORD started = 0;
+    float from = 0.0f;
+    bool highlighted = false;
+    bool active = false;
+};
+
+static std::array<DropHoverFade, halljoy::keycode::kCount> g_dropHover;
+
+float KeyboardRender_DropHoverAlpha(uint16_t hid, DWORD now)
+{
+    if (!halljoy::keycode::IsSupported(hid)) return 0.0f;
+    const auto& fade = g_dropHover[hid];
+    if (fade.active) return halljoy_remap_hover_alpha(fade.from, now - fade.started, fade.highlighted);
+    return fade.highlighted ? 1.0f : 0.0f;
+}
+
+void KeyboardRender_RetargetDropHover(uint16_t hid, bool highlighted, DWORD now)
+{
+    if (!halljoy::keycode::IsSupported(hid)) return;
+    auto& fade = g_dropHover[hid];
+    if (fade.highlighted == highlighted) return;
+    const float from = KeyboardRender_DropHoverAlpha(hid, now);
+    fade = {now, from, highlighted, from != static_cast<float>(highlighted)};
+}
 
 int KeyboardRender_GetAnimatingHids(uint16_t* outHids, int cap)
 {
@@ -382,10 +443,6 @@ int KeyboardRender_GetAnimatingHids(uint16_t* outHids, int cap)
     }
 
     GearSpin_Tick(now);
-
-    constexpr DWORD APPEAR_MS = 180;
-    constexpr DWORD SPIN_MS = 1000;
-    constexpr DWORD DISAPPEAR_MS = 160;
 
     constexpr DWORD SEL_IN_MS = 80;
     constexpr DWORD SEL_OUT_MS = 170;
@@ -418,25 +475,7 @@ int KeyboardRender_GetAnimatingHids(uint16_t* outHids, int cap)
         bool overrideOn = KeySettings_GetUseUnique(hid);
         GearAnim_NotifyOverrideState(hid, overrideOn, now);
 
-        // gear anim check
-        {
-            uint8_t mode = g_gearMode[hid];
-            if (mode != GEAR_NONE)
-            {
-                DWORD dt = now - g_gearStartTick[hid];
-                if (mode == GEAR_APPEAR)
-                {
-                    DWORD end = (APPEAR_MS > SPIN_MS) ? APPEAR_MS : SPIN_MS;
-                    if (dt >= end) g_gearMode[hid] = GEAR_NONE;
-                    else pushUnique(hid);
-                }
-                else if (mode == GEAR_DISAPPEAR)
-                {
-                    if (dt >= DISAPPEAR_MS) g_gearMode[hid] = GEAR_NONE;
-                    else pushUnique(hid);
-                }
-            }
-        }
+        if (GearAnim_Active(hid, now)) pushUnique(hid);
 
         // selection anim check
         {
@@ -448,6 +487,12 @@ int KeyboardRender_GetAnimatingHids(uint16_t* outHids, int cap)
                 if (dt >= end) g_selMode[hid] = SEL_NONE;
                 else pushUnique(hid);
             }
+        }
+
+        auto& hover = g_dropHover[hid];
+        if (hover.active) {
+            pushUnique(hid); // Also paint the final zero-opacity frame on the native controls.
+            hover.active = KeyboardRender_DropHoverAlpha(hid, now) != static_cast<float>(hover.highlighted);
         }
 
         // impact flash check
@@ -472,7 +517,7 @@ float KeyboardRender_ReadAnalog01(uint16_t hid)
 {
     if (hid == 0) return 0.0f;
     if (halljoy::keycode::IsSupported(hid))
-        return (float)BackendUI_GetAnalogMilli(hid) / 1000.0f;
+        return BackendUI_GetAnalogDepth(hid);
     return 0.0f;
 }
 
@@ -497,6 +542,7 @@ struct BoundIconEntry
 {
     int iconIdx = -1;
     int styleVariant = 0;
+    bool landing = false;
 };
 
 struct SuppressedBindingState
@@ -508,6 +554,19 @@ struct SuppressedBindingState
 };
 
 static SuppressedBindingState g_suppressedBinding;
+static std::array<SuppressedBindingState, static_cast<size_t>(BindingLandingOwner::Count)> g_landingBindings;
+
+void KeyboardRender_SetLandingBinding(BindingLandingOwner owner, uint16_t hid, int padIndex, BindAction action)
+{
+    g_landingBindings[static_cast<size_t>(owner)] = {hid != 0, hid, padIndex, action};
+}
+
+static bool BindingHasLandingGhost(uint16_t hid, int pad, BindAction action)
+{
+    return std::any_of(g_landingBindings.begin(), g_landingBindings.end(), [=](const auto& binding) {
+        return binding.enabled && binding.hid == hid && binding.padIndex == pad && binding.action == action;
+    });
+}
 
 void KeyboardRender_SetSuppressedBinding(uint16_t hid, int padIndex, BindAction action)
 {
@@ -531,44 +590,19 @@ static int CollectDisplayedIconsByHid(uint16_t hid, BoundIconEntry out[4])
     if (!hid) return 0;
 
     int pads = Backend_GetVirtualGamepadsEnabled() ? std::clamp(Backend_GetVirtualGamepadCount(), 1, 4) : 0;
+    DisplayedBinding visible[4]{};
+    const int hiddenPad = g_suppressedBinding.enabled && g_suppressedBinding.hid == hid
+        ? g_suppressedBinding.padIndex : -1;
+    const int actions = BindingActions_Visible(hid, pads, hiddenPad, g_suppressedBinding.action, visible);
     int count = 0;
-    for (int pad = 0; pad < pads; ++pad)
-    {
-        if (count >= 4) break;
-        BindAction actions[4]{};
-        int actionCount = BindingActions_CollectByHidForPad(pad, hid, actions, 4);
-        for (int ai = 0; ai < actionCount && count < 4; ++ai)
-        {
-            BindAction act = actions[ai];
-            if (g_suppressedBinding.enabled &&
-                g_suppressedBinding.hid == hid &&
-                g_suppressedBinding.padIndex == pad &&
-                g_suppressedBinding.action == act)
-            {
-                continue;
-            }
-
-            int iconIdx = FindIconIndexByAction(act);
-            if (iconIdx < 0) continue;
-
-            if (out)
-            {
-                out[count].iconIdx = iconIdx;
-                out[count].styleVariant = GetStyleVariantForPad(pad, pads);
-            }
-            ++count;
-        }
-    }
-#ifndef HALLJOY_DISABLE_MIDI
-    const auto midi = halljoy::midi::Get();
-    const unsigned encoded = halljoy::keycode::IsSupported(hid) ? midi->keys[hid] : 0;
-    if (midi->enabled && encoded && count < 4 &&
-        !(g_suppressedBinding.enabled && g_suppressedBinding.hid == hid &&
-          g_suppressedBinding.action == BindingAction_Midi(encoded - 1))) {
-        if (out) out[count] = {RemapIcons_Count() + static_cast<int>(encoded - 1), 0};
+    for (int i = 0; i < actions; ++i) {
+        const auto [pad, action] = visible[i];
+        const int icon = FindIconIndexByAction(action);
+        if (icon < 0) continue;
+        if (out) out[count] = {icon, BindingAction_IsMidi(action) ? 0 : GetStyleVariantForPad(pad, pads),
+            BindingHasLandingGhost(hid, pad, action)};
         ++count;
     }
-#endif
     return count;
 }
 
@@ -660,7 +694,7 @@ static CachedGlyph* Glyph_GetOrCreate(int iconIdx, int size, int styleVariant)
     std::memset(cg.bits, 0, (size_t)size * (size_t)size * 4);
 
     RECT rc{ 0, 0, size, size };
-    RemapIcons_DrawGlyphAA(cg.dc, rc, iconIdx, false, 0.075f, styleVariant);
+    RemapIcons_DrawGlyphAA(cg.dc, rc, iconIdx, false, kBoundGlyphPadding, styleVariant);
 
     GlyphCache_EvictOneIfFull();
     auto [insIt, ok] = g_glyphCache.emplace(key, cg);
@@ -748,33 +782,85 @@ IDWriteTextFormat* LabelFormat(float sizePx)
     return format;
 }
 
-IDWriteTextLayout* LabelLayout(const wchar_t* text, float sizePx, float w, float h)
+IDWriteTextLayout* LabelLayout(const wchar_t* text, float sizePx, float w, float h, bool fit = false,
+    DWRITE_OVERHANG_METRICS* ink = nullptr)
 {
     // Called for every labelled key in every frame: look up by a hash of the
     // text and box without building a string; the stored text is compared in
     // full, so a hash collision only costs a miss, never a wrong label.
-    struct Entry { std::wstring text; int size, width, height; IDWriteTextLayout* layout; };
+    struct Entry {
+        std::wstring text;
+        int size, width, height;
+        bool fit;
+        IDWriteTextLayout* layout;
+        DWRITE_OVERHANG_METRICS ink{};
+        bool measured = false;
+        bool hasInk = false;
+    };
+    const auto getLayout = [ink](Entry& entry) {
+        if (ink && entry.layout) {
+            if (!entry.measured) {
+                entry.hasInk = SUCCEEDED(entry.layout->GetOverhangMetrics(&entry.ink));
+                entry.measured = true;
+            }
+            if (!entry.hasInk) return static_cast<IDWriteTextLayout*>(nullptr);
+            *ink = entry.ink;
+        }
+        return entry.layout;
+    };
     static std::unordered_multimap<std::uint64_t, Entry> layouts;
     const int size = (int)lroundf(sizePx * 4), width = (int)w, height = (int)h;
     std::uint64_t hash = 1469598103934665603ull;
     for (const wchar_t* c = text; *c; ++c) { hash ^= static_cast<std::uint16_t>(*c); hash *= 1099511628211ull; }
-    for (int v : { size, width, height }) { hash ^= static_cast<std::uint32_t>(v); hash *= 1099511628211ull; }
+    for (int v : { size, width, height, int(fit) }) { hash ^= static_cast<std::uint32_t>(v); hash *= 1099511628211ull; }
     const auto range = layouts.equal_range(hash);
     for (auto it = range.first; it != range.second; ++it)
         if (it->second.size == size && it->second.width == width && it->second.height == height &&
-            it->second.text == text)
-            return it->second.layout;
+            it->second.fit == fit && it->second.text == text)
+            return getLayout(it->second);
     if (layouts.size() > 2048) {
         for (auto& entry : layouts) SafeRelease(entry.second.layout);
         layouts.clear();
     }
     IDWriteTextLayout* layout = nullptr;
     IDWriteTextFormat* format = LabelFormat(sizePx);
-    if (!format || FAILED(DWrite()->CreateTextLayout(text, (UINT32)wcslen(text), format, w, h, &layout)))
+    const auto length = static_cast<UINT32>(wcslen(text));
+    if (!format || FAILED(DWrite()->CreateTextLayout(text, length, format, w, h, &layout)))
         layout = nullptr;
-    layouts.emplace(hash, Entry{ text, size, width, height, layout });
+    if (fit && layout) {
+        DWRITE_TEXT_METRICS metrics{};
+        if (SUCCEEDED(layout->GetMetrics(&metrics))) {
+            const float ratio = std::min(w / std::max(1.0f, metrics.widthIncludingTrailingWhitespace),
+                h / std::max(1.0f, metrics.height));
+            if (ratio < 1.0f)
+                layout->SetFontSize(std::max(1.0f, std::floor(sizePx * ratio * 4.0f) * 0.25f), {0, length});
+        }
+    }
+    return getLayout(layouts.emplace(hash, Entry{ text, size, width, height, fit, layout })->second);
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+IDWriteTextLayout* CenteredKeyLabel(const wchar_t* text, float size, const RECT& box, D2D1_POINT_2F& where)
+{
+    // One shaped single-line layout can follow any key width. Its ink bounds
+    // determine whether the exact box-dependent clipping path is needed.
+    constexpr float measureBox = 512.0f;
+    DWRITE_OVERHANG_METRICS ink{};
+    auto* layout = LabelLayout(text, size, measureBox, measureBox, false, &ink);
+    if (!layout) return nullptr;
+
+    const float w = static_cast<float>(box.right - box.left);
+    const float h = static_cast<float>(box.bottom - box.top);
+    const float dx = (w - measureBox) * 0.5f;
+    const float dy = (h - measureBox) * 0.5f;
+    // Leave room for antialias coverage before drawing without clipping.
+    if (dx - ink.left < 1.0f || dx + measureBox + ink.right > w - 1.0f ||
+        dy - ink.top < 1.0f || dy + measureBox + ink.bottom > h - 1.0f)
+        return nullptr;
+    where = D2D1::Point2F(box.left + dx, box.top + dy);
     return layout;
 }
+#endif
 
 // Per-target resources. A target releases its entry before it is destroyed.
 // Brushes are never mutated after creation: changing a brush that a pending
@@ -784,6 +870,15 @@ struct TargetResources {
     std::unordered_map<std::uint32_t, ID2D1SolidColorBrush*> solid;   // by RGBA8
     std::array<ID2D1LinearGradientBrush*, 64> flash{};                // by opacity level
     std::unordered_map<uint64_t, ID2D1Bitmap*> glyphs;
+#if defined(HALLJOY_RUST_MAPPING)
+    ID2D1Bitmap* mouseShell = nullptr;
+    ID2D1Layer* mouseOpacity = nullptr;
+    struct GlowTexture {
+        ID2D1Bitmap* bitmap = nullptr;
+        HallJoyPreviewGlowTexture info{};
+    };
+    GlowTexture keyboardGlow, mouseGlow;
+#endif
 };
 std::unordered_map<ID2D1RenderTarget*, TargetResources> g_targets;
 
@@ -919,21 +1014,21 @@ int LegacyIconRects(const RECT& rc, POINT notch, UINT dpi, int count, RECT (&out
     if (count == 1) {
         put(0, (area.left + area.right - base) / 2, (area.top + area.bottom - base) / 2, base);
     } else if (count == 2) {
-        const int cellW = std::max(8, (width - gap) / 2);
-        const int size = std::clamp(base, 8, std::min(cellW, height));
+        const int cellW = (width - gap) / 2;
+        const int size = std::min({base, cellW, height});
         const int y = area.top + (height - size) / 2;
         put(0, area.left + (cellW - size) / 2, y, size);
         put(1, area.left + cellW + gap + (cellW - size) / 2, y, size);
     } else if (count == 3) {
-        const int rowH = std::max(8, (height - gap) / 2), cellW = std::max(8, (width - gap) / 2);
-        const int size = std::clamp(base, 8, std::min(cellW, rowH));
+        const int rowH = (height - gap) / 2, cellW = (width - gap) / 2;
+        const int size = std::min({base, cellW, rowH});
         const int y = area.top + (rowH - size) / 2;
         put(0, area.left + (cellW - size) / 2, y, size);
         put(1, area.left + cellW + gap + (cellW - size) / 2, y, size);
         put(2, area.left + (width - size) / 2, area.top + rowH + gap + (rowH - size) / 2, size);
     } else {
-        const int cellW = std::max(8, (width - gap) / 2), cellH = std::max(8, (height - gap) / 2);
-        const int size = std::clamp(base, 8, std::min(cellW, cellH));
+        const int cellW = (width - gap) / 2, cellH = (height - gap) / 2;
+        const int size = std::min({base, cellW, cellH});
         for (int i = 0; i < 4; ++i) {
             const int x = area.left + (i % 2) * (cellW + gap) + (cellW - size) / 2;
             const int y = area.top + (i / 2) * (cellH + gap) + (cellH - size) / 2;
@@ -976,6 +1071,7 @@ void DrawBoundIcons(ID2D1RenderTarget* rt, const KeyPaintPlan& plan, const Bound
     for (int i = 0; i < plan.iconCount; ++i) {
         const RECT& rect = plan.icons[i];
         const auto& entry = entries[i];
+        if (entry.landing) continue;
         if (ID2D1Bitmap* bitmap = GlyphBitmap(rt, entry.iconIdx, rect.right - rect.left, entry.styleVariant))
             rt->DrawBitmap(bitmap, RectF(rect));
     }
@@ -994,6 +1090,13 @@ void DrawDigitalIndicatorAA(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner)
 
 void DrawGear(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner, bool selected, uint16_t hid, DWORD now)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto gearPlan = halljoy_remap_gear_v1(dpi, inner.left, inner.top, inner.right,
+        g_gearMode[hid], now - g_gearStartTick[hid], GearSpin_GetAngle(hid));
+    if (gearPlan.hole <= 0.0f) return;
+    constexpr float outlineW = 1.2f;
+    const float cx = gearPlan.center[0], cy = gearPlan.center[1], rHole = gearPlan.hole;
+#else
     constexpr int teeth = 6;
     constexpr float toothWidth01 = 0.5f, innerRatio = 0.6f, holeRatio = 0.23f, outlineW = 1.2f;
     constexpr DWORD APPEAR_MS = 180, SPIN_MS = 1000, DISAPPEAR_MS = 160;
@@ -1014,10 +1117,16 @@ void DrawGear(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner, bool selected,
     const float cx = x + d * 0.5f, cy = y + d * 0.5f;
     const float period = 3.14159265f * 2.0f / teeth, toothW = period * toothWidth01, gapW = (period - toothW) * 0.5f;
     const float rTooth = d * 0.5f * scale, rRoot = rTooth * innerRatio, rHole = rTooth * holeRatio;
+#endif
     ID2D1PathGeometry* gear = nullptr;
     if (FAILED(halljoy::keyboard_canvas::Factory()->CreatePathGeometry(&gear))) return;
     ID2D1GeometrySink* sink = nullptr;
     if (SUCCEEDED(gear->Open(&sink))) {
+#if defined(HALLJOY_RUST_MAPPING)
+        auto point = [&](int i) { return D2D1::Point2F(gearPlan.points[i][0], gearPlan.points[i][1]); };
+        sink->BeginFigure(point(0), D2D1_FIGURE_BEGIN_FILLED);
+        for (int i = 1; i < 18; ++i) sink->AddLine(point(i));
+#else
         auto at = [&](float a, float r) { return D2D1::Point2F(cx + r * cosf(a + ang), cy + r * sinf(a + ang)); };
         sink->BeginFigure(at(0, rRoot), D2D1_FIGURE_BEGIN_FILLED);
         for (int i = 0; i < teeth; ++i) {
@@ -1026,6 +1135,7 @@ void DrawGear(ID2D1RenderTarget* rt, UINT dpi, const RECT& inner, bool selected,
             sink->AddLine(at(a0 + gapW, rTooth));
             sink->AddLine(at(a0 + gapW + toothW, rTooth));
         }
+#endif
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         sink->Close();
         sink->Release();
@@ -1059,6 +1169,12 @@ void KeyboardRender_ReleaseTargetResources(ID2D1RenderTarget* rt)
     for (auto& entry : found->second.solid) SafeRelease(entry.second);
     for (auto& brush : found->second.flash) SafeRelease(brush);
     for (auto& entry : found->second.glyphs) SafeRelease(entry.second);
+#if defined(HALLJOY_RUST_MAPPING)
+    SafeRelease(found->second.mouseShell);
+    SafeRelease(found->second.mouseOpacity);
+    SafeRelease(found->second.keyboardGlow.bitmap);
+    SafeRelease(found->second.mouseGlow.bitmap);
+#endif
     g_targets.erase(found);
 }
 
@@ -1077,10 +1193,133 @@ bool KeyboardRender_AnyAnimationActive(DWORD now)
 {
     if (g_gspin.phase != GSPIN_NONE) return true;
     for (uint16_t hid = 1; hid < halljoy::keycode::kCount; ++hid) {
-        if (g_gearMode[hid] != GEAR_NONE || g_selMode[hid] != SEL_NONE) return true;
+        if (GearAnim_Active(hid, now) || g_selMode[hid] != SEL_NONE) return true;
+        const auto& hover = g_dropHover[hid];
+        if (hover.active && KeyboardRender_DropHoverAlpha(hid, now) != static_cast<float>(hover.highlighted))
+            return true;
         if (g_impactActive[hid] && ImpactAnim_GetAlpha(hid, now) > 0.001f) return true;
     }
     return false;
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+static TargetResources::GlowTexture& GetPreviewGlow(ID2D1RenderTarget* rt, bool mouse)
+{
+    auto& resources = Res(rt);
+    auto& texture = mouse ? resources.mouseGlow : resources.keyboardGlow;
+    if (!texture.bitmap) {
+        auto& info = texture.info;
+        if (const auto* pixels = halljoy_preview_glow_bgra_v1(mouse, &info)) {
+            const auto format = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+            rt->CreateBitmap(D2D1::SizeU(info.width, info.height), pixels, info.width * 4, format, &texture.bitmap);
+        }
+    }
+    return texture;
+}
+
+static void DrawHousingGlow(ID2D1RenderTarget* rt, const D2D1_ROUNDED_RECT& box, float glow)
+{
+    if (glow <= 0.0f || box.radiusX <= 0.0f) return;
+    const auto& texture = GetPreviewGlow(rt, false);
+    if (!texture.bitmap) return;
+
+    // Fixed corners, repeatable edge strips, and a transparent center. This
+    // uses the same small texture at every width, including during resize.
+    const auto& r = box.rect;
+    const auto& info = texture.info;
+    const float slice = static_cast<float>(info.slice);
+    const float extent = static_cast<float>(info.width);
+    const float pad = box.radiusX * info.padding / (info.slice - info.padding);
+    const float source[]{0.0f, slice, extent - slice, extent};
+    const float x[]{r.left - pad, r.left + box.radiusX, r.right - box.radiusX, r.right + pad};
+    const float y[]{r.top - pad, r.top + box.radiusY, r.bottom - box.radiusY, r.bottom + pad};
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            if ((row == 1 && col == 1) || x[col] >= x[col + 1] || y[row] >= y[row + 1]) continue;
+            const auto destination = D2D1::RectF(x[col], y[row], x[col + 1], y[row + 1]);
+            const auto patch = D2D1::RectF(source[col], source[row], source[col + 1], source[row + 1]);
+            rt->DrawBitmap(texture.bitmap, &destination, glow, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &patch);
+        }
+    }
+}
+
+void KeyboardRender_DrawHousingD2D(ID2D1RenderTarget* rt, const RECT& bounds, float radius, float glow)
+{
+    if (bounds.right - bounds.left <= 1 || bounds.bottom - bounds.top <= 1) return;
+    radius = std::min(radius, 0.5f * (std::min(bounds.right - bounds.left, bounds.bottom - bounds.top) - 1));
+    const auto box = D2D1::RoundedRect(D2D1::RectF(bounds.left + 0.5f, bounds.top + 0.5f,
+        bounds.right - 0.5f, bounds.bottom - 0.5f), radius, radius);
+    if (auto* border = Brush(rt, Rgb(UiTheme::Color_Border())))
+        rt->DrawRoundedRectangle(box, border);
+    DrawHousingGlow(rt, box, glow);
+}
+
+static D2D1_RECT_F MouseGlowBounds(const RECT& bounds, const HallJoyPreviewGlowTexture& info)
+{
+    const float padX = static_cast<float>(bounds.right - bounds.left) * info.padding / (info.width - 2 * info.padding);
+    const float padY = static_cast<float>(bounds.bottom - bounds.top) * info.padding / (info.height - 2 * info.padding);
+    return D2D1::RectF(bounds.left - padX, bounds.top - padY, bounds.right + padX, bounds.bottom + padY);
+}
+
+bool KeyboardRender_PushMouseLayerD2D(ID2D1RenderTarget* rt, const RECT& bounds, float opacity, bool glowing)
+{
+    auto& layer = Res(rt).mouseOpacity;
+    if (!layer && FAILED(rt->CreateLayer(nullptr, &layer))) return false;
+    auto clip = RectF(bounds);
+    if (glowing) {
+        const auto& texture = GetPreviewGlow(rt, true);
+        if (texture.bitmap) clip = MouseGlowBounds(bounds, texture.info);
+    }
+    rt->PushLayer(D2D1::LayerParameters(clip, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        D2D1::IdentityMatrix(), opacity), layer);
+    return true;
+}
+
+void KeyboardRender_DrawMouseShellD2D(ID2D1RenderTarget* rt, const RECT& bounds, float glow)
+{
+    if (IsRectEmpty(&bounds)) return;
+    auto& bitmap = Res(rt).mouseShell;
+    if (!bitmap) {
+        UINT width{}, height{};
+        if (const auto* pixels = halljoy_mouse_preview_bgra_v1(&width, &height)) {
+            const auto format = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+            rt->CreateBitmap(D2D1::SizeU(width, height), pixels, width * 4, format, &bitmap);
+        }
+    }
+    if (bitmap) rt->DrawBitmap(bitmap, RectF(bounds), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    if (glow > 0.0f) {
+        const auto& texture = GetPreviewGlow(rt, true);
+        if (texture.bitmap)
+            rt->DrawBitmap(texture.bitmap, MouseGlowBounds(bounds, texture.info), glow, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+}
+#endif
+
+static void DrawKeyContents(ID2D1RenderTarget* rt, const KeyboardRenderKey& key,
+    const KeyPaintPlan& plan, const BoundIconEntry* icons, int count, const RECT& inner, float labelSize)
+{
+    if (count > 0) {
+        DrawBoundIcons(rt, plan, icons);
+    } else if (key.label && *key.label) {
+        auto* brush = Brush(rt, Rgb(key.disabled ? UiTheme::Color_TextMuted() : UiTheme::Color_Text()));
+#if defined(HALLJOY_RUST_MAPPING)
+        if (g_rustKeyPaint && !key.mouseSlot) {
+            D2D1_POINT_2F origin{};
+            if (auto* layout = CenteredKeyLabel(key.label, labelSize, inner, origin)) {
+                rt->DrawTextLayout(origin, layout, brush);
+                return;
+            }
+        }
+#endif
+        const float width = static_cast<float>(inner.right - inner.left);
+        const float height = static_cast<float>(inner.bottom - inner.top);
+        if (IDWriteTextLayout* layout = LabelLayout(key.label, labelSize, width, height, key.mouseSlot)) {
+            rt->DrawTextLayout(D2D1::Point2F(static_cast<float>(inner.left), static_cast<float>(inner.top)), layout,
+                brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
 }
 
 void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& key, DWORD now)
@@ -1096,6 +1335,49 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
     // One DPI query per key (or none when the caller supplies it per frame).
     const UINT dpi = key.dpi ? key.dpi : WinUtil_GetDpiForWindowCompat(key.dpiWindow);
 
+    BoundIconEntry entries[4]{};
+    const int iconCount = realKey ? CollectDisplayedIconsByHid(hid, entries) : 0;
+    const auto plan = PrepareKeyPaint(rc, notch, dpi, iconCount, realKey ? v01 : 0.0f);
+
+    if (key.mouseSlot) {
+        const D2D1_RECT_F face{rc.left + 0.65f, rc.top + 0.65f, rc.right - 0.65f, rc.bottom - 0.65f};
+        const float radius = std::min(face.right - face.left, face.bottom - face.top) * 0.21f;
+        const auto bounds = D2D1::RoundedRect(face, radius, radius);
+        const bool active = v01 > 0.0f;
+        const bool wheel = MouseBind_IsWheelHid(hid);
+        if (active) {
+            if (auto* fill = Brush(rt, Rgb(UiTheme::Color_Accent(), wheel ? 0.40f : v01 * 0.40f))) {
+                const bool partial = wheel && v01 < 1.0f;
+                if (partial) {
+                    const float fillTop = face.bottom - (face.bottom - face.top) * v01;
+                    rt->PushAxisAlignedClip(D2D1::RectF(face.left, fillTop, face.right, face.bottom),
+                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                }
+                rt->FillRoundedRectangle(bounds, fill);
+                if (partial) rt->PopAxisAlignedClip();
+            }
+        }
+
+        COLORREF outline = LerpColor(UiTheme::Color_Border(), UiTheme::Color_TextMuted(), 0.34f);
+        if (key.selected) outline = RGB(255, 170, 90);
+        else if (active) outline = LerpColor(outline, UiTheme::Color_Accent(), wheel ? v01 : 1.0f);
+        if (auto* stroke = Brush(rt, Rgb(outline)))
+            rt->DrawRoundedRectangle(bounds, stroke, 1.0f);
+        if (key.dropHover > 0.0f) {
+            if (auto* glow = Brush(rt, Rgb(RGB(60, 200, 120)))) {
+                glow->SetOpacity(key.dropHover);
+                rt->DrawRoundedRectangle(bounds, glow, 1.6f);
+                glow->SetOpacity(1.0f);
+            }
+        }
+
+        RECT content = rc;
+        InflateRect(&content, -2, -1);
+        if (!IsRectEmpty(&content))
+            DrawKeyContents(rt, key, plan, entries, iconCount, content, static_cast<float>(plan.labelPx));
+        return;
+    }
+
     float selT = 0.0f, flashAlpha = 0.0f;
     if (realActual && halljoy::keycode::IsSupported(actualHid)) {
         SelAnim_Notify(actualHid, key.selected, now);
@@ -1106,9 +1388,6 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
         flashAlpha = ImpactAnim_GetAlpha(actualHid, now);
     }
 
-    BoundIconEntry entries[4]{};
-    const int iconCount = realKey ? CollectDisplayedIconsByHid(hid, entries) : 0;
-    const auto plan = PrepareKeyPaint(rc, notch, dpi, iconCount, realKey ? v01 : 0.0f);
 
     // Everything for this key stays inside its own contour. Only the selection
     // glow (strokes up to 7 px wide) and compound shapes reach outside the
@@ -1207,18 +1486,7 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
         inner.left += notch.x;
     }
 
-    // If the key is too small for an icon, preserve the original empty face.
-    if (iconCount > 0) {
-        DrawBoundIcons(rt, plan, entries);
-    } else if (key.label && *key.label) {
-        const float size = (float)plan.labelPx;
-        const float w = (float)(inner.right - inner.left), h = (float)(inner.bottom - inner.top);
-        if (IDWriteTextLayout* layout = LabelLayout(key.label, size, w, h)) {
-            rt->DrawTextLayout(D2D1::Point2F((float)inner.left, (float)inner.top), layout,
-                Brush(rt, Rgb(key.disabled ? UiTheme::Color_TextMuted() : UiTheme::Color_Text())),
-                D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        }
-    }
+    DrawKeyContents(rt, key, plan, entries, iconCount, inner, static_cast<float>(plan.labelPx));
 
     if (realKey && realActual && halljoy::keycode::IsStandardHid(actualHid) && IsDigitalDownByHid(actualHid)) {
         DrawDigitalIndicatorAA(rt, dpi, inner);
@@ -1231,19 +1499,23 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
             DrawGear(rt, dpi, inner, key.selected, actualHid, now);
     }
 
-    if (key.dropHover) {
-        const RECT& r = plan.hover;
-        rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-        if (notch.x) {
-            const auto points = KeyShape_Points(r, POINT{ notch.x, notch.y - 2 * plan.hoverInset });
-            if (ID2D1PathGeometry* path = Polygon(points.data(), (int)points.size(), 0.0f)) {
-                rt->DrawGeometry(path, Brush(rt, Rgb(RGB(60, 200, 120))), 3.0f);
-                path->Release();
+    if (key.dropHover > 0.0f) {
+        if (auto* glow = Brush(rt, Rgb(RGB(60, 200, 120)))) {
+            glow->SetOpacity(key.dropHover);
+            const RECT& r = plan.hover;
+            rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            if (notch.x) {
+                const auto points = KeyShape_Points(r, POINT{notch.x, notch.y - 2 * plan.hoverInset});
+                if (ID2D1PathGeometry* path = Polygon(points.data(), static_cast<int>(points.size()), 0.0f)) {
+                    rt->DrawGeometry(path, glow, 3.0f);
+                    path->Release();
+                }
+            } else {
+                rt->DrawRectangle(RectF(r), glow, 3.0f);
             }
-        } else {
-            rt->DrawRectangle(RectF(r), Brush(rt, Rgb(RGB(60, 200, 120))), 3.0f);
+            rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            glow->SetOpacity(1.0f);
         }
-        rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE); // crisp 3 px outline only
     }
 
     if (outerLayer) { rt->PopLayer(); outerLayer->Release(); }
@@ -1252,6 +1524,26 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
 }
 
 #if defined(HALLJOY_RUST_MAPPING)
+static bool TestMouseBindingLabels()
+{
+    for (const wchar_t* text : {L"LMB", L"MMB", L"RMB", L"W+", L"W-", L"X1", L"X2"}) {
+        for (const float width : {12.0f, 18.0f, 25.0f, 40.0f}) {
+            for (const float height : {14.0f, 20.0f, 28.0f}) {
+                auto* layout = LabelLayout(text, 16.0f, width, height, true);
+                DWRITE_TEXT_METRICS metrics{};
+                if (!layout || FAILED(layout->GetMetrics(&metrics)) ||
+                    metrics.widthIncludingTrailingWhitespace > width || metrics.height > height ||
+                    metrics.lineCount != 1) {
+                    std::fprintf(stderr, "MOUSE_BINDING_LABEL=FAIL text=%ls box=%.0fx%.0f size=%.2fx%.2f\n",
+                        text, width, height, metrics.widthIncludingTrailingWhitespace, metrics.height);
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 static bool TestKeyPaintPlan()
 {
     const bool previous = g_rustKeyPaint;
@@ -1316,6 +1608,45 @@ static bool TestKeyPaintPixels()
         return SUCCEEDED(result);
     };
 
+    if (ok) {
+        for (const wchar_t* label : {L"A", L"Enter", L"Ф", L"←"}) {
+            for (const LONG sampleHeight : {21, 22, 38}) {
+                for (const LONG sampleWidth : {15, 25, 26, 61}) {
+                    KeyboardRenderKey key{};
+                    key.dpi = 96;
+                    key.rc = {9, 8, 9 + sampleWidth, 8 + sampleHeight};
+                    key.label = label;
+                    ok &= paint(key, 1031, false);
+                    std::memcpy(reference.data(), bits, sizeof(reference));
+                    ok &= paint(key, 1031, true);
+                    ok &= std::memcmp(reference.data(), bits, sizeof(reference)) == 0;
+                }
+            }
+        }
+        D2D1_POINT_2F origin{};
+        auto* layout = CenteredKeyLabel(L"A", 12.0f, RECT{0, 0, 30, 30}, origin);
+        ok &= layout && layout == CenteredKeyLabel(L"A", 12.0f, RECT{0, 0, 40, 35}, origin);
+    }
+    if (ok) {
+        KeyboardRenderKey wheel{};
+        wheel.rc = {10, 10, 50, 50};
+        wheel.dpi = 96;
+        wheel.hid = wheel.actualHid = kMouseBindHidWheelUp;
+        wheel.mouseSlot = true;
+
+        constexpr size_t top = 20 * width + 30;
+        constexpr size_t bottom = 45 * width + 30;
+        const auto* pixels = static_cast<const uint32_t*>(bits);
+        wheel.v01 = 0.0f;
+        ok &= paint(wheel, 1031, true);
+        const auto background = pixels[top];
+        wheel.v01 = 0.25f;
+        ok &= paint(wheel, 1031, true);
+        ok &= pixels[top] == background && pixels[bottom] != background;
+        wheel.v01 = 1.0f;
+        ok &= paint(wheel, 1031, true);
+        ok &= pixels[top] != background && pixels[bottom] != background;
+    }
     for (const POINT notch : {POINT{}, POINT{17, 34}}) {
         if (!ok) break;
         KeyboardRenderKey key{};
@@ -1324,7 +1655,8 @@ static bool TestKeyPaintPixels()
         key.notch = notch;
         key.label = L"Enter";
         key.hid = key.actualHid = 40;
-        key.selected = key.dropHover = true;
+        key.selected = true;
+        key.dropHover = 1.0f;
         constexpr float depths[] = {0.0f, 0.015f, 0.351f, 1.0f, 0.0f};
         for (const float depth : depths) {
             key.v01 = depth;
@@ -1345,6 +1677,35 @@ static bool TestKeyPaintPixels()
         g_impactActive[key.hid] = g_impactWasFull[key.hid] = false;
     }
     g_rustKeyPaint = previous;
+    if (ok) {
+        const auto pixel = [bits](int x, int y) {
+            return static_cast<const uint32_t*>(bits)[y * width + x];
+        };
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        KeyboardRender_DrawHousingD2D(target, {12, 12, 78, 82}, 5.0f, 1.0f);
+        ok &= SUCCEEDED(target->EndDraw());
+        GdiFlush();
+        const auto halo = pixel(9, 45);
+        ok &= (halo >> 24) > 0 && ((halo >> 16) & 255) > (halo & 255);
+        ok &= pixel(45, 50) == 0 && (pixel(15, 45) >> 24) < (halo >> 24);
+
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        const RECT mouse{20, 7, 62, 90};
+        const bool layered = KeyboardRender_PushMouseLayerD2D(target, mouse, 0.6f, true);
+        KeyboardRender_DrawMouseShellD2D(target, mouse, 1.0f);
+        if (layered) target->PopLayer();
+        const HRESULT rendered = target->EndDraw();
+        ok &= layered && SUCCEEDED(rendered);
+        GdiFlush();
+        bool outside = false;
+        for (int y = mouse.top; y < mouse.bottom; ++y) {
+            const auto haloPixel = pixel(mouse.left - 1, y);
+            outside |= (haloPixel & 255) > ((haloPixel >> 16) & 255);
+        }
+        ok &= outside && pixel(41, 50) == 0;
+    }
     if (target) {
         KeyboardRender_ReleaseTargetResources(target);
         target->Release();
@@ -1355,11 +1716,115 @@ static bool TestKeyPaintPixels()
     return ok;
 }
 
+static bool TestPreviewBindingChanges()
+{
+    BindingsSnapshot saved{};
+    Bindings_Capture(saved);
+    int styles[4]{};
+    for (int pad = 0; pad < 4; ++pad) styles[pad] = Bindings_GetPadStyleVariant(pad);
+    Bindings_Apply({});
+    constexpr uint16_t key = halljoy::keycode::kCount - 1;
+    BindAction actions[25]{};
+    auto collect = [&](int pad) { return BindingActions_CollectByHidForPad(pad, key, actions, 25); };
+    bool ok = collect(0) == 0;
+    for (int a = 0; a < 4; ++a) {
+        Bindings_SetAxisMinusForPad(0, static_cast<Axis>(a), key);
+        Bindings_SetAxisPlusForPad(0, static_cast<Axis>(a), key);
+        ok &= collect(0) == 2 * a + 2;
+    }
+    Bindings_SetTriggerForPad(0, Trigger::LT, key);
+    Bindings_SetTriggerForPad(0, Trigger::RT, key);
+    ok &= collect(0) == 10;
+    for (int b = 0; b < 15; ++b) Bindings_AddButtonHidForPad(0, static_cast<GameButton>(b), key);
+    ok &= collect(0) == 25 && BindingActions_CollectByHidForPad(0, key, nullptr, 3) == 3;
+    for (unsigned i = 0; i < 25; ++i) ok &= static_cast<unsigned>(actions[i]) == i;
+    DisplayedBinding visible[4]{};
+    ok &= BindingActions_Visible(key, 1, 0, BindAction::Axis_LX_Plus, visible) == 3
+        && visible[1].action == BindAction::Axis_LY_Minus;
+    Bindings_ClearHidForPad(0, key);
+    ok &= collect(0) == 0;
+    Bindings_AddButtonHidForPad(1, GameButton::Y, key);
+    ok &= collect(1) == 1 && actions[0] == BindAction::Btn_Y;
+    Bindings_RemovePadAndCompact(0, 2);
+    ok &= collect(1) == 0 && collect(0) == 1 && actions[0] == BindAction::Btn_Y;
+    Bindings_RemoveButtonHidForPad(0, GameButton::Y, key);
+    ok &= collect(0) == 0;
+    BindingsSnapshot buttons{};
+    buttons.buttons[0][14][key / 64] = 1ULL << (key % 64);
+    Bindings_Apply(buttons);
+    ok &= collect(0) == 1 && actions[0] == BindAction::Btn_DR;
+    Bindings_Apply({});
+    ok &= collect(0) == 0;
+    Bindings_Apply(saved);
+    for (int pad = 0; pad < 4; ++pad) Bindings_SetPadStyleVariant(pad, styles[pad]);
+    return ok;
+}
+
+static bool TestBindingLandingAndHover()
+{
+    BindingsSnapshot saved{};
+    Bindings_Capture(saved);
+    Bindings_Apply({});
+    const bool padsEnabled = Backend_GetVirtualGamepadsEnabled();
+    Backend_SetVirtualGamepadsEnabled(true);
+    Bindings_AddButtonHidForPad(0, GameButton::A, 4);
+    Bindings_AddButtonHidForPad(0, GameButton::B, 4);
+    const auto landings = g_landingBindings;
+    KeyboardRender_SetLandingBinding(BindingLandingOwner::Palette, 4, 0, BindAction::Btn_A);
+    BoundIconEntry icons[4]{};
+    bool ok = CollectDisplayedIconsByHid(4, icons) == 2 && icons[0].landing && !icons[1].landing;
+    KeyboardRender_SetLandingBinding(BindingLandingOwner::Key, 4, 0, BindAction::Btn_B);
+    ok &= CollectDisplayedIconsByHid(4, icons) == 2 && icons[0].landing && icons[1].landing;
+    KeyboardRender_SetLandingBinding(BindingLandingOwner::Palette, 0, 0, {});
+    ok &= CollectDisplayedIconsByHid(4, icons) == 2 && !icons[0].landing && icons[1].landing;
+    Bindings_AddButtonHidForPad(0, GameButton::Y, 5);
+    KeyboardRender_SetLandingBinding(BindingLandingOwner::Swap, 5, 0, BindAction::Btn_Y);
+    ok &= CollectDisplayedIconsByHid(5, icons) == 1 && icons[0].landing;
+    KeyboardRender_SetLandingBinding(BindingLandingOwner::Key, 0, 0, {});
+    ok &= CollectDisplayedIconsByHid(4, icons) == 2 && !icons[0].landing && !icons[1].landing;
+    ok &= CollectDisplayedIconsByHid(5, icons) == 1 && icons[0].landing;
+    g_landingBindings = landings;
+    Bindings_Apply(saved);
+    Backend_SetVirtualGamepadsEnabled(padsEnabled);
+
+    const auto oldA = g_dropHover[4], oldB = g_dropHover[5];
+    g_dropHover[4] = g_dropHover[5] = {};
+    KeyboardRender_RetargetDropHover(4, true, 1000);
+    const float lit = KeyboardRender_DropHoverAlpha(4, 1020);
+    ok &= lit > 0.0f && lit < 1.0f;
+    KeyboardRender_RetargetDropHover(4, false, 1020);
+    KeyboardRender_RetargetDropHover(5, true, 1020);
+    ok &= KeyboardRender_DropHoverAlpha(4, 1020) == lit &&
+        KeyboardRender_DropHoverAlpha(4, 1059) < lit && KeyboardRender_DropHoverAlpha(5, 1059) == 1.0f &&
+        KeyboardRender_DropHoverAlpha(4, 1179) > 0.0f && KeyboardRender_DropHoverAlpha(4, 1180) == 0.0f;
+    g_dropHover[4] = oldA;
+    g_dropHover[5] = oldB;
+    std::printf("BINDING_LANDING_AND_HOVER=%s\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 bool KeyboardRender_TestLivePreviewResize()
 {
+    if (!TestPreviewBindingChanges() || !TestBindingLandingAndHover()) return false;
     return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyLivePreview", [] {
-        if (!TestKeyPaintPlan() || !TestKeyPaintPixels()) return false;
+        if (!TestMouseBindingLabels() || !TestKeyPaintPlan() || !TestKeyPaintPixels()) return false;
         constexpr uint16_t hid = 4;
+        // A saved override starts its gear on the first paint. No UI timer
+        // is needed for either transition to finish, even across DWORD wrap.
+        constexpr DWORD beforeWrap = 0xffffff00u;
+        const auto oldMode = g_gearMode[hid];
+        const auto oldOverride = g_lastOverride[hid];
+        const auto oldTick = g_gearStartTick[hid];
+        g_lastOverride[hid] = 0;
+        GearAnim_NotifyOverrideState(hid, true, beforeWrap);
+        bool expired = GearAnim_Active(hid, 743u) && !GearAnim_Active(hid, 744u);
+        GearAnim_NotifyOverrideState(hid, false, 800u);
+        expired &= GearAnim_Active(hid, 959u) && !GearAnim_Active(hid, 960u);
+        g_gearMode[hid] = oldMode;
+        g_lastOverride[hid] = oldOverride;
+        g_gearStartTick[hid] = oldTick;
+        if (!expired) return false;
+
         const DWORD start = 1000;
         ImpactAnim_NotifyValue(hid, 1.0f, start);
         const float initial = ImpactAnim_GetAlpha(hid, start);
@@ -1479,7 +1944,9 @@ void KeyboardRender_DrawKey(const DRAWITEMSTRUCT* dis, uint16_t hid, bool select
     key.label = text;
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0, 0, 0));
-    KeyboardRender_DrawKeyD2D(target, key, KeyboardRender_AnimationTick());
+    const DWORD now = KeyboardRender_AnimationTick();
+    key.dropHover = KeyboardRender_DropHoverAlpha(key.actualHid, now);
+    KeyboardRender_DrawKeyD2D(target, key, now);
     if (target->EndDraw() == D2DERR_RECREATE_TARGET) {
         KeyboardRender_ReleaseTargetResources(target);
         target->Release();

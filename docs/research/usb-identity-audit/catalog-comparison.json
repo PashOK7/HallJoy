@@ -343,6 +343,32 @@
           "record": "12010002000000409a370918180501020001"
         }
       ]
+    },
+    {
+      "board": 2853,
+      "vid": 14234,
+      "pid": 6153,
+      "decision": "approved: official stock USB descriptor, analog handler replay and exact SyncHUB layout",
+      "evidence": [
+        {
+          "source": ".local/research/hator-2853-20261214/2853-firmwareFile.bin",
+          "sha256": "13c7bb22d9fad05f53024696b1423555586b47ac1f794879d575dda33c440557",
+          "record": "12010002000000409a370918150501020001"
+        }
+      ]
+    },
+    {
+      "board": 2856,
+      "vid": 14234,
+      "pid": 6153,
+      "decision": "approved: official stock USB descriptor, analog handler replay and exact SyncHUB layout",
+      "evidence": [
+        {
+          "source": ".local/research/hator-2853-20261214/2856-firmwareFile.bin",
+          "sha256": "ef1483f37f84ed0a44fee64f6f54e5f20fc4b7bb9bc71f6419e4fc2f2f7a79fa",
+          "record": "12010002000000409a370918100501020001"
+        }
+      ]
     }
   ]
 }

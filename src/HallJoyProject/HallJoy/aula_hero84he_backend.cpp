@@ -14,7 +14,11 @@
 #include "physical_analog_state.h"
 #include "aula_hero84he_factory.h"
 #include "aula_hero_family.h"
+#include "bindings.h"
 #include "configured_xusb_builder.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_aula.h"
+#endif
 #include "native_layout_state.h"
 #include "support_log.h"
 #include "generated/layout_pipeline/identities.h"
@@ -24,6 +28,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <cwctype>
 #include <mutex>
 #include <process.h>
@@ -47,6 +53,109 @@ constexpr std::array<std::uint16_t, 84> kPositions{
      29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,  55,  56, 57,
      58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 95, 98, 99, 100, 101, 102, 103}};
 constexpr std::array<std::uint16_t, 5> kMovement{{30, 43, 44, 45, 70}};
+constexpr std::uint64_t kHero84Uuid = 0x110000000005ull;
+bool UsesSavedRange() { return g_model->uuid == kHero84Uuid; }
+
+class Hero84TravelTrace
+{
+    static constexpr std::size_t kCapacity = 2048;
+
+    struct Sample
+    {
+        std::uint64_t time;
+        std::uint32_t session;
+        std::uint16_t position, adc, released, bottom;
+        float depth;
+        bool scannerLock;
+    };
+
+    std::array<Sample, 256> last_{};
+    std::uint32_t session_ = 0;
+    SRWLOCK lock_ = SRWLOCK_INIT;
+    std::array<Sample, kCapacity> pending_{};
+    std::size_t first_ = 0, count_ = 0;
+    std::uint64_t overwritten_ = 0;
+    std::atomic<std::uint64_t> busy_{0};
+
+public:
+    void BeginSession() noexcept
+    {
+        ++session_;
+        last_.fill({});
+    }
+
+    void Record(const hero::DirectSample& input, std::uint16_t released,
+                std::uint16_t bottom, float depth, std::uint64_t now) noexcept
+    {
+        auto& last = last_[input.position];
+        const bool changedState = (depth > 0) != (last.depth > 0)
+            || (depth >= 1.0f) != (last.depth >= 1.0f)
+            || (input.current == 0) != (last.adc == 0)
+            || input.scannerLock != last.scannerLock;
+        const auto interval = depth > 0 ? 32u : 250u;
+        if (last.session && !changedState &&
+            (input.current == last.adc || now - last.time < interval))
+            return;
+
+        if (!TryAcquireSRWLockExclusive(&lock_))
+        {
+            busy_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        last = {now, session_, input.position, input.current, released, bottom, depth, input.scannerLock};
+        if (count_ == kCapacity)
+        {
+            pending_[first_] = last;
+            first_ = (first_ + 1) % kCapacity;
+            ++overwritten_;
+        }
+        else
+        {
+            pending_[(first_ + count_) % kCapacity] = last;
+            ++count_;
+        }
+        ReleaseSRWLockExclusive(&lock_);
+    }
+
+    template<typename Emit>
+    void Drain(Emit emit) noexcept
+    {
+        std::array<Sample, kCapacity> batch;
+        AcquireSRWLockExclusive(&lock_);
+        const auto count = count_;
+        const auto overwritten = overwritten_;
+        const auto busy = busy_.exchange(0, std::memory_order_relaxed);
+        for (std::size_t i = 0; i < count; ++i)
+            batch[i] = pending_[(first_ + i) % kCapacity];
+        first_ = count_ = 0;
+        overwritten_ = 0;
+        ReleaseSRWLockExclusive(&lock_);
+
+        char line[256];
+        if (overwritten || busy)
+        {
+            sprintf_s(line, "evidence.hero84.trace_loss overwritten=%llu busy=%llu", overwritten, busy);
+            emit(line);
+        }
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto& sample = batch[i];
+            sprintf_s(line, "evidence.hero84.travel session=%u sample_ms=%llu position=%u raw_adc=%u "
+                            "saved_released=%u saved_bottom=%u depth=%.9g published=%u scanner_lock=%u",
+                sample.session, sample.time, unsigned(sample.position), unsigned(sample.adc),
+                unsigned(sample.released), unsigned(sample.bottom), double(sample.depth),
+                unsigned(sample.adc != 0), unsigned(sample.scannerLock));
+            emit(line);
+        }
+    }
+};
+
+Hero84TravelTrace g_hero84TravelTrace;
+
+void FlushHero84TravelTrace() noexcept
+{
+    g_hero84TravelTrace.Drain([](const char* line) noexcept { SupportLog_Evidence(line, false); });
+}
 
 struct Handle
 {
@@ -118,8 +227,11 @@ std::array<std::uint16_t,256> FactoryMap() {
 }
 auto kFactoryAt=FactoryMap();
 bool Remapped() { return halljoy::native_layout::UsesRemapping(g_layoutToken.load()); }
-std::array<std::atomic<std::uint16_t>, 256> g_top{}, g_bottom{};
-std::atomic<std::uint16_t> g_cursor{1};
+#if !defined(HALLJOY_RUST_MAPPING)
+struct HallJoyHeroTravel { std::uint16_t top, bottom, milli; };
+#endif
+// Travel state belongs to the USB worker. Teardown clears it after join.
+std::array<HallJoyHeroTravel, 256> g_travel{};
 std::mutex g_service, g_activeLock, g_wakeLock; // g_wakeLock: Notify vs Start/Stop
 HANDLE g_thread = nullptr, g_wake = nullptr, g_active = INVALID_HANDLE_VALUE;
 
@@ -329,14 +441,8 @@ void Clear()
     g_last.store(0);
     for (auto& has : g_has) has.store(false);
     for (auto& demand : g_demand) demand.store(0);
-    for (std::size_t i = 0; i < 256; ++i)
-    {
-        g_hidAt[i].store(0);
-
-        g_top[i].store(0);
-        g_bottom[i].store(0);
-
-    }
+    for (auto& hid : g_hidAt) hid.store(0);
+    g_travel.fill({});
 }
 bool Identity(Session &s)
 {
@@ -395,65 +501,163 @@ bool Map(Session &s)
     }
     return InstallMap(assignments);
 }
-std::size_t Plan(std::array<std::uint16_t, hero::kMaxPositions> *out)
+bool SetSavedRange(const hero::SavedRange& range)
 {
-    if (!out)
-        return 0;
-    std::size_t n = 0;
-    const auto add = [&](std::uint16_t p) {
-        if (!p || n == out->size())
-            return;
-        for (std::size_t i = 0; i < n; ++i)
-            if ((*out)[i] == p)
-                return;
-        (*out)[n++] = p;
-    };
-    for (auto p : kMovement)
-        add(p);
-    const ULONGLONG now = GetTickCount64();
-    const auto first = g_cursor.fetch_add(1);
-    for (std::size_t offset = 0; offset < 255 && n < out->size(); ++offset)
-    {
-        const std::size_t p = (static_cast<std::size_t>(first) + offset - 1) % 255 + 1;
-        const auto hid = Remapped() ? g_hidAt[p].load() : kFactoryAt[p];
-        const auto demand = hid ? g_demand[hid].load() : 0;
-        if (demand && now >= demand && now - demand <= kDemandMs)
-            add(static_cast<std::uint16_t>(p));
-    }
-    return n;
+    auto& travel = g_travel[range.position];
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_hero84_set_range(&travel, range.released, range.bottom);
+#else
+    travel = {};
+    if (!range.bottom || range.released > 0x7fff || range.released <= range.bottom + 32u)
+        return false;
+    travel.top = range.released;
+    travel.bottom = range.bottom;
+    return true;
+#endif
 }
-void Publish(const hero::DirectSample &x)
+
+void ReadSavedRanges(Session& session)
 {
-    if (x.position >= kFactoryAt.size() || !kFactoryAt[x.position] || !x.current)
+    using Batch = std::array<std::uint16_t, hero::kMaxPositions>;
+    std::uint32_t count = 0, failures = 0;
+    std::uint16_t lowestBottom = 0xffff, highestBottom = 0;
+    const auto keys = g_model->keys;
+    for (std::size_t base = 0; base < keys.size() && !g_stop.load(); base += hero::kMaxPositions)
+    {
+        Batch positions{};
+        const auto size = std::min(hero::kMaxPositions, keys.size() - base);
+        for (std::size_t i = 0; i < size; ++i)
+            positions[i] = keys[base + i].position;
+        hero::Report query{}, reply{};
+        std::uint32_t rtt = 0;
+        std::array<hero::SavedRange, hero::kMaxPositions> ranges{};
+        if (!hero::BuildSavedRangeRead(positions.data(), size, &query) ||
+            !session.Exchange(query, &reply, &rtt, [&](const hero::Report& packet) {
+                return hero::ParseSavedRangeResponse(packet, positions.data(), size, &ranges);
+            }))
+        {
+            ++failures;
+            continue;
+        }
+        for (std::size_t i = 0; i < size; ++i)
+            if (SetSavedRange(ranges[i]))
+            {
+                ++count;
+                lowestBottom = std::min(lowestBottom, ranges[i].bottom);
+                highestBottom = std::max(highestBottom, ranges[i].bottom);
+            }
+    }
+    SupportLog_Event("hero84.saved_scale", count, SupportLog_Data(
+        (std::uint32_t(count ? lowestBottom : 0) << 16) | highestBottom));
+    if (count != keys.size())
+        SupportLog_Event("hero84.saved_scale_unavailable",
+            static_cast<std::uint32_t>(keys.size() - count), SupportLog_Data(failures));
+}
+
+using PollBatch = std::array<std::uint16_t, hero::kMaxPositions>;
+struct PollSchedule
+{
+    std::array<std::uint16_t, 256> bound{};
+    std::size_t boundCount = 0;
+#if defined(HALLJOY_RUST_MAPPING)
+    HallJoyHeroSchedule schedule{};
+#else
+    std::size_t boundCursor = 0;
+    std::uint16_t previewCursor = 1;
+#endif
+
+    void RefreshBindings(bool remapped)
+    {
+        boundCount = 0;
+        for (const auto& key : g_model->keys)
+        {
+            const auto hid = remapped ? g_hidAt[key.position].load() : key.hid;
+            if (hid && Bindings_IsHidBound(hid))
+                bound[boundCount++] = key.position;
+        }
+#if !defined(HALLJOY_RUST_MAPPING)
+        if (boundCursor >= boundCount)
+            boundCursor = 0;
+#endif
+    }
+
+    std::size_t Plan(PollBatch& batch, ULONGLONG now, bool remapped)
+    {
+#if defined(HALLJOY_RUST_MAPPING)
+        static_assert(hero::kMaxPositions == 9);
+        std::array<std::uint8_t, 256> requested{};
+        for (const auto& key : g_model->keys)
+        {
+            const auto hid = remapped ? g_hidAt[key.position].load() : key.hid;
+            const auto demand = hid ? g_demand[hid].load() : 0;
+            requested[key.position] = demand && now >= demand && now - demand <= kDemandMs;
+        }
+        return halljoy_hero_poll_plan_v1(&schedule, bound.data(), boundCount,
+            requested.data(), batch.data());
+#else
+        std::size_t count = 0;
+        if (boundCount)
+        {
+            // Reserve room for preview even when several pads bind more keys.
+            const auto budget = std::min(boundCount, kMovement.size());
+            while (count < budget)
+            {
+                batch[count++] = bound[boundCursor];
+                boundCursor = (boundCursor + 1) % boundCount;
+            }
+        }
+        else
+        {
+            for (const auto position : kMovement)
+                batch[count++] = position;
+        }
+
+        for (unsigned examined = 0; examined < 255 && count < batch.size(); ++examined)
+        {
+            const auto position = previewCursor;
+            previewCursor = position % 255 + 1;
+            const auto hid = remapped ? g_hidAt[position].load() : kFactoryAt[position];
+            const auto demand = hid ? g_demand[hid].load() : 0;
+            const auto end = batch.begin() + count;
+            if (demand && now >= demand && now - demand <= kDemandMs &&
+                std::find(batch.begin(), end, position) == end)
+                batch[count++] = position;
+        }
+        return count;
+#endif
+    }
+};
+void Publish(const hero::DirectSample &x, Hero84TravelTrace* trace = nullptr)
+{
+    if (x.position >= kFactoryAt.size() || !kFactoryAt[x.position])
         return;
-    const auto raw = x.current;
     const auto position = x.position;
-    auto top = g_top[position].load();
-    if (!top || raw > top)
+    auto& travel = g_travel[position];
+    if (!x.current)
     {
-        top = raw;
-        g_top[position].store(top);
+        if (trace) trace->Record(x, travel.top, travel.bottom, 0.0f, GetTickCount64());
+        return;
     }
-    auto bottom = g_bottom[position].load();
-    if (!bottom || raw < bottom)
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto depth = halljoy_hero84_travel_depth(&travel, x.current, UsesSavedRange());
+#else
+    if (!UsesSavedRange())
     {
-        bottom = raw;
-        g_bottom[position].store(bottom);
+        travel.top = std::max(travel.top, x.current);
+        if (!travel.bottom || x.current < travel.bottom)
+            travel.bottom = x.current;
     }
-    std::uint16_t milli = 0;
-    // Firmware exports episode-minimum with current; its scanner path and the
-    // related family implementation both indicate pressing reduces raw value.
-    // Until an observed span exists, fail neutral rather than assume a range.
-    if (top > bottom + 32 && raw < top)
-    {
-        const auto span = static_cast<std::uint32_t>(top - bottom);
-        milli = static_cast<std::uint16_t>(std::min<std::uint32_t>(1000, ((top - raw) * 1000u + span / 2u) / span));
-        if (milli < 8)
-            milli = 0;
-    }
+    const auto span = static_cast<std::uint32_t>(travel.top - travel.bottom);
+    const auto descent = static_cast<std::uint32_t>(
+        travel.top - std::clamp(x.current, travel.bottom, travel.top));
+    const auto scaled = span > 32 ? (descent * 1000u + span / 2u) / span : 0u;
+    travel.milli = (scaled <= 8 || (!travel.milli && scaled < 12)) ? 0 : static_cast<std::uint16_t>(scaled);
+    const auto depth = travel.milli / 1000.0f;
+#endif
     const auto now=GetTickCount64();
-    g_physical.Publish(static_cast<std::uint8_t>(position), milli, now);
-    g_factory.Publish(static_cast<std::uint8_t>(position), milli, now);
+    g_physical.PublishDepth(static_cast<std::uint8_t>(position), depth, now);
+    g_factory.PublishDepth(static_cast<std::uint8_t>(position), depth, now);
+    if (trace) trace->Record(x, travel.top, travel.bottom, depth, now);
 }
 bool Run(const Candidate &c)
 {
@@ -479,17 +683,34 @@ bool Run(const Candidate &c)
         g_connected.store(false);
         return false;
     }
+    Hero84TravelTrace* trace = nullptr;
+    if (UsesSavedRange())
+    {
+        ReadSavedRanges(s);
+        trace = &g_hero84TravelTrace;
+        trace->BeginSession();
+        SupportLog_SetHero84EvidenceProvider(FlushHero84TravelTrace);
+    }
     g_lastLoggedStage.store(0);
     SupportLog_Event("hero84.session_ready", g_mapped.load(), SupportLog_Data(c.attributes.VersionNumber));
     DebugLog_Write(L"[aula.hero84.production] session begin path_hash=%016llX "
-                   L"allowed=82/01,83,94/02 poll=selected outstanding=1",
-                   static_cast<unsigned long long>(HashPath(c.path)));
+                   L"saved_scale=%u poll=selected outstanding=1",
+                   static_cast<unsigned long long>(HashPath(c.path)), static_cast<unsigned>(UsesSavedRange()));
     auto next = Clock::now();
     std::uint32_t failures = 0;
+    PollSchedule schedule;
+    ULONGLONG refreshBindingsAt = 0;
     while (!g_stop.load())
     {
-        std::array<std::uint16_t, hero::kMaxPositions> positions{};
-        const auto count = Plan(&positions);
+        const auto nowMs = GetTickCount64();
+        const bool remapped = Remapped();
+        if (nowMs >= refreshBindingsAt)
+        {
+            schedule.RefreshBindings(remapped);
+            refreshBindingsAt = nowMs + 32;
+        }
+        PollBatch positions{};
+        const auto count = schedule.Plan(positions, nowMs, remapped);
         hero::Report q{}, r{};
         std::uint32_t us = 0;
         std::array<hero::DirectSample, hero::kMaxPositions> samples{};
@@ -508,7 +729,7 @@ bool Run(const Candidate &c)
         {
             failures = 0;
             for (std::size_t i = 0; i < count; ++i)
-                Publish(samples[i]);
+                Publish(samples[i], trace);
             g_last.store(GetTickCount64());
             ++g_ok;
         }
@@ -627,7 +848,7 @@ bool Start()
         g_wake = nullptr;
         return false;
     }
-    DebugLog_Write(L"[aula.hero84.production.start] worker=%u experimental=1", id);
+    DebugLog_Write(L"[aula.hero84.production.start] worker=%u", id);
     return true;
 }
 halljoy::lifecycle::StopResult Stop(halljoy::lifecycle::GenerationId generation)
@@ -681,6 +902,9 @@ bool Owns(std::uint16_t hid)
     // Ownership is a session property; a stale sample must not fall back to digital input.
     return (Remapped() ? g_physical : g_factory).Owns(hid);
 }
+float GetDepth(std::uint16_t hid) {
+    return Owns(hid) ? (Remapped() ? g_physical : g_factory).ReadDepth(hid, GetTickCount64(), kFreshMs).value : 0.0f;
+}
 std::uint16_t Get(std::uint16_t hid)
 {
     return Owns(hid) ? (Remapped() ? g_physical : g_factory).Read(hid, GetTickCount64(), kFreshMs).milli : 0;
@@ -706,8 +930,9 @@ void Telemetry(NativeAnalogBackendTelemetry *out)
     out->lastUpdateAgeMs =
         last && now >= last ? static_cast<std::uint32_t>(std::min<ULONGLONG>(0xffffffffull, now - last)) : 0;
     _snwprintf_s(out->status, _countof(out->status), _TRUNCATE,
-                 UiText(L"AULA HERO family experimental: 82/01 + 83 + read-only 94/02; "
-                 L"adaptive observed range"));
+                 out->verifiedLayoutToken == halljoy::hero_family::models[0].token
+                     ? UiText(L"AULA HERO84 HE uses saved sensor ranges")
+                     : UiText(L"AULA HERO: 82/01 + 83 + read-only 94/02; adaptive observed range"));
 }
 } // namespace
 
@@ -716,7 +941,7 @@ const NativeAnalogBackendDescriptor &AulaHero84He_GetNativeBackendDescriptor()
     static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,
                                                  sizeof(NativeAnalogBackendDescriptor),
                                                  "aula-hero84he-9402-experimental",
-                                                 L"AULA HERO family (experimental native analogue)",
+                                                 L"AULA HERO",
                                                  NativeAnalogProtocol::AulaHero84He,
                                                  NativeAnalogStartPhase::BeforeUap,
                                                  NativeAnalogBackendFlag_PolledTransport |
@@ -729,7 +954,8 @@ const NativeAnalogBackendDescriptor &AulaHero84He_GetNativeBackendDescriptor()
                                                  &Connected,
                                                  &Owns,
                                                  &Get,
-                                                 &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_physical : g_factory).Observations(sink); }};
+                                                 &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_physical : g_factory).Observations(sink); },
+                                                 nullptr, &GetDepth};
     return d;
 }
 
@@ -740,6 +966,13 @@ bool AulaHero84He_TestPublication(int* failedLine) {
     struct Reset { bool enabled=halljoy::native_layout::enabled.load(); std::uint64_t token=halljoy::native_layout::activeToken.load();
         ~Reset(){g_connected.store(false);Clear();halljoy::native_layout::enabled.store(enabled);halljoy::native_layout::activeToken.store(token);} } reset;
     Clear();
+    g_model = &halljoy::hero_family::models[0];
+    const auto seedSavedRanges = [] {
+        for (const auto& key : g_model->keys)
+            if (!SetSavedRange({key.position, 10000, 5000})) return false;
+        return SetSavedRange({43, 12000, 6000});
+    };
+    if (!seedSavedRanges()) return fail(__LINE__);
     g_hidAt[30].store(26);g_hidAt[43].store(26);g_has[26].store(true);
     g_physical.Bind(30,26);g_physical.Bind(43,26);
     const auto token=halljoy::layout_identity::Token("aula-hero84", "110000000005");
@@ -772,7 +1005,7 @@ bool AulaHero84He_TestPublication(int* failedLine) {
     for (const auto& key : halljoy::hero84::factory) assignments[key.position]=key.hid;
     assignments[55]=0x00020000; assignments[72]=0x0D000000;
     assignments[30]=4; assignments[43]=4; assignments[53]=0x02000001;
-    if (!InstallMap(assignments)) return fail(__LINE__);
+    if (!InstallMap(assignments) || !seedSavedRanges()) return fail(__LINE__);
     g_connected.store(true);
     halljoy::native_layout::activeToken.store(token);
     if (!Owns(0x409) || !Owns(0xE1) || Owns(0x34)) return fail(__LINE__);
@@ -786,14 +1019,94 @@ bool AulaHero84He_TestPublication(int* failedLine) {
     if (Get(4)!=0) return fail(__LINE__);
     if (Get(0x34)!=1000) return fail(__LINE__);
     if (!halljoy::native_layout::Read(token).complete) return fail(__LINE__);
-    std::array<bool,256> requested{};
-    for (const auto& key:halljoy::hero84::factory) if (!Owns(key.hid)) return fail(__LINE__);
-    for (unsigned pass=0;pass<255;++pass) {
-        std::array<std::uint16_t,hero::kMaxPositions> request{};
-        const auto count=Plan(&request);
-        for (std::size_t i=0;i<count;++i) requested[request[i]]=true;
+    for (const auto& key : halljoy::hero84::factory)
+        if (!Owns(key.hid)) return fail(__LINE__);
+    constexpr std::array<std::uint16_t, 4> arrows{74, 75, 76, 77};
+    const auto planTime = GetTickCount64();
+    for (const bool prioritizeArrows : {false, true})
+    {
+        PollSchedule schedule;
+        if (prioritizeArrows)
+        {
+            std::copy(arrows.begin(), arrows.end(), schedule.bound.begin());
+            schedule.boundCount = arrows.size();
+        }
+        for (unsigned cycle = 0; cycle < 3; ++cycle)
+        {
+            std::array<bool, 256> requested{};
+            for (unsigned pass = 0; pass < 20; ++pass)
+            {
+                PollBatch request{};
+                const auto count = schedule.Plan(request, planTime, false);
+                const auto end = request.begin() + count;
+                if (prioritizeArrows)
+                    for (const auto position : arrows)
+                        if (std::find(request.begin(), end, position) == end) return fail(__LINE__);
+                for (auto it = request.begin(); it != end; ++it)
+                    requested[*it] = true;
+            }
+            for (const auto& key : halljoy::hero84::factory)
+                if (!requested[key.position]) return fail(__LINE__);
+        }
     }
-    for (const auto& key:halljoy::hero84::factory) if (!requested[key.position]) return fail(__LINE__);
+    PollSchedule crowded;
+    crowded.boundCount = 10;
+    std::copy_n(kPositions.begin(), crowded.boundCount, crowded.bound.begin());
+    std::array<bool, 256> prioritySeen{}, previewSeen{};
+    for (unsigned pass = 0; pass < 20; ++pass)
+    {
+        PollBatch request{};
+        const auto count = crowded.Plan(request, planTime, false);
+        if (count != request.size()) return fail(__LINE__);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto position = request[i];
+            if (i < kMovement.size()) prioritySeen[position] = true;
+            else previewSeen[position] = true;
+        }
+        if (pass == 1)
+            for (std::size_t i = 0; i < crowded.boundCount; ++i)
+                if (!prioritySeen[crowded.bound[i]]) return fail(__LINE__);
+    }
+    for (const auto& key : halljoy::hero84::factory)
+        if (!prioritySeen[key.position] && !previewSeen[key.position]) return fail(__LINE__);
+    // Exercise the same numeric evidence emitted by Open log, for an unbound
+    // position, a press/release, and a zero ADC that the input path discards.
+    Hero84TravelTrace trace;
+    trace.BeginSession();
+    Publish({75, 10000, 0, false}, &trace);
+    Publish({75, 10000, 0, false}, &trace);
+    Publish({75, 5000, 0, false}, &trace);
+    Publish({75, 9960, 0, false}, &trace);
+    Publish({75, 0, 0, true}, &trace);
+    unsigned traceLines = 0;
+    bool traceMatches = true;
+    const auto verifyTravel = [&](const char* line) noexcept {
+        const char* expected[] = {
+            "position=75 raw_adc=10000 saved_released=10000 saved_bottom=5000 depth=0 published=1 scanner_lock=0",
+            "position=75 raw_adc=5000 saved_released=10000 saved_bottom=5000 depth=1 published=1 scanner_lock=0",
+            "position=75 raw_adc=9960 saved_released=10000 saved_bottom=5000 depth=0 published=1 scanner_lock=0",
+            "position=75 raw_adc=0 saved_released=10000 saved_bottom=5000 depth=0 published=0 scanner_lock=1",
+        };
+        traceMatches &= traceLines < std::size(expected) &&
+            strstr(line, "evidence.hero84.travel session=1 sample_ms=") &&
+            strstr(line, expected[traceLines]);
+        ++traceLines;
+    };
+    trace.Drain(verifyTravel);
+    if (!traceMatches || traceLines != 4) return fail(__LINE__);
+    trace.Drain(verifyTravel);
+    if (traceLines != 4) return fail(__LINE__);
+
+    // A real release must clear publication even if the next sample jitters.
+    Publish({75, 10000, 0, false}); Publish({75, 5000, 0, false});
+    if (Get(0x51) != 1000) return fail(__LINE__);
+    Publish({75, 9960, 0, false}); Publish({75, 9955, 0, false});
+    if (Get(0x51) != 0) return fail(__LINE__);
+    Publish({75, 9967, 0, false}); Publish({75, 9970, 0, false});
+    if (Get(0x51) != 0) return fail(__LINE__);
+    Publish({75, 7500, 0, false});
+    if (Get(0x51) != 500) return fail(__LINE__);
 
     for (unsigned bit=0;bit<8;++bit)
         if (halljoy::hero84::DecodeAssignment(0x10000u<<bit)!=0xE0+bit) return fail(__LINE__);
@@ -806,7 +1119,9 @@ bool AulaHero84He_TestPublication(int* failedLine) {
             assignments[key.position]=key.hid==0x409 ? 0x0D000000 : key.hid;
             if(key.hid>=224 && key.hid<=231) assignments[key.position]=0x10000u<<(key.hid-224);
         }
-        if(!InstallMap(assignments))return fail(__LINE__);
+        if (!InstallMap(assignments)) return fail(__LINE__);
+        if (UsesSavedRange() && !seedSavedRanges()) return fail(__LINE__);
+        if (UsesSavedRange() && !SetSavedRange({43, 10000, 5000})) return fail(__LINE__);
         g_connected.store(true);halljoy::native_layout::activeToken.store(model.token);
         if(!halljoy::native_layout::Read(model.token).complete || g_mapped.load()!=model.keys.size()) return fail(__LINE__);
         for(const auto& key:model.keys) {

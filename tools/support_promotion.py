@@ -108,11 +108,18 @@ def parse_sheet(paths):
 
 def notice_device(value, key):
     group, token, pid, *board = value.split(":")
-    require(len(board) <= 1 and re.fullmatch("[0-9a-fA-F]{1,16}", token)
-            and re.fullmatch("[0-9a-fA-F]{4}", pid), "Use GROUP:TOKEN:HEX_PID[:DECIMAL_BOARD]")
+    require(len(board) <= 2 and re.fullmatch("[0-9a-fA-F]{1,16}", token)
+            and re.fullmatch("[0-9a-fA-F]{4}", pid)
+            and (not board or board[0].isdecimal())
+            and (len(board) < 2 or re.fullmatch("[0-9a-fA-F]{4}", board[1])),
+            "Use GROUP:TOKEN:HEX_PID[:DECIMAL_BOARD[:HEX_VID]]")
+    if group == "RongYuanStream":
+        require(board, "RongYuanStream needs a verified board number")
     device = dict(token=f"{int(token,16):016X}", pid=int(pid, 16), brand=key[0], model=key[1])
     if board:
         device["board"] = int(board[0])
+    if len(board) == 2:
+        device["vid"] = int(board[1], 16)
     return group, device
 
 
@@ -149,9 +156,15 @@ def update_notices(data, key, confirmed, trials, reviewed):
                             for old in route.get(other_field, [])), "The same route cannot be both Supported and a trial")
             entries = route.setdefault(field, [])
             matches = [old for old in entries if (old["token"], old["pid"]) == (device["token"], device["pid"])]
-            require(not matches or matches == [device], f"Notice route already belongs to another entry: {value}")
-            if not matches:
-                entries.append(device)
+            # Revisions can share a runtime predicate. Keep each reviewed
+            # identity for the profile audit without crossing model boundaries.
+            if device in matches:
+                continue
+            require(not matches or (name == "RongYuanStream" and "vid" in device and
+                    all(model_key(old) == key and old.get("vid") == device["vid"] and
+                        old.get("board") is not None and old["board"] != device["board"]
+                        for old in matches)), f"Notice route already belongs to another entry: {value}")
+            entries.append(device)
     for group in owners:
         group["models"] = [row for row in group["models"] if model_key(row) != key]
     return sorted({group["id"] for group in owners} | {value.split(":", 1)[0].split("/", 1)[0] for value in confirmed + trials})

@@ -12,19 +12,34 @@ const EFFECTS: [&str; 7] = [
     "glassRimLight",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct Settings {
-    tick: u64,
-    accent: u32,
-    label_color: u32,
-    flags: u32,
-    strengths: [u32; EFFECTS.len()],
-    refresh_ms: u32,
-    top_down: u32,
-    raw_depth: u32,
-    font: u32,
-    label_size: u32,
-    shadow: u32,
+    pub tick: u64,
+    pub accent: u32,
+    pub label_color: u32,
+    pub flags: u32,
+    pub strengths: [u32; EFFECTS.len()],
+    pub refresh_ms: u32,
+    pub top_down: u32,
+    pub raw_depth: u32,
+    pub font: u32,
+    pub label_size: u32,
+    pub shadow: u32,
+}
+
+pub struct LayoutKey<'a> {
+    pub label: &'a str,
+    pub hid: u16,
+    pub rect: [u32; 4],
+    pub notch: [u32; 2],
+    pub raw: u32,
+    pub output: u32,
+}
+
+enum Label<'a> {
+    Utf8(&'a str),
+    Utf16(&'a [u16]),
 }
 
 #[derive(Default)]
@@ -61,13 +76,22 @@ fn color(out: &mut impl Write, rgb: u32) -> io::Result<()> {
     )
 }
 
-fn label(out: &mut impl Write, utf16: &[u16]) -> io::Result<()> {
-    let chars = char::decode_utf16(utf16.iter().copied());
-    // The Windows serializer returned an empty label on invalid UTF-16.
-    if chars.clone().any(|entry| entry.is_err()) {
-        return Ok(());
+fn label(out: &mut impl Write, value: Label<'_>) -> io::Result<()> {
+    match value {
+        Label::Utf8(text) => escape_label(out, text.chars()),
+        Label::Utf16(text) => {
+            let chars = char::decode_utf16(text.iter().copied());
+            // Preserve the Windows behavior for invalid UTF-16 labels.
+            if chars.clone().any(|entry| entry.is_err()) {
+                return Ok(());
+            }
+            escape_label(out, chars.flatten())
+        }
     }
-    for ch in chars.flatten() {
+}
+
+fn escape_label(out: &mut impl Write, chars: impl Iterator<Item = char>) -> io::Result<()> {
+    for ch in chars {
         match ch {
             '"' => out.write_all(br#"\""#)?,
             '\\' => out.write_all(br#"\\"#)?,
@@ -82,6 +106,57 @@ fn label(out: &mut impl Write, utf16: &[u16]) -> io::Result<()> {
 }
 
 fn write_state(out: &mut impl Write, settings: &Settings, keys: &Keys) -> io::Result<()> {
+    write_keys(
+        out,
+        settings,
+        (0..keys.count).map(|index| {
+            let mut key = Key::default();
+            (keys.read)(keys.context, index, &mut key);
+            let text = if key.label_len == 0 {
+                &[]
+            } else {
+                // The FFI caller keeps the immutable UTF-16 labels alive for this call.
+                unsafe { slice::from_raw_parts(key.label, key.label_len) }
+            };
+            (key, Label::Utf16(text))
+        }),
+    )
+}
+
+pub fn write_layout_state<'a>(
+    out: &mut impl Write,
+    settings: &Settings,
+    keys: impl IntoIterator<Item = LayoutKey<'a>>,
+) -> io::Result<()> {
+    write_keys(
+        out,
+        settings,
+        keys.into_iter().map(|key| {
+            let [x, y, w, h] = key.rect;
+            let [notch_w, notch_y] = key.notch;
+            let state = Key {
+                hid: u32::from(key.hid),
+                row: y / 40,
+                x,
+                y,
+                w,
+                h,
+                notch_w,
+                notch_y,
+                raw: key.raw,
+                output: key.output,
+                ..Key::default()
+            };
+            (state, Label::Utf8(key.label))
+        }),
+    )
+}
+
+fn write_keys<'a>(
+    out: &mut impl Write,
+    settings: &Settings,
+    keys: impl Iterator<Item = (Key, Label<'a>)>,
+) -> io::Result<()> {
     let fill = if settings.top_down != 0 {
         "top-down"
     } else {
@@ -116,18 +191,12 @@ fn write_state(out: &mut impl Write, settings: &Settings, keys: &Keys) -> io::Re
     )?;
     color(out, settings.label_color)?;
     out.write_all(br#"},"keys":["#)?;
-    for index in 0..keys.count {
-        let mut key = Key::default();
-        (keys.read)(keys.context, index, &mut key);
+    for (index, (key, text)) in keys.enumerate() {
         if index != 0 {
             out.write_all(b",")?;
         }
         out.write_all(br#"{"label":""#)?;
-        if key.label_len != 0 {
-            label(out, unsafe {
-                slice::from_raw_parts(key.label, key.label_len)
-            })?;
-        }
+        label(out, text)?;
         write!(
             out,
             r#"","hid":{},"row":{},"y":{},"x":{},"w":{},"h":{}"#,
@@ -213,4 +282,18 @@ mod tests {
             )
         );
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_overlay_refresh_interval_v1(requested: i32) -> i32 {
+    requested.clamp(1, 250)
+}
+
+#[cfg(test)]
+#[test]
+fn overlay_defaults_to_display_driven_fetches_and_accepts_saved_intervals() {
+    assert_eq!(halljoy_overlay_refresh_interval_v1(0), 1);
+    assert_eq!(halljoy_overlay_refresh_interval_v1(8), 8);
+    assert_eq!(halljoy_overlay_refresh_interval_v1(100), 100);
+    assert_eq!(halljoy_overlay_refresh_interval_v1(251), 250);
 }

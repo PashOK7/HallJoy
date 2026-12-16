@@ -206,6 +206,17 @@ void Close(std::uintptr_t port) {
     (void)midiOutClose(reinterpret_cast<HMIDIOUT>(port));
 #endif
 }
+// Port ownership depends only on the destination. A velocity edit affects
+// future attacks and must not interrupt a sounding chord or reopen WinMM.
+bool SameDestination(const Profile& a, const Profile& b) noexcept {
+    return &a == &b || (a.enabled == b.enabled && a.port == b.port);
+}
+bool RetainsVoices(const Profile& a, const Profile& b) noexcept {
+    return SameDestination(a, b) && a.attackMilli == b.attackMilli &&
+        a.releaseMilli == b.releaseMilli && a.noiseMilli == b.noiseMilli &&
+        a.depthPressure == b.depthPressure && a.keys == b.keys && a.qwerty == b.qwerty;
+}
+
 void SetState(MidiOutputState next, unsigned error = 0) noexcept {
     if (state.exchange(next) != next || errorCode.load() != error) {
         errorCode.store(error);
@@ -300,7 +311,7 @@ const WorkerApi kWorkerApi{
     [](void* raw) {
         const auto& host = *static_cast<WinmmWorkerContext*>(raw);
         return host.current != host.event.config &&
-            (!host.current || !SamePerformance(*host.current, *host.event.config));
+            (!host.current || !SameDestination(*host.current, *host.event.config));
     },
     [](void* raw) {
         auto& host = *static_cast<WinmmWorkerContext*>(raw);
@@ -404,7 +415,7 @@ unsigned __stdcall Worker(void* context) noexcept {
                 if (pending.config) event = std::exchange(pending, {});
                 // Recheck immediately before I/O; Panic invalidates every queued old attack.
                 if (event.epoch != epoch.load(std::memory_order_acquire)) continue;
-                if (!current || !SamePerformance(*current, *event.config)) {
+                if (!current || !SameDestination(*current, *event.config)) {
                     close(); current = event.config; nextRetry = 0;
                 }
                 if (!current->enabled) { SetState(MidiOutputState::Disabled); continue; }
@@ -674,16 +685,20 @@ void MidiOutput_Tick(Input (*read)(void*, std::uint16_t), void* context,
 #if defined(HALLJOY_MIDI_OUTPUT_TEST)
     ++testTicks;
 #endif
-    if (producerConfig && !SamePerformance(*config, *producerConfig)) MidiOutput_Panic();
+    // Published profiles are immutable. Compare key maps only on replacement.
+    const bool profileChanged = producerConfig != config;
+    const bool reset = profileChanged && producerConfig && !RetainsVoices(*config, *producerConfig);
+    if (reset) MidiOutput_Panic();
     const auto value = epoch.load(std::memory_order_acquire);
-    if (!producerConfig || !SamePerformance(*config, *producerConfig) || producerEpoch != value) {
+    if (!producerConfig || reset || producerEpoch != value) {
         engine.Reset([&](std::uint32_t message) { (void)Push(work, config, value, message); });
         work.observed.Reset([&](std::uint32_t message) { (void)Push(work, config, value, message); });
         work.controls = {};
         work.history->Discard();
         if (!Push(work, config, value, 0)) return;
-        producerConfig = config; producerEpoch = value;
+        producerEpoch = value;
     }
+    if (profileChanged) producerConfig = config;
     const auto nowUs=halljoy::observation::NowUs();
     AttackCaptureContext capture{work.velocityTrace.get(),value,nowUs};
     const AttackSink diagnostics{&capture,&CaptureAttack};

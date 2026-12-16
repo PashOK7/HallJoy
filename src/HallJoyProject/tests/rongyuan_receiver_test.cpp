@@ -66,7 +66,8 @@ struct Fake {
 };
 int main(){
   for(unsigned scenario=0;scenario<18;++scenario)assert(tester_cases::StreamFirstRfCase(scenario));
-  for(unsigned scenario=0;scenario<12;++scenario)assert(tester_cases::StreamFirstRfCase(scenario,true));
+  for(auto model:{tester_cases::StreamFirstModel::Fun60Max,tester_cases::StreamFirstModel::Tk75Tmr})
+    for(unsigned scenario=0;scenario<12;++scenario)assert(tester_cases::StreamFirstRfCase(scenario,model));
   assert(!FeatureReadShape(64,0) && !FeatureReadShape(65,0));
   for(unsigned n:{0u,1u,63u,66u,100u})assert(FeatureReadShape(n,0)==1);
   for(unsigned n:{64u,65u})assert(FeatureReadShape(n,1)==2);

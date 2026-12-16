@@ -375,4 +375,120 @@ three positive and eight negative scenarios covering all 68 mask positions,
 first zero sample, independent depth, simultaneous held keys, release,
 unsubscription and exact ANSI identity. Native and profile gates passed.
 The compiled catalog audit confirms the WIN68 Standard ANSI preset.
-The first live run on the reported unit remains pending.
+The first test on the reported unit failed at the travel descriptor, before
+the stream was enabled. See the follow-up below.
+
+### WIN68 travel query correction, 2026-12-04
+
+The tester's HallJoy 1.6.19.0 export (2026-12-02 21:23:24 UTC,
+SHA-256 `d16d5579e3026bcd968284544e42b57b2d5ea255c02aa1b007740b551e266a76`)
+records a matching 64-byte `FF1B:0091` collection. Shared and exclusive
+interrupt opens succeeded and returned a firmware identity in the SI2828
+profile. Both received a rejected `21/04` reply. Both control-write trials
+opened but did not get a valid travel descriptor. The export has no
+subscription and zero sources. Its privacy mode did not preserve the rejected
+descriptor bytes, so it cannot identify the precise failed field.
+
+Two differences from the [official Standard configurator](https://hed.aulacn.com/)
+are addressed for the exact SI2828 route:
+
+- In the official `agreement.min.js?v=1781169884280` (`readMaxTriggerTravel`
+  and the live unsubscribe path, SHA-256
+  `33a1811b27bf9361ca917d7e75f3d4454e5e10a531324bb3193841be12b7b13e`),
+  the query and unsubscribe put `18` in Windows wire byte 5. The old
+  HallJoy requests left it at zero.
+- For a full report with ID 1, opcode `21` and subtype `04`, the official
+  decoder reads the scale at fixed offsets and does not consult the declared
+  length. The WIN68 Rust decoder follows those offsets. It still requires a
+  full 64-byte transport report and a plausible device-reported maximum
+  (`32..10000`). A zero byte in a nonzero two-byte maximum is valid. Other
+  W669 products retain the previous request and reply policy.
+
+The [independent WIN68 capture](https://github.com/MrWhosNexus/Aether-HE/issues/20)
+([attachment](https://github.com/user-attachments/files/31014493/board-win68he-20260812-232853.json),
+SHA-256 `4d0907f61a6ed58f499894f333c994cc608fbb9d1a3434393b994eba1fa2e981`)
+contains 505 physical `21/01` reports with the same 64-byte envelope and
+both declared lengths `03` and `05`. There are 59 zero-depth reports
+and 65 distinct matrix positions. It contains no `21/04` descriptor and
+cannot establish the maximum or the response-length value on the tester's unit.
+
+The [official SI2828HEARGB V3.14.30 updater](https://hed.aulacn.com/config/firmware/GD278CKB_W669KBSI_SI2828HEARGB_V31430.zip)
+was acquired for offline analysis (archive SHA-256
+`bee0541b925d508a3c8e56652b85baeb18369242142cc8a3fe6bcb3e032feb4e`;
+embedded 256 KiB image at EXE file offset `0x2CFE08`, SHA-256
+`56df11f56f323c89ce59884150310ba0201768a48d38f7c9bfe96ebf76868561`).
+Bounded Thumb replay entered the handler at `0x080118B6`, intercepted the
+outbound queue at `0x08010D82`, and stopped at function return. It does not
+model USB or the sensor scanner. The `21/04` branch at `0x08011A06` returns
+`01 21 00 00 00 06 04 54 01 01 01 08` for both request lengths, with no
+writes outside the stack. The `21/02` and `21/03` branches at `0x08011998`
+and `0x080119E0` set and clear exactly the 22-byte RAM mask at `0x2000E86C`.
+This verifies reversible control for that image and shows that a missing
+request length alone cannot explain the failure on this particular firmware.
+The tester's installed version remains unknown. No firmware was flashed or
+used as a substitute for the device's reported range.
+
+The production session still checks identity and transport, opens the shared
+interrupt path first, uses the official 68-position ANSI map and the existing
+reversible subscription, and waits for a valid mapped sample before publishing
+connected status and the automatic layout. Zero is a valid first sample. The
+ordinary support log records the actual range, descriptor length, and query,
+wait, sample and cleanup outcomes without logging key input or full reports.
+The executable replay covers both short and zero declared reply lengths as
+reconstructed variations, a zero maximum refusal, connection after a live
+sample, independent keys, release and unsubscribe. The new framing awaits a
+rerun on the tester's physical keyboard.
+
+On 2026-12-04 live readback of `Main!A155:C157` confirmed AULA / WIN 68 HE /
+`Implemented; awaiting hardware testing` in row 156. The strict dropdown is
+present. B156:C156 are effectively yellow (RGB `1, 0.9019608, 0.6392157`).
+The README, compatibility table and native experimental notice agree.
+
+The sole Rust working EXE (`build/bin/RustMapping/Release/x64/HallJoy.exe`)
+was built and verified on 2026-12-04. SHA-256
+`b28a61ace70e4d8a4e16f66410284cd955f868281d5f3d3afd3cd6922ad7142e`.
+The exact-image tester delivery gate passed all 33 registered families. The
+WIN68 receipt records three positive and eight negative scenarios, all 68
+physical channels, vendor framing, short declared length, connection after
+a sample, multikey, release, cleanup and automatic ANSI layout. The four Rust
+unit tests and the standalone C++ protocol suite also passed.
+
+### WIN68 Standard Supported, 2026-12-05
+
+Owner approved Supported for the wired ANSI AULA WIN 68 HE Standard. Scope is
+USB `2E3C:C365`, W669, `SI2828HEARGB` or `SI2828KZHEARGB`, including the existing
+exact HID-name fallback with full transport and travel proof. The 68-position
+factory layout remains selected automatically after the first valid sample.
+HallJoy suppresses the experimental notice for that verified route. This
+status applies to the implemented Windows path. The Linux W669 session is
+pending. No new physical run was performed.
+
+Readback of `Main!C156` confirmed `Supported` and preserved the strict dropdown
+and adjacent rows. B156:C156 match the green base and effective color
+`0.65882355, 0.8666667, 0.70980394`. The compiled layout and live Sheet audit
+passed for 107 Supported entries. The notice audit passed for 283 yellow rows.
+
+The working EXE passed 36 tester delivery contracts. The WIN68 replay covers
+three positive and eight negative cases, including all 68 mask positions,
+first sample, layout selection, independent analog input, release and cleanup.
+It also checks the absence of the experimental notice during a valid session.
+Installed `build/bin/Release/x64/HallJoy.exe` SHA-256
+`cf2b6f7861b36f2a949bbeb861b5bc17c04bde015e61dfdeb0396ff6137af773`.
+
+### Linux host integration
+
+The Linux source uses the Windows W669 identity table and factory matrices
+with the shared Rust decoder. USB `2E3C:C365` and the `FF1B:0091` collection
+must agree with both 64-byte numbered report directions before the worker
+opens the vendor path. The opened path is checked again. The worker tries
+interrupt output and may repeat the read-only proof using control output.
+It holds the chosen handle through subscription and streams only processed
+travel events. The disable command is attempted after every enable attempt.
+
+WIN68 uses the physical map. Other known firmware profiles accept a complete
+live assignment map or retain the factory map when metadata is unavailable.
+Unknown firmware requires a complete explicit map and valid range proof.
+The Linux source includes fixtures for Windows product identities, report
+framing, independent presses and releases, partial map responses, and uncertain
+enable cleanup. The Linux build and execution of these fixtures are deferred
+to the shared migration verification pass.

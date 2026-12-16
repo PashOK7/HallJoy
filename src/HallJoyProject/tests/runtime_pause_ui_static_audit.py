@@ -38,9 +38,9 @@ state_handler = subpages.split("if (msg == WM_APP_ENGINE_RUNTIME_STATE_CHANGED)"
 assert "CustomPageSurface_MarkDirty" in state_handler
 assert "InvalidateRect(g_hPageGlobal, nullptr, FALSE)" not in ui
 assert 'L"Resume HallJoy"' in subpages and 'L"Paused"' in subpages
-assert "x + S(hWnd, 210), y + S(hWnd, 32)" in subpages
+assert "int engineWidth = S(hWnd, 210)" in subpages and "engine.Place(engineWidth)" in subpages
 assert "Live diagnostics: Gamepad Tester" not in subpages
-assert 'SetTimer(hWnd, GLOBAL_PAUSE_PULSE_TIMER, 33, nullptr)' in subpages
+assert 'pausePulseFrames.Start(hWnd, GLOBAL_PAUSE_PULSE_TIMER, 33)' in subpages
 assert 'IsIconic(GetAncestor(hWnd, GA_ROOT))' in subpages
 assert 'IntersectRect(&intersection, &client, &glow)' in subpages
 pulse = subpages.split('if (st && wParam == GLOBAL_PAUSE_PULSE_TIMER)', 1)[1].split('if (st && wParam == TOAST_TIMER_ID)', 1)[0]

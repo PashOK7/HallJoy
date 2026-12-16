@@ -35,7 +35,7 @@ static inline float hjo_rational(const hjo_curve *c, float t, const float p[4]) 
 static inline float hjo_curve_apply(const hjo_curve *c, float raw) {
     float x = isfinite(raw) ? hjo_clamp(raw, 0, 1) : 0;
     if (c->invert) x = 1.0f - x;
-    if (x < c->x[0]) return 0;
+    if (x == 0.0f || x < c->x[0]) return 0;
     if (x > c->x[3]) return c->y[3];
     if (c->linear) {
         const unsigned i = x <= c->x[1] ? 0 : (x <= c->x[2] ? 1 : 2);

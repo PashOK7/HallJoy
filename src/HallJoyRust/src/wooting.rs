@@ -56,9 +56,32 @@ fn to_milli(depth: u16, full_scale: u32) -> u16 {
     ((u32::from(depth) * 1000 + full_scale / 2) / full_scale) as u16
 }
 
-fn decode(vendor: u16, product: u16, protocol: Protocol, report: &[u8]) -> Option<Frame> {
+fn decode_raw(vendor: u16, product: u16, protocol: Protocol, report: &[u8]) -> Option<Frame> {
     // Match UAP's Windows receiveReport: discard the report-ID byte when zero.
     let payload = report.strip_prefix(&[0]).unwrap_or(report);
+    decode_payload(vendor, product, protocol, payload)
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+pub fn input_payload(vendor: u16, product: u16, usage_page: u16, payload: &[u8]) -> Option<crate::Depths> {
+    let protocol = protocol(vendor, product, usage_page)?;
+    Some(normalize(decode_payload(vendor, product, protocol, payload)?, protocol))
+}
+
+fn scale(protocol: Protocol) -> u32 {
+    match protocol { Protocol::V1 => 255, Protocol::V2 => 1023 }
+}
+
+fn normalize(raw: Frame, protocol: Protocol) -> crate::Depths {
+    let full = scale(protocol) as f32;
+    raw.map(|value| f32::from(value) / full)
+}
+
+fn decode(vendor: u16, product: u16, protocol: Protocol, report: &[u8]) -> Option<Frame> {
+    decode_raw(vendor, product, protocol, report).map(|frame| frame.map(|value| to_milli(value, scale(protocol))))
+}
+
+fn decode_payload(vendor: u16, product: u16, protocol: Protocol, payload: &[u8]) -> Option<Frame> {
     if payload.len() < 2 {
         return None;
     }
@@ -72,7 +95,7 @@ fn decode(vendor: u16, product: u16, protocol: Protocol, report: &[u8]) -> Optio
                 }
                 if ordinary_code(code) {
                     // Early firmware can report a key twice. Its last sample wins.
-                    frame[usize::from(code)] = to_milli(u16::from(record[2]), 255);
+                    frame[usize::from(code)] = u16::from(record[2]);
                 }
             }
         }
@@ -84,7 +107,7 @@ fn decode(vendor: u16, product: u16, protocol: Protocol, report: &[u8]) -> Optio
                 }
                 let code = (u16::from((record[2] >> 2) & 0x0f) << 8) | u16::from(record[1]);
                 let raw = (u16::from(record[3]) << 2) | u16::from(record[2] >> 6);
-                let depth = to_milli(raw, 1023);
+                let depth = raw;
                 if split && let Some(alias) = split_code(product, record[0]) {
                     let value = &mut frame[usize::from(alias)];
                     *value = (*value).max(depth);
@@ -161,6 +184,21 @@ pub unsafe extern "C" fn halljoy_wooting_decode_v1(
     1
 }
 
+/// Decodes the same full report as v1 and preserves the native depth resolution.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halljoy_wooting_decode_depth_v2(
+    vendor: u16, product: u16, usage_page: u16, report: *const u8, size: u32,
+    output: *mut crate::Depths,
+) -> u32 {
+    let Some(protocol) = protocol(vendor, product, usage_page) else { return 0 };
+    if report.is_null() || size == 0 || size as usize > MAX_HID_REPORT_BYTES { return 0; }
+    let bytes = unsafe { std::slice::from_raw_parts(report, size as usize) };
+    let Some(frame) = decode_raw(vendor, product, protocol, bytes) else { return 0 };
+    let Some(output) = (unsafe { output.as_mut() }) else { return 0 };
+    *output = normalize(frame, protocol);
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +210,19 @@ mod tests {
             (((code >> 8) as u8) << 2) | ((depth & 3) as u8) << 6,
             (depth >> 2) as u8,
         ]
+    }
+
+    #[test]
+    fn adjacent_native_levels_survive_the_collapsed_permille_boundary() {
+        let values = [22, 23].map(|raw| {
+            let report = v2_record(1, 4, raw);
+            let raw = decode_payload(WOOTING, SIXTY_HE_V2, Protocol::V2, &report).unwrap();
+            normalize(raw, Protocol::V2)[4]
+        });
+        assert_eq!(to_milli(22, 1023), to_milli(23, 1023));
+        assert_eq!(values, [22.0 / 1023.0, 23.0 / 1023.0]);
+        let output = values.map(crate::stick);
+        assert!(output[0] < output[1]);
     }
 
     #[test]

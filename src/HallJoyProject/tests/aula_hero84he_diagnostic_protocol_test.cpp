@@ -64,5 +64,23 @@ int main()
     assert(!ParseDirectResponse(directReply, keys.data() + 1, 2, &samples));
     directReply[7] = 0x01; SetChecksum(&directReply);
     assert(!ParseDirectResponse(directReply, keys.data(), 2, &samples));
+
+    Report saved{};
+    assert(BuildSavedRangeRead(keys.data(), 2, &saved));
+    assert(saved[1] == 0x94 && saved[2] == 0x05 && saved[6] == 4 && HasValidChecksum(saved));
+    assert(!BuildSavedRangeRead(duplicate.data(), duplicate.size(), &saved));
+    const std::array<std::uint8_t, 12> savedData{{
+        0x00,0x1E,0x22,0x0C,0x0D,0x5D,
+        0x00,0x2B,0x25,0x1C,0x0E,0x80}};
+    auto savedReply = Response(0x94, 0x05, savedData.data(), savedData.size());
+    std::array<SavedRange, kMaxPositions> ranges{};
+    assert(ParseSavedRangeResponse(savedReply, keys.data(), 2, &ranges));
+    assert(ranges[0].position == 30 && ranges[0].released == 8716 && ranges[0].bottom == 3421);
+    assert(ranges[1].position == 43 && ranges[1].released == 9500 && ranges[1].bottom == 3712);
+    assert(!ParseSavedRangeResponse(savedReply, keys.data() + 1, 2, &ranges));
+    assert(!ParseSavedRangeResponse(savedReply, keys.data(), 1, &ranges));
+    assert(!ParseDirectResponse(savedReply, keys.data(), 2, &samples));
+    savedReply[18] ^= 1;
+    assert(!ParseSavedRangeResponse(savedReply, keys.data(), 2, &ranges));
     return 0;
 }

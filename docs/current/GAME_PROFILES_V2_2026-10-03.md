@@ -5,6 +5,28 @@ designed to be convenient in daily use. This document records the design and
 the owner's decisions. It supersedes the behaviour section of
 `GAME_PROFILES_2026-09-27.md`. The hidden v1 page is replaced.
 
+## Windows and Linux storage, 2026-12-12
+
+The shared [catalog](../../src/HallJoyRust/src/profile_catalog.rs) reads the
+existing rule formats and writes the Windows v2 format. The limits are 512
+rules and 12 profile shortcuts. Portable exports preserve the user-visible
+name, bindings, curves, executable names and title filters. Window settings,
+keyboard layout selection and absolute game paths stay local. Keep a local
+backup of the catalog for exact restoration of paths and shortcut assignments.
+
+The two hosts share the Rust document and gamepad parser, the profile switch
+sequence, file publication and reset conflict decisions. Modern bundles own
+their bindings. A neighboring legacy bindings file must never replace them.
+Linux checks the settings and binding pair at startup and verifies original
+bytes in `recovery/` before writing repaired settings. Recovery failures
+disable profile writes for that session. The reset marker survives an
+interrupted move so the next start can resume it without replacing backups.
+
+The Linux in-session undo checkpoint covers gameplay edits since activation.
+Deletion recovery checks for conflicting names and rules. Renaming a profile
+also updates references in the game rules and shortcut catalog. Inspecting,
+duplicating and importing a profile leave the active mapping in place.
+
 ## Owner decisions (2026-10-03)
 
 - When a game loses focus (alt-tab) but keeps running, the behaviour is a

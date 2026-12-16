@@ -8,7 +8,7 @@ close = (root / 'tools/close_project_halljoy.ps1').read_text(encoding='utf-8-sig
 guard = (root / 'src/HallJoyProject/HallJoy/instance_guard.cpp').read_text(encoding='utf-8-sig')
 assert 'close_project_halljoy' not in project and 'close_project_halljoy' not in runner
 assert 'ReleaseCandidate' in build
-assert build.index('build_cpu_budget.py') < build.index('foreach ($check') < build.index('publish_halljoy_build.ps1')
+assert build.index('build_cpu_budget.py') < build.index('test_rust_image.ps1') < build.index('publish_halljoy_build.ps1')
 assert '--run $msbuild $project' in build
 assert '& $msbuild' not in build # Compilation cannot bypass the shared CPU budget.
 assert install.index('Candidate matches installed EXE') < install.index('-InspectOnly')
@@ -20,7 +20,9 @@ assert 'OpenProcess(0x1000' in identity and 'QueryFullProcessImageName' in ident
 assert 'replacement stopped' in close and '$restored.WaitForExit' in install
 full = (root / 'tools/build.ps1').read_text(encoding='utf-8-sig')
 assert full.index('if ($CheckOnly)') < full.index('build_cpu_budget.py')
-assert '--halljoy-require-no-uap' in full and '--halljoy-require-no-uap' in build
+image = (root / 'tools/test_rust_image.ps1').read_text(encoding='utf-8-sig')
+assert '--halljoy-require-no-uap' in full and '--halljoy-require-no-uap' in image
+assert '--halljoy-test-midi-rust' in image and 'foreach ($argument in $imageChecks)' in image
 assert 'Invoke-HallJoyUapIsolation' not in full and 'build_fixed_plugin.ps1' not in full
 assert '#if defined(HALLJOY_ANALOG_SIMULATOR)' in guard
 assert 'forbiddenBackend && fileOnly && !root.empty()' in guard and '.FileOnly.%016llx' in guard

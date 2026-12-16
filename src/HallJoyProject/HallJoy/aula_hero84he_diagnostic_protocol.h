@@ -6,7 +6,7 @@
 
 // Pure, allocation-free packet contract for the isolated AULA HERO84 HE
 // diagnostic.  A Report includes the HID report ID in byte zero; WebHID calls
-// expose only bytes [1..63].  No configuration or calibration builders exist.
+// expose only bytes [1..63]. All builders are read-only.
 namespace aula_hero84he_diagnostic
 {
 constexpr std::uint16_t kVendorId = 0x372E;
@@ -29,6 +29,13 @@ struct Assignment
     std::uint32_t value = 0;
 };
 
+struct SavedRange
+{
+    std::uint16_t position = 0;
+    std::uint16_t released = 0;
+    std::uint16_t bottom = 0;
+};
+
 struct DirectSample
 {
     std::uint16_t position = 0;
@@ -46,6 +53,11 @@ bool BuildAssignmentRead(std::uint8_t layer, const std::uint16_t* positions,
 // emitted by the official web client.  Callers must label it as such.
 bool BuildDirectRead(const std::uint16_t* positions, std::size_t count,
     Report* out);
+
+bool BuildSavedRangeRead(const std::uint16_t* positions, std::size_t count, Report* out);
+bool ParseSavedRangeResponse(const Report& report,
+    const std::uint16_t* expectedPositions, std::size_t expectedCount,
+    std::array<SavedRange, kMaxPositions>* ranges);
 
 bool HasValidChecksum(const Report& report);
 bool IsExpectedResponseHeader(const Report& report, std::uint8_t command,

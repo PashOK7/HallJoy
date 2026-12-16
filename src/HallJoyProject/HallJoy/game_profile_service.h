@@ -74,7 +74,7 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         RECT inner{ r.left + 1, r.top + 1, r.right - 1, r.bottom - 1 };
         FillRect(dc, &inner, UiTheme::Brush_PanelBg());
         SetBkMode(dc, TRANSPARENT); SetTextColor(dc, UiTheme::Color_Text());
-        HGDIOBJ old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+        HGDIOBJ old = SelectObject(dc, GetStockObject(SYSTEM_FONT));
         RECT tr = inner; tr.left += 14; tr.right -= 14;
         DrawTextW(dc, text.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
         SelectObject(dc, old);
@@ -277,6 +277,8 @@ inline UiMessage OnboardNotice(const std::wstring& name) {
     // Several keys on one stick direction need K4 firmware r9 (HJP2).
     bool multiKey = false;
     for (const auto& axis : bindings.axes[0]) {
+        if (axis.HasCompoundGroup())
+            return UiMessage(L"K4 onboard mode cannot combine stick keys. Use software gamepad mode.");
         for (unsigned k = 0; k < HJO_AXIS_KEYS; ++k) {
             supported &= k4_onboard::SlotForHid(axis.minusHids[k]) >= 0 && k4_onboard::SlotForHid(axis.plusHids[k]) >= 0;
             multiKey |= k > 0 && (axis.minusHids[k] != 0 || axis.plusHids[k] != 0);

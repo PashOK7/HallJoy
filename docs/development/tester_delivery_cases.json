@@ -2,14 +2,140 @@
   "schema": 1,
   "cases": [
     {
+      "id": "nuphy-air75-he-open-air75he-usb",
+      "model": "NuPhy Air75 HE ANSI with open-air75he protocol v3",
+      "argument": "--halljoy-open-air75-self-test",
+      "marker": "OPEN_AIR75_SELF_TEST",
+      "positive_cases": [
+        "all_zero_pages_with_optional_metadata_absent",
+        "multikey_shallow_full_and_release",
+        "exact_84_key_ansi_autoselect"
+      ],
+      "negative_cases": [
+        "stock_product",
+        "wrong_report_size",
+        "bootloader_identity",
+        "malformed_final_page",
+        "unsupported_protocol_version",
+        "transport_sharing_violation",
+        "cancelled_request"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "stock_product",
+          "basis": "The stock firmware shares the USB VID/PID. The exact custom product and vendor collection must be established before sending a query."
+        },
+        {
+          "condition": "wrong_report_size",
+          "basis": "Both Windows HID report buffers need the zero prefix plus the 64-byte protocol payload."
+        },
+        {
+          "condition": "bootloader_identity",
+          "basis": "The bootloader is a different USB application and cannot be polled for travel."
+        },
+        {
+          "condition": "malformed_final_page",
+          "basis": "Every physical position must have a valid depth sample before publishing a full snapshot."
+        },
+        {
+          "condition": "unsupported_protocol_version",
+          "basis": "Current decoder implements configuration protocol version 3."
+        },
+        {
+          "condition": "transport_sharing_violation",
+          "basis": "A failed HID transaction cannot prove or publish travel."
+        },
+        {
+          "condition": "cancelled_request",
+          "basis": "A cancelled session must cease polling and free analog state."
+        }
+      ],
+      "metadata_only": [
+        "release_version",
+        "reported_key_count",
+        "remaps_and_disabled_assignments",
+        "led_count",
+        "gamepad_mode"
+      ],
+      "required_receipt": {
+        "scenarios": 3,
+        "negatives": 7,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "physical_channels": 84
+      },
+      "files": [
+        "src/HallJoyRust/src/open_air75.rs",
+        "src/HallJoyProject/HallJoy/nuphy_rust_backend.cpp",
+        "src/HallJoyLinux/src/platform/vendor.rs"
+      ]
+    },
+    {
+      "id": "keychron-k3-he-and-he-8k-stock-usb",
+      "model": "Keychron K3 HE and Q-series HE 8K stock USB",
+      "argument": "--halljoy-keychron-stock-self-test",
+      "marker": "KEYCHRON_STOCK_SELF_TEST",
+      "positive_cases": [
+        "k3_byte_depth",
+        "he8k_reported_wide_range",
+        "he8k_launcher_range_fallback"
+      ],
+      "negative_cases": [
+        "wrong_matrix_position",
+        "missing_range_and_unit",
+        "incompatible_matrix_version"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_matrix_position",
+          "basis": "An A9 30 response for a different matrix position cannot establish the requested key depth."
+        },
+        {
+          "condition": "missing_range_and_unit",
+          "basis": "Without the reported axis range or the unit used for the known model range, a wide depth cannot be normalized."
+        },
+        {
+          "condition": "incompatible_matrix_version",
+          "basis": "The reviewed K3 HE and HE 8K packet layouts have different depths, and the version defines the wire format."
+        }
+      ],
+      "metadata_only": [
+        "firmware_release_string",
+        "launcher_profile_name",
+        "assignment_table"
+      ],
+      "required_receipt": {
+        "scenarios": 3,
+        "negatives": 3,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "identities": 11
+      },
+      "files": [
+        "src/HallJoyRust/src/keychron.rs",
+        "src/HallJoyRust/src/keychron_hid.rs",
+        "src/HallJoyProject/HallJoy/keychron_far_backend.cpp"
+      ]
+    },
+    {
       "id": "aula-win68-standard-c365",
       "model": "AULA WIN 68 HE Standard USB ANSI",
       "argument": "--halljoy-aula-win68-self-test",
       "marker": "AULA_WIN68_SELF_TEST",
       "positive_cases": [
         "si2828_with_unavailable_assignments",
-        "si2828kz_with_unavailable_assignments",
-        "exact_descriptor_with_no_firmware_product_reply"
+        "si2828kz_with_short_declared_travel_length",
+        "exact_descriptor_without_firmware_reply_and_zero_declared_travel_length"
       ],
       "negative_cases": [
         "wrong_collection",
@@ -22,16 +148,46 @@
         "routing_collision"
       ],
       "hard_refusals": [
-        {"condition": "wrong_collection", "basis": "The W669 transport requires the FF1B:0091 collection with full input and output reports."},
-        {"condition": "shared_pid_with_foreign_product_and_no_map", "basis": "The shared USB ID never substitutes for the WIN68 identity. Other boards still follow the existing W669 mapping requirements."},
-        {"condition": "hid_open_denied", "basis": "A denied HID open prevents sending or receiving W669 commands on that handle."},
-        {"condition": "unusable_travel_range", "basis": "Live travel requires a valid device range to normalize values without fabricating an axis position."},
-        {"condition": "identity_changed", "basis": "The worker reopens the path and must establish the same identity before enabling the live stream."},
-        {"condition": "cancelled_subscription", "basis": "Shutdown or an in-progress pause must prevent a new subscription."},
-        {"condition": "subscription_write_failed", "basis": "A failed enable write cannot establish an active analogue source."},
-        {"condition": "routing_collision", "basis": "Two HallJoy backends must not claim and concurrently control the same HID path."}
+        {
+          "condition": "wrong_collection",
+          "basis": "The W669 transport requires the FF1B:0091 collection with full input and output reports."
+        },
+        {
+          "condition": "shared_pid_with_foreign_product_and_no_map",
+          "basis": "The shared USB ID never substitutes for the WIN68 identity. Other boards still follow the existing W669 mapping requirements."
+        },
+        {
+          "condition": "hid_open_denied",
+          "basis": "A denied HID open prevents sending or receiving W669 commands on that handle."
+        },
+        {
+          "condition": "unusable_travel_range",
+          "basis": "Live travel requires a valid device range to normalize values without fabricating an axis position."
+        },
+        {
+          "condition": "identity_changed",
+          "basis": "The worker reopens the path and must establish the same identity before enabling the live stream."
+        },
+        {
+          "condition": "cancelled_subscription",
+          "basis": "Shutdown or an in-progress pause must prevent a new subscription."
+        },
+        {
+          "condition": "subscription_write_failed",
+          "basis": "A failed enable write cannot establish an active analogue source."
+        },
+        {
+          "condition": "routing_collision",
+          "basis": "Two HallJoy backends must not claim and concurrently control the same HID path."
+        }
       ],
-      "metadata_only": ["assignment_table", "assignment_count", "remaps_and_disabled_assignments", "poll_rate_response"],
+      "metadata_only": [
+        "assignment_table",
+        "assignment_count",
+        "remaps_and_disabled_assignments",
+        "poll_rate_response",
+        "travel_descriptor_declared_length"
+      ],
       "required_receipt": {
         "scenarios": 3,
         "negatives": 8,
@@ -42,9 +198,13 @@
         "cleanup": 1,
         "layout_auto": 1,
         "hardware_opened": 0,
-        "physical_channels": 68
+        "physical_channels": 68,
+        "vendor_framing": 1,
+        "short_descriptor_length": 1,
+        "connected_after_sample": 1
       },
       "files": [
+        "src/HallJoyRust/src/aula.rs",
         "src/HallJoyProject/HallJoy/aula_w669_backend.cpp",
         "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp"
       ]
@@ -118,22 +278,100 @@
       ]
     },
     {
+      "id": "gamakay-tk75-tmr-4226-rf",
+      "model": "GamaKay TK75 TMR 2.4 GHz ANSI",
+      "argument": "--halljoy-gamakay-tk75-tmr-rf-self-test",
+      "marker": "GAMAKAY_TK75_TMR_RF_SELF_TEST",
+      "positive_cases": [
+        "confirmed_stream_and_table",
+        "missing_marker_stream",
+        "malformed_table_stream",
+        "late_table_stream",
+        "table_without_interrupt",
+        "optional_metadata_failed_stream",
+        "all_physical_channels"
+      ],
+      "negative_cases": [
+        "foreign_remote_board",
+        "receiver_offline",
+        "wrong_hid_collection",
+        "cancelled_enable",
+        "wrong_receiver_or_board_pair"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_remote_board",
+          "basis": "The shared 5038 receiver may be paired with other boards. Only an exact remote 4226 answer admits the TK75 TMR route."
+        },
+        {
+          "condition": "receiver_offline",
+          "basis": "An offline receiver has no live keyboard to query and cannot publish cached depths."
+        },
+        {
+          "condition": "wrong_hid_collection",
+          "basis": "RongYuan receiver control requires MI_02 FFFF:0002 and the 65-byte request/reply feature report."
+        },
+        {
+          "condition": "cancelled_enable",
+          "basis": "A stop during an enable attempt must leave the stream flag off and publish no stale travel."
+        },
+        {
+          "condition": "wrong_receiver_or_board_pair",
+          "basis": "Neither shared receiver PID alone nor a known board paired through a different receiver establishes this route."
+        }
+      ],
+      "metadata_only": [
+        "assignment_metadata",
+        "layout_cache",
+        "feature_response_marker_with_valid_stream"
+      ],
+      "required_receipt": {
+        "scenarios": 7,
+        "negatives": 5,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "physical_channels": 81,
+        "stream_before_table": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyLinux/src/rongyuan_receiver.rs",
+        "src/HallJoyProject/HallJoy/rongyuan_receiver_client.h",
+        "src/HallJoyProject/HallJoy/rongyuan_receiver_start.h",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+      ]
+    },
+    {
       "id": "hator65-1809",
-      "model": "HATOR Skyfall 65 MAG Ultima 8K Wireless USB",
+      "model": "HATOR Skyfall 65 MAG Ultima 8K Wireless and Skyfall 80 MAG Ultra 8K USB",
       "argument": "--halljoy-hator65-wired-self-test",
       "marker": "HATOR65_WIRED_SELF_TEST",
       "positive_cases": [
         "ansi_2876",
         "ansi_2919",
         "iso_2920",
-        "missing_profile"
+        "missing_profile",
+        "ultra_2853",
+        "ultra_2856",
+        "ultra_profile_unavailable",
+        "ultra_disabled",
+        "ultra_duplicate",
+        "ultra_remap"
       ],
       "negative_cases": [
         "wrong_usb",
         "wrong_collection",
         "wrong_board",
         "input_open",
-        "invalid_travel"
+        "invalid_travel",
+        "subscription_write_failed",
+        "ultra_wrong_receiver"
       ],
       "hard_refusals": [
         {
@@ -146,7 +384,7 @@
         },
         {
           "condition": "wrong_board",
-          "basis": "Only boards 2876, 2919 and 2920 have reviewed firmware and physical maps for this USB identity."
+          "basis": "The wired USB pair is shared. Only reviewed boards 2853, 2856, 2876, 2919 and 2920 may subscribe."
         },
         {
           "condition": "input_open",
@@ -155,6 +393,14 @@
         {
           "condition": "invalid_travel",
           "basis": "Incomplete reports and out-of-range slots cannot publish analog input."
+        },
+        {
+          "condition": "subscription_write_failed",
+          "basis": "A failed enable cannot publish analog. The write may have reached the device, so the session must send disable before releasing it."
+        },
+        {
+          "condition": "ultra_wrong_receiver",
+          "basis": "The USB profile for 2853 and 2856 cannot authorize a 1804 receiver session."
         }
       ],
       "metadata_only": [
@@ -163,15 +409,18 @@
         "radio_firmware_version"
       ],
       "required_receipt": {
-        "scenarios": 4,
-        "negatives": 5,
+        "scenarios": 10,
+        "negatives": 7,
         "proof_to_subscribe": 1,
         "first_sample": 1,
         "multikey": 1,
         "release": 1,
         "cleanup": 1,
+        "uncertain_subscribe_cleanup": 1,
+        "shared_catalog_parity": 1,
         "layout_auto": 1,
-        "hardware_opened": 0
+        "hardware_opened": 0,
+        "ultra_ansi": 1
       },
       "files": [
         "src/HallJoyProject/HallJoy/hator65_wired_self_test.h",
@@ -2846,6 +3095,851 @@
       ]
     },
     {
+      "id": "monsgeek-m1-v5-tmr",
+      "model": "MonsGeek M1 V5 TMR wired ANSI and ISO (seven revisions)",
+      "argument": "--halljoy-m1-v5-tmr-self-test",
+      "marker": "M1_V5_TMR_SELF_TEST",
+      "positive_cases": [
+        "ansi_2247",
+        "ansi_2247_default_scale",
+        "ansi_2247_missing_map",
+        "ansi_2247_sparse_remap",
+        "ansi_2247_duplicate",
+        "ansi_2247_unbound",
+        "ansi_2247_malformed_map",
+        "uk_iso_2536",
+        "uk_iso_2536_default_scale",
+        "uk_iso_2536_missing_map",
+        "uk_iso_2536_sparse_remap",
+        "uk_iso_2536_duplicate",
+        "uk_iso_2536_unbound",
+        "uk_iso_2536_malformed_map",
+        "ansi_2679",
+        "ansi_2679_default_scale",
+        "ansi_2679_missing_map",
+        "ansi_2679_sparse_remap",
+        "ansi_2679_duplicate",
+        "ansi_2679_unbound",
+        "ansi_2679_malformed_map",
+        "ansi_2949",
+        "ansi_2949_default_scale",
+        "ansi_2949_missing_map",
+        "ansi_2949_sparse_remap",
+        "ansi_2949_duplicate",
+        "ansi_2949_unbound",
+        "ansi_2949_malformed_map",
+        "iso_4158",
+        "iso_4158_default_scale",
+        "iso_4158_missing_map",
+        "iso_4158_sparse_remap",
+        "iso_4158_duplicate",
+        "iso_4158_unbound",
+        "iso_4158_malformed_map",
+        "iso_4211",
+        "iso_4211_default_scale",
+        "iso_4211_missing_map",
+        "iso_4211_sparse_remap",
+        "iso_4211_duplicate",
+        "iso_4211_unbound",
+        "iso_4211_malformed_map",
+        "ansi_4212",
+        "ansi_4212_default_scale",
+        "ansi_4212_missing_map",
+        "ansi_4212_sparse_remap",
+        "ansi_4212_duplicate",
+        "ansi_4212_unbound",
+        "ansi_4212_malformed_map"
+      ],
+      "negative_cases": [
+        "ansi_2247_foreign_board",
+        "ansi_2247_bad_identity",
+        "ansi_2247_bad_scale",
+        "ansi_2247_control_open",
+        "ansi_2247_input_open",
+        "ansi_2247_control_claim",
+        "ansi_2247_input_claim",
+        "ansi_2247_enable",
+        "ansi_2247_cancel",
+        "uk_iso_2536_foreign_board",
+        "uk_iso_2536_bad_identity",
+        "uk_iso_2536_bad_scale",
+        "uk_iso_2536_control_open",
+        "uk_iso_2536_input_open",
+        "uk_iso_2536_control_claim",
+        "uk_iso_2536_input_claim",
+        "uk_iso_2536_enable",
+        "uk_iso_2536_cancel",
+        "ansi_2679_foreign_board",
+        "ansi_2679_bad_identity",
+        "ansi_2679_bad_scale",
+        "ansi_2679_control_open",
+        "ansi_2679_input_open",
+        "ansi_2679_control_claim",
+        "ansi_2679_input_claim",
+        "ansi_2679_enable",
+        "ansi_2679_cancel",
+        "ansi_2949_foreign_board",
+        "ansi_2949_bad_identity",
+        "ansi_2949_bad_scale",
+        "ansi_2949_control_open",
+        "ansi_2949_input_open",
+        "ansi_2949_control_claim",
+        "ansi_2949_input_claim",
+        "ansi_2949_enable",
+        "ansi_2949_cancel",
+        "iso_4158_foreign_board",
+        "iso_4158_bad_identity",
+        "iso_4158_bad_scale",
+        "iso_4158_control_open",
+        "iso_4158_input_open",
+        "iso_4158_control_claim",
+        "iso_4158_input_claim",
+        "iso_4158_enable",
+        "iso_4158_cancel",
+        "iso_4211_foreign_board",
+        "iso_4211_bad_identity",
+        "iso_4211_bad_scale",
+        "iso_4211_control_open",
+        "iso_4211_input_open",
+        "iso_4211_control_claim",
+        "iso_4211_input_claim",
+        "iso_4211_enable",
+        "iso_4211_cancel",
+        "ansi_4212_foreign_board",
+        "ansi_4212_bad_identity",
+        "ansi_4212_bad_scale",
+        "ansi_4212_control_open",
+        "ansi_4212_input_open",
+        "ansi_4212_control_claim",
+        "ansi_4212_input_claim",
+        "ansi_4212_enable",
+        "ansi_4212_cancel",
+        "cross_pair_or_he"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "ansi_2247_foreign_board",
+          "basis": "Shared USB IDs require an exact board reply before the factory matrix can be selected."
+        },
+        {
+          "condition": "ansi_2247_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "ansi_2247_bad_scale",
+          "basis": "An invalid precision enum or unavailable legacy firmware revision leaves travel units unknown."
+        },
+        {
+          "condition": "ansi_2247_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "ansi_2247_input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "ansi_2247_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "ansi_2247_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "ansi_2247_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "ansi_2247_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "uk_iso_2536_foreign_board",
+          "basis": "Shared USB IDs require an exact board reply before the factory matrix can be selected."
+        },
+        {
+          "condition": "uk_iso_2536_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "uk_iso_2536_bad_scale",
+          "basis": "An invalid precision enum or unavailable legacy firmware revision leaves travel units unknown."
+        },
+        {
+          "condition": "uk_iso_2536_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "uk_iso_2536_input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "uk_iso_2536_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "uk_iso_2536_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "uk_iso_2536_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "uk_iso_2536_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "ansi_2679_foreign_board",
+          "basis": "Shared USB IDs require an exact board reply before the factory matrix can be selected."
+        },
+        {
+          "condition": "ansi_2679_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "ansi_2679_bad_scale",
+          "basis": "An invalid precision enum or unavailable legacy firmware revision leaves travel units unknown."
+        },
+        {
+          "condition": "ansi_2679_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "ansi_2679_input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "ansi_2679_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "ansi_2679_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "ansi_2679_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "ansi_2679_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "ansi_2949_foreign_board",
+          "basis": "Shared USB IDs require an exact board reply before the factory matrix can be selected."
+        },
+        {
+          "condition": "ansi_2949_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "ansi_2949_bad_scale",
+          "basis": "An invalid precision enum or unavailable legacy firmware revision leaves travel units unknown."
+        },
+        {
+          "condition": "ansi_2949_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "ansi_2949_input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "ansi_2949_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "ansi_2949_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "ansi_2949_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "ansi_2949_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "iso_4158_foreign_board",
+          "basis": "Shared USB IDs require an exact board reply before the factory matrix can be selected."
+        },
+        {
+          "condition": "iso_4158_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "iso_4158_bad_scale",
+          "basis": "An invalid precision enum or unavailable legacy firmware revision leaves travel units unknown."
+        },
+        {
+          "condition": "iso_4158_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "iso_4158_input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "iso_4158_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "iso_4158_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "iso_4158_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "iso_4158_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "iso_4211_foreign_board",
+          "basis": "Shared USB IDs require an exact board reply before the factory matrix can be selected."
+        },
+        {
+          "condition": "iso_4211_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "iso_4211_bad_scale",
+          "basis": "An invalid precision enum or unavailable legacy firmware revision leaves travel units unknown."
+        },
+        {
+          "condition": "iso_4211_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "iso_4211_input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "iso_4211_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "iso_4211_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "iso_4211_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "iso_4211_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "ansi_4212_foreign_board",
+          "basis": "Shared USB IDs require an exact board reply before the factory matrix can be selected."
+        },
+        {
+          "condition": "ansi_4212_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "ansi_4212_bad_scale",
+          "basis": "An invalid precision enum or unavailable legacy firmware revision leaves travel units unknown."
+        },
+        {
+          "condition": "ansi_4212_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "ansi_4212_input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "ansi_4212_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "ansi_4212_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "ansi_4212_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "ansi_4212_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "cross_pair_or_he",
+          "basis": "The M1 V5 HE and a TMR board on the wrong USB pair cannot borrow another revision profile."
+        }
+      ],
+      "metadata_only": [
+        "assignments",
+        "duplicates",
+        "unbound",
+        "layout_cache",
+        "extra_slots"
+      ],
+      "required_receipt": {
+        "scenarios": 49,
+        "negatives": 64,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "revisions": 7
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
+        "src/HallJoyRust/src/rongyuan.rs",
+        "docs/research/rongyuan-stream/monsgeek-m1-v5-tmr-family.json"
+      ]
+    },
+    {
+      "id": "atk-rs6-v2",
+      "model": "ATK RS6 V2 wired ANSI",
+      "argument": "--halljoy-atk-rs6-v2-self-test",
+      "marker": "ATK_RS6_V2_SELF_TEST",
+      "positive_cases": [
+        "factory",
+        "missing_scale",
+        "malformed_scale_metadata"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "bootloader",
+        "wrong_collection",
+        "short_reports",
+        "foreign_claim",
+        "busy",
+        "wrong_address",
+        "truncated",
+        "cancelled"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "Only the vendor and product ID declared for the wired BITYUAN interface may enter."
+        },
+        {
+          "condition": "bootloader",
+          "basis": "The update bootloader has a separate PID and no analog stream."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "Only FF60:0061 carries the reviewed BITYUAN commands."
+        },
+        {
+          "condition": "short_reports",
+          "basis": "Both directions must fit the complete checked matrix report."
+        },
+        {
+          "condition": "foreign_claim",
+          "basis": "A collection already owned by a different backend cannot be probed."
+        },
+        {
+          "condition": "busy",
+          "basis": "The analog handle must open before any command can be sent."
+        },
+        {
+          "condition": "wrong_address",
+          "basis": "The first matrix response must echo the requested slot offset and count."
+        },
+        {
+          "condition": "truncated",
+          "basis": "The first matrix response must contain all four five-byte records."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "Cancellation prevents further control or matrix requests."
+        }
+      ],
+      "metadata_only": [
+        "scale_reply",
+        "firmware_version",
+        "layout_cache",
+        "key_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 3,
+        "negatives": 9,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/hex80_backend.cpp",
+        "src/HallJoyProject/HallJoy/hex80_protocol.h",
+        "src/HallJoyRust/src/vendor_hid.rs",
+        "docs/research/atk-family-sources/hub-rs6-v2-facts.json"
+      ]
+    },
+    {
+      "id": "gamakay-tk75-tmr-4226",
+      "model": "GamaKay TK75 TMR wired ANSI (4226)",
+      "argument": "--halljoy-gamakay-tk75-tmr-self-test",
+      "marker": "GAMAKAY_TK75_TMR_SELF_TEST",
+      "positive_cases": [
+        "ansi_v400",
+        "missing_feature_reply",
+        "missing_map",
+        "sparse_remap",
+        "duplicate",
+        "unbound",
+        "malformed_map"
+      ],
+      "negative_cases": [
+        "foreign_board",
+        "bad_identity",
+        "bad_scale",
+        "control_open",
+        "input_open",
+        "control_claim",
+        "input_claim",
+        "enable",
+        "cancel",
+        "wrong_usb",
+        "unverified_iso",
+        "unverified_receiver"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_board",
+          "basis": "Many devices share the USB identity. A current exact board response is required."
+        },
+        {
+          "condition": "bad_identity",
+          "basis": "The read-only identity reply must carry a valid command echo and known board number."
+        },
+        {
+          "condition": "bad_scale",
+          "basis": "A recognized feature reply with an unknown precision cannot be used to calculate depth."
+        },
+        {
+          "condition": "control_open",
+          "basis": "The proprietary control collection is needed to verify the board and start the stream."
+        },
+        {
+          "condition": "input_open",
+          "basis": "The interrupt collection must be accessible before HallJoy subscribes for travel."
+        },
+        {
+          "condition": "control_claim",
+          "basis": "The control collection cannot be opened for this protocol if another backend owns it."
+        },
+        {
+          "condition": "input_claim",
+          "basis": "The matching interrupt collection cannot be shared with a conflicting backend."
+        },
+        {
+          "condition": "enable",
+          "basis": "The input route is not admitted when the stream enable transfer fails."
+        },
+        {
+          "condition": "cancel",
+          "basis": "A cancelled session must not send a new command to enable the travel stream."
+        },
+        {
+          "condition": "wrong_usb",
+          "basis": "A matching board number does not certify the transport under another USB VID/PID."
+        },
+        {
+          "condition": "unverified_iso",
+          "basis": "The ISO record and its supplied factory matrix conflict on ISO-only physical positions."
+        },
+        {
+          "condition": "unverified_receiver",
+          "basis": "The 502B receiver has no evidence for 4226. The separately tested 5038 route requires remote identity proof."
+        }
+      ],
+      "metadata_only": [
+        "assignments",
+        "duplicates",
+        "unbound",
+        "layout_cache",
+        "extra_slots"
+      ],
+      "required_receipt": {
+        "scenarios": 7,
+        "negatives": 12,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyLinux/src/rongyuan.rs",
+        "docs/research/rongyuan-stream/gamakay-tk75-tmr-4226.json"
+      ]
+    },
+    {
+      "id": "monsgeek-fun60-ultra-he",
+      "model": "MonsGeek FUN60 Ultra HE wired ANSI (2381 and 2387)",
+      "argument": "--halljoy-fun60-ultra-he-self-test",
+      "marker": "FUN60_ULTRA_HE_SELF_TEST",
+      "positive_cases": [
+        "ansi_2381",
+        "default_scale_2381",
+        "missing_map_2381",
+        "sparse_remap_2381",
+        "duplicate_2381",
+        "unbound_2381",
+        "malformed_map_2381",
+        "ansi_2387",
+        "default_scale_2387",
+        "missing_map_2387",
+        "sparse_remap_2387",
+        "duplicate_2387",
+        "unbound_2387",
+        "malformed_map_2387"
+      ],
+      "negative_cases": [
+        "foreign_board_2381",
+        "bad_identity_2381",
+        "bad_scale_2381",
+        "control_open_2381",
+        "input_open_2381",
+        "control_claim_2381",
+        "input_claim_2381",
+        "enable_2381",
+        "cancel_2381",
+        "foreign_board_2387",
+        "bad_identity_2387",
+        "bad_scale_2387",
+        "control_open_2387",
+        "input_open_2387",
+        "control_claim_2387",
+        "input_claim_2387",
+        "enable_2387",
+        "cancel_2387",
+        "wrong_usb_tuple_2381_5030",
+        "wrong_usb_tuple_2387_502d",
+        "wrong_usb_tuple_2381_30fa",
+        "wrong_usb_tuple_2387_receiver"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_board_2381",
+          "basis": "The shared VID/PID cannot distinguish this model from other Akko devices."
+        },
+        {
+          "condition": "bad_identity_2381",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "bad_scale_2381",
+          "basis": "Absent or invalid firmware and precision metadata leave the native unit scale unknown."
+        },
+        {
+          "condition": "control_open_2381",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "input_open_2381",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "control_claim_2381",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "input_claim_2381",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "enable_2381",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "cancel_2381",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "foreign_board_2387",
+          "basis": "The shared VID/PID cannot distinguish this model from other Akko devices."
+        },
+        {
+          "condition": "bad_identity_2387",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "bad_scale_2387",
+          "basis": "Absent or invalid firmware and precision metadata leave the native unit scale unknown."
+        },
+        {
+          "condition": "control_open_2387",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "input_open_2387",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "control_claim_2387",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "input_claim_2387",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "enable_2387",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "cancel_2387",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "wrong_usb_tuple_2381_5030",
+          "basis": "A matching board number does not certify the transport under another USB VID/PID."
+        },
+        {
+          "condition": "wrong_usb_tuple_2387_502d",
+          "basis": "A matching board number does not certify the transport under another USB VID/PID."
+        },
+        {
+          "condition": "wrong_usb_tuple_2381_30fa",
+          "basis": "A matching board number does not certify the transport under another USB VID/PID."
+        },
+        {
+          "condition": "wrong_usb_tuple_2387_receiver",
+          "basis": "A matching board number does not certify the transport under another USB VID/PID."
+        }
+      ],
+      "metadata_only": [
+        "assignments",
+        "duplicates",
+        "unbound",
+        "layout_cache",
+        "extra_slots"
+      ],
+      "required_receipt": {
+        "scenarios": 14,
+        "negatives": 22,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "revisions": 2
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
+        "src/HallJoyRust/src/rongyuan.rs",
+        "docs/research/rongyuan-stream/fun60-ultra-he.json"
+      ]
+    },
+    {
+      "id": "akko-5075-v3-he",
+      "model": "Akko 5075 V3 HE wired ANSI (2807)",
+      "argument": "--halljoy-akko-5075-v3-self-test",
+      "marker": "AKKO_5075_V3_SELF_TEST",
+      "positive_cases": [
+        "ansi_2807",
+        "default_scale",
+        "missing_map",
+        "sparse_remap",
+        "duplicate",
+        "unbound",
+        "malformed_map"
+      ],
+      "negative_cases": [
+        "foreign_board",
+        "bad_identity",
+        "bad_scale",
+        "control_open",
+        "input_open",
+        "control_claim",
+        "input_claim",
+        "enable",
+        "cancel"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_board",
+          "basis": "The shared VID/PID cannot distinguish this model from other Akko devices."
+        },
+        {
+          "condition": "bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "bad_scale",
+          "basis": "A missing or invalid keyboard firmware revision leaves the legacy 2807 stream depth scale unknown."
+        },
+        {
+          "condition": "control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        }
+      ],
+      "metadata_only": [
+        "assignments",
+        "duplicates",
+        "unbound",
+        "layout_cache",
+        "extra_slots"
+      ],
+      "required_receipt": {
+        "scenarios": 7,
+        "negatives": 9,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
+        "src/HallJoyRust/src/rongyuan.rs"
+      ]
+    },
+    {
       "id": "akko-5075-v5-he",
       "model": "Akko 5075 V5 HE wired ANSI and ISO",
       "argument": "--halljoy-akko-5075-v5-self-test",
@@ -3182,6 +4276,740 @@
         "src/HallJoyProject/HallJoy/madlions_nano68_protocol.h",
         "src/HallJoyProject/HallJoy/mchose_jet75_backend.cpp",
         "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+      ]
+    },
+    {
+      "id": "epomaker-he80",
+      "model": "EPOMAKER HE80 wired ANSI 0C45:8092",
+      "argument": "--halljoy-he80-self-test",
+      "marker": "HE80_SELF_TEST",
+      "positive_cases": [
+        "zero_first_and_two_keys_with_independent_release",
+        "control_fallback_and_repeated_held_with_stale_release"
+      ],
+      "negative_cases": [
+        "shared_usb_identity_wrong_name",
+        "wrong_collection",
+        "data_open_busy",
+        "wrong_reply_identity",
+        "malformed_identity_reply",
+        "unanswered_identity",
+        "failed_stream_start",
+        "cancelled"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "shared_usb_identity_wrong_name",
+          "basis": "C60 and VM87HE share the USB ID, so a different product name cannot enter this stream."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "Only the proven bidirectional FF68:0061 collection with 65-byte reports carries this stream."
+        },
+        {
+          "condition": "data_open_busy",
+          "basis": "Windows sharing failure leaves no usable handle for a capability proof."
+        },
+        {
+          "condition": "wrong_reply_identity",
+          "basis": "The temporary stream must wait for a reply matching the exact USB identity."
+        },
+        {
+          "condition": "malformed_identity_reply",
+          "basis": "The command, length and offset must correlate with the read-only request."
+        },
+        {
+          "condition": "unanswered_identity",
+          "basis": "Without a valid reply, the backend cannot safely start a model-specific stream."
+        },
+        {
+          "condition": "failed_stream_start",
+          "basis": "A failed or ambiguous start may leave no usable analog. Best-effort stop still runs."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "Local cancellation must win before sending any stream-start command."
+        }
+      ],
+      "metadata_only": [
+        "usb_revision",
+        "device_info_version",
+        "calibration_status",
+        "firmware_key_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 2,
+        "negatives": 8,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/epomaker_he80_backend.cpp",
+        "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
+        "src/HallJoyRust/src/driveall.rs",
+        "docs/research/epomaker-layouts/epomaker_he80_ansi.json"
+      ]
+    },
+    {
+      "id": "fire-phoenix-bk-x68",
+      "model": "Fire Phoenix BK-X68 wired ANSI 0C45:80CC",
+      "argument": "--halljoy-bkx68-self-test",
+      "marker": "BKX68_SELF_TEST",
+      "positive_cases": [
+        "zero_first_and_two_keys_with_independent_release",
+        "control_fallback_and_held_across_read_timeout_until_explicit_zero",
+        "quiet_two_key_hold_with_invalid_packet_disconnect_and_reconnect"
+      ],
+      "negative_cases": [
+        "shared_usb_identity_wrong_name",
+        "wrong_collection",
+        "data_open_busy",
+        "wrong_reply_identity",
+        "malformed_identity_reply",
+        "unanswered_identity",
+        "failed_stream_start",
+        "cancelled"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "shared_usb_identity_wrong_name",
+          "basis": "The same USB ID also appears on Alumix 104 Arita WL. The BK-X68 physical map requires the exact product name."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "The Sonix adapter requires 64 payload bytes in each direction for info and travel frames. FF68:0061 is the expected family collection pending hardware verification."
+        },
+        {
+          "condition": "data_open_busy",
+          "basis": "Windows sharing failure leaves no usable handle for a capability proof."
+        },
+        {
+          "condition": "wrong_reply_identity",
+          "basis": "The temporary stream must wait for a reply matching the exact USB identity."
+        },
+        {
+          "condition": "malformed_identity_reply",
+          "basis": "The command, length and offset must correlate with the read-only request."
+        },
+        {
+          "condition": "unanswered_identity",
+          "basis": "Without a valid reply, the backend cannot safely start a model-specific stream."
+        },
+        {
+          "condition": "failed_stream_start",
+          "basis": "A failed or ambiguous start may leave no usable analog. Best-effort stop still runs."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "Local cancellation must win before sending any stream-start command."
+        }
+      ],
+      "metadata_only": [
+        "usb_revision",
+        "device_info_version",
+        "calibration_status",
+        "firmware_key_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 3,
+        "quiet_hold": 1,
+        "clear_before_stop": 1,
+        "negatives": 8,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/epomaker_he80_backend.cpp",
+        "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
+        "src/HallJoyRust/src/driveall.rs",
+        "src/HallJoyRust/src/vendor_hid.rs",
+        "docs/research/fire_phoenix_bk_x68_ansi.json"
+      ]
+    },
+    {
+      "id": "epomaker-magcore87",
+      "model": "EPOMAKER Magcore 87 wired ANSI 369B:00B0",
+      "argument": "--halljoy-magcore87-self-test",
+      "marker": "MAGCORE87_SELF_TEST",
+      "positive_cases": [
+        "independent_hold_and_release_across_full_matrix",
+        "established_two_key_session_disconnect_and_clear"
+      ],
+      "negative_cases": [
+        "wrong_identity",
+        "wrong_collection",
+        "echo_or_missing_reply",
+        "cancelled"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_identity",
+          "basis": "Shared manufacturer interfaces cannot authorize a Magcore 87 vendor command."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "The addressed command requires the verified bidirectional FF60:0061 collection and 32-byte payload."
+        },
+        {
+          "condition": "echo_or_missing_reply",
+          "basis": "Firmware may echo unsupported requests. Only matching coordinates with the cleared marker prove depth."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "A cancelled session must cease polling immediately and submit no further HID requests."
+        }
+      ],
+      "metadata_only": [
+        "usb_revision",
+        "firmware_version",
+        "remapped_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 2,
+        "negatives": 4,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/epomaker_magcore87_backend.cpp",
+        "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
+        "src/HallJoyRust/src/magcore87_hid.rs",
+        "src/HallJoyLinux/src/platform/vendor.rs",
+        "docs/research/epomaker-layouts/epomaker_magcore87_ansi.json"
+      ]
+    },
+    {
+      "id": "dark-project-gamma",
+      "model": "Dark Project ALU87B Gamma ANSI",
+      "argument": "--halljoy-dark-project-gamma-self-test",
+      "marker": "DARK_PROJECT_GAMMA_SELF_TEST",
+      "positive_cases": [
+        "gk8440_107",
+        "gk8440_106_unassigned",
+        "duplicate_missing_labels",
+        "remap"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "wrong_collection",
+        "report_size",
+        "wrong_board",
+        "invalid_scale",
+        "wrong_row",
+        "partial_frame",
+        "checksum",
+        "cancelled",
+        "invalid_depth"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "Only the exact wired Gamma tuple authorizes this board route."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "Keyboard input collections cannot carry the vendor protocol."
+        },
+        {
+          "condition": "report_size",
+          "basis": "The protocol needs unnumbered 64 byte payloads on both endpoints."
+        },
+        {
+          "condition": "wrong_board",
+          "basis": "Device must confirm board 02040101 before reading sensor data."
+        },
+        {
+          "condition": "invalid_scale",
+          "basis": "A zero range cannot normalize physical travel."
+        },
+        {
+          "condition": "wrong_row",
+          "basis": "Without correct physical coordinates channel attribution is unsafe."
+        },
+        {
+          "condition": "partial_frame",
+          "basis": "Each snapshot requires both complete travel halves."
+        },
+        {
+          "condition": "checksum",
+          "basis": "Invalid payload framing is not a sensor sample."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "Queue ownership and a successful flush are required before each request."
+        },
+        {
+          "condition": "invalid_depth",
+          "basis": "An impossible sensor value is not a valid complete snapshot."
+        }
+      ],
+      "metadata_only": [
+        "version_string",
+        "disabled_keys",
+        "remaps",
+        "duplicate_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 4,
+        "negatives": 10,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/dark_project_gamma_test.inc",
+        "src/HallJoyProject/HallJoy/aula_win60he_backend.cpp",
+        "src/HallJoyProject/HallJoy/aula_win60he_client.cpp",
+        "src/HallJoyRust/src/aula_round.rs",
+        "src/HallJoyRust/src/rm6x21_hid.rs",
+        "src/HallJoyLinux/src/platform/vendor.rs",
+        "docs/research/dark_project_alu87b_gamma_ansi.json"
+      ]
+    },
+    {
+      "id": "redragon-otiim",
+      "model": "Redragon Otiim Magnetic K729RGB-M ANSI / ABNT2",
+      "argument": "--halljoy-otiim-self-test",
+      "marker": "OTIIM_SELF_TEST",
+      "positive_cases": [
+        "ansi",
+        "ansi_alt",
+        "abnt",
+        "abnt_alt"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "wrong_interface",
+        "wrong_usage",
+        "wrong_shape",
+        "settings",
+        "profile",
+        "range",
+        "truncated",
+        "ambiguous_key"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "Unrelated and firmware update identities have no A0 reader."
+        },
+        {
+          "condition": "wrong_interface",
+          "basis": "Only MI_01 carries this collection."
+        },
+        {
+          "condition": "wrong_usage",
+          "basis": "The keyboard usage cannot carry analog reports."
+        },
+        {
+          "condition": "wrong_shape",
+          "basis": "A 64-byte unnumbered output is part of the descriptor."
+        },
+        {
+          "condition": "settings",
+          "basis": "AA A0 is a settings response."
+        },
+        {
+          "condition": "profile",
+          "basis": "A1 carries status, not a travel sample."
+        },
+        {
+          "condition": "range",
+          "basis": "Missing scale and impossible positions cannot update held keys."
+        },
+        {
+          "condition": "truncated",
+          "basis": "Reject incomplete input and ambiguous report IDs."
+        },
+        {
+          "condition": "ambiguous_key",
+          "basis": "A physical report identifies just one key."
+        }
+      ],
+      "metadata_only": [
+        "version_number",
+        "product_name",
+        "old_depth_field"
+      ],
+      "required_receipt": {
+        "scenarios": 4,
+        "negatives": 9,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/otiim_test.inc",
+        "src/HallJoyProject/HallJoy/nuphy_rust_backend.cpp",
+        "src/HallJoyProject/HallJoy/main.cpp",
+        "src/HallJoyProject/HallJoy/support_log.cpp",
+        "src/HallJoyRust/src/nuphy.rs",
+        "src/HallJoyLinux/src/descriptor.rs",
+        "src/HallJoyLinux/src/platform/hidraw.rs",
+        "src/HallJoyLinux/src/platform/mod.rs",
+        "docs/research/redragon_otiim_ansi.json",
+        "docs/research/redragon_otiim_abnt2.json"
+      ]
+    },
+    {
+      "id": "mad68he-lightless",
+      "model": "MADLIONS MAD68 HE Lightless 373B:1057 USB ANSI",
+      "argument": "--halljoy-mad68he-lightless-self-test",
+      "marker": "MAD68HE_LIGHTLESS_SELF_TEST",
+      "positive_cases": [
+        "mad68_report_zero",
+        "empty_caption_other_version_unprefixed"
+      ],
+      "negative_cases": [
+        "wrong_vendor",
+        "bootloader",
+        "unknown_product",
+        "usage",
+        "output_size",
+        "input_size",
+        "short_sample"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_vendor",
+          "basis": "The USB vendor is required to scope the DuckBread request."
+        },
+        {
+          "condition": "bootloader",
+          "basis": "The 2023 bootloader does not expose a normal typing session."
+        },
+        {
+          "condition": "unknown_product",
+          "basis": "A neighboring PID does not establish DuckBread travel compatibility."
+        },
+        {
+          "condition": "usage",
+          "basis": "Only FF60:0061 is the reviewed DuckBread vendor collection."
+        },
+        {
+          "condition": "output_size",
+          "basis": "The host sends 32 bytes plus the Windows report ID."
+        },
+        {
+          "condition": "input_size",
+          "basis": "The final live depth needs the complete four-record payload."
+        },
+        {
+          "condition": "short_sample",
+          "basis": "A truncated read cannot establish live travel."
+        }
+      ],
+      "metadata_only": [
+        "product_name",
+        "firmware_version",
+        "assignment_table"
+      ],
+      "required_receipt": {
+        "scenarios": 2,
+        "negatives": 7,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyRust/src/madlions.rs",
+        "src/HallJoyRust/src/madlions_session.rs",
+        "src/HallJoyRust/include/halljoy_madlions.h",
+        "src/HallJoyLinux/src/platform/madlions.rs",
+        "src/HallJoyLinux/src/platform/mod.rs",
+        "src/HallJoyProject/HallJoy/madlions_rust_backend.cpp",
+        "src/HallJoyProject/HallJoy/main.cpp",
+        "docs/research/madlions-layout-reports/madlions_mad68he_ansi.json"
+      ]
+    },
+    {
+      "id": "crithit",
+      "model": "CritHit C-LAVA 81 PRO ANSI",
+      "argument": "--halljoy-crithit-self-test",
+      "marker": "CRITHIT_SELF_TEST",
+      "positive_cases": [
+        "factory",
+        "alternate_revision"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "wrong_interface",
+        "wrong_usage",
+        "wrong_shape",
+        "settings",
+        "profile",
+        "range",
+        "truncated",
+        "ambiguous_key"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "Only the exact CritHit VID and PID identify this model."
+        },
+        {
+          "condition": "wrong_interface",
+          "basis": "Only MI_01 carries this collection."
+        },
+        {
+          "condition": "wrong_usage",
+          "basis": "The keyboard usage cannot carry analog reports."
+        },
+        {
+          "condition": "wrong_shape",
+          "basis": "Input must contain bytes through the stroke field."
+        },
+        {
+          "condition": "settings",
+          "basis": "AA A0 is a settings response."
+        },
+        {
+          "condition": "profile",
+          "basis": "A1 carries status, not a travel sample."
+        },
+        {
+          "condition": "range",
+          "basis": "Missing scale and impossible positions cannot update held keys."
+        },
+        {
+          "condition": "truncated",
+          "basis": "A truncated A0 report cannot establish travel."
+        },
+        {
+          "condition": "ambiguous_key",
+          "basis": "A combined modifier mask has no single physical source."
+        }
+      ],
+      "metadata_only": [
+        "version_number",
+        "product_name",
+        "legacy_depth_field",
+        "output_report_size"
+      ],
+      "required_receipt": {
+        "scenarios": 2,
+        "negatives": 9,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/crithit_test.inc",
+        "src/HallJoyProject/HallJoy/nuphy_rust_backend.cpp",
+        "src/HallJoyProject/HallJoy/main.cpp",
+        "src/HallJoyRust/src/nuphy.rs",
+        "src/HallJoyLinux/src/descriptor.rs",
+        "src/HallJoyLinux/src/platform/hidraw.rs",
+        "docs/research/crithit_c_lava_81_pro_ansi.json"
+      ]
+    },
+    {
+      "id": "evofox-ronin-hs65",
+      "model": "EvoFox Ronin HS65 wired ANSI (3669, 3934)",
+      "argument": "--halljoy-ronin-hs65-self-test",
+      "marker": "RONIN_HS65_SELF_TEST",
+      "positive_cases": [
+        "3669_factory",
+        "3669_missing_feature_reply",
+        "3669_missing_map",
+        "3669_sparse_remap",
+        "3669_duplicate",
+        "3669_unbound",
+        "3669_malformed_map",
+        "3934_factory",
+        "3934_missing_feature_reply",
+        "3934_missing_map",
+        "3934_sparse_remap",
+        "3934_duplicate",
+        "3934_unbound",
+        "3934_malformed_map"
+      ],
+      "negative_cases": [
+        "3669_foreign_board",
+        "3669_bad_identity",
+        "3669_bad_scale",
+        "3669_control_open",
+        "3669_input_open",
+        "3669_control_claim",
+        "3669_input_claim",
+        "3669_enable",
+        "3669_cancel",
+        "3669_wrong_pid",
+        "3669_wrong_vid",
+        "3669_receiver",
+        "3934_foreign_board",
+        "3934_bad_identity",
+        "3934_bad_scale",
+        "3934_control_open",
+        "3934_input_open",
+        "3934_control_claim",
+        "3934_input_claim",
+        "3934_enable",
+        "3934_cancel",
+        "3934_wrong_pid",
+        "3934_wrong_vid",
+        "3934_receiver"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "3669_foreign_board",
+          "basis": "Many devices share the USB identity. A current exact board response is required."
+        },
+        {
+          "condition": "3669_bad_identity",
+          "basis": "The read-only identity reply must carry a valid command echo and known board number."
+        },
+        {
+          "condition": "3669_bad_scale",
+          "basis": "A recognized feature reply with an unknown precision cannot be used to calculate depth."
+        },
+        {
+          "condition": "3669_control_open",
+          "basis": "The proprietary control collection is needed to verify the board and start the stream."
+        },
+        {
+          "condition": "3669_input_open",
+          "basis": "The interrupt collection must be accessible before HallJoy subscribes for travel."
+        },
+        {
+          "condition": "3669_control_claim",
+          "basis": "The control collection cannot be opened for this protocol if another backend owns it."
+        },
+        {
+          "condition": "3669_input_claim",
+          "basis": "The matching interrupt collection cannot be shared with a conflicting backend."
+        },
+        {
+          "condition": "3669_enable",
+          "basis": "The input route is not admitted when the stream enable transfer fails."
+        },
+        {
+          "condition": "3669_cancel",
+          "basis": "A cancelled session must not send a new command to enable the travel stream."
+        },
+        {
+          "condition": "3669_wrong_pid",
+          "basis": "Other wired PIDs lack Ronin transport proof."
+        },
+        {
+          "condition": "3669_wrong_vid",
+          "basis": "A different vendor cannot claim the Ronin matrix by board number."
+        },
+        {
+          "condition": "3669_receiver",
+          "basis": "This model has only a verified USB transport."
+        },
+        {
+          "condition": "3934_foreign_board",
+          "basis": "Many devices share the USB identity. A current exact board response is required."
+        },
+        {
+          "condition": "3934_bad_identity",
+          "basis": "The read-only identity reply must carry a valid command echo and known board number."
+        },
+        {
+          "condition": "3934_bad_scale",
+          "basis": "A recognized feature reply with an unknown precision cannot be used to calculate depth."
+        },
+        {
+          "condition": "3934_control_open",
+          "basis": "The proprietary control collection is needed to verify the board and start the stream."
+        },
+        {
+          "condition": "3934_input_open",
+          "basis": "The interrupt collection must be accessible before HallJoy subscribes for travel."
+        },
+        {
+          "condition": "3934_control_claim",
+          "basis": "The control collection cannot be opened for this protocol if another backend owns it."
+        },
+        {
+          "condition": "3934_input_claim",
+          "basis": "The matching interrupt collection cannot be shared with a conflicting backend."
+        },
+        {
+          "condition": "3934_enable",
+          "basis": "The input route is not admitted when the stream enable transfer fails."
+        },
+        {
+          "condition": "3934_cancel",
+          "basis": "A cancelled session must not send a new command to enable the travel stream."
+        },
+        {
+          "condition": "3934_wrong_pid",
+          "basis": "Other wired PIDs lack Ronin transport proof."
+        },
+        {
+          "condition": "3934_wrong_vid",
+          "basis": "A different vendor cannot claim the Ronin matrix by board number."
+        },
+        {
+          "condition": "3934_receiver",
+          "basis": "This model has only a verified USB transport."
+        }
+      ],
+      "metadata_only": [
+        "assignments",
+        "duplicates",
+        "unbound",
+        "layout_cache",
+        "extra_slots"
+      ],
+      "required_receipt": {
+        "scenarios": 14,
+        "negatives": 24,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "revisions": 2,
+        "keys": 66
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
+        "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
+        "src/HallJoyProject/HallJoy/main.cpp",
+        "src/HallJoyRust/build.rs",
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyRust/include/halljoy_rongyuan.h",
+        "src/HallJoyLinux/src/rongyuan.rs",
+        "docs/research/rongyuan-stream/evofox-ronin-hs65.json",
+        "docs/research/rongyuan-stream/evofox_ronin_hs65_ansi.json"
       ]
     }
   ]

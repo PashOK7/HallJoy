@@ -78,12 +78,15 @@ public:
                 if(trace)diagnostics(key,*trace,config,{0,0,0,static_cast<std::uint16_t>(hid),
                     static_cast<std::uint16_t>(hid),static_cast<std::uint16_t>(code)});
             }
-            const int depth=std::clamp(input.milli,0,1000);
             if (key.down && key.velocity && code) {
                 auto& note = desired[code - 1];
                 note.velocity = std::max(note.velocity, key.velocity);
-                note.pressure = std::max(note.pressure,
-                    static_cast<std::uint8_t>((depth * 127 + 500) / 1000));
+#if defined(HALLJOY_RUST_MAPPING)
+                const auto pressure = halljoy_midi_pressure(input.depth >= 0.0f ? input.depth : input.milli / 1000.0f);
+#else
+                const auto pressure = static_cast<std::uint8_t>((std::clamp(input.milli,0,1000) * 127 + 500) / 1000);
+#endif
+                note.pressure = std::max(note.pressure, pressure);
             }
         }
         // Release before attack. Aliases of one note stay sounding until all release.

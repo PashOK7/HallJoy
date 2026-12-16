@@ -62,6 +62,13 @@ int main() {
     Settings_SetMouseToStickEnabled(false);
     b.triggers[0][0][1]=4; Bindings_Apply(b); rejects(ProfileResult::MultipleTriggerKeys);
     b.triggers[0][0][1]=0;
+    b.axes[0][0].plusHids[1]=0x09;
+    b.axes[0][0].plusCompound=0b11;
+    Bindings_Apply(b); rejects(ProfileResult::CompoundStickKeys);
+    b.axes[0][0].plusCompound=0b01;
+    Bindings_Apply(b);
+    hjo_profile multiKey{};
+    assert(CaptureProfile(multiKey)==ProfileResult::Ready);
     b.axes[0][0].minusHids[0]=0x68; Bindings_Apply(b); rejects(ProfileResult::UnknownKey);
     b.axes[0][0].minusHids[0]=4; b.buttons[0][2][0x68/64]|=uint64_t{1}<<(0x68%64);
     Bindings_Apply(b); rejects(ProfileResult::UnknownKey);

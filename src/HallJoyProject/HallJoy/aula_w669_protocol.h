@@ -71,12 +71,12 @@ enum class FactoryLayoutProfile : std::uint8_t
 };
 
 Report BuildDeviceInfoRequest() noexcept;
-Report BuildTravelInfoRequest() noexcept;
+Report BuildTravelInfoRequest(bool win68 = false) noexcept;
 Report BuildKeyMapRequest() noexcept;
 Report BuildSubscriptionRequest(const std::array<std::uint8_t, kColumns>& mask) noexcept;
 Report BuildSnapshotRequest() noexcept;
 Report BuildPollRateQuery() noexcept;
-Report BuildUnsubscribeRequest() noexcept;
+Report BuildUnsubscribeRequest(bool win68 = false) noexcept;
 PositionToHid Win60FactoryMap() noexcept;
 PositionToHid Win68FactoryMap() noexcept;
 PositionToHid KpTe153UkFactoryMap() noexcept;
@@ -96,7 +96,8 @@ FactoryLayoutProfile FactoryProfileForProduct(const char* product) noexcept;
 
 bool DecodeDeviceInfo(const std::uint8_t* report, std::size_t bytes,
     DeviceInfo* out) noexcept;
-bool DecodeTravelInfo(const std::uint8_t* report, std::size_t bytes, TravelInfo* out) noexcept;
+bool DecodeTravelInfo(const std::uint8_t* report, std::size_t bytes, TravelInfo* out,
+    bool win68 = false) noexcept;
 bool DecodeKeyMapFragment(const std::uint8_t* report, std::size_t bytes,
     PositionToHid* map, std::array<bool, 10>* received) noexcept;
 bool DecodeLiveEvent(const std::uint8_t* report, std::size_t bytes, LiveEvent* out) noexcept;

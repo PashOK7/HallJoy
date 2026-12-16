@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <process.h>
 #include "keychron_onboard_backend.h"
 #include "perf_trace.h"
@@ -33,6 +34,14 @@ std::atomic<bool> reserved{false},present{false},connected{false},admitted{false
 // Pause parks the session (native interface kept, no re-enumeration); process
 // exit must fully close so no idle controller outlives HallJoy.
 std::atomic<bool> parkOnStop{true},parkedSession{false};
+bool CanParkForCurrentRoute() noexcept
+{
+#if defined(HALLJOY_RUST_MAPPING) && defined(HALLJOY_KEYCHRON_ONBOARD_EXPERIMENTAL)
+    return !DepthRouteSelected();
+#else
+    return true;
+#endif
+}
 // Survives worker restarts: after resume only the changed profile bytes go out.
 CommittedProfile committedProfile;
 std::atomic<uint64_t> monitorUntil{0},updates{0},failures{0},lastFrame{0};
@@ -211,7 +220,7 @@ unsigned Body() {
             const bool enabled=admitted.load() && Settings_GetVirtualGamepadsEnabled();
             if(!enabled && client.Active()) {
                 state.store(2);ClearPad();
-                if(client.SupportsPark()) {healthy=client.Park();parkedSession.store(true);}
+                if(CanParkForCurrentRoute() && client.SupportsPark()) {healthy=client.Park();parkedSession.store(healthy);}
                 else healthy=client.Close();
                 if(!healthy) failedStep=StepPark;
             }
@@ -223,6 +232,9 @@ unsigned Body() {
                 if(captured==ProfileResult::Ready && hjo_profile_has_binding_curves(&profile) && K4FirmwareBindingCurves().load()==0) {
                     if(client.Active()){healthy=client.Close();ClearPad();}
                     if(state.exchange(18)!=18)SupportLog_Event("k4.binding_curves_firmware_required",4);
+                } else if(captured==ProfileResult::CompoundStickKeys) {
+                    if(client.Active()){healthy=client.Close();ClearPad();}
+                    if(state.exchange(21)!=21)SupportLog_Event("k4.compound_stick_keys_unsupported",0);
                 } else if(captured==ProfileResult::MultipleTriggerKeys) {
                     if(client.Active()){healthy=client.Close();ClearPad();}
                     if(state.exchange(20)!=20)SupportLog_Event("k4.multiple_trigger_keys_unsupported",0);
@@ -261,7 +273,7 @@ unsigned Body() {
                     const auto stamp=GetTickCount64();
                     const auto frame = frameClock.Sample();
                     for(unsigned i=0;i<HJO_SLOTS;++i) if(kSlotHid[i])
-                        values.Publish(static_cast<uint8_t>(i+1),static_cast<uint16_t>((uint32_t(depth[i])*1000+32767)/65535),
+                        values.PublishDepth(static_cast<uint8_t>(i+1),halljoy_depth_ratio(depth[i],65535),
                             stamp,frame);
                     lastFrame.store(stamp);updates.fetch_add(1);RealtimeLoop_NotifyInputChanged();
                 }
@@ -289,7 +301,7 @@ unsigned Body() {
         if(stopping.load()) ResetEvent(cancel);
         // The cancelled in-flight operation is not a device failure: Park
         // itself falls back to the orderly STOP when the firmware refuses.
-        if(stopping.load() && parkOnStop.load() && client.SupportsPark()) {
+        if(stopping.load() && parkOnStop.load() && CanParkForCurrentRoute() && client.SupportsPark()) {
             const bool hadSession=client.Token()!=0;
             halljoy::perf::Scope parkScope("k4.stop.park",hadSession?1:0);
             // Closing admission makes the loop park first; the stop can cancel
@@ -352,6 +364,7 @@ void Notify() {} // worker owns reconnect; generic USB notifications cannot rest
 bool Present(){return present.load();}
 bool Connected(){return connected.load();}
 bool Owns(uint16_t hid){return reserved.load() && SlotForHid(hid)>=0 && hid!=0;}
+float GetDepth(uint16_t hid){return values.ReadDepth(hid,GetTickCount64(),250).value;}
 uint16_t Get(uint16_t hid){return values.Read(hid,GetTickCount64(),250).milli;}
 void Telemetry(NativeAnalogBackendTelemetry* out) {
     if(!out)return;*out={};out->present=Present();out->connected=Connected();
@@ -401,23 +414,30 @@ bool KeychronOnboard_NeedsTakeover() noexcept {
 }
 void KeychronOnboard_SetAdmission(bool on) noexcept {admitted.store(on);}
 void KeychronOnboard_SetParkOnStop(bool park) noexcept {parkOnStop.store(park);}
-void KeychronOnboard_ReleaseParked() noexcept {
-    if(!parkedSession.exchange(false)) return;
+void KeychronOnboard_ReleaseParked(bool waitForKeyboard) noexcept
+{
+    if (!parkedSession.load()) return;
     try {
-        const auto devices=EnumerateDevices();
-        if(devices.size()!=1) return;
-        WindowsChannel channel(devices[0]);
-        if(!channel.Connect()) return;
+        const auto devices = EnumerateDevices();
+        if (devices.size() != 1) return;
+        WindowsChannel channel(devices.front());
+        if (!channel.Connect()) return;
         Client client(channel);
-        if(!client.ReleaseParked()) SupportLog_Event("k4.onboard_park_release_failed",1);
-    } catch(...) {}
+        if (!client.ReleaseParked()) {
+            SupportLog_Event("k4.onboard_park_release_failed", 1);
+            return;
+        }
+        parkedSession.store(false);
+        if (waitForKeyboard && devices.front().revision == 0x1213 && !channel.Reconnect(0x1212))
+            SupportLog_Event("k4.onboard_park_reconnect_failed", 1);
+    } catch (...) {}
 }
 void KeychronOnboard_MonitorVisible(bool visible) noexcept {if(visible) monitorUntil.store(GetTickCount64()+250);}
 const NativeAnalogBackendDescriptor& KeychronOnboard_GetNativeBackendDescriptor() {
     static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
         "keychron-k4-onboard-hjo1",L"Keychron K4 HE onboard",NativeAnalogProtocol::KeychronOnboard,
         NativeAnalogStartPhase::BeforeUap,NativeAnalogBackendFlag_PolledTransport|NativeAnalogBackendFlag_ReadOnlyProbe,
-        Prepare,Start,Stop,Notify,Present,Connected,Owns,Get,Telemetry, nullptr, +[](halljoy::observation::Sink sink) { values.Observations(sink); }};
+        Prepare,Start,Stop,Notify,Present,Connected,Owns,Get,Telemetry, nullptr, +[](halljoy::observation::Sink sink) { values.Observations(sink); }, nullptr, &GetDepth};
     return d;
 }
 
@@ -425,6 +445,7 @@ bool KeychronOnboard_WorkerHealthy() noexcept {return state.load()!=6;}
 
 const wchar_t* KeychronOnboard_ProfileNotice() noexcept {
     const auto current=state.load();
+    if (current==21) return L"K4 onboard mode cannot combine stick keys. Use software gamepad mode.";
     return current==20?L"K4 onboard mode needs one key per trigger; controller is off.":
         current==19?L"K4 action curves exceed profile RAM; reduce distinct curves to restore output.":
         current==18?L"Update K4 firmware to use distinct action curves; controller is off.":

@@ -1155,16 +1155,29 @@ void ResetPublished(const DeviceProfile* profile = nullptr) noexcept
     }
 }
 
-std::uint16_t Normalise(std::uint8_t keyId, std::uint16_t raw)
+float Normalise(std::uint8_t keyId, std::uint16_t raw)
 {
-    if (g_ipiUuid.load(std::memory_order_acquire))
-        return ipi::Normalise(raw, {g_releaseRawByKey[keyId].load(std::memory_order_relaxed),
-                                   g_bottomRawByKey[keyId].load(std::memory_order_relaxed)});
+    if (g_ipiUuid.load(std::memory_order_acquire)) {
+        const auto released = g_releaseRawByKey[keyId].load(std::memory_order_relaxed);
+        const auto bottom = g_bottomRawByKey[keyId].load(std::memory_order_relaxed);
+#if defined(HALLJOY_RUST_MAPPING)
+        return halljoy_addressed_depth(raw, released, bottom, true);
+#else
+        return ipi::Normalise(raw, {released, bottom}) / 1000.0f;
+#endif
+    }
     if (!keyId || raw < 500 || raw > 20000) return 0;
     auto& releaseAtomic = g_releaseRawByKey[keyId];
     auto& bottomAtomic = g_bottomRawByKey[keyId];
     std::uint16_t released = releaseAtomic.load(std::memory_order_relaxed);
     std::uint16_t bottom = bottomAtomic.load(std::memory_order_relaxed);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto oldTop = released, oldEnd = bottom;
+    const auto value = halljoy_addressed_legacy_v1(raw, &released, &bottom);
+    if (released != oldTop) releaseAtomic.store(released, std::memory_order_relaxed);
+    if (bottom != oldEnd) bottomAtomic.store(bottom, std::memory_order_relaxed);
+    return value;
+#else
     if (!released) { released = raw; releaseAtomic.store(released, std::memory_order_relaxed); }
     if (!bottom)
     {
@@ -1173,14 +1186,11 @@ std::uint16_t Normalise(std::uint8_t keyId, std::uint16_t raw)
     }
     if (raw > released && raw < 20000) { released = raw; releaseAtomic.store(raw, std::memory_order_relaxed); }
     if (raw < bottom && raw > 500) { bottom = raw; bottomAtomic.store(raw, std::memory_order_relaxed); }
-#if defined(HALLJOY_RUST_MAPPING)
-    return halljoy_addressed_milli(raw, released, bottom, false);
-#else
     if (released <= bottom + 256 || raw >= released) return 0;
     const std::uint32_t den = released - bottom;
     std::uint16_t milli = static_cast<std::uint16_t>(std::min<std::uint32_t>(1000,
         ((released - raw) * 1000u + den / 2u) / den));
-    return milli < 8 ? 0 : milli;
+    return milli < 8 ? 0.0f : milli / 1000.0f;
 #endif
 }
 
@@ -1406,11 +1416,12 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
             std::lock_guard<std::mutex> schedulerLock(g_schedulerMutex);
             if (g_scheduler) hid = g_scheduler->HidForKeyId(keyId);
         }
-        const std::uint16_t milli = Normalise(keyId, raw);
+        const auto depth = Normalise(keyId, raw);
+        const auto milli = static_cast<std::uint16_t>(depth * 1000.0f + 0.5f);
         if (tac75)
         {
-            const bool wasPressed = g_factoryPublication.PhysicalMilli(keyId) != 0;
-            if (milli && !wasPressed)
+            const bool wasPressed = g_factoryPublication.PhysicalDepth(keyId) != 0;
+            if (depth > 0 && !wasPressed)
             {
                 const unsigned active = ++g_tac75Evidence.active;
                 if (active > g_tac75Evidence.peak.load())
@@ -1419,17 +1430,17 @@ void PublishResponse(const std::uint8_t* data, std::size_t size, std::uint64_t r
                     SupportLog_Event("tac75.multikey_peak", active);
                 }
             }
-            else if (!milli && wasPressed)
+            else if (depth == 0 && wasPressed)
             {
                 if (g_tac75Evidence.active.load()) --g_tac75Evidence.active;
                 const auto releases = ++g_tac75Evidence.releases;
                 if (!(releases & (releases - 1))) SupportLog_Event("tac75.releases", releases);
             }
         }
-        analogueChanged = g_factoryPublication.Publish(keyId, milli, nowMs) || analogueChanged;
+        analogueChanged = g_factoryPublication.PublishDepth(keyId, depth, nowMs) || analogueChanged;
         if (hid && hid < ipi::kHidCount)
         {
-            const bool changed = g_publication.Publish(keyId, milli, nowMs);
+            const bool changed = g_publication.PublishDepth(keyId, depth, nowMs);
             analogueChanged = analogueChanged || changed;
         }
         {
@@ -2104,6 +2115,12 @@ bool AddressedAnalog_OwnsHid(std::uint16_t hidUsage)
         ? g_publication : g_factoryPublication).Read(hidUsage, GetTickCount64()).fresh;
 }
 
+static float AddressedAnalog_GetDepth(std::uint16_t hidUsage)
+{
+    return AddressedAnalog_IsConnected() ? (halljoy::native_layout::UsesRemapping(g_verifiedLayoutToken.load())
+        ? g_publication : g_factoryPublication).ReadDepth(hidUsage, GetTickCount64()).value : 0.0f;
+}
+
 std::uint16_t AddressedAnalog_GetMilli(std::uint16_t hidUsage)
 {
     return AddressedAnalog_IsConnected() ? (halljoy::native_layout::UsesRemapping(g_verifiedLayoutToken.load())
@@ -2189,7 +2206,7 @@ const NativeAnalogBackendDescriptor& AddressedAnalog_GetNativeBackendDescriptor(
         &AddressedAnalog_OwnsHid,
         &AddressedAnalog_GetMilli,
         &AddressedAnalog_FillGenericTelemetry,
-     nullptr, +[](halljoy::observation::Sink sink) { (halljoy::native_layout::UsesRemapping(g_verifiedLayoutToken.load()) ? g_publication : g_factoryPublication).Observations(sink); }};
+     nullptr, +[](halljoy::observation::Sink sink) { (halljoy::native_layout::UsesRemapping(g_verifiedLayoutToken.load()) ? g_publication : g_factoryPublication).Observations(sink); }, nullptr, &AddressedAnalog_GetDepth};
     return descriptor;
 }
 

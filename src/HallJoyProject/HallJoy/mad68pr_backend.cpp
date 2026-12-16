@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -1238,7 +1239,9 @@ bool ProcessPayload(
             const std::uint16_t previousHidRaw =
                 g_raw[hid].load(std::memory_order_acquire);
             g_raw[hid].store(sample.raw, std::memory_order_release);
-            g_observation.Store(g_milli[hid],static_cast<std::uint16_t>(hid),sample.milli, std::memory_order_release);
+            g_milli[hid].store(sample.milli, std::memory_order_release);
+            g_observation.PublishDepth(static_cast<std::uint16_t>(hid), static_cast<std::uint16_t>(hid),
+                halljoy_depth_ratio(sample.raw,1600), halljoy_depth_ratio(previousHidRaw,1600));
             g_threshold[hid].store(sample.threshold, std::memory_order_release);
             g_baseline[hid].store(sample.baseline, std::memory_order_release);
             g_keyState[hid].store(sample.state, std::memory_order_release);
@@ -2614,6 +2617,11 @@ std::uint16_t Mad68ProR_GetRaw(std::uint16_t hidUsage)
     return g_raw[hidUsage].load(std::memory_order_acquire);
 }
 
+static float Mad68ProR_GetDepth(std::uint16_t hidUsage)
+{
+    return halljoy_depth_ratio(Mad68ProR_GetRaw(hidUsage),1600);
+}
+
 bool Mad68ProR_ConsumeChangeBatch(Mad68ProRChangeBatch* out)
 {
     if (!out) return false;
@@ -2745,6 +2753,6 @@ const NativeAnalogBackendDescriptor& Mad68ProR_GetNativeBackendDescriptor()
         &Mad68ProR_OwnsHid,
         &Mad68ProR_GetMilli,
         &Mad68ProR_FillGenericTelemetry,
-     nullptr, +[](halljoy::observation::Sink sink) { g_observation.Visit(sink,&Mad68ProR_OwnsHid,&Mad68ProR_GetMilli); }};
+     nullptr, +[](halljoy::observation::Sink sink) { g_observation.VisitDepth(sink,&Mad68ProR_OwnsHid,&Mad68ProR_GetDepth); }, nullptr, &Mad68ProR_GetDepth};
     return descriptor;
 }

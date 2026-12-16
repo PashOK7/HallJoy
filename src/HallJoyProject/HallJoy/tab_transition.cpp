@@ -444,6 +444,13 @@ void JumpTo(int index) {
     Finish();
 }
 
+void OnHostMoved() {
+    if (!g_layer || !g_active) return;
+    const RECT area = PageArea();
+    SetWindowPos(g_layer, nullptr, area.left, area.top, 0, 0,
+        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
 void OnLayout() {
     if (!g_layer || !g_active) return;
     const RECT area = PageArea();

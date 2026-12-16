@@ -44,9 +44,6 @@ static constexpr BigCorner kBigCornerLB = BigCorner::TL;
 static constexpr BigCorner kBigCornerRB = BigCorner::TR;
 
 static constexpr bool     kDrawText = true;
-static constexpr float    kTextEmHeightRatio = 0.85f;
-static constexpr float    kTextEmMinPx = 9.0f;
-static constexpr float    kTextEmMaxPx = 16.0f;
 
 static int Clamp255(int v) { return (v < 0) ? 0 : (v > 255) ? 255 : v; }
 
@@ -259,7 +256,7 @@ void RemapBumpers_DrawGlyphAA(HDC hdc, const RECT& rc,
     if (kDrawText)
     {
         const WCHAR* txt = (action == BindAction::Btn_LB) ? L"LB" : L"RB";
-        float em = std::clamp(bumper.Height * kTextEmHeightRatio, kTextEmMinPx, kTextEmMaxPx);
+        float em = bumper.Width * 0.50f;
         DrawTextCenteredNoOutline(g, txt, bumper, em, textRef);
     }
 }

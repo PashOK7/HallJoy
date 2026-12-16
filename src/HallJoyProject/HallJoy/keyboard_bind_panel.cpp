@@ -88,7 +88,7 @@ static BindAction GetSelectedAction()
 
 HWND BindPanel_Create(HWND parent, HINSTANCE hInst)
 {
-    HFONT hFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT hFont = (HFONT)GetStockObject(SYSTEM_FONT);
 
     int x = S(parent, 800);
     int y = S(parent, 12);
@@ -137,16 +137,14 @@ bool BindPanel_HandleCommand(HWND parent, WPARAM wParam, LPARAM)
     if (id == ID_BIND)
     {
         BindingActions_Apply(GetSelectedAction(), g_selectedHid);
-        if (!KeyboardUI_SaveBindingsAfterUserChange(parent))
-            return true;
+        KeyboardUI_QueueBindingSave(parent);
         InvalidateRect(parent, nullptr, FALSE);
         return true;
     }
     if (id == ID_CLEAR)
     {
         Bindings_ClearHid(g_selectedHid);
-        if (!KeyboardUI_SaveBindingsAfterUserChange(parent))
-            return true;
+        KeyboardUI_QueueBindingSave(parent);
         InvalidateRect(parent, nullptr, FALSE);
         return true;
     }

@@ -166,7 +166,76 @@ public:
         error=ERROR_INVALID_DATA;return false;
     }
 };
-void Failure(cv::Stage stage,const Transport& io,const cv::Client<Transport>* client=nullptr) {
+#if defined(HALLJOY_RUST_MAPPING)
+static_assert(static_cast<unsigned>(cv::Stage::Cleanup)==10);
+static_assert(static_cast<unsigned>(cv::Reject::SnapshotSentinel)==22);
+static_assert(cv::kPayloadBytes==1024);
+
+class LiveClient : public HallJoyVanguardInfo {
+    Transport& channel_;
+    HallJoyVanguard* owner_ = nullptr;
+    std::array<std::uint16_t,100> prior_{};
+    bool sampled_ = false;
+public:
+    explicit LiveClient(Transport& channel) : HallJoyVanguardInfo{}, channel_(channel) {}
+    LiveClient(const LiveClient&) = delete;
+    LiveClient& operator=(const LiveClient&) = delete;
+    ~LiveClient() { Close(); }
+    cv::Stage CurrentStage() const { return static_cast<cv::Stage>(stage); }
+    cv::Reject reject = cv::Reject::None;
+    unsigned rawChanged = 0;
+    struct { const cv::Layout* layout = nullptr; unsigned mapped = 0; } profile;
+
+    bool Initialize(std::uint32_t token) {
+        owner_ = halljoy_vanguard_open_v1(&channel_,
+            [](void* context, const std::uint8_t* in, std::uint8_t* out, bool calibration, bool cleanup) {
+                cv::Frame request{}, reply{};
+                std::copy_n(in, request.size(), request.begin());
+                const auto kind = calibration ? cv::ReplyKind::Calibration : cv::ReplyKind::Normal;
+                if (!static_cast<Transport*>(context)->Exchange(request, reply, kind, cleanup)) return false;
+                std::copy(reply.begin(), reply.end(), out);
+                return true;
+            },
+            [](void* context, std::uint32_t value) {
+                static_cast<Transport*>(context)->ObserveStage(static_cast<cv::Stage>(value));
+            }, token, this);
+        reject = static_cast<cv::Reject>(reason);
+        if (!owner_ || reason) return false;
+        profile.layout = cv::FindLayout(layoutId);
+        profile.mapped = mapped;
+        if (!profile.layout || profile.layout->count > prior_.size()) {
+            reject = cv::Reject::Layout;
+            return false;
+        }
+        return true;
+    }
+    bool Read(std::array<float,100>& values) {
+        std::array<std::uint16_t,100> raw{};
+        if (!owner_ || !halljoy_vanguard_sample_v1(owner_, values.data(), raw.data(), this)) {
+            reject = static_cast<cv::Reject>(reason);
+            return false;
+        }
+        rawChanged = 0;
+        if (sampled_) for (unsigned i=0; i<profile.layout->count; ++i)
+            rawChanged += prior_[i] != raw[i];
+        sampled_ = true;
+        prior_ = raw;
+        return true;
+    }
+    bool Close() {
+        if (!owner_) return true;
+        auto* session = owner_;
+        owner_ = nullptr;
+        const bool ok = halljoy_vanguard_close_v1(session, this);
+        reject = static_cast<cv::Reject>(reason);
+        return ok;
+    }
+};
+#else
+using LiveClient = cv::Client<Transport>;
+#endif
+
+void Failure(cv::Stage stage,const Transport& io,const LiveClient* client=nullptr) {
     ++g_bad;g_stage.store(stage);
     // Evidence records are 384 bytes including uptime. Keep each record under
     // 330 bytes; split context rather than silently truncate the actual cause.
@@ -229,7 +298,7 @@ bool Run(const std::wstring& path) {
     if(caps!=CapsResult::Accepted) {++g_bad;CorsairEvent("corsair.caps_rejected",caps==CapsResult::Rejected?1:0);return caps==CapsResult::Rejected;}
     if(!HidD_FlushQueue(input.value)) {CorsairEvent("corsair.flush_failed",1,SupportLog_Win32(GetLastError()));return false;}
     const auto topology=g_topology.load();
-    Transport io(input.value,topology);cv::Client<Transport> client(io);
+    Transport io(input.value,topology);LiveClient client(io);
     LARGE_INTEGER counter{};QueryPerformanceCounter(&counter);
     const auto token=static_cast<std::uint32_t>(counter.QuadPart)^GetCurrentProcessId()^GetCurrentThreadId();
     const auto cleanup=[&] {
@@ -256,7 +325,7 @@ bool Run(const std::wstring& path) {
     const auto sessionStarted=GetTickCount64();auto nextSummary=sessionStarted+30000;
     std::uint64_t frames=0,rawChanges=0,positiveSamples=0,releases=0,valueChanges=0;
     unsigned maxSimultaneous=0,observedMilestones=0;
-    std::array<std::uint16_t,100> previous{};
+    std::array<float,100> previous{};
     const auto summary=[&] {
         char line[512]{};
         _snprintf_s(line,sizeof(line),_TRUNCATE,
@@ -266,11 +335,12 @@ bool Run(const std::wstring& path) {
     };
     while(!g_stop.load() && topology==g_topology.load()) {
         const auto began=GetTickCount64();
-        std::array<std::uint16_t,100> values{};
+        std::array<float,100> values{};
         if(!client.Read(values)) {
             if(!g_stop.load() && topology==g_topology.load())Failure(cv::Stage::Sampling,io,&client);
             break;
         }
+        if(g_stop.load() || topology!=g_topology.load())break;
         if(!live) {
             if(!NativeAnalogRouting_Claim(cv::kVid,cv::kPid,path.c_str(),NativeAnalogProtocol::CorsairVanguard) &&
                !NativeAnalogRouting_IsClaimedBy(path.c_str(),NativeAnalogProtocol::CorsairVanguard)){CorsairEvent("corsair.routing_claim_failed",1);break;}
@@ -280,7 +350,7 @@ bool Run(const std::wstring& path) {
         for(unsigned i=0;i<layout->count;++i)if(layout->hid[i]) {
             active+=values[i]>0;valueChanges+=previous[i]!=values[i];
             releases+=previous[i]>0 && values[i]==0;previous[i]=values[i];
-            changed=g_values.Publish(static_cast<std::uint8_t>(i+1),values[i],now) || changed;
+            changed=g_values.PublishDepth(static_cast<std::uint8_t>(i+1),values[i],now) || changed;
         }
         positiveSamples+=active;maxSimultaneous=std::max(maxSimultaneous,active);
         // Retain useful evidence even when Open log is requested after a
@@ -341,6 +411,7 @@ void Notify(){++g_topology;std::unique_lock<std::mutex> lock(g_service,std::try_
 bool Present(){return g_present.load();}
 bool Connected(){return g_connected.load(std::memory_order_acquire);}
 bool Owns(std::uint16_t hid){return Connected() && g_values.Owns(hid);}
+float GetDepth(std::uint16_t hid){return Owns(hid)?g_values.ReadDepth(hid,GetTickCount64(),100).value:0.0f;}
 std::uint16_t Get(std::uint16_t hid){return Owns(hid)?g_values.Read(hid,GetTickCount64(),100).milli:0;}
 void Telemetry(NativeAnalogBackendTelemetry* out) {
     if(!out)return;*out={};out->present=Present();out->connected=Connected();
@@ -367,6 +438,6 @@ const NativeAnalogBackendDescriptor& CorsairVanguard_GetNativeBackendDescriptor(
     static const NativeAnalogBackendDescriptor descriptor{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
         "corsair_vanguard",L"CORSAIR VANGUARD PRO 96 (experimental stock analog)",NativeAnalogProtocol::CorsairVanguard,
         NativeAnalogStartPhase::AfterRealtime,NativeAnalogBackendFlag_PolledTransport|NativeAnalogBackendFlag_ReadOnlyProbe,
-        nullptr,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }};
+        nullptr,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }, nullptr, &GetDepth};
     return descriptor;
 }

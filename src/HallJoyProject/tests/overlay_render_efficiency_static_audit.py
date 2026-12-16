@@ -25,9 +25,12 @@ def main() -> int:
             "visual setting changes still invalidate the retained frame")
     require("SPRITE_CACHE_MAX=512" in text and "LABEL_CACHE_MAX=256" in text,
             "browser bitmap caches have bounded production-sized limits")
-    require("g_overlayRefreshIntervalMs{ 8 }" in text and
-            "std::clamp(ms, 1, 250)" in text,
-            "new installs default to 8 ms while 1 ms remains an explicit opt-in")
+    require("halljoy_overlay_refresh_interval_v1(0)" in text and
+            "if(start>=nextPollAt)poll(start)" in text and
+            "nextPollAt=fetchStart+lastRefreshMs" in text and
+            "if(polling||(syntheticMode&&latest))return" in text and
+            "setTimeout(poll," not in text,
+            "overlay fetches start on display frames with one in flight and saved interval limits")
     require("spriteCache.keys().next().value" in text and
             "labelCache.keys().next().value" in text and
             "oldest=Infinity" not in text,

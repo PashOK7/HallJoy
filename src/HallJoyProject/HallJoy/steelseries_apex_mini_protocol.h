@@ -1,4 +1,5 @@
 #pragma once
+#include "analog_depth_rust.h"
 
 #include "physical_analog_state.h"
 #include "steelseries_apex_protocol.h"
@@ -169,10 +170,10 @@ public:
         for (unsigned slot = 0; slot < kSlots; ++slot) {
             if (!Hid(slot) || ranges_[slot].high <= ranges_[slot].low) continue;
             const auto id = static_cast<std::uint8_t>(slot + 1);
-            const auto depth = Normalize(raw_[slot], ranges_[slot]);
+            const auto depth = calibrated_depth(raw_[slot], ranges_[slot].low, ranges_[slot].high);
             active += depth != 0;
-            if (!depth && values.PhysicalMilli(id)) ++releases;
-            values.Publish(id, depth, now);
+            if (!depth && values.PhysicalDepth(id)) ++releases;
+            values.PublishDepth(id, depth, now);
         }
         return active;
     }

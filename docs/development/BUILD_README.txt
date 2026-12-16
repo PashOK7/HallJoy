@@ -1,6 +1,6 @@
 HALLJOY - WINDOWS X64 BUILD
 ==========================
-Current workflow: 2026-12-02. Source version: src/HallJoyProject/HallJoy/version.h.
+Current workflow: 2026-12-16. Source version: src/HallJoyProject/HallJoy/version.h.
 Run from HallJoy-main, not from the outer session folder.
 Windows x64 is the supported target.
 
@@ -20,12 +20,24 @@ Never HALLJOY_NO_TEST_CACHE=1; do not repeat PASS without a relevant change.
 
 Rust working build:
   powershell -NoProfile -File tools/build_rust_mapping.ps1
-The working image is build/bin/RustMapping/Release/x64/HallJoy.exe.
+The working image is build/bin/Release/x64/HallJoy.exe. Rust working candidates
+are built and checked under build/obj/RustMapping/Release/x64 before replacement.
 The working, ordinary, and package entry points require native HID input.
 Image checks verify the absence of the UAP DLL and the presence of the
 ViGEm installer, embedded licenses and license viewer.
+Windows 1.7 includes MIDI with output off in new profiles. The ordinary and
+working builds use test_rust_image.ps1 for exact-image checks, including WinMM
+imports and the MIDI replay. The isolated profile simulator also links Rust
+to exercise numeric entry and verifies a MIDI-only profile with zero pads.
 See RUST_MIGRATION_PLAN.md.
 research_reference_checks.py --record only follows a changed pinned source.
+
+For a memory-constrained Windows build, set $env:_CL_ = '/MP2' in a
+dedicated PowerShell process before running the build script. This limits
+MSVC to two translation units at a time even when MSBuild uses /m. One
+coordinator and two workers can appear as three cl.exe processes. Close
+the shell when done. Do not set a machine-wide environment variable.
+The shared CPU job and the release checks still apply.
 
 Optional Windows setup package (separate from normal portable builds):
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_windows_installer.ps1 -CheckOnly

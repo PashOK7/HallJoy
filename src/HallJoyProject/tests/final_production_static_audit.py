@@ -38,7 +38,7 @@ checks = {
     'universal native target starts independently of the retired UAP': (
         'EmbeddedAnalogStack_Prepare' not in main and 'Include="analog_host_client.cpp"' not in project
     ),
-    'native protocols preserve ordinary-HID multi-device analogue max while extended native keys avoid duplicate SDK reads': ('NativeAnalogBackends_ReadMilli(hidKeycode)' in backend and 'Arbitrate({ hidKeycode' in backend and '(!native.owned || halljoy::keycode::IsStandardHid(hidKeycode))' in backend),
+    'native protocols preserve ordinary-HID multi-device analogue max while extended native keys avoid duplicate SDK reads': ('NativeAnalogBackends_ReadDepth(hidKeycode)' in backend and 'Arbitrate({ hidKeycode' in backend and '(!native.owned || halljoy::keycode::IsStandardHid(hidKeycode))' in backend),
     'unified output scheduler is wired': all(x in backend for x in ('VigemOutputScheduler::Decision::DeferUntilDeadline', 'The scheduler remains in realtime', 'Backend_GetNextOutputDeadlineQpc')),
     'all analogue sources issue realtime wakes': ('RealtimeLoop_NotifyInputChangedAt' in mad and 'RealtimeLoop_NotifyInputChanged' in host and 'RealtimeLoop_NotifyInputChanged' in spark and 'RealtimeLoop_NotifyInputChanged' in sayo and 'RealtimeLoop_NotifyInputChangedAt' in hex80 and 'RealtimeLoop_NotifyInputChanged' in addressed),
     'fixed-deadline coalescing contract exists': all(x in scheduler for x in ('The first changed report after an idle', 'newest report and become due at a fixed deadline', 'dueTick_ = SaturatingAdd(lastSentTick_, minimumIntervalTicks_)')),

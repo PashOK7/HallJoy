@@ -44,6 +44,7 @@ void SupportLog_SetRongyuanEvidenceProvider(SupportLogDeviceEvidenceProvider pro
 void SupportLog_SetAulaF75EvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept;
 void SupportLog_SetMchoseGt75EvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept;
 void SupportLog_SetSparkEvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept;
+void SupportLog_SetHero84EvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept;
 // Scoped MIDI velocity diagnostics. Cached bound-note measurements only.
 void SupportLog_SetMidiEvidenceProvider(SupportLogDeviceEvidenceProvider provider) noexcept;
 // Format capture for decoding an unknown device protocol (owner rule

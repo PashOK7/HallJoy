@@ -44,6 +44,104 @@ inline std::atomic<int>& K4FirmwareButtonThresholds() noexcept {
 inline std::atomic<int>& K4FirmwareBindingCurves() noexcept {
     static std::atomic<int> state{-1};return state;
 }
+#if defined(HALLJOY_RUST_MAPPING)
+// Synchronous adapter. All command sequencing and receiver state live in Rust.
+struct OnboardState {
+    std::uint64_t heartbeat{};
+    std::uint32_t token{}, sequence{}, crc{}, receiver{}, scan{}, stray{};
+    std::uint16_t size{};
+    std::uint8_t caps{};
+    bool active{}, seen{};
+    std::uint8_t status{0xff};
+    Packet last{};
+};
+struct OnboardHost {
+    Channel* context;
+    std::uint64_t (*now)(Channel*);
+    bool (*cancelled)(Channel*);
+    bool (*exchange)(Channel*, const std::uint8_t*, std::uint8_t*);
+    bool (*read)(Channel*, std::uint8_t*);
+    bool (*reconnect)(Channel*, std::uint16_t);
+};
+static_assert(sizeof(OnboardState)==72 && offsetof(OnboardState,last)==38);
+static_assert(sizeof(CommittedProfile)==8412 && offsetof(CommittedProfile,wire)==12);
+static_assert(sizeof(hjo_curve)==44 && sizeof(hjo_mapping)==528 && sizeof(hjo_profile)==8616);
+extern "C" std::size_t halljoy_k4_profile_v1(const hjo_profile*,std::uint8_t*);
+extern "C" bool halljoy_k4_control_v1(OnboardState*,OnboardHost*,std::uint8_t,std::uint8_t*);
+extern "C" bool halljoy_k4_upload_v1(OnboardState*,OnboardHost*,CommittedProfile*,const std::uint8_t*,std::size_t,bool);
+extern "C" bool halljoy_k4_telemetry_v1(OnboardState*,OnboardHost*,std::uint16_t*);
+
+class Client {
+    CommittedProfile own_;
+    CommittedProfile* committed_;
+    OnboardState state_;
+    OnboardHost host_;
+
+    bool Control(std::uint8_t op, Packet& reply) {
+        const bool ok=halljoy_k4_control_v1(&state_,&host_,op,reply.data());
+        if (state_.size) {
+            K4FirmwareBindingCurves().store(SupportsBindingCurves());
+            K4FirmwareButtonThresholds().store(SupportsButtonThresholds());
+            K4FirmwareMultiKey().store(SupportsMultiKey());
+        }
+        return ok;
+    }
+    bool Upload(const hjo_profile& profile,bool update) {
+        std::array<std::uint8_t,HJO_PROFILE_BYTES_MAX> wire{};
+        const auto size=halljoy_k4_profile_v1(&profile,wire.data());
+        return size && halljoy_k4_upload_v1(&state_,&host_,committed_,wire.data(),size,update);
+    }
+public:
+    explicit Client(Channel& channel, CommittedProfile* committed=nullptr)
+        :committed_(committed?committed:&own_),host_{
+            &channel,
+            [](Channel* c) { return c->NowMs(); },
+            [](Channel* c) { return c->Cancelled(); },
+            [](Channel* c,const std::uint8_t* input,std::uint8_t* output) {
+                Packet tx{},rx{};
+                std::memcpy(tx.data(),input,tx.size());
+                if (!c->Exchange(tx,rx)) return false;
+                std::memcpy(output,rx.data(),rx.size());
+                return true;
+            },
+            [](Channel* c,std::uint8_t* output) {
+                Packet rx{};
+                if (!c->Read(rx)) return false;
+                std::memcpy(output,rx.data(),rx.size());
+                return true;
+            },
+            [](Channel* c,std::uint16_t rev) { return c->Reconnect(rev); }
+        } {}
+    bool Active() const noexcept {return state_.active;}
+    bool PreciseTelemetry() const noexcept {return (state_.caps&16)!=0;}
+    bool SupportsKeepAltTab() const noexcept {return (state_.caps&HJO_CAP_KEEP_ALT_TAB)!=0;}
+    bool SupportsPark() const noexcept {return (state_.caps&HJO_CAP_PARK)!=0;}
+    bool SupportsMultiKey() const noexcept {return state_.size>=HJO_PROFILE_BYTES_V2;}
+    bool SupportsButtonThresholds() const noexcept {return state_.size>=HJO_PROFILE_BYTES_V3;}
+    bool SupportsBindingCurves() const noexcept {return state_.size>=HJO_PROFILE_BYTES_V4;}
+    std::uint8_t LastStatus() const noexcept {return state_.status;}
+    std::uint8_t LastDetailSlot() const noexcept {return state_.last[12];}
+    std::uint8_t LastDetailKind() const noexcept {return state_.last[13];}
+    std::uint32_t StrayReports() const noexcept {return state_.stray;}
+    std::uint32_t Token() const noexcept {return state_.token;}
+    bool Status(Packet& reply) {return Control(0x70,reply);}
+    bool Open(const hjo_profile& profile) {return Upload(profile,false);}
+    bool Update(const hjo_profile& profile) {return Upload(profile,true);}
+    bool Depth(std::array<std::uint16_t,HJO_SLOTS>& values) {
+        return halljoy_k4_telemetry_v1(&state_,&host_,values.data());
+    }
+    bool Pad(std::array<std::uint8_t,20>& report) {
+        Packet reply{};
+        if (!Control(0x7a,reply)) return false;
+        std::memcpy(report.data(),reply.data(),report.size());
+        return true;
+    }
+    bool KeepAlive() {Packet p{};return halljoy_k4_control_v1(&state_,&host_,0x76,p.data());}
+    bool Park() {Packet p{};return Control(1,p);}
+    bool Close() {Packet p{};return Control(0x77,p);}
+    bool ReleaseParked() {Packet p{};return Control(2,p);}
+};
+#else
 class Client {
     Channel& channel_;
     CommittedProfile own_;
@@ -320,4 +418,5 @@ public:
         return acknowledged;
     }
 };
+#endif
 }

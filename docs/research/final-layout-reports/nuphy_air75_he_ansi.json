@@ -113,6 +113,14 @@
       "h": 42
     },
     {
+      "hid": 70,
+      "label": "PrtSc",
+      "x": 598,
+      "y": 0,
+      "w": 42,
+      "h": 42
+    },
+    {
       "hid": 73,
       "label": "Ins",
       "x": 644,
@@ -673,12 +681,7 @@
       "h": 42
     }
   ],
-  "omitted": [
-    {
-      "code": "KC_FN_WIN_AREA_SCREENSHOT",
-      "reason": "Firmware macro has no published UAP HID identity"
-    }
-  ],
+  "omitted": [],
   "sources": [
     {
       "path": "docs/research/final-layout-sources/nuphy.js",
@@ -686,10 +689,11 @@
       "url": "https://drive.nuphy.io/static/js/main.23dc78ef.js"
     }
   ],
+  "physicalEvidence": "open-air75he v1.8.0 firmware/keymap.json identifies the key between F12 and Insert as Print Screen (HID 70).",
   "identity": {
-    "protocol": "manual-layout",
-    "products": [],
+    "protocol": "open-air75he",
+    "products": ["AIR75-HE-19F5-6120-ANSI"],
     "requiresVerifiedSession": true
   },
-  "autoSelection": "Disabled: current session telemetry does not prove the physical variant."
+  "autoSelection": "Verified open-air75he protocol session with complete depth coverage."
 }

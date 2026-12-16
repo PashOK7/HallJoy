@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -618,7 +619,7 @@ void ResolveKeys(Col& c, std::uint64_t nowMs, std::uint64_t tick) {
         [&](std::uint8_t id, std::uint16_t hid) {                       // learned for an id the table does not know
             const auto slot = static_cast<std::uint8_t>(id + 1);
             g_depth.Bind(slot, hid);
-            g_depth.Publish(slot, mg::PositionToMilli(c.position[id]), tick);
+            g_depth.PublishDepth(slot, halljoy_depth_ratio(c.position[id],mg::kMaxPosition), tick);
             g_learnedKeys.store(static_cast<std::uint32_t>(g_learner.KnownCount()));
             Evidence(true, "learned_key id=%u hid=%02x", id, hid);
         },
@@ -694,7 +695,7 @@ void CheckStuck(Col& c, std::uint64_t nowMs) {
 void PublishHeld(const Col& c, std::uint64_t now) {
     for (std::size_t id = 0; id < mg::kKeyCount; ++id) {
         if (!g_learner.Hid(id)) continue;
-        g_depth.Publish(static_cast<std::uint8_t>(id + 1), mg::PositionToMilli(c.position[id]), now);
+        g_depth.PublishDepth(static_cast<std::uint8_t>(id + 1), halljoy_depth_ratio(c.position[id],mg::kMaxPosition), now);
     }
 }
 
@@ -748,7 +749,7 @@ void OnStream(Col& c, const mg::KeyReading* readings, int count, std::uint64_t n
         const std::uint16_t hid = g_learner.Hid(r.id);
         if (!hid) continue;
         const unsigned milli = mg::PositionToMilli(r.position);
-        g_depth.Publish(static_cast<std::uint8_t>(r.id + 1), static_cast<std::uint16_t>(milli), now);
+        g_depth.PublishDepth(static_cast<std::uint8_t>(r.id + 1), halljoy_depth_ratio(r.position,mg::kMaxPosition), now);
         if (InputTrace_IsBound(hid)) InputTrace_Source("melgeek", r.id, 0, r.position, milli, hid);
     }
     ResolveKeys(c, nowMs, now);
@@ -1012,6 +1013,9 @@ void Notify() {
 bool Present() { return g_present.load(); }
 bool Connected() { return g_connected.load(); }
 bool Owns(std::uint16_t hid) { return Connected() && g_depth.Owns(hid); }
+float GetDepth(std::uint16_t hid) {
+    return Owns(hid) ? g_depth.ReadDepth(hid, GetTickCount64(), kRetentionMs).value : 0.0f;
+}
 std::uint16_t Get(std::uint16_t hid) {
     if (!Owns(hid)) return 0;
     return g_depth.Read(hid, GetTickCount64(), kRetentionMs).milli;
@@ -1081,6 +1085,6 @@ const NativeAnalogBackendDescriptor& MelGeekMade68Air_GetNativeBackendDescriptor
         NativeAnalogProtocol::MelGeekMade68Air,
         NativeAnalogStartPhase::AfterRealtime,
         NativeAnalogBackendFlag_StreamTransport | NativeAnalogBackendFlag_ReversibleControlProbe,
-        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_depth.Observations(sink); }};
+        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_depth.Observations(sink); }, nullptr, &GetDepth};
     return d;
 }

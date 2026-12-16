@@ -251,14 +251,6 @@ public static class HallJoyUiScrollStress {
 '@
 }
 
-$surfaceClasses = @(
-    'RemapPanelClass',
-    'KeyboardSubConfigPage',
-    'KeyboardSubTesterPage',
-    'KeyboardSubGlobalSettingsPage',
-    'KeyboardSubInputOverlayPage',
-    'KeyboardSubMouseSettingsPage'
-)
 $tracePath = Join-Path (Split-Path -Parent $ExePath) 'HallJoyStabilityTrace.log'
 $traceStartLength = if (Test-Path -LiteralPath $tracePath) { (Get-Item -LiteralPath $tracePath).Length } else { 0L }
 $process = $null
@@ -282,6 +274,18 @@ try {
 
     $tab = [HallJoyUiScrollStress]::FindChildByClass($main, 'SysTabControl32', $true)
     if ($tab -eq [IntPtr]::Zero) { throw 'Keyboard tab control was not found.' }
+    $surfaceClasses = @(
+        'RemapPanelClass'
+        'KeyboardSubConfigPage'
+        'KeyboardSubMouseSettingsPage'
+        if ([HallJoyUiScrollStress]::FindChildByClass($main, 'HallJoyMidiSettingsPage', $false) -ne [IntPtr]::Zero) {
+            'HallJoyMidiSettingsPage'
+        }
+        'KeyboardSubTesterPage'
+        'KeyboardSubGlobalSettingsPage'
+        'KeyboardSubInputOverlayPage'
+        'HallJoyProfilesPage'
+    )
     $tabCount = [HallJoyUiScrollStress]::TabCount($tab)
     if ($tabCount -ne $surfaceClasses.Count) {
         throw "Expected $($surfaceClasses.Count) keyboard pages, found $tabCount."
@@ -348,17 +352,17 @@ try {
     }
 
     $comboCases = @(
-        [pscustomobject]@{ tab = 1; name = 'Configuration preset'; x = 350; y = 266 },
-        [pscustomobject]@{ tab = 3; name = 'Global profile'; x = 100; y = 53 },
-        [pscustomobject]@{ tab = 3; name = 'Keyboard layout'; x = 100; y = 121 },
-        [pscustomobject]@{ tab = 4; name = 'Input Overlay fill direction'; x = 180; y = 89 },
-        [pscustomobject]@{ tab = 4; name = 'Input Overlay depth display'; x = 390; y = 89 },
-        [pscustomobject]@{ tab = 4; name = 'Input Overlay label font'; x = 100; y = 433 }
+        [pscustomobject]@{ page = 'KeyboardSubConfigPage'; name = 'Keyboard preset'; x = 350; y = 266 },
+        [pscustomobject]@{ page = 'KeyboardSubGlobalSettingsPage'; name = 'Global profile'; x = 100; y = 53 },
+        [pscustomobject]@{ page = 'KeyboardSubGlobalSettingsPage'; name = 'Keyboard layout'; x = 100; y = 121 },
+        [pscustomobject]@{ page = 'KeyboardSubInputOverlayPage'; name = 'Input Overlay fill direction'; x = 180; y = 89 },
+        [pscustomobject]@{ page = 'KeyboardSubInputOverlayPage'; name = 'Input Overlay depth display'; x = 390; y = 89 },
+        [pscustomobject]@{ page = 'KeyboardSubInputOverlayPage'; name = 'Input Overlay label font'; x = 100; y = 433 }
     )
     foreach ($case in $comboCases) {
-        [HallJoyUiScrollStress]::SelectTab($tab, $case.tab) | Out-Null
-        $surface = [HallJoyUiScrollStress]::ActivateSurface(
-            $main, $surfaceClasses[$case.tab], $surfaceClasses)
+        $index = [Array]::IndexOf($surfaceClasses, $case.page)
+        [HallJoyUiScrollStress]::SelectTab($tab, $index) | Out-Null
+        $surface = [HallJoyUiScrollStress]::ActivateSurface($main, $case.page, $surfaceClasses)
         for ($event = 0; $event -lt 20; ++$event) {
             [HallJoyUiScrollStress]::Wheel($surface, 120, 1000) | Out-Null
         }

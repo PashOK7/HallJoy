@@ -73,6 +73,11 @@ uint16_t BackendUI_GetAnalogMilli(uint16_t hid);
 // NEW: raw analog value as reported by device (before invert/curve), milli-units [0..1000]
 uint16_t BackendUI_GetRawMilli(uint16_t hid);
 
+// Highest raw depth among the tracked keyboard keys in the latest preview.
+float BackendUI_GetDeepestKeyRawDepth() noexcept;
+float BackendUI_GetAnalogDepth(uint16_t hid);
+float BackendUI_GetRawDepth(uint16_t hid);
+
 // Bind-capture helpers for layout editor:
 // - Enable capture mode
 // - Consume first newly-pressed HID (edge-triggered) and its raw milli value
@@ -110,6 +115,7 @@ struct BackendNativeProtocolTelemetry
     bool connected = false;
     bool genericProtocol = false; // NativeAnalogBackendTelemetry::genericProtocol
     bool accessBusy = false; // NativeAnalogBackendTelemetry::accessBusy
+    bool lowQualityStock = false;
     std::uint16_t protocol = 0;
     std::uint16_t vendorId = 0;
     std::uint16_t productId = 0;
@@ -338,15 +344,12 @@ void Backend_GetAnalogDiagnosticTelemetry(BackendAnalogTelemetry* out);
 
 struct BackendMouseStickDebug
 {
-    bool enabled = false;
-    bool usingRawInput = false;
-    float targetX = 0.0f;   // virtual mouse target (mouse-space units)
-    float targetY = 0.0f;   // Y up
-    float followerX = 0.0f; // virtual anchor (mouse-space units)
-    float followerY = 0.0f; // Y up
-    float outputX = 0.0f;   // final stick output [-1..1]
-    float outputY = 0.0f;   // final stick output [-1..1]
-    float radius = 1.0f;    // current max offset range used for debug visualization
+    float outputX = 0.0f;
+    float outputY = 0.0f;
+    float speed = 0.0f;
+    float curveInput = 0.0f;
+    float curveTarget = 0.0f;
+    bool operator==(const BackendMouseStickDebug&) const = default;
 };
 
 void Backend_GetMouseStickDebug(BackendMouseStickDebug* out);
@@ -365,10 +368,12 @@ void Backend_NotifyKeyboardEvent(
 
 // Feed raw mouse delta (from WM_INPUT) for Mouse->Stick path.
 void Backend_AddMouseDelta(int dx, int dy);
+void Backend_RequestMouseMotionReset() noexcept;
 
 // Feed mouse button/wheel input for mouse pseudo-bindings.
+void Backend_ResetMouseBindState() noexcept;
 void Backend_SetMouseBindButtonState(uint16_t mouseBindHid, bool down);
-void Backend_PulseMouseBindWheel(uint16_t mouseBindHid);
+void Backend_ScrollMouseBindWheel(int delta);
 
 // Integrated SparkLink/Sayo implementations expose the same descriptor contract
 // as standalone native protocol modules. New protocols should normally live in
@@ -381,7 +386,8 @@ bool Backend_TestSparkFnPublication();
 #endif
 bool Backend_TestSparkSu75();
 
-// Coalesced onboard preview hint; carries no input data. UI reads latest cache.
+// Coalesced preview hint; carries no input data. UI reads latest cache.
 constexpr UINT WM_APP_ANALOG_PREVIEW_READY = WM_APP + 380;
 void BackendUI_SetPreviewWindow(HWND window) noexcept;
 void BackendUI_AcknowledgePreview() noexcept;
+void BackendUI_SetMousePreviewVisible(bool visible) noexcept;

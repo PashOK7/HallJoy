@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -54,7 +55,7 @@ std::atomic<bool> g_stop{false}, g_running{false}, g_present{false}, g_connected
 std::atomic<std::uint64_t> g_good{0}, g_bad{0}, g_last{0};
 std::atomic<unsigned> g_travel{0};
 halljoy::observation::Source g_observation;
-std::array<std::atomic<std::uint16_t>, 0x500> g_values{};
+std::array<std::atomic<float>, 0x500> g_values{};
 std::atomic<const lr::Model*> g_model{&lr::kModels[1]};
 std::atomic<std::uint16_t> g_pid{0};
 std::atomic<bool> g_generic{false}, g_genericFound{false}, g_genericReset{false};
@@ -415,7 +416,7 @@ void Run(const Candidate& c) {
             // Logged with the pair so the static table can take it over.
             SupportLog_Event("logitech.learned_key", (std::uint64_t{id} << 16) | hid);
             if (hid < g_values.size()) {
-                g_observation.Store(g_values[hid],static_cast<std::uint16_t>(hid),lr::ToMilli(depth[id], format.travel));
+                g_observation.StoreDepth(g_values[hid],static_cast<std::uint16_t>(hid),halljoy_depth_ratio(depth[id], format.travel));
                 g_learnedOwned[hid].store(true);
             }
         });
@@ -446,7 +447,7 @@ void Run(const Candidate& c) {
             lastDepth[id] = depth;
             const auto hid = v2Table[id] ? v2Table[id] : learner.learned[id];
             if (!hid) { if (depth) unmappedId(id); return; }
-            g_observation.Store(g_values[hid],static_cast<std::uint16_t>(hid),lr::ToMilli(depth, format.travel));
+            g_observation.StoreDepth(g_values[hid],static_cast<std::uint16_t>(hid),halljoy_depth_ratio(depth, format.travel));
         });
         learn(keys.depth, now);
         g_last.store(now); ++g_good;
@@ -471,7 +472,7 @@ void Run(const Candidate& c) {
         learn(v0Depth, now);
         const auto hid = v0Table[ev.keyId] ? v0Table[ev.keyId] : learner.learned[ev.keyId];
         if (!hid) { unmappedId(ev.keyId); return; }
-        g_observation.Store(g_values[hid],static_cast<std::uint16_t>(hid),lr::ToMilli(ev.depth, format.travel));
+        g_observation.StoreDepth(g_values[hid],static_cast<std::uint16_t>(hid),halljoy_depth_ratio(ev.depth, format.travel));
         g_last.store(now); ++g_good;
     };
 
@@ -607,7 +608,8 @@ bool Owns(std::uint16_t hid) {
     const auto& owned = g_generic.load() ? kOwnedNone : g_v2.load() ? kOwnedV2 : kOwned;
     return hid < owned.size() && (owned[hid] || g_learnedOwned[hid].load()) && Connected();
 }
-std::uint16_t Get(std::uint16_t hid) { return hid < g_values.size() && Owns(hid) ? g_values[hid].load() : 0; }
+float GetDepth(std::uint16_t hid) { return hid < g_values.size() && Owns(hid) ? g_values[hid].load() : 0.0f; }
+std::uint16_t Get(std::uint16_t hid) { return static_cast<std::uint16_t>(GetDepth(hid) * 1000.0f + 0.5f); }
 void Telemetry(NativeAnalogBackendTelemetry* out) {
     if (!out) return;
     *out = {};
@@ -666,6 +668,6 @@ const NativeAnalogBackendDescriptor& LogitechRapid_GetNativeBackendDescriptor() 
     static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor),
         "logitech_rapid", L"Logitech G RAPID (HID++ analog)", NativeAnalogProtocol::LogitechRapid,
         NativeAnalogStartPhase::AfterRealtime, NativeAnalogBackendFlag_StreamTransport,
-        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_observation.Visit(sink,&Owns,&Get); }};
+        nullptr, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_observation.VisitDepth(sink,&Owns,&GetDepth); }, nullptr, &GetDepth};
     return d;
 }

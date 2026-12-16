@@ -60,7 +60,10 @@ def main():
         after = {p.relative_to(folder): p.read_bytes() for p in folder.rglob('*.ini')}
         assert before == after, f'Repeated startup changed INIs: {folder}'
 
-    settings = b'[Main]\r\nPollingMs=3\r\n'
+    # Pin a user selection for byte-identical recovery fixtures. First use
+    # without a saved language may persist a system locale under [Window].
+    unlocalized = b'[Main]\r\nPollingMs=3\r\n'
+    settings = b'[Window]\r\nLanguage=en\r\n' + unlocalized
     bindings = b'[Pad1_Axes]\r\nLX_Plus=7\r\n'
     bad = b'[Pad1_Axes]\r\nLX_Plus=65543\r\n'
     fresh = fixture('fresh')
@@ -69,9 +72,24 @@ def main():
     assert not (fresh / '.internal' / 'ProfileRecovery').exists()
     stable(fresh)
 
+    first = fixture('legacy-first-language', unlocalized, bindings)
+    run(first)
+    actual = (first / 'settings.ini').read_bytes()
+    assert actual.startswith(unlocalized)
+    if actual != unlocalized:
+        parsed = values(first)
+        assert set(parsed.sections()) == {'Main', 'Window'}
+        assert dict(parsed['Main']) == {'pollingms': '3'}
+        assert parsed['Window']['Language']
+    assert (first / 'bindings.ini').read_bytes() == bindings
+    assert not (first / '.internal' / 'ProfileRecovery').exists()
+    stable(first)
+
     legacy = fixture('valid-legacy', settings, bindings)
     run(legacy)
     assert (legacy / 'settings.ini').read_bytes() == settings
+    assert (legacy / 'bindings.ini').read_bytes() == bindings
+    stable(legacy)
     assert not (legacy / '.internal' / 'ProfileRecovery').exists()
 
     broken = fixture('invalid-bindings', settings, bad)
@@ -163,7 +181,7 @@ def main():
         assert orphan.read_bytes() == pending
         assert not (interrupted / '.internal' / 'ProfileRecovery').exists()
         stable(interrupted)
-    print('PROFILE_STARTUP_RECOVERY=PASS (18 scenarios + repeated startup)', flush=True)
+    print('PROFILE_STARTUP_RECOVERY=PASS (19 scenarios + repeated startup)', flush=True)
 
 
 if __name__ == '__main__':

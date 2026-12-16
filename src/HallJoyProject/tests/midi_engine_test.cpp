@@ -63,7 +63,9 @@ int main() {
         for (std::uint16_t hid = kQwertyFirst; hid < kQwertyFirst + kQwertyCount; ++hid) {
             if (const auto code = NoteForModifiers(qwerty, hid, mask)) {
                 assert((code - 1) / 128 == 5);
-                ++coverage[(code - 1) % 128];
+                // Shift can inherit a white note, so count only separate bindings.
+                if (mask != Shift || code != qwerty.keys[hid])
+                    ++coverage[(code - 1) % 128];
             }
             assert(NoteForModifiers(qwerty, hid, Shift | Control) ==
                    NoteForModifiers(qwerty, hid, Control));
@@ -73,11 +75,15 @@ int main() {
         assert(coverage[note] == (note >= 21 && note <= 108 ? 1u : 0u));
     constexpr std::uint16_t keyJ = 13;
     assert(NoteForModifiers(qwerty, keyJ, Control) == 5 * 128 + 109);
-    assert(NoteForModifiers(qwerty, 32, Shift) == 0); // Shift+3 has no note.
-    for (std::uint16_t hid : {4, 9, 21, 27, 32}) {
-        assert(NoteForModifiers(qwerty, hid, Shift) == 0);
+    for (std::uint16_t hid : {4, 9, 14, 16, 17, 21, 24, 27, 32, 36, 39}) {
+        assert(NoteForModifiers(qwerty, hid, Shift) == qwerty.keys[hid]);
         assert(IsBound(qwerty, hid)); // MIDI blocking is per physical binding.
     }
+    assert(NoteForModifiers(qwerty, 26, Shift) == 5 * 128 + 57); // Shift+W plays G#3.
+    assert(NoteForModifiers(qwerty, 14, Control) == 0); // Ctrl+K has no extended note.
+    auto legacy = qwerty;
+    legacy.qwerty->shift[21 - kQwertyFirst] = kSilentLayer;
+    assert(NoteForModifiers(legacy, 21, Shift) == legacy.keys[21]);
     Apply(qwerty);
     Bind(keyJ, 67);
     assert(NoteForModifiers(*Get(), keyJ, Control) == 67);

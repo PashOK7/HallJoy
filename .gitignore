@@ -9,6 +9,7 @@
 # Build and generated output
 build/
 /src/HallJoyRust/target/
+/src/HallJoyLinux/target/
 dist/
 runtime/
 captures/

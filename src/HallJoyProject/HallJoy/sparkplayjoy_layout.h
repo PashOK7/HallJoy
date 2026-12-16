@@ -11,6 +11,7 @@ inline std::uint64_t Token(std::uint16_t vid, std::uint16_t pid,
     if (!identity || identity->boardId != proof.sync.boardId ||
         proof.compatibilityMismatchMask) return 0;
     switch (identity->boardId) {
+    case 0x02040101: return layout_identity::Token("aula-rm6x21", "02040101");
     case 0x06021901: return aula_rm_family::Win68;
     case 0x06050409: return aula_rm_family::Hero68Pro;
     case 0x0A021902: return layout_identity::Token("aula-rm6x21", "0A021902");

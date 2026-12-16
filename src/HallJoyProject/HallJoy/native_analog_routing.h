@@ -48,6 +48,10 @@ enum class NativeAnalogProtocol : std::uint8_t
     RazerHuntsmanStream = 40,
     NuPhyStream = 41,
     MadlionsTravel = 42,
+    EpomakerHe80 = 43,
+    OpenAir75 = 44,
+    EpomakerMagcore87 = 45,
+    FirePhoenixBkX68 = 46,
     Simulator = 250,
 };
 

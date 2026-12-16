@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -146,7 +147,7 @@ void Run(const Candidate& c) {
    DebugLog_Write(L"[neo65] matrix verified pid=%04x keys=%u; read-only analog commands",c.pid,mapped);
   }
   const auto now=GetTickCount64();
-  for(unsigned i=0;i<80;++i)if(map[i])g_values.Publish(static_cast<std::uint8_t>(i+1),tp::Normalize(values[i],ranges[i]),now);
+  for(unsigned i=0;i<80;++i)if(map[i])g_values.PublishDepth(static_cast<std::uint8_t>(i+1),calibrated_depth(values[i],ranges[i].low,ranges[i].high),now);
   g_last.store(now);++g_ok;g_connected.store(true);
   // USB replies pace the six-page snapshot; avoid an unbounded immediate-completion loop.
   if(now==frameStart)WaitForSingleObject(g_wake,1);
@@ -197,6 +198,7 @@ void Notify(){std::lock_guard<std::mutex> lock(g_service);if(g_wake)SetEvent(g_w
 bool Present(){return g_present.load();}
 bool Connected(){return g_connected.load();}
 bool Owns(std::uint16_t hid){return Connected() && g_values.Owns(hid);}
+float GetDepth(std::uint16_t hid){return Owns(hid)?g_values.ReadDepth(hid,GetTickCount64(),kHold).value:0.0f;}
 std::uint16_t Get(std::uint16_t hid){return Owns(hid)?g_values.Read(hid,GetTickCount64(),kHold).milli:0;}
 void Telemetry(NativeAnalogBackendTelemetry* out) {
  if(!out)return;*out={};
@@ -219,6 +221,6 @@ const NativeAnalogBackendDescriptor& Neo65_GetNativeBackendDescriptor() {
  static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
  "neo65",L"Neo65 SONIC HE+ (experimental)",NativeAnalogProtocol::Neo65,
  NativeAnalogStartPhase::BeforeUap,NativeAnalogBackendFlag_PolledTransport|NativeAnalogBackendFlag_ReadOnlyProbe,
- &Prepare,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }};
+ &Prepare,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }, nullptr, &GetDepth};
  return d;
 }

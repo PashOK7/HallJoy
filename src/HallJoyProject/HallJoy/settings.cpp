@@ -40,6 +40,13 @@ void Settings_SetPauseShortcut(unsigned slot, unsigned shortcut)
 }
 bool Settings_GetPauseSeparate() { return g_pauseSeparate.load(); }
 void Settings_SetPauseSeparate(bool separate) { g_pauseSeparate.store(separate); }
+static std::atomic<int> g_k4OnboardPreference{-1};
+int Settings_GetK4OnboardPreference() noexcept { return g_k4OnboardPreference.load(); }
+void Settings_SetK4OnboardPreference(int value) noexcept
+{
+    g_k4OnboardPreference.store(value == 0 || value == 1 ? value : -1);
+}
+
 static std::atomic<bool> g_minimizeToTray{ false }, g_closeToTray{ false };
 bool Settings_GetMinimizeToTray() { return g_minimizeToTray.load(); }
 void Settings_SetMinimizeToTray(bool enabled) { g_minimizeToTray.store(enabled); }
@@ -95,14 +102,22 @@ static std::atomic<bool> g_blockBoundKeys{ false };
 static std::atomic<bool> g_blockKeysAllowAltTab{ true };
 static std::atomic<UINT> g_blockKeysHotkey{ 0 };
 static std::atomic<bool> g_blockMouseInput{ false };
+static std::atomic<bool> g_blockBoundMouseButtons{false};
+static std::atomic<bool> g_mouseKeepLeftButton{true};
+static std::atomic<unsigned> g_mouseBlockShortcut{0};
 static std::atomic<UINT> g_sparkPollMode{ SettingsSparkPollMode_MaxBurst };
 static std::atomic<UINT> g_sparkRowLimit{ 0 };
+static std::atomic<bool> g_mouseBindingsPreview{ false };
+static std::atomic<int> g_mouseWheelPressMs{ kMouseWheelDefaultPressMs };
+static std::atomic<int> g_mouseWheelStepPercent{ kMouseWheelDefaultStepPercent };
+static std::atomic<int> g_mouseWheelDecay{ kMouseWheelDefaultDecay };
 static std::atomic<bool> g_mouseToStickEnabled{ false };
+static std::atomic<int> g_mouseSpeedSmoothingMs{ 0 };
+static std::atomic<int> g_mouseSpeedReturnMs{ 0 };
+static std::atomic<bool> g_mouseStickHold{false};
+static std::atomic<MouseSpeedCurve> g_mouseSpeedCurve{ MouseSpeedCurve{} };
 static std::atomic<int> g_mouseToStickTarget{ 1 }; // default: right stick
 static std::atomic<int> g_mouseToStickSensitivityM{ 1000 }; // 1.0x
-static std::atomic<int> g_mouseToStickAggressivenessM{ 1000 }; // 1.0x
-static std::atomic<int> g_mouseToStickMaxOffsetM{ 2500 }; // 2.5x radius
-static std::atomic<int> g_mouseToStickFollowSpeedM{ 1000 }; // 1.0x
 
 // UI sizes (fixed)
 static constexpr UINT kRemapButtonSizePx = 43;
@@ -393,6 +408,31 @@ bool Settings_GetBlockBoundKeys()
     return g_blockBoundKeys.load(std::memory_order_acquire);
 }
 
+void Settings_SetBlockBoundMouseButtons(bool on)
+{
+    g_blockBoundMouseButtons.store(on, std::memory_order_release);
+}
+bool Settings_GetBlockBoundMouseButtons()
+{
+    return g_blockBoundMouseButtons.load(std::memory_order_acquire);
+}
+void Settings_SetMouseKeepLeftButton(bool on)
+{
+    g_mouseKeepLeftButton.store(on, std::memory_order_release);
+}
+bool Settings_GetMouseKeepLeftButton()
+{
+    return g_mouseKeepLeftButton.load(std::memory_order_acquire);
+}
+void Settings_SetMouseBlockShortcut(unsigned shortcut)
+{
+    g_mouseBlockShortcut.store(shortcut, std::memory_order_release);
+}
+unsigned Settings_GetMouseBlockShortcut()
+{
+    return g_mouseBlockShortcut.load(std::memory_order_acquire);
+}
+
 void Settings_SetBlockMouseInput(bool on)
 {
     g_blockMouseInput.store(on, std::memory_order_release);
@@ -433,6 +473,46 @@ UINT Settings_GetSparkRowLimit()
     return std::clamp<UINT>(g_sparkRowLimit.load(std::memory_order_acquire), 0u, 8u);
 }
 
+void Settings_SetMouseBindingsPreview(bool visible)
+{
+    g_mouseBindingsPreview.store(visible, std::memory_order_release);
+}
+
+bool Settings_GetMouseBindingsPreview()
+{
+    return g_mouseBindingsPreview.load(std::memory_order_acquire);
+}
+
+void Settings_SetMouseWheelPressMs(int ms)
+{
+    g_mouseWheelPressMs.store(std::clamp(ms, 1, kMouseWheelMaxPressMs), std::memory_order_relaxed);
+}
+
+int Settings_GetMouseWheelPressMs()
+{
+    return g_mouseWheelPressMs.load(std::memory_order_relaxed);
+}
+
+void Settings_SetMouseWheelStepPercent(int percent)
+{
+    g_mouseWheelStepPercent.store(std::clamp(percent, 1, 100), std::memory_order_relaxed);
+}
+
+int Settings_GetMouseWheelStepPercent()
+{
+    return g_mouseWheelStepPercent.load(std::memory_order_relaxed);
+}
+
+void Settings_SetMouseWheelDecay(int percentPerSecond)
+{
+    g_mouseWheelDecay.store(std::clamp(percentPerSecond, 0, kMouseWheelMaxDecay), std::memory_order_relaxed);
+}
+
+int Settings_GetMouseWheelDecay()
+{
+    return g_mouseWheelDecay.load(std::memory_order_relaxed);
+}
+
 void Settings_SetMouseToStickEnabled(bool on)
 {
     g_mouseToStickEnabled.store(on, std::memory_order_release);
@@ -441,6 +521,35 @@ void Settings_SetMouseToStickEnabled(bool on)
 bool Settings_GetMouseToStickEnabled()
 {
     return g_mouseToStickEnabled.load(std::memory_order_acquire);
+}
+
+void Settings_SetMouseSpeedSmoothingMs(int ms)
+{
+    g_mouseSpeedSmoothingMs.store(std::clamp(ms, 0, kMouseSpeedMaxSmoothingMs), std::memory_order_release);
+}
+
+int Settings_GetMouseSpeedSmoothingMs()
+{
+    return g_mouseSpeedSmoothingMs.load(std::memory_order_acquire);
+}
+
+void Settings_SetMouseSpeedReturnMs(int ms)
+{
+    g_mouseSpeedReturnMs.store(std::clamp(ms, 0, kMouseSpeedMaxReturnMs), std::memory_order_release);
+}
+
+int Settings_GetMouseSpeedReturnMs()
+{
+    return g_mouseSpeedReturnMs.load(std::memory_order_acquire);
+}
+
+void Settings_SetMouseStickHold(bool on)
+{
+    g_mouseStickHold.store(on, std::memory_order_release);
+}
+bool Settings_GetMouseStickHold()
+{
+    return g_mouseStickHold.load(std::memory_order_acquire);
 }
 
 void Settings_SetMouseToStickTarget(int target)
@@ -467,43 +576,14 @@ float Settings_GetMouseToStickSensitivity()
     return (float)m / 1000.0f;
 }
 
-void Settings_SetMouseToStickAggressiveness(float v)
+void Settings_SetMouseSpeedCurve(MouseSpeedCurve curve)
 {
-    int m = (int)lroundf(std::clamp(v, 0.2f, 3.0f) * 1000.0f);
-    g_mouseToStickAggressivenessM.store(std::clamp(m, 200, 3000), std::memory_order_release);
+    g_mouseSpeedCurve.store(curve, std::memory_order_release);
 }
 
-float Settings_GetMouseToStickAggressiveness()
+MouseSpeedCurve Settings_GetMouseSpeedCurve()
 {
-    int m = g_mouseToStickAggressivenessM.load(std::memory_order_acquire);
-    m = std::clamp(m, 200, 3000);
-    return (float)m / 1000.0f;
-}
-
-void Settings_SetMouseToStickMaxOffset(float v)
-{
-    int m = (int)lroundf(std::clamp(v, 0.0f, 6.0f) * 1000.0f);
-    g_mouseToStickMaxOffsetM.store(std::clamp(m, 0, 6000), std::memory_order_release);
-}
-
-float Settings_GetMouseToStickMaxOffset()
-{
-    int m = g_mouseToStickMaxOffsetM.load(std::memory_order_acquire);
-    m = std::clamp(m, 0, 6000);
-    return (float)m / 1000.0f;
-}
-
-void Settings_SetMouseToStickFollowSpeed(float v)
-{
-    int m = (int)lroundf(std::clamp(v, 0.2f, 3.0f) * 1000.0f);
-    g_mouseToStickFollowSpeedM.store(std::clamp(m, 200, 3000), std::memory_order_release);
-}
-
-float Settings_GetMouseToStickFollowSpeed()
-{
-    int m = g_mouseToStickFollowSpeedM.load(std::memory_order_acquire);
-    m = std::clamp(m, 200, 3000);
-    return (float)m / 1000.0f;
+    return g_mouseSpeedCurve.load(std::memory_order_acquire);
 }
 
 // Fixed scheduling policy. Legacy setters intentionally cannot alter runtime

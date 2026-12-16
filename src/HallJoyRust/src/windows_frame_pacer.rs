@@ -156,9 +156,14 @@ struct Pacer {
 
 impl Pacer {
     fn post(&self, clock: &mut Clock) {
+        // A slow present can miss every vblank and keep posting new frames
+        // without ever leaving the queue empty for WM_PAINT. Tell the UI
+        // thread to service pending damage before such immediate frames.
+        // Timer delivery already leaves the dispatcher a gap between frames.
+        let immediate = clock.pending == Pending::Idle;
         let ticket = clock.reserve_post();
         unsafe {
-            if PostMessageW(self.target, self.message, ticket, 0) == 0 {
+            if PostMessageW(self.target, self.message, ticket, immediate as isize) == 0 {
                 clock.pending = Pending::Idle;
                 InvalidateRect(self.target, ptr::null(), 0);
             }
@@ -264,6 +269,23 @@ mod tests {
                 clock.delay(vblank + period - 1, vblank, period),
                 Some(1 + period / 16)
             );
+        }
+    }
+
+    #[test]
+    fn slow_presents_can_repost_without_a_timer_break() {
+        for period in [41_667, 50_000, 166_667] {
+            let mut clock = Clock::default();
+            let origin = 9_000_000;
+            for frame in 0..32 {
+                let start = origin + frame * 4 * period;
+                clock.begin_render(start);
+                assert_eq!(clock.delay(start + 4 * period, origin, period), None);
+                assert_eq!(clock.pending, Pending::Idle);
+                let ticket = clock.reserve_post();
+                clock.begin_render(start + 4 * period);
+                assert!(!clock.consume(ticket));
+            }
         }
     }
 

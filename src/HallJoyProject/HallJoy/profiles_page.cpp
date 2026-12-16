@@ -27,6 +27,7 @@
 #include "ui_popup_menu.h"
 #if defined(HALLJOY_RUST_MAPPING)
 #include "halljoy_profile_strip.h"
+#include "halljoy_profiles_page.h"
 #endif
 #if defined(HALLJOY_RUST_MAPPING) || defined(HALLJOY_ANALOG_SIMULATOR)
 #include "test_thread_desktop.h"
@@ -71,7 +72,7 @@ struct Page {
     std::vector<Chip> chips;
     int hotId = 0, pressedId = 0;
     // Static layout
-    RECT status{}, returnAuto{}, undo{}, error{};
+    RECT status{}, statusText{}, returnAuto{}, undo{}, error{};
     RECT leftLabel{}, newBtn{}, importBtn{};
     RECT name{}, subtitle{}, actions[5]{};
     RECT gamesLabel{}, gamesHint{}, emptyGames{}, addRunning{}, addBrowse{}, recentLabel{};
@@ -142,17 +143,43 @@ SIZE TextSize(HWND h, const std::wstring& text) {
 void Layout(HWND h, Page* st) {
     RECT client{}; GetClientRect(h, &client);
     const int m = S(h, 16), gap = S(h, 8);
-    const int width = std::max<int>(S(h, 360), CustomPageSurface_GetScrollTrackRect(h).left - S(h, 8) + m);
+    const int width = std::max<int>(2 * m + 1, CustomPageSurface_GetScrollTrackRect(h).left - S(h, 8) + m);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto dpi = WinUtil_GetDpiForWindowCompat(h);
+    const CustomPageTextMetrics metrics(h);
+    const auto measure = [&](const wchar_t* caption){ return metrics.Width(UiText(caption)); };
+    const auto at = [](HallJoySettingsRect r, int x, int y) -> RECT {
+        if (r.right<=r.left || r.bottom<=r.top) return {};
+        return {x+r.left,y+r.top,x+r.right,y+r.bottom};
+    };
+    const auto status = UiText(L"Active: ") + GlobalProfiles_GetActiveName() + L"   |   " + ModeText();
+    const auto header = halljoy_profiles_header_v1(dpi,width-2*m,metrics.Width(status),
+        svc::Automatic() && svc::Manual() ? measure(L"Return to automatic") : -1,measure(L"Undo edits"));
+    const bool twoCol = header.right!=0;
+    const int leftW = header.left, xL = m, xR = m+header.right;
+#else
     const bool twoCol = width >= S(h, 640);
     const int leftW = twoCol ? std::clamp(width * 32 / 100, S(h, 200), S(h, 280)) : width - 2 * m;
     const int xL = m, xR = twoCol ? m + leftW + S(h, 28) : m;
-    const int rightW = std::max(S(h, 240), (twoCol ? width - xR : width - m) - m);
+#endif
+    const int rightW = std::max(1, width - xR - m);
     const int rightEnd = xR + rightW;
-    const int clearW = std::max(S(h,80), static_cast<int>(TextSize(h, UiText(L"Clear")).cx)+S(h,24));
+    const CustomPageTextMetrics text(h);
+#if !defined(HALLJOY_RUST_MAPPING)
+    const auto buttonWidth = [&](const wchar_t* caption, int preferred) {
+        return std::max(preferred, text.Width(UiText(caption)) + S(h, 18));
+    };
+#endif
+    const auto wrapped = [&](const wchar_t* caption, int available, int minimum) {
+        return std::max(minimum, text.WrappedHeight(UiText(caption), available));
+    };
+#if !defined(HALLJOY_RUST_MAPPING)
+    const int clearW = std::min(rightW / 2, buttonWidth(L"Clear", S(h, 80)));
     auto shortcutButtons = [&](int left, int y, RECT& button, RECT& clear) {
         clear = RECT{rightEnd-clearW,y,rightEnd,y+S(h,30)};
-        button = RECT{left,y,std::max(left+S(h,40), static_cast<int>(clear.left)-gap),y+S(h,30)};
+        button = RECT{left,y,std::max(left, static_cast<int>(clear.left)-gap),y+S(h,30)};
     };
+#endif
     st->hits.clear(); st->cards.clear(); st->rows.clear(); st->chips.clear();
     GlobalProfiles_List(st->names);
     if (st->selected.empty() || !prof::Exists(st->selected)) st->selected = GlobalProfiles_GetActiveName();
@@ -160,15 +187,36 @@ void Layout(HWND h, Page* st) {
     const bool active = prof::Same(st->selected, GlobalProfiles_GetActiveName());
 
     int y = m;
-    st->status = RECT{ m, y, width - m, y + S(h, 30) };
-    const int smallBtn = S(h, 150);
-    st->undo = RECT{ width - m - smallBtn, y, width - m, y + S(h, 30) };
-    st->returnAuto = RECT{ st->undo.left - gap - S(h, 170), y, st->undo.left - gap, y + S(h, 30) };
+    const bool showReturn = svc::Automatic() && svc::Manual();
+#if defined(HALLJOY_RUST_MAPPING)
+    st->status = at(header.bar,m,y);
+    st->statusText = at(header.status,m,y);
+    st->returnAuto = at(header.resume,m,y);
+    st->undo = at(header.undo,m,y);
+#else
+    const int undoW = buttonWidth(L"Undo edits", S(h, 150));
+    const int returnW = buttonWidth(L"Return to automatic", S(h, 170));
+    const int statusAvailable = width - 2 * m - S(h, 12);
+    const auto status = UiText(L"Active: ") + GlobalProfiles_GetActiveName() + L"   |   " + ModeText();
+    const int buttonsW = undoW + (showReturn ? returnW + gap : 0);
+    const bool stackStatus = text.Width(status) + buttonsW + gap > statusAvailable;
+    const int buttonY = y + (stackStatus ? S(h, 34) : 0);
+    st->statusText = {m + S(h, 12), y, width - m - (stackStatus ? S(h, 6) : buttonsW + gap), y + S(h, 30)};
+    const int buttonLeft = std::max(m, width - m - buttonsW);
+    CustomPageControlRow statusButtons(buttonLeft, width - m, buttonY, S(h, 30), gap);
+    st->returnAuto = showReturn ? statusButtons.Place(returnW) : RECT{};
+    st->undo = statusButtons.Place(undoW);
+    st->status = {m, y, width - m, statusButtons.Bottom()};
+#endif
     AddHit(st, ID_UNDO, st->undo, bool(svc::session.checkpoint));
-    if (svc::Automatic() && svc::Manual()) AddHit(st, ID_RETURN_AUTO, st->returnAuto);
-    y += S(h, 42);
+    if (showReturn) AddHit(st, ID_RETURN_AUTO, st->returnAuto);
+    y = st->status.bottom + S(h, 12);
     st->error = RECT{};
-    if (!svc::session.error.empty()) { st->error = RECT{ m, y, width - m, y + S(h, 36) }; y += S(h, 46); }
+    if (!svc::session.error.empty()) {
+        const int height = std::max(S(h, 36), text.WrappedHeight(svc::session.error.Resolve(), width - 2 * m));
+        st->error = {m, y, width - m, y + height};
+        y += height + S(h, 10);
+    }
     const int top = y;
 
     // Left: profile cards.
@@ -180,54 +228,112 @@ void Layout(HWND h, Page* st) {
         AddHit(st, ID_CARD + static_cast<int>(i), rc);
         yl += S(h, 58);
     }
+#if defined(HALLJOY_RUST_MAPPING)
+    const int leftText[5]={measure(L"+ New profile"),measure(L"Import...")};
+    const auto create = halljoy_profiles_buttons_v1(dpi,leftW,leftText,2,svc::session.readOnly?4:0);
+    yl += S(h,4);
+    st->newBtn=at(create.button[0],xL,yl);
+    st->importBtn=at(create.button[1],xL,yl);
+    AddHit(st,ID_NEW,st->newBtn,(create.enabled&1)!=0);
+    AddHit(st,ID_IMPORT,st->importBtn,(create.enabled&2)!=0);
+    yl += create.bottom+m;
+#else
     const int halfL = (leftW - gap) / 2;
-    st->newBtn = RECT{ xL, yl + S(h, 4), xL + halfL, yl + S(h, 34) };
-    st->importBtn = RECT{ xL + halfL + gap, yl + S(h, 4), xL + leftW, yl + S(h, 34) };
+    CustomPageControlRow leftButtons(xL, xL + leftW, yl + S(h, 4), S(h, 30), gap);
+    st->newBtn = leftButtons.Place(buttonWidth(L"+ New profile", halfL));
+    st->importBtn = leftButtons.Place(buttonWidth(L"Import...", halfL));
     AddHit(st, ID_NEW, st->newBtn); AddHit(st, ID_IMPORT, st->importBtn);
-    yl = st->newBtn.bottom + m;
+    yl = leftButtons.Bottom() + m;
 
+#endif
     // Right: selected profile.
     int yr = twoCol ? top : yl + S(h, 8);
     st->name = RECT{ xR, yr, rightEnd, yr + S(h, 26) }; yr += S(h, 26);
     st->subtitle = RECT{ xR, yr, rightEnd, yr + S(h, 20) }; yr += S(h, 30);
+#if !defined(HALLJOY_RUST_MAPPING)
     const int bw = std::min(S(h, 112), (rightW - 4 * gap) / 5);
+#endif
     const int actionIds[5] = { ID_ACTIVATE, ID_DUPLICATE, ID_RENAME, ID_EXPORT, ID_DELETE };
+    const wchar_t* actionLabels[] = {active ? L"Active" : L"Activate", L"Duplicate", L"Rename", L"Export...", L"Delete"};
+#if defined(HALLJOY_RUST_MAPPING)
+    int measured[5]{};
+    for (int i=0;i<5;++i) measured[i]=measure(actionLabels[i]);
+    const auto actions=halljoy_profiles_buttons_v1(dpi,rightW,measured,5,
+        (active?1:0)|(st->isDefault?2:0)|(svc::session.readOnly?4:0));
+    for (int i=0;i<5;++i) {
+        st->actions[i]=at(actions.button[i],xR,yr);
+        AddHit(st,actionIds[i],st->actions[i],(actions.enabled&(1u<<i))!=0);
+    }
+    yr += actions.bottom+S(h,26);
+#else
+    CustomPageControlRow actions(xR, rightEnd, yr, S(h, 30), gap);
     for (int i = 0; i < 5; ++i) {
-        st->actions[i] = RECT{ xR + i * (bw + gap), yr, xR + i * (bw + gap) + bw, yr + S(h, 30) };
+        st->actions[i] = actions.Place(buttonWidth(actionLabels[i], bw));
         bool enabled = true;
         if (actionIds[i] == ID_ACTIVATE) enabled = !active;
         if (actionIds[i] == ID_RENAME) enabled = !st->isDefault;
         if (actionIds[i] == ID_DELETE) enabled = !st->isDefault && !active;
         AddHit(st, actionIds[i], st->actions[i], enabled && !svc::session.readOnly);
     }
-    yr += S(h, 30) + S(h, 26);
+    yr = actions.Bottom() + S(h, 26);
 
+#endif
     if (!st->isDefault) {
         st->gamesLabel = RECT{ xR, yr, rightEnd, yr + S(h, 20) }; yr += S(h, 20);
-        st->gamesHint = RECT{ xR, yr, rightEnd, yr + S(h, 20) }; yr += S(h, 28);
+        const int gamesHintHeight = wrapped(L"This profile is selected automatically while one of these programs is in focus.",
+            rightW, S(h, 20));
+        st->gamesHint = RECT{ xR, yr, rightEnd, yr + gamesHintHeight }; yr += gamesHintHeight + S(h, 8);
         const auto rules = RulesOf(st->selected);
         st->emptyGames = RECT{};
-        if (rules.empty()) { st->emptyGames = RECT{ xR, yr, rightEnd, yr + S(h, 40) }; yr += S(h, 48); }
+        if (rules.empty()) {
+            const int height = wrapped(L"No games yet. Start the game, then use \"Add running app\" or a suggestion below.",
+                rightW - S(h, 16), S(h, 22)) + S(h, 18);
+            st->emptyGames = {xR, yr, rightEnd, yr + height};
+            yr += height + S(h, 8);
+        }
         for (std::size_t k = 0; k < rules.size(); ++k) {
             RuleRow row{};
             row.index = rules[k];
+#if defined(HALLJOY_RUST_MAPPING)
+            const auto plan=halljoy_profiles_rule_v1(dpi,rightW,measure(
+                svc::session.catalog.games[row.index].title.empty()?L"Match title...":L"Edit title..."));
+            row.rc=at(plan.row,xR,yr);
+            row.icon=at(plan.icon,xR,yr);
+            row.text=at(plan.text,xR,yr);
+            row.title=at(plan.title,xR,yr);
+            row.remove=at(plan.remove,xR,yr);
+#else
             row.rc = RECT{ xR, yr, rightEnd, yr + S(h, 48) };
             const int is = S(h, 28);
             row.icon = RECT{ xR + S(h, 10), yr + (S(h, 48) - is) / 2, xR + S(h, 10) + is, yr + (S(h, 48) + is) / 2 };
             row.remove = RECT{ rightEnd - S(h, 10) - S(h, 30), yr + S(h, 10), rightEnd - S(h, 10), yr + S(h, 38) };
-            row.title = RECT{ row.remove.left - gap - S(h, 128), yr + S(h, 10), row.remove.left - gap, yr + S(h, 38) };
+            const int titleWidth = std::min(rightW / 2,
+                buttonWidth(svc::session.catalog.games[row.index].title.empty() ? L"Match title..." : L"Edit title...", S(h, 128)));
+            row.title = RECT{ row.remove.left - gap - titleWidth, yr + S(h, 10), row.remove.left - gap, yr + S(h, 38) };
             row.text = RECT{ row.icon.right + S(h, 10), yr + S(h, 6), row.title.left - gap, yr + S(h, 42) };
+#endif
             AddHit(st, ID_RULE_TITLE + static_cast<int>(row.index), row.title);
             AddHit(st, ID_RULE_REMOVE + static_cast<int>(row.index), row.remove);
             st->rows.push_back(row);
-            yr += S(h, 54);
+            yr = row.rc.bottom + S(h,6);
         }
+#if defined(HALLJOY_RUST_MAPPING)
+        const int gameText[5]={measure(L"Add running app..."),measure(L"Browse for EXE...")};
+        const auto gameActions=halljoy_profiles_buttons_v1(dpi,rightW,gameText,2,8|(svc::session.readOnly?4:0));
+        st->addRunning=at(gameActions.button[0],xR,yr);
+        st->addBrowse=at(gameActions.button[1],xR,yr);
+        AddHit(st,ID_ADD_RUNNING,st->addRunning,(gameActions.enabled&1)!=0);
+        AddHit(st,ID_ADD_BROWSE,st->addBrowse,(gameActions.enabled&2)!=0);
+        yr+=gameActions.bottom+S(h,10);
+#else
         const int ab = std::min(S(h, 170), (rightW - gap) / 2);
-        st->addRunning = RECT{ xR, yr, xR + ab, yr + S(h, 30) };
-        st->addBrowse = RECT{ xR + ab + gap, yr, xR + 2 * ab + gap, yr + S(h, 30) };
+        CustomPageControlRow gameActions(xR, rightEnd, yr, S(h, 30), gap);
+        st->addRunning = gameActions.Place(buttonWidth(L"Add running app...", ab));
+        st->addBrowse = gameActions.Place(buttonWidth(L"Browse for EXE...", ab));
         AddHit(st, ID_ADD_RUNNING, st->addRunning, !svc::session.readOnly);
         AddHit(st, ID_ADD_BROWSE, st->addBrowse, !svc::session.readOnly);
-        yr += S(h, 40);
+        yr = gameActions.Bottom() + S(h, 10);
+#endif
         // One-click suggestions: recently focused programs that have no rule.
         std::vector<svc::RecentApp> suggestions;
         for (const auto& r : svc::recent) {
@@ -254,23 +360,46 @@ void Layout(HWND h, Page* st) {
             yr += S(h, 40);
         }
         yr += S(h, 8);
-        st->shortcutLabel = RECT{ xR, yr, rightEnd, yr + S(h, 20) }; yr += S(h, 24);
-        shortcutButtons(xR, yr, st->shortcutBtn, st->shortcutClear);
-        AddHit(st, ID_SHORTCUT, st->shortcutBtn, !svc::session.readOnly);
-        AddHit(st, ID_SHORTCUT_CLEAR, st->shortcutClear, prof::ShortcutFor(svc::session.catalog, st->selected) != 0 || st->capture == Capture::Profile);
-        yr += S(h, 30) + S(h, 28);
     } else {
         st->gamesLabel = st->gamesHint = st->emptyGames = st->addRunning = st->addBrowse = st->recentLabel = RECT{};
-        st->shortcutLabel = RECT{ xR, yr, rightEnd, yr + S(h, 20) }; yr += S(h, 24);
-        shortcutButtons(xR, yr, st->shortcutBtn, st->shortcutClear);
-        AddHit(st, ID_SHORTCUT, st->shortcutBtn, !svc::session.readOnly);
-        AddHit(st, ID_SHORTCUT_CLEAR, st->shortcutClear, prof::ShortcutFor(svc::session.catalog, st->selected) != 0 || st->capture == Capture::Profile);
-        yr += S(h, 30) + S(h, 28);
     }
+    const int shortcutTitleHeight = wrapped(L"Profile shortcut (Auto resumes when a game gains focus)", rightW, S(h, 20));
+    st->shortcutLabel = {xR, yr, rightEnd, yr + shortcutTitleHeight}; yr += shortcutTitleHeight + S(h, 4);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto binding=halljoy_profiles_pair_v1(dpi,rightW,0,measure(st->capture==Capture::Profile?L"Cancel":L"Clear"),0);
+    st->shortcutBtn=at(binding.field,xR,yr);
+    st->shortcutClear=at(binding.clear,xR,yr);
+#else
+    shortcutButtons(xR, yr, st->shortcutBtn, st->shortcutClear);
+#endif
+    AddHit(st, ID_SHORTCUT, st->shortcutBtn, !svc::session.readOnly);
+    AddHit(st, ID_SHORTCUT_CLEAR, st->shortcutClear, prof::ShortcutFor(svc::session.catalog, st->selected) != 0 || st->capture == Capture::Profile);
+    yr += S(h, 30) + S(h, 28);
 
     // Automatic switching (application-wide).
     st->autoLabel = RECT{ xR, yr, rightEnd, yr + S(h, 20) }; yr += S(h, 26);
     st->automatic = RECT{ xR, yr, rightEnd, yr + S(h, 28) }; AddHit(st, ID_AUTOMATIC, st->automatic, !svc::session.readOnly); yr += S(h, 36);
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto focus=halljoy_profiles_pair_v1(dpi,rightW,measure(L"When a game loses focus:"),-1,
+        std::max(measure(L"Keep its profile while it runs"),measure(L"Switch to Default")));
+    st->focusLabel=at(focus.label,xR,yr);
+    st->focusCombo=at(focus.field,xR,yr);
+    AddHit(st,ID_FOCUS_COMBO,st->focusCombo,!svc::session.readOnly);
+    yr+=focus.height+S(h,10);
+    st->notify={xR,yr,rightEnd,yr+S(h,28)};
+    AddHit(st,ID_NOTIFY,st->notify,!svc::session.readOnly);
+    yr+=S(h,40);
+    auto shortcutRow = [&](RECT& label,RECT& btn,RECT& clear,int id,int clearId,bool assigned,bool capturing) {
+        const auto pair=halljoy_profiles_pair_v1(dpi,rightW,measure(id==ID_NEXT_SC?L"Next profile:":L"Return to automatic:"),
+            measure(capturing?L"Cancel":L"Clear"),0);
+        label=at(pair.label,xR,yr);
+        btn=at(pair.field,xR,yr);
+        clear=at(pair.clear,xR,yr);
+        AddHit(st,id,btn,!svc::session.readOnly);
+        AddHit(st,clearId,clear,assigned||capturing);
+        yr+=pair.height+S(h,8);
+    };
+#else
     const int labelW = std::min(S(h, 200), std::max(S(h,80), rightW-clearW-gap-S(h,100)));
     st->focusLabel = RECT{ xR, yr, xR + labelW, yr + S(h, 30) };
     st->focusCombo = RECT{ xR + labelW, yr, std::min(rightEnd, xR + labelW + S(h, 280)), yr + S(h, 30) };
@@ -283,6 +412,7 @@ void Layout(HWND h, Page* st) {
         AddHit(st, clearId, clear, assigned || capturing);
         yr += S(h, 38);
     };
+#endif
     shortcutRow(st->nextLabel, st->nextBtn, st->nextClear, ID_NEXT_SC, ID_NEXT_SC_CLEAR,
         svc::session.catalog.nextShortcut != 0, st->capture == Capture::Next);
     shortcutRow(st->autoScLabel, st->autoScBtn, st->autoScClear, ID_AUTO_SC, ID_AUTO_SC_CLEAR,
@@ -324,9 +454,7 @@ void Render(HWND h, HDC hdc, const RECT&, void* user) {
 
     // Status strip.
     CustomPage_DrawRoundRect(g, st->status, UiTheme::Color_ControlBg(), UiTheme::Color_Border(), (float)S(h, 6));
-    RECT statusText = st->status; statusText.left += S(h, 12);
-    statusText.right = (svc::Automatic() && svc::Manual() ? st->returnAuto.left : st->undo.left) - S(h, 8);
-    CustomPage_DrawText(hdc, UiText(L"Active: ") + active + L"   |   " + ModeText(), statusText, text, one);
+    CustomPage_DrawText(hdc, UiText(L"Active: ") + active + L"   |   " + ModeText(), st->statusText, text, one);
     if (FindHit(st, ID_RETURN_AUTO)) button(ID_RETURN_AUTO, st->returnAuto, UiText(L"Return to automatic"));
     button(ID_UNDO, st->undo, UiText(L"Undo edits"));
     if (st->error.bottom > st->error.top)
@@ -382,11 +510,13 @@ void Render(HWND h, HDC hdc, const RECT&, void* user) {
 
     if (!st->isDefault) {
         CustomPage_DrawText(hdc, UiText(L"Games"), st->gamesLabel, text, one);
-        CustomPage_DrawText(hdc, UiText(L"This profile is selected automatically while one of these programs is in focus."), st->gamesHint, muted, one);
+        CustomPage_DrawText(hdc, UiText(L"This profile is selected automatically while one of these programs is in focus."), st->gamesHint, muted, DT_LEFT | DT_WORDBREAK);
         if (st->emptyGames.bottom > st->emptyGames.top) {
             CustomPage_DrawRoundRect(g, st->emptyGames, UiTheme::Color_PanelBg(), UiTheme::Color_Border(), (float)S(h, 6));
+            auto message = st->emptyGames;
+            InflateRect(&message, -S(h, 8), -S(h, 9));
             CustomPage_DrawText(hdc, UiText(L"No games yet. Start the game, then use \"Add running app\" or a suggestion below."),
-                st->emptyGames, muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                message, muted, DT_CENTER | DT_WORDBREAK);
         }
         for (const auto& row : st->rows) {
             if (row.index >= catalog.games.size()) continue;
@@ -422,7 +552,7 @@ void Render(HWND h, HDC hdc, const RECT&, void* user) {
             }
         }
     }
-    CustomPage_DrawText(hdc, UiText(L"Profile shortcut (Auto resumes when a game gains focus)"), st->shortcutLabel, text, one);
+    CustomPage_DrawText(hdc, UiText(L"Profile shortcut (Auto resumes when a game gains focus)"), st->shortcutLabel, text, DT_LEFT | DT_WORDBREAK);
     button(ID_SHORTCUT, st->shortcutBtn, CaptureText(st, Capture::Profile, prof::ShortcutFor(catalog, st->selected)));
     button(ID_SHORTCUT_CLEAR, st->shortcutClear, st->capture == Capture::Profile ? UiText(L"Cancel") : UiText(L"Clear"));
 
@@ -560,7 +690,7 @@ void BeginEdit(HWND h, Page* st, Edit kind, const RECT& contentRect, const std::
         r.left, r.top, r.right - r.left, r.bottom - r.top, h, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEditId)),
         GetModuleHandleW(nullptr), nullptr);
     if (!st->edit) { st->editKind = Edit::None; return; }
-    SendMessageW(st->edit, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    SendMessageW(st->edit, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(SYSTEM_FONT)), TRUE);
     SendMessageW(st->edit, EM_SETLIMITTEXT, kind == Edit::Rename ? 120 : prof::kMaxTitleChars, 0);
     UiTheme::ApplyToControl(st->edit);
     SetWindowSubclass(st->edit, EditProc, 1, 0);
@@ -790,7 +920,7 @@ LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
         g_page = h;
         st->combo = PremiumCombo::Create(h, GetModuleHandleW(nullptr), 0, 0, 10, 10, kComboId, WS_CHILD | WS_TABSTOP);
-        PremiumCombo::SetFont(st->combo, static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)), false);
+        PremiumCombo::SetFont(st->combo, static_cast<HFONT>(GetStockObject(SYSTEM_FONT)), false);
         PremiumCombo::AddUiString(st->combo, L"Keep its profile while it runs");
         PremiumCombo::AddUiString(st->combo, L"Switch to Default");
         ShowWindow(st->combo, SW_HIDE);
@@ -927,9 +1057,16 @@ struct Selector { HWND combo = nullptr; RECT chip{}; RECT button{}; int hot = 0;
 constexpr UINT kMenuReturnAuto = 1, kMenuManage = 2, kMenuAutomatic = 3, kMenuProfileBase = 100;
 
 void ModeClick(HWND h) {
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto action=halljoy_profiles_mode_v1(svc::Automatic(),svc::Manual(),false);
+    if(action==2){svc::ReturnToAutomatic();return;}
+    auto next=svc::session.catalog;
+    next.automatic=action==1;
+#else
     if (svc::Automatic() && svc::Manual()) { svc::ReturnToAutomatic(); return; }
     auto next = svc::session.catalog;
     next.automatic = !next.automatic;
+#endif
     if (!svc::Store(std::move(next))) MessageBoxW(h, svc::session.error.Resolve().c_str(), UiText(L"Profiles"), MB_OK | MB_ICONWARNING);
 }
 
@@ -1022,7 +1159,7 @@ LRESULT CALLBACK SelectorProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         s = new Selector();
         SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
         s->combo = PremiumCombo::Create(h, GetModuleHandleW(nullptr), 0, 0, 10, 10, kSelectorCombo, WS_CHILD | WS_VISIBLE | WS_TABSTOP);
-        PremiumCombo::SetFont(s->combo, static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)), false);
+        PremiumCombo::SetFont(s->combo, static_cast<HFONT>(GetStockObject(SYSTEM_FONT)), false);
         SelectorFill(h);
         return 0;
     case WM_SIZE:
@@ -1037,7 +1174,7 @@ LRESULT CALLBACK SelectorProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // The tab strip behind the selector is painted with the panel colour.
         FillRect(mem, &rc, UiTheme::Brush_PanelBg());
         if (s) {
-            HGDIOBJ oldFont = SelectObject(mem, GetStockObject(DEFAULT_GUI_FONT));
+            HGDIOBJ oldFont = SelectObject(mem, GetStockObject(SYSTEM_FONT));
             Graphics g(mem); g.SetSmoothingMode(SmoothingModeAntiAlias);
             const bool chipHot = s->hot == 1, buttonHot = s->hot == 2;
             const COLORREF chipFill = chipHot ? RGB(46, 46, 50) : UiTheme::Color_ControlBg();
@@ -1358,5 +1495,33 @@ bool ProfilesPage_Test() {
         DestroyWindow(root);
         return ok;
     });
+}
+#endif
+
+#if defined(HALLJOY_RUST_MAPPING)
+// Uses the isolated file owned by SettingsIni_TestAutosave. No application
+// data root, driver or foreground window is involved in this round trip.
+bool ProfilesPage_TestPortable(const wchar_t* path) {
+    using namespace halljoy::profiles;
+    const std::wstring name=L"Профиль A";
+    Catalog catalog;
+    catalog.automatic=true;
+    catalog.focusLoss=FocusLoss::FollowFocus;
+    catalog.nextShortcut=0x23b;
+    catalog.notify=true;
+    catalog.games.push_back({L"C:\\Games\\game.exe",L"Сезон",name,L"C:\\Games\\game.exe"});
+    catalog.shortcuts.push_back({name,0x23a});
+    if(!detail::Encode(1,path,catalog,name)||!ValidBundle(path))return false;
+    std::wstring exe;
+    if(!halljoy::ini::Read(path,L"HallJoyExport",L"Exe0",exe)||exe!=L"game.exe")return false;
+    auto emit=[](void* context,unsigned,const wchar_t*,const wchar_t* exe,const wchar_t* title,
+                 const wchar_t* hint,unsigned) noexcept -> bool {
+        ++*static_cast<int*>(context);
+        return wcscmp(exe,L"game.exe")==0 && wcscmp(title,L"Сезон")==0 && !*hint;
+    };
+    int count=0;
+    if(!detail::Encode(2,path,{},name,&count,emit)||count!=1||!ValidBundle(path))return false;
+    Catalog restored;
+    return detail::Encode(0,path,catalog) && ReadCatalog(path,restored) && CatalogEqual(restored,catalog);
 }
 #endif

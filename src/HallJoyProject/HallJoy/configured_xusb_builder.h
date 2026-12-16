@@ -21,6 +21,7 @@ struct PadConfiguration final
 {
     std::array<AxisBinding, kAxisCount> axes{};
     std::array<AxisKeys, kTriggerCount> triggers{};
+    std::array<std::uint8_t, kTriggerCount> triggerCompound{};
     std::array<std::array<std::uint64_t, keycode::kMaskChunkCount>,
         kButtonCount> buttonMasks{};
     bool snappyJoystick = false;

@@ -1,18 +1,24 @@
 # MIDI: final product contract and implementation roadmap
 
+Update 2026-12-14. The Rust settings reader handles legacy Touch profiles,
+old velocity points and explicit speed limits. Both desktops apply the same
+drag bounds, noise gap and attack/release constraints. See
+[shared output tests](RUST_MIGRATION_PLAN.md#этапы-510-общий-код-и-проверки-2026-12-14)
+for the scope of the synthetic MIDI and controller checks.
+
 Canonical plan, 2026-11-08. Checked against the current source, not only prior
 implementation reports. The runtime report is [MIDI_RUNTIME](../current/MIDI_RUNTIME_2026-11-08.md).
 This document is a plan; unchecked milestones are not implemented or hardware verified.
 
 ## Ordinary release build
 
-The owner requested a gamepad-only build for review before the next release on
-2026-11-15. Normal MSBuild, BUILD.cmd and build_release.ps1 compile without the
-MIDI owner, WinMM MIDI calls, settings tab, remap palette or tester card. Existing
-MIDI profile fields remain inert compatibility data, including on profile save.
-The [Rust working build](../current/MIDI_RUST_DELIVERY_2026-12-02.md) sets
-/p:HallJoyMidi=true for MIDI development. The ordinary release check verifies
-that MIDI imports and user-facing controls are absent.
+On 2026-12-16 the owner chose to include MIDI in 1.7.0. The portable Windows
+build uses Rust mapping and a WinMM output adapter. The ordinary and working
+builds run the MIDI and Rust UI checks on the linked image. A fresh profile
+has one gamepad and MIDI off. Existing opt-in MIDI profiles remain active.
+See [1.7 preparation](../current/RELEASE_1.7.0_PREPARATION_2026-12-16.md).
+
+### Historical gamepad-only review, 2026-11-15
 
 The ordinary portable review EXE is 11,845,632 bytes (SHA-256
 d9ed546b4c42fb138276d0d0780b6cf545dcc474371ad896ca75810c67edae96). Its bytes match
@@ -60,7 +66,7 @@ The earlier baseline findings below are updated as milestones are delivered.
 | Backend startup | M0: gamepad-only keeps dependency guidance; explicitly enabled MIDI survives gamepad failure, and MIDI failure does not veto gamepad | Maintain output-local health/cleanup as more routes are added |
 | 0/4 | Pads disabled separately; configured pad count retained >=1; disabled output runtime does NOT launch a ViGEm child | Preserve this valid behavior and add integrated no-bus/0-pad verification; do not claim ViGEm is always required |
 | Queue | Ordered note edges, adjacent per-note pressure coalescing, peak age and expiration counters. Overflow and stale generations release and rearm | Extend expression handling for future controls and verify timing with a real receiver |
-| Editing | Any SamePerformance change triggers global Panic/reset, including touch/pressure edits | Defined live-edit rules and immutable sounding-voice identity; avoid unnecessary chord cuts |
+| Editing | Velocity-only edits preserve held notes and the open port. Changes to note routing or touch ownership still reset voices | Defined live-edit rules and immutable sounding-voice identity; avoid unnecessary chord cuts |
 | Bindings | One logical MIDI setup, one note/channel per key; palette channel/octave affect future drops | Full control palette, layers, transpose, multiple actions/routes and explicit semantics |
 | Tester | Computed/sent note state, last attacks, M2 speed/interval/timing quality, sparse/error/overflow counters and output-queue diagnostics | Verify external receive in a DAW |
 | Validation | Engine tests and production output owner with fake MIDI driver | End-to-end provider/output tests, real receiver/DAW matrix and measured musical response |
@@ -71,8 +77,8 @@ midi_engine_test.cpp and midi_output_windows_test.cpp under src/HallJoyProject/.
 
 ### Existing sound decisions to retain
 
-Real analog input, no fixed velocity, no digital-depth substitution, separate output
-owner, ordered sampled Note On/Off, exact sent-note bookkeeping, explicit Panic,
+Real analog input, velocity derived from measured motion when possible, separate
+output ownership, ordered sampled Note On/Off, exact sent-note bookkeeping, explicit Panic,
 profile transactions, reconnect-held suppression and bounded error recovery are
 useful foundations. WinMM and an explicitly selected existing MIDI port are valid
 compatibility paths. A bounded queue and hysteresis are normal engineering choices;
@@ -143,10 +149,9 @@ Implemented on 2026-11-15. The [MIDI settings tab](../current/MIDI_SETTINGS_UI_2
 - Separate velocity curve, trigger, release/retrigger and optional noise controls.
   Light/balanced/firm become documented presets, with editable curves and an
   optional user touch setup. No mandatory per-key ritual for every keyboard.
-- Emit at the usable threshold crossing; no fixed waiting window for eventual
-  bottom-out, no cadence reduction, no fixed-velocity substitute.
-- Sparse input remains explicitly lower-confidence. Define its deterministic
-  estimation policy before implementation; never silently label it high-quality.
+- Emit at the usable threshold crossing and use the velocity curve for measured motion.
+  Attacks with sparse or unresolved timing play at the curve's End velocity.
+  Support logs retain the observed interval and timing quality.
 - Gate: replay identical acquisition traces under different consumer delays with
   identical MIDI results (apart from declared rounding), monotonic response,
   noise/slow/fast/partial-release attacks, chords and nonidentical source cadences.

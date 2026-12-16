@@ -1,9 +1,17 @@
 # Interface languages
 
-Open **Global settings**, scroll to **Language** immediately above **Factory
-reset**, and choose a language. The selection applies immediately and is saved
-for the whole application. English is the default, including when an older
-settings file has no language key or a language code is unrecognized.
+Open **Global settings → Language** to select a language for the whole
+application. On first launch or upgrade with no saved language, the shared
+Rust selector uses the Windows user interface language or Linux message
+locale. On Linux, LC_ALL takes priority over LC_MESSAGES and LANG. LANGUAGE
+can supply an ordered list of alternatives. Unsupported locales and unknown
+language codes fall back to English. A saved selection, including English,
+takes precedence over subsequent system changes. Simplified Chinese is
+selected for Hans, CN and SG. Traditional Chinese has no catalog entry.
+
+The Linux build compiles the nine columns of the same UTF-8 catalog used by
+Windows. It uses that catalog for tabs and common page controls. Some
+diagnostics and editor messages are still specific to the Linux host.
 
 | Language shown in the dropdown | Settings code |
 | --- | --- |
@@ -17,7 +25,7 @@ settings file has no language key or a language code is unrecognized.
 | Deutsch | `de` |
 | 简体中文 | `zh-CN` |
 
-The dropdown uses HallJoy's existing PremiumCombo and dark retained-page
+The Windows dropdown uses HallJoy's existing PremiumCombo and dark retained-page
 renderer. A language change does not restart the engine or recreate the pages.
 It refreshes tab captions, marked control labels, combo display text and retained
 page caches. The language names always use their own script, so English can be
@@ -52,6 +60,11 @@ maintained in the project and remain open to native-speaker feedback.
 
 ## System fonts and readability
 
+The Windows app uses the Input Overlay body font as the default for its own
+controls, labels, fields, and menus. Mouse text uses it both in the retained
+layer and during animations. The dropdown selection animation uses installed
+Segoe UI at the same size and weight when GDI+ needs a scalable face.
+
 Russian uses Windows Segoe UI at a DPI-scaled size across tabs, retained
 controls and localized native labels. Input Overlay resolves the copy
 confirmation, clipboard errors, field validation and editing menu in the
@@ -68,6 +81,12 @@ installed in Windows. If the requested family is unavailable, it requests Segoe
 UI and leaves script fallback to Windows. No font is downloaded, installed,
 embedded in the EXE or copied into the distribution. These Windows fonts are
 proprietary system resources, not fonts relicensed under HallJoy's source license.
+
+The Rust caption renderer reads installed Segoe UI outlines for eligible
+single-line tabs and controls. It measures and draws the same glyph sequence
+and caches coverage independently of the caption color. The existing native
+font and shaping paths cover bitmap tabs, complex scripts, linked fonts and
+wrapped text.
 
 Microsoft's [font redistribution FAQ](https://learn.microsoft.com/en-us/typography/fonts/font-faq)
 permits Windows applications to use system fonts for screen rendering and
@@ -109,12 +128,18 @@ hardware support status.
 
 ## Persistence and failure behavior
 
+Both hosts validate changes against the Rust language catalog. A stale
+selection index leaves the language unchanged. Linux saves the language in
+the Default document before switching the translated captions. It also
+clears the page cache and releases the previous field focus. The settings
+layout uses the new caption widths and wrapped heights on the next frame.
+
 `settings_ini.cpp` stores `Language` in the application's `[Window]` section.
 The ordinary atomic window-settings transaction writes and reads it back before
 replacement. If saving fails, the previous language and dropdown selection are
 restored. Profile-only loads ignore this key, including a manually inserted one.
 Factory reset removes the preference together with the other app settings and
-therefore returns to English on restart.
+therefore runs system language selection again on restart.
 
 ## Adding or correcting UI text
 
@@ -200,3 +225,26 @@ entries. The layout editor, optional MIDI and dependency source audits passed.
 The single Rust working EXE passed 38 image checks and was restarted.
 SHA-256: 2285554c94b450d69767ec58943767e757af24a77ddb7b33b693dea947970e54.
 The pre-change sources are in .local/backups/ui-localization-20261202-231247.
+
+## Text fit at narrow widths
+
+Measure application captions in the active locale and drawing font during
+layout. Size each control for its caption and padding. When a row runs out of
+room, allocate another row or wrap descriptive text before falling back to
+ellipsis. Use the same rectangles for drawing, popup anchoring and hit testing.
+Popup menus and dropdown lists can grow wider than their anchor up to the
+display work area. Variable user data such as profile names, port names and URLs
+can still use ellipsis when it exceeds that space.
+
+Configuration measures Mode and Preset labels before placing the two dropdowns.
+The curve controls and the sections below it move together when the second
+group needs another row. The mode names are Smooth and Linear, with localized
+equivalents in all nine languages. The two mode values and stored profile data
+keep their existing semantics. The executable geometry test checks translated
+labels and bounds at three window widths. The Rust geometry tests also vary DPI.
+
+Remap allocates height for its complete help text. Its add buttons and MIDI rows
+reflow at narrow widths. Profiles, Global settings, Input Overlay and Mouse to
+Stick measure buttons and descriptions before assigning their space. The layout
+editor measures its toolbar and inspector. Support banners and the Gamepad Tester
+allocate additional lines for long titles, messages and diagnostic text.

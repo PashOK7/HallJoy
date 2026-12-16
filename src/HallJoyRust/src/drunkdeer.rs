@@ -1,10 +1,11 @@
-const REPORT_SIZE: usize = 64;
-const CELLS: usize = 6 * 21;
-type Report = [u8; REPORT_SIZE];
-type Depths = [u16; CELLS];
+pub(crate) const REPORT_SIZE: usize = 64;
+pub(crate) const CELLS: usize = 6 * 21;
+pub(crate) type Report = [u8; REPORT_SIZE];
+type MilliDepths = [u16; CELLS];
+pub(crate) type Depths = [f32; CELLS];
 
 #[derive(Clone, Copy)]
-enum Tracking {
+pub(crate) enum Tracking {
     Legacy,
     HighPrecision,
     Wide,
@@ -36,16 +37,16 @@ impl Tracking {
         if matches!(self, Self::Wide) { 5 } else { 3 }
     }
 
-    fn milli(self, raw: u16) -> u16 {
+    fn depth(self, raw: u16) -> f32 {
         let (floor, scale) = match self {
             Self::Legacy => (1, 40),
             Self::HighPrecision => (2, 200),
             Self::Wide => (40, 660),
         };
         if raw < floor {
-            return 0;
+            return 0.0;
         }
-        ((u32::from(raw).min(scale) * 1000 + scale / 2) / scale) as u16
+        crate::halljoy_depth_ratio(raw.into(), scale)
     }
 
     fn fill_chunk(self, index: usize, report: &Report, depths: &mut Depths) {
@@ -62,20 +63,20 @@ impl Tracking {
                 Self::Wide => u16::from_le_bytes([report[offset + i * 2], report[offset + i * 2 + 1]]),
                 _ => u16::from(report[offset + i]),
             };
-            *depth = self.milli(raw);
+            *depth = self.depth(raw);
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-enum Status {
+pub(crate) enum Status {
     Incomplete = 0,
     Invalid = 1,
     Ready = 2,
 }
 
-fn decode(mode: Tracking, reports: &[Report], output: &mut Depths) -> Status {
+pub(crate) fn decode_depth(mode: Tracking, reports: &[Report], output: &mut Depths) -> Status {
     let limit = mode.chunk_count();
     let skip_limit = if matches!(mode, Tracking::Wide) { 3 } else { 0 };
     if reports.len() > limit + skip_limit {
@@ -83,7 +84,7 @@ fn decode(mode: Tracking, reports: &[Report], output: &mut Depths) -> Status {
     }
     let mut skipped = 0;
     let mut seen = 0u8;
-    let mut depths = [0; CELLS];
+    let mut depths = [0.0; CELLS];
     for report in reports {
         let Some(chunk) = mode.chunk(report) else {
             skipped += 1;
@@ -106,6 +107,22 @@ fn decode(mode: Tracking, reports: &[Report], output: &mut Depths) -> Status {
     Status::Ready
 }
 
+fn decode(mode: Tracking, reports: &[Report], output: &mut MilliDepths) -> Status {
+    let mut depths = [0.0; CELLS];
+    let status = decode_depth(mode, reports, &mut depths);
+    if status == Status::Ready { *output = depths.map(|depth| (depth * 1000.0).round() as u16); }
+    status
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn halljoy_drunkdeer_decode_depth_v2(
+    mode: u8, reports: *const Report, count: usize, output: *mut Depths,
+) -> u8 {
+    let Some(mode) = Tracking::from_wire(mode) else { return Status::Invalid as u8; };
+    if reports.is_null() || output.is_null() || count > 8 { return Status::Invalid as u8; }
+    unsafe { decode_depth(mode, core::slice::from_raw_parts(reports, count), &mut *output) as u8 }
+}
+
 /// # Safety
 /// Reports must point to count consecutive 64-byte reports. Output must point
 /// to a writable initialized 126-element u16 array disjoint from the reports.
@@ -114,7 +131,7 @@ unsafe extern "C" fn halljoy_drunkdeer_decode_v1(
     mode: u8,
     reports: *const Report,
     count: usize,
-    output: *mut Depths,
+    output: *mut MilliDepths,
 ) -> u8 {
     let Some(mode) = Tracking::from_wire(mode) else {
         return Status::Invalid as u8;

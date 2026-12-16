@@ -299,6 +299,14 @@ inline bool ValidAssignments(const Report &r) noexcept {
   return true;
 #endif
 }
+inline float Depth(unsigned value, unsigned units, unsigned rangeUm) noexcept {
+#if defined(HALLJOY_RUST_MAPPING)
+  return halljoy_ry_depth(value, units, rangeUm);
+#else
+  const auto full = std::uint64_t(units) * rangeUm;
+  return full ? static_cast<float>(std::min(1.0, value * 1000.0 / full)) : 0.0f;
+#endif
+}
 inline std::uint16_t Normalize(unsigned value, unsigned units,
                                unsigned rangeUm) noexcept {
 #if defined(HALLJOY_RUST_MAPPING)

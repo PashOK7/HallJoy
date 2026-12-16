@@ -402,6 +402,7 @@ const NativeAnalogBackendDescriptor& RogAzoth96HeDiagnostic_GetNativeBackendDesc
         "rog-azoth96he-diagnostic", L"ROG Azoth 96 HE diagnostic (no input ownership)",
         NativeAnalogProtocol::RogAzoth96HeDiagnostic, NativeAnalogStartPhase::BeforeUap,
         NativeAnalogBackendFlag_StreamTransport,
-        &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry};
+        &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, nullptr, nullptr,
+        +[](std::uint16_t) { return 0.0f; }};
     return descriptor;
 }

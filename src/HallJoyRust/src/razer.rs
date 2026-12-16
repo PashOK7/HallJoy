@@ -7,7 +7,7 @@ const VENDOR: u16 = 0x1532;
 const MAX_REPORT_BYTES: usize = 4096;
 type Frame = [u16; KEY_COUNT];
 
-fn report_id(vid: u16, pid: u16) -> u8 {
+pub fn report_id(vid: u16, pid: u16) -> u8 {
     match (vid, pid) {
         (VENDOR, 0x0266 | 0x0282) => 7,
         (VENDOR, 0x02a6 | 0x02a7 | 0x02b0) => 11,
@@ -50,7 +50,10 @@ const HID_BY_SCAN: [u16; 256] = {
     keys
 };
 
-fn decode(vid: u16, pid: u16, report: &[u8]) -> Option<Frame> {
+fn decode_raw(vid: u16, pid: u16, report: &[u8]) -> Option<Frame> {
+    if report.len() > MAX_REPORT_BYTES {
+        return None;
+    }
     let rid = report_id(vid, pid);
     let stride = match rid {
         7 => 2,
@@ -68,11 +71,29 @@ fn decode(vid: u16, pid: u16, report: &[u8]) -> Option<Frame> {
     for record in records.chunks_exact(stride).take_while(|r| r[0] != 0) {
         let hid = usize::from(HID_BY_SCAN[usize::from(record[0])]);
         if hid != 0 {
-            let depth = (u32::from(record[1]) * 1000 + 127) / 255;
-            frame[hid] = frame[hid].max(depth as u16);
+            frame[hid] = frame[hid].max(u16::from(record[1]));
         }
     }
     Some(frame)
+}
+
+fn decode(vid: u16, pid: u16, report: &[u8]) -> Option<Frame> {
+    Some(decode_raw(vid, pid, report)?.map(|value| ((u32::from(value) * 1000 + 127) / 255) as u16))
+}
+
+pub fn decode_depth(vid: u16, pid: u16, report: &[u8]) -> Option<crate::Depths> {
+    Some(decode_raw(vid, pid, report)?.map(|value| f32::from(value) / 255.0))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn halljoy_razer_decode_depth_v2(
+    vid: u16, pid: u16, report: *const u8, size: u32, output: *mut crate::Depths,
+) -> u32 {
+    if report.is_null() || output.is_null() || size as usize > MAX_REPORT_BYTES { return 0; }
+    let report = unsafe { core::slice::from_raw_parts(report, size as usize) };
+    let Some(frame) = decode_depth(vid, pid, report) else { return 0; };
+    unsafe { output.write(frame) };
+    1
 }
 
 #[unsafe(no_mangle)]
@@ -118,20 +139,69 @@ unsafe extern "C" fn halljoy_razer_decode_v1(
     1
 }
 
+pub const TARTARUS_USB: (u16, u16) = (VENDOR, 0x0244);
+pub const TARTARUS_REPORT: u8 = 6;
+
+fn tartarus_values(report: &[u8; 21]) -> Option<[u16; 20]> {
+    (report[0] == TARTARUS_REPORT)
+        .then(|| core::array::from_fn(|i| ((u32::from(report[i + 1]) * 1000 + 127) / 255) as u16))
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+include!(concat!(env!("OUT_DIR"), "/tartarus_factory.rs"));
+
+#[cfg(feature = "portable-hid-catalog")]
+pub fn tartarus_snapshot(report: &[u8]) -> Option<crate::Depths> {
+    if !(21..=1024).contains(&report.len()) {
+        return None;
+    }
+    let depths = tartarus_depths(report[..21].try_into().unwrap())?;
+    let mut frame = [0.0; KEY_COUNT];
+    for (&key, depth) in TARTARUS_FACTORY.iter().zip(depths) {
+        frame[usize::from(key)] = depth;
+    }
+    Some(frame)
+}
+
+fn tartarus_depths(report: &[u8; 21]) -> Option<[f32; 20]> {
+    (report[0] == TARTARUS_REPORT)
+        .then(|| core::array::from_fn(|i| f32::from(report[i + 1]) / 255.0))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn halljoy_tartarus_decode_depth(report: &[u8; 21], output: &mut [f32; 20]) -> u32 {
+    let Some(depths) = tartarus_depths(report) else { return 0; };
+    *output = depths;
+    1
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn halljoy_tartarus_decode(report: &[u8; 21], output: &mut [u16; 20]) -> u32 {
-    if report[0] != 6 {
+    let Some(depths) = tartarus_values(report) else {
         return 0;
-    }
-    for (sample, &value) in output.iter_mut().zip(&report[1..]) {
-        *sample = ((u32::from(value) * 1000 + 127) / 255) as u16;
-    }
+    };
+    *output = depths;
     1
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "portable-hid-catalog")]
+    #[test]
+    fn tartarus_snapshot_preserves_physical_keys_and_releases() {
+        let mut report = [0; 32];
+        report[0] = TARTARUS_REPORT;
+        report[12] = 255; // A
+        report[14] = 127; // D
+        let frame = tartarus_snapshot(&report).unwrap();
+        assert_eq!((frame[4], frame[7]), (1.0, 127.0 / 255.0));
+        report[12] = 0;
+        let frame = tartarus_snapshot(&report).unwrap();
+        assert_eq!((frame[4], frame[7]), (0.0, 127.0 / 255.0));
+        assert!(tartarus_snapshot(&report[..20]).is_none());
+    }
 
     #[test]
     fn tartarus_uses_twenty_channels() {

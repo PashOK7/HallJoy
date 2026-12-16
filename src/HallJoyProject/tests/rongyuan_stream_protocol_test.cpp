@@ -132,7 +132,15 @@ int main() {
   publication.Clear();assert(!publication.Read(4,60103,~std::uint64_t{0}).fresh);
   ++revisions;
  }
- assert(revisions==269);
+ assert(revisions==280); // Includes variants with separately reviewed shared matrices.
+ const auto* tk75=Find(4226,0x3151,0x5030);
+ const auto* tk75Base=Find(3590,0x3151,0x5030);
+ assert(tk75 && tk75Base && tk75->matrix==tk75Base->matrix && tk75->rangeUm==3300);
+ assert(!Find(4226,0x3151,0x5038)); // Receiver proof must go through ry_receiver::Model.
+ assert(Find(3627,0x379a,0x1803)==Find(2857,0x379a,0x1803));
+ assert(Find(3628,0x379a,0x1803)==Find(2857,0x379a,0x1803));
+ assert(Find(3629,0x379a,0x1803)==Find(2858,0x379a,0x1803));
+ assert(!Find(3629,0x379a,0x1809));
  const auto* fun87=Find(4088,0x38ee,1);
  assert(fun87 && !Find(4088,0x3151,0x5030));
  assert(ModelKey(*fun87,fun87->matrix.data()+78*4)==halljoy::keycode::kOem1);

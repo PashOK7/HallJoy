@@ -51,13 +51,18 @@ existing evidence qualify it for default use without a new hardware test or
 a local enable marker. Live HID proof still decides interface ownership.
 The owner retired the UAP runtime on 2026-12-02. Working builds and release
 packaging require native HID input without UAP. Preserve confirmed support
-scope and qualify any missing revision in its native handler. See the
+scope and qualify any missing revision in its native handler. The Linux port
+moves an entire protocol/transport and reuses the shared model catalog,
+layouts and support scope. A Supported model on a migrated route inherits that
+status on Linux. Use saved reports and transport tests for parity. Physical
+checks are optional and representative of the platform path. See the
 [Rust migration plan](docs/development/RUST_MIGRATION_PLAN.md#удаление-uap-из-сборок).
 
-Use one working Rust build at `build/bin/RustMapping/Release/x64/HallJoy.exe`.
-`tools/build_rust_mapping.ps1` closes the running copy, builds and checks this
-path, and restores the previous window when it was open. Keep rollback copies
-in backups. Use the same working folder for test flags and hardware checks.
+Use one working HallJoy.exe at `build/bin/Release/x64/HallJoy.exe`.
+`tools/build_rust_mapping.ps1` builds and checks a candidate in `build/obj`
+while HallJoy stays open. The shared publisher closes the working copy only
+for atomic replacement and restores the previous window when it was open.
+Keep rollback copies in backups.
 
 ## Rust UI migration (owner decision, 2026-12-03)
 
@@ -65,6 +70,10 @@ Preserve the original HallJoy design, layout, and functions when moving the UI
 to Rust. Change the appearance only to fix a specific visual defect. The
 ordinary working build opens the full application. Keep prototype windows in
 isolated checks and use `--legacy-ui` to compare with the previous rendering path.
+Windows, Linux and future platforms use the same Rust implementations for UI
+composition, drawing commands, control states and input behavior. Use the
+original HallJoy window as the reference for geometry, styles and interaction.
+Platform adapters own native window, display, input delivery and OS integration.
 See [UI architecture](docs/development/CUSTOM_UI_ARCHITECTURE.md).
 
 ## Repository organization

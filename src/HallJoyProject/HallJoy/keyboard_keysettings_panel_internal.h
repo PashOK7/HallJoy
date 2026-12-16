@@ -10,6 +10,34 @@
 #include <gdiplus.h>
 
 #include "key_settings.h"
+#include "display_pacer.h"
+
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_curve_graph.h"
+
+inline HallJoyCurveGraphDefinition GraphDefinition(const KeyDeadzone& curve)
+{
+    return {{{curve.low, curve.antiDeadzone}, {curve.cp1_x, curve.cp1_y},
+        {curve.cp2_x, curve.cp2_y}, {curve.high, curve.outputCap}},
+        {curve.cp1_w, curve.cp2_w}, curve.curveMode == 1 ? 1u : 0u, curve.invert ? 1u : 0u};
+}
+
+inline void ApplyGraphDefinition(KeyDeadzone& curve, const HallJoyCurveGraphDefinition& definition)
+{
+    curve.low = definition.points[0].x;
+    curve.antiDeadzone = definition.points[0].y;
+    curve.cp1_x = definition.points[1].x;
+    curve.cp1_y = definition.points[1].y;
+    curve.cp2_x = definition.points[2].x;
+    curve.cp2_y = definition.points[2].y;
+    curve.high = definition.points[3].x;
+    curve.outputCap = definition.points[3].y;
+    curve.cp1_w = definition.weights[0];
+    curve.cp2_w = definition.weights[1];
+    curve.curveMode = static_cast<uint8_t>(definition.linear);
+    curve.invert = definition.invert != 0;
+}
+#endif
 
 static constexpr int KSP_ID_UNIQUE = 6001;
 static constexpr int KSP_ID_INVERT = 6002;
@@ -39,6 +67,7 @@ static constexpr const wchar_t* KSP_TOGGLE_ANIM_PROP = L"KspToggleAnimPtr";
 
 struct KspToggleAnimState
 {
+    halljoy::display_pacer::FrameTimer frames;
     float t = 0.0f;            // current [0..1]
     float from = 0.0f;         // anim start
     float to = 0.0f;           // anim target
@@ -83,24 +112,24 @@ bool      Ksp_EditingUniqueKey();
 
 enum class KspGraphMode : int { SmoothBezier = 0, LinearSegments = 1 };
 KspGraphMode Ksp_GetActiveMode();
-void         Ksp_SetActiveMode(KspGraphMode m);
-
-enum class KspCurvePreset : int { Linear = 0, Dynamic, Precision, Aggressive, Instant, Custom };
-KspCurvePreset Ksp_GetSelectedPreset();
-void           Ksp_SetSelectedPreset(KspCurvePreset p);
-void           Ksp_ApplyPresetToActive(KspCurvePreset p);
+KeyDeadzone Ksp_CurveWithMode(KeyDeadzone curve, unsigned mode);
+uint32_t Ksp_CurveHistoryTarget();
+unsigned Ksp_CurveHistoryAvailable();
+void Ksp_EndCurveHistoryGesture();
+bool Ksp_Undo();
+bool Ksp_Redo();
 
 // Retained-only background curves for other currently bound gamepad actions.
 void Ksp_CollectBackgroundCurves(std::vector<KeyDeadzone>& out);
 KeyDeadzone Ksp_GetActiveSettings();
 void        Ksp_SaveActiveSettings(const KeyDeadzone& ks);
+void        Ksp_LimitControlPointXs(KeyDeadzone& ks);
 void        Ksp_SyncUI();
 void        Ksp_RequestSave(HWND parent);
 
 bool Ksp_GraphHandleMouse(HWND parent, UINT msg, WPARAM wParam, LPARAM lParam);
 void Ksp_GraphDraw(HDC hdc, const RECT& rc);
-void Ksp_GraphDrawRetainedContent(HDC hdc, const RECT& rc);
-void Ksp_GraphDrawViewportOverlay(HDC hdc, const RECT& rc);
+void Ksp_InvalidateCurveFeedback(HWND parent);
 
 bool Ksp_StyleHandleDrawItem(const DRAWITEMSTRUCT* dis);
 bool Ksp_StyleHandleMeasureItem(MEASUREITEMSTRUCT* mis);

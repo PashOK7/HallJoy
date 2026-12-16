@@ -152,7 +152,7 @@ unsafe extern "C" fn halljoy_game_profile_match(
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ProfileState {
     game_pid: u32,
     own_focused: bool,
@@ -253,6 +253,106 @@ impl ProfileState {
     }
 }
 
+/// Native Rust entry points to the same rule ranking and focus policy as the Windows host.
+#[derive(Clone, Default)]
+pub struct Tracker {
+    state: ProfileState,
+    manual: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Selection {
+    Keep,
+    Default,
+    Match(usize),
+}
+
+pub fn best_match<'a>(
+    path: &str,
+    title: &str,
+    rules: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<usize> {
+    if path.is_empty() {
+        return None;
+    }
+    let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut best = None;
+    let mut priority = -1;
+    for (i, (exe, contains)) in rules.enumerate() {
+        if let Some(rank) = score(
+            path.as_bytes(),
+            file.as_bytes(),
+            title.as_bytes(),
+            exe.as_bytes(),
+            contains.as_bytes(),
+            |u| (u as u8).to_ascii_lowercase().into(),
+        ) {
+            if rank > priority {
+                priority = rank;
+                best = Some(i);
+            }
+        }
+    }
+    best
+}
+
+impl Tracker {
+    pub fn tracked(&self) -> u32 {
+        self.state.game_pid
+    }
+    pub fn editing(&self) -> bool {
+        self.manual
+    }
+    pub fn manual_selection(&mut self) {
+        // The user selected a profile inside HallJoy. Resume on the next matched game.
+        self.manual = true;
+        self.state.left_manual_context = true;
+        self.state.game_pid = 0;
+    }
+    pub fn update(
+        &mut self,
+        pid: u32,
+        own_window: bool,
+        matched: Option<usize>,
+        keep_game: bool,
+        exited_pid: u32,
+    ) -> Selection {
+        let mut event = ProfileEvent {
+            kind: ON_FOCUS,
+            automatic: true,
+            manual: self.manual,
+            keep_game,
+            focus: Focus {
+                pid,
+                rule: matched.and_then(|i| i.try_into().ok()).unwrap_or(KEEP),
+                has_exe: pid != 0,
+                own_window,
+            },
+            same_manual_process: false,
+            anchor_rule: KEEP,
+            exited_pid,
+        };
+        if self.manual {
+            event.kind = RESUME_AFTER_MANUAL;
+            if self.state.step(&event) == 1 {
+                self.manual = false;
+            }
+            event.manual = self.manual;
+        }
+        event.kind = ON_FOCUS;
+        let mut result = self.state.step(&event);
+        if exited_pid != 0 && exited_pid == self.state.game_pid {
+            event.kind = GAME_EXIT;
+            result = self.state.step(&event);
+        }
+        match result {
+            DEFAULT => Selection::Default,
+            KEEP => Selection::Keep,
+            index => Selection::Match(index as usize),
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn halljoy_game_profile_step(
     state: *mut ProfileState,
@@ -277,6 +377,37 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_focus_retains_manual_edits_until_a_game_and_tracks_exit() {
+        let rules = [("emu", "Racer"), ("/opt/emu", ""), ("/opt/emu", "racer")];
+        assert_eq!(
+            best_match("/opt/emu", "Racer 2", rules.into_iter()),
+            Some(2)
+        );
+        assert_eq!(
+            best_match("/usr/bin/emu", "Racer 2", rules.into_iter()),
+            Some(0)
+        );
+        let mut tracker = Tracker::default();
+        tracker.manual_selection();
+        assert_eq!(tracker.update(5, false, None, true, 0), Selection::Keep);
+        assert!(tracker.editing());
+        assert_eq!(
+            tracker.update(8, false, Some(2), true, 0),
+            Selection::Match(2)
+        );
+        assert!(!tracker.editing());
+        assert_eq!(tracker.update(5, false, None, true, 0), Selection::Keep);
+        assert_eq!(tracker.update(5, false, None, true, 8), Selection::Default);
+        assert_eq!(tracker.tracked(), 0);
+        assert_eq!(
+            tracker.update(6, false, Some(1), false, 0),
+            Selection::Match(1)
+        );
+        assert_eq!(tracker.update(7, true, None, false, 0), Selection::Keep);
+        assert_eq!(tracker.update(9, false, None, false, 0), Selection::Default);
+    }
 
     #[test]
     fn exact_path_beats_a_title_only_filename_match() {

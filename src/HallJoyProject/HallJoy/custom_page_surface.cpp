@@ -175,11 +175,11 @@ static void CpNoteScrollInput(CustomPageSurface* surface)
     surface->lastScrollInputMs = now;
 }
 
-static void ApplyScrollOffset(HWND window, CustomPageSurface* surface, int offset)
+static void ApplyScrollOffset(HWND window, CustomPageSurface* surface, int offset, bool sampleInput = true)
 {
     if (offset == surface->scrollY) return;
     surface->scrollY = offset;
-    CpNoteScrollInput(surface);
+    if (sampleInput) CpNoteScrollInput(surface);
     InvalidateRect(window, nullptr, FALSE);
 }
 
@@ -296,14 +296,14 @@ bool WheelAnimationAllowed(HWND window)
 }
 #endif
 
-void CustomPageSurface_SetScrollY(HWND hWnd, CustomPageSurface* surface, int scrollY)
+void CustomPageSurface_SetScrollY(HWND hWnd, CustomPageSurface* surface, int scrollY, bool sampleInput)
 {
 #if defined(HALLJOY_RUST_MAPPING)
     if (g_wheel.window == hWnd && g_wheel.surface == surface && surface && surface->scrollY != scrollY)
         StopWheelAnimation();
 #endif
     if (surface)
-        ApplyScrollOffset(hWnd, surface, std::clamp(scrollY, 0, CustomPageSurface_GetMaxScroll(hWnd, surface)));
+        ApplyScrollOffset(hWnd, surface, std::clamp(scrollY, 0, CustomPageSurface_GetMaxScroll(hWnd, surface)), sampleInput);
 }
 
 RECT CustomPageSurface_GetScrollTrackRect(HWND hWnd)
@@ -771,7 +771,8 @@ bool CustomPageSurface_RenderCache(
     RECT client{};
     GetClientRect(hWnd, &client);
     int width = std::max(1, (int)(client.right - client.left));
-    int height = std::max(1, surface->contentHeight);
+    const int height = std::max(1, surface->retainedContentHeight > 0
+        ? surface->retainedContentHeight : surface->contentHeight);
 
     const auto languageRevision = halljoy::ui_language::revision.load();
     if (surface->languageRevision != languageRevision) {
@@ -843,7 +844,8 @@ bool CustomPageSurface_Present(
     CustomPageSurface* surface,
     CustomPageRenderContentFn renderContent,
     void* user,
-    bool draggingScrollbar)
+    bool draggingScrollbar,
+    bool drawScrollbar)
 {
     if (!hWnd || !targetDC || !surface || !renderContent)
         return false;
@@ -879,7 +881,7 @@ bool CustomPageSurface_Present(
         DeleteDC(cacheDC);
     }
 
-    CustomPageSurface_DrawScrollbar(hWnd, targetDC, surface, draggingScrollbar);
+    if (drawScrollbar) CustomPageSurface_DrawScrollbar(hWnd, targetDC, surface, draggingScrollbar);
     return true;
 }
 

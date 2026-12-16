@@ -1,9 +1,11 @@
 // keyboard_keysettings_panel_graph.cpp
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "display_pacer.h"
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -13,7 +15,7 @@
 #include <string>
 #if defined(HALLJOY_RUST_MAPPING)
 #include <limits>
-#include "halljoy_curve_graph.h"
+#include "test_thread_desktop.h"
 #endif
 
 #include <objidl.h>
@@ -26,6 +28,7 @@
 #include "win_util.h"
 #include "ui_theme.h"
 #include "backend.h"
+#include "backend_curve.h"
 
 #include "curve_math.h"
 #include "profile_runtime_gate.h"
@@ -39,13 +42,6 @@ static_assert(sizeof(HallJoyCurveGraphMorph) == 100);
 static_assert(sizeof(HallJoyCurveGraphPlan) == 2092);
 
 void KeySettingsPanel_EnableRustGraph(bool enabled) { g_rustCurveGraph = enabled; }
-
-static HallJoyCurveGraphDefinition GraphDefinition(const KeyDeadzone& curve)
-{
-    return {{{curve.low, curve.antiDeadzone}, {curve.cp1_x, curve.cp1_y},
-        {curve.cp2_x, curve.cp2_y}, {curve.high, curve.outputCap}},
-        {curve.cp1_w, curve.cp2_w}, curve.curveMode == 1 ? 1u : 0u, curve.invert ? 1u : 0u};
-}
 
 static HallJoyCurveGraphBounds GraphBounds(const RectF& bounds)
 {
@@ -65,12 +61,19 @@ static int ParentScrollY(HWND parent)
 // ----------------------------------------------------------------------------
 // Drag state
 // ----------------------------------------------------------------------------
-enum class DragTarget { None, Start, End, C1, C2 };
+enum class DragTarget : uint32_t { None, Start, End, C1, C2 };
+#if defined(HALLJOY_RUST_MAPPING)
+static_assert(static_cast<uint32_t>(DragTarget::None) == HallJoyCurveEditorNone);
+static_assert(static_cast<uint32_t>(DragTarget::Start) == HallJoyCurveEditorStart);
+static_assert(static_cast<uint32_t>(DragTarget::End) == HallJoyCurveEditorEnd);
+static_assert(static_cast<uint32_t>(DragTarget::C1) == HallJoyCurveEditorFirstControl);
+static_assert(static_cast<uint32_t>(DragTarget::C2) == HallJoyCurveEditorSecondControl);
+#endif
 static DragTarget g_drag = DragTarget::None;
-static bool g_hoverHandle = false;
 static uint64_t g_dragProfileRevision=0;
 static uint32_t g_dragCurveIdentity=0;
 static uint32_t ActiveCurveIdentity() {
+    if (!Ksp_EditingUniqueKey()) return 0xc0000000u | g_kspSelectedHid;
     unsigned pad=0,action=0;
     return KeySettingsPanel_ActiveBinding(&pad,&action)
         ?KeySettings_BindingCurveId(g_kspSelectedHid,pad,action):(0x80000000u|g_kspSelectedHid);
@@ -97,24 +100,16 @@ KeySettingsPanel_DragHint KeySettingsPanel_GetDragHint(float* outWeight01)
     return KeySettingsPanel_DragHint::None;
 }
 
-static RectF GraphRectF(HWND hParent)
+static RECT GraphRectR(HWND parent)
 {
-    int x = S(hParent, 12);
-    int y = S(hParent, 86) - KeySettingsPanel_HeaderOffsetPx(hParent);
-    int w = KeySettingsPanel_GraphWidthPx(hParent);
-    int h = S(hParent, 160)+KeySettingsPanel_GraphExtraHeightPx(hParent);
-    return RectF((float)x, (float)y, (float)w, (float)h);
+    return ConfigNativeRect(KeySettingsPanel_GetEditorLayout(parent).graph);
 }
 
-static RECT GraphRectR(HWND hParent)
+static RectF GraphRectF(HWND parent)
 {
-    RectF r = GraphRectF(hParent);
-    RECT rc{};
-    rc.left = (int)std::floor(r.X);
-    rc.top = (int)std::floor(r.Y);
-    rc.right = (int)std::ceil(r.X + r.Width);
-    rc.bottom = (int)std::ceil(r.Y + r.Height);
-    return rc;
+    const auto graph = GraphRectR(parent);
+    return RectF(static_cast<float>(graph.left), static_cast<float>(graph.top),
+        static_cast<float>(graph.right - graph.left), static_cast<float>(graph.bottom - graph.top));
 }
 
 bool KeySettingsPanel_GetGraphRect(HWND parent, RECT* outRc)
@@ -138,18 +133,8 @@ bool KeySettingsPanel_GetCpWeightHintRect(HWND parent, RECT* outRc)
     *outRc = RECT{};
     if (!parent) return false;
 
-    RECT rcClient{};
-    GetClientRect(parent, &rcClient);
-
-    int x = S(parent, 12);
-    int y = S(parent, 286) - KeySettingsPanel_HeaderOffsetPx(parent)+KeySettingsPanel_GraphExtraHeightPx(parent);
-    y -= ParentScrollY(parent);
-
-    int h = S(parent, 20);
-    int w = (rcClient.right - rcClient.left) - x - S(parent, 12);
-    if (w < S(parent, 60)) w = S(parent, 60);
-
-    RECT r{ x, y, x + w, y + h };
+    RECT r = ConfigNativeRect(KeySettingsPanel_GetEditorLayout(parent).weight);
+    OffsetRect(&r, 0, -ParentScrollY(parent));
     InflateRect(&r, S(parent, 4), S(parent, 4)); // cover AA edges
     *outRc = r;
     return true;
@@ -353,17 +338,11 @@ static Color GpFromColorRef(COLORREF c, BYTE a = 255)
     return Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
 }
 
-static void DrawHandle(Graphics& g, PointF p, float r, bool filled, Color fill, Color outline)
+static void DrawHandle(Graphics& g, PointF p, float r, Color fill, Color outline, float stroke = 1.0f)
 {
-    Pen pen(outline, 1.0f);
-    if (filled) {
-        SolidBrush br(fill);
-        g.FillEllipse(&br, p.X - r, p.Y - r, r * 2, r * 2);
-    }
-    else {
-        SolidBrush bg(Color(outline.GetA(), 30, 30, 30));
-        g.FillEllipse(&bg, p.X - r, p.Y - r, r * 2, r * 2);
-    }
+    SolidBrush brush(fill);
+    Pen pen(outline, stroke);
+    g.FillEllipse(&brush, p.X - r, p.Y - r, r * 2, r * 2);
     g.DrawEllipse(&pen, p.X - r, p.Y - r, r * 2, r * 2);
 }
 
@@ -378,7 +357,7 @@ static float LegacyMorphEase(DWORD elapsed, DWORD duration)
 static float MorphEase01()
 {
     if (!g_kspMorph.running) return 1.0f;
-    const DWORD elapsed = GetTickCount() - g_kspMorph.startTick;
+    const DWORD elapsed = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds()) - g_kspMorph.startTick;
 #if defined(HALLJOY_RUST_MAPPING)
     if (g_rustCurveGraph) return halljoy_curve_graph_ease(elapsed, g_kspMorph.durationMs);
 #endif
@@ -540,14 +519,19 @@ static void BuildCurvePath(GraphicsPath& curvePath, const RectF& inner,
 
 static bool SameKs2(const KeyDeadzone& a, const KeyDeadzone& b);
 
-// Both layers use the same closed curve area and translucent vertical gradient.
-static void FillCurveArea(Graphics& g, const RectF& inner, GraphicsPath& curvePath,
+static void CloseCurveArea(GraphicsPath& fill, const GraphicsPath& curve,
+    const RectF& active, float baselineY)
+{
+    fill.AddPath(&curve, FALSE);
+    fill.AddLine(active.GetRight(), baselineY, active.X, baselineY);
+    fill.CloseFigure();
+}
+
+static void FillCurveArea(Graphics& g, const RectF& inner, const GraphicsPath& curvePath,
     const RectF& activeRect, float baselineY, Color top, Color bottom)
 {
     GraphicsPath fillPath;
-    fillPath.AddPath(&curvePath,FALSE);
-    fillPath.AddLine(activeRect.GetRight(),baselineY,activeRect.X,baselineY);
-    fillPath.CloseFigure();
+    CloseCurveArea(fillPath, curvePath, activeRect, baselineY);
     LinearGradientBrush gradient(inner,top,bottom,LinearGradientModeVertical);
     g.FillPath(&gradient,&fillPath);
 }
@@ -576,8 +560,19 @@ static void RenderBackgroundCurves(Graphics& g, const RectF& inner,
     g.Restore(state);
 }
 
-static void RenderGraphContent(Graphics& g, const RectF& inner, const KeyDeadzone& ks,
-    bool isMorphing, const std::vector<KeyDeadzone>& backgrounds)
+static void SetupPlotGraphics(Graphics& g);
+
+struct CurvePaletteSurface
+{
+    HDC dc = nullptr;
+    int width = 0;
+    int height = 0;
+    COLORREF color = 0;
+};
+
+static bool RenderGraphContent(Graphics& g, const RectF& inner, const KeyDeadzone& ks,
+    bool isMorphing, const std::vector<KeyDeadzone>& backgrounds, COLORREF color = RGB(255, 170, 0),
+    CurvePaletteSurface alternate = {})
 {
     GraphicsPath curvePath;
     float yMin=0,yMax=1;
@@ -620,21 +615,39 @@ static void RenderGraphContent(Graphics& g, const RectF& inner, const KeyDeadzon
             activeRect = inner;
     }
 
-    GraphicsState st = g.Save();
-    g.SetClip(activeRect, CombineModeIntersect);
-
-    // Fill under curve down to baseline = yMin (not to bottom gray zone)
-    float baselineY = yMinScr;
-
-    Color accent(255, 255, 170, 0);
-    Color topC(200, accent.GetR(), accent.GetG(), accent.GetB());
-    Color botC(25, accent.GetR(), accent.GetG(), accent.GetB());
-    FillCurveArea(g,inner,curvePath,activeRect,baselineY,topC,botC);
-
-    Pen linePen(topC, 3.0f);
-    g.DrawPath(&linePen, &curvePath);
-
-    g.Restore(st);
+    GraphicsPath fillPath;
+    CloseCurveArea(fillPath, curvePath, activeRect, yMinScr);
+    const auto drawActive = [&](Graphics& graphics, const Color& tint) {
+        const auto state = graphics.Save();
+        graphics.SetClip(activeRect, CombineModeIntersect);
+        const Color top(200, tint.GetR(), tint.GetG(), tint.GetB());
+        const Color bottom(25, tint.GetR(), tint.GetG(), tint.GetB());
+        LinearGradientBrush gradient(inner, top, bottom, LinearGradientModeVertical);
+        graphics.FillPath(&gradient, &fillPath);
+        Pen line(top, 3.0f);
+        graphics.DrawPath(&line, &curvePath);
+        graphics.Restore(state);
+    };
+    bool alternateReady = false;
+    if (alternate.dc)
+    {
+        // Copy the same backdrop before drawing either palette of the active curve.
+        const HDC backdrop = g.GetHDC();
+        if (backdrop)
+        {
+            alternateReady = BitBlt(alternate.dc, 0, 0, alternate.width, alternate.height,
+                backdrop, 0, 0, SRCCOPY) != FALSE;
+            g.ReleaseHDC(backdrop);
+        }
+    }
+    drawActive(g, GpFromColorRef(color));
+    if (alternateReady)
+    {
+        Graphics opposite(alternate.dc);
+        SetupPlotGraphics(opposite);
+        drawActive(opposite, GpFromColorRef(alternate.color));
+    }
+    return alternateReady;
 }
 
 // ----------------------------------------------------------------------------
@@ -645,6 +658,11 @@ struct GraphCache
     HDC memDC = nullptr;
     HBITMAP bmp = nullptr;
     HBITMAP oldBmp = nullptr;
+#if defined(HALLJOY_RUST_MAPPING)
+    void* rustBitmap = nullptr;
+    void* alternateBitmap = nullptr;
+    bool alternateValid = false;
+#endif
 
     int w = 0;
     int h = 0;
@@ -657,9 +675,27 @@ struct GraphCache
 };
 
 static GraphCache g_cache;
+#if defined(HALLJOY_RUST_MAPPING)
+static GraphCache g_plotBackground;
+static GraphCache g_mouseGraph;
+#endif
 
 static void GraphCache_Free(GraphCache& cache = g_cache)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (cache.alternateBitmap)
+    {
+        halljoy_curve_graph_bitmap_destroy(cache.alternateBitmap);
+        cache.alternateBitmap = nullptr;
+    }
+    cache.alternateValid = false;
+    if (cache.rustBitmap)
+    {
+        halljoy_curve_graph_bitmap_destroy(cache.rustBitmap);
+        cache.rustBitmap = nullptr;
+        cache.memDC = nullptr;
+    }
+#endif
     if (cache.memDC)
     {
         if (cache.oldBmp)
@@ -689,6 +725,22 @@ static void GraphCache_Free(GraphCache& cache = g_cache)
 static bool GraphCache_Ensure(int w, int h, GraphCache& cache = g_cache)
 {
     if (w <= 1 || h <= 1) return false;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph)
+    {
+        if (cache.rustBitmap && cache.w == w && cache.h == h) return true;
+        if (cache.memDC && !cache.rustBitmap) GraphCache_Free(cache);
+        if (const auto dc = halljoy_curve_graph_bitmap_prepare(&cache.rustBitmap, w, h))
+        {
+            cache.memDC = static_cast<HDC>(dc);
+            cache.w = w;
+            cache.h = h;
+            cache.valid = false;
+            return true;
+        }
+    }
+    if (cache.rustBitmap) GraphCache_Free(cache);
+#endif
 
     if (!cache.memDC)
     {
@@ -789,20 +841,8 @@ static bool SameKs2(const KeyDeadzone& a, const KeyDeadzone& b)
 // ----------------------------------------------------------------------------
 // RenderGraphToDC
 // ----------------------------------------------------------------------------
-static void RenderGraphToDC(HDC dc, int w, int h, const KeyDeadzone& ks, bool morphing,
-    const std::vector<KeyDeadzone>& backgrounds)
+static void RenderPlotBackground(Graphics& g, const RectF& bounds, const RectF& inner)
 {
-    if (!dc || w <= 1 || h <= 1) return;
-
-    Graphics g(dc);
-    g.SetSmoothingMode(SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-    g.SetCompositingQuality(CompositingQualityHighQuality);
-    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-
-    RectF bounds(0.0f, 0.0f, (float)w, (float)h);
-    RectF inner = GraphInnerFromBounds(bounds);
-
     // Outer background
     {
         SolidBrush bg(Color(255, 16, 16, 16));
@@ -838,7 +878,59 @@ static void RenderGraphToDC(HDC dc, int w, int h, const KeyDeadzone& ks, bool mo
         }
     }
 
-    RenderGraphContent(g, inner, ks, morphing, backgrounds);
+}
+
+static void SetupPlotGraphics(Graphics& g)
+{
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+    g.SetCompositingQuality(CompositingQualityHighQuality);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+}
+
+static void RenderGraphToDC(HDC dc, int w, int h, const KeyDeadzone& ks, bool morphing,
+    const std::vector<KeyDeadzone>& backgrounds, bool useBackdrop = true, COLORREF color = RGB(255, 170, 0),
+    GraphCache* cache = nullptr, COLORREF highlight = 0)
+{
+    if (!dc || w <= 1 || h <= 1) return;
+
+    const RectF bounds(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+    const RectF inner = GraphInnerFromBounds(bounds);
+    bool backgroundReady = false;
+    CurvePaletteSurface alternate{};
+#if defined(HALLJOY_RUST_MAPPING)
+    if (cache && cache->rustBitmap)
+    {
+        const auto oppositeDC = halljoy_curve_graph_bitmap_prepare(&cache->alternateBitmap, w, h);
+        alternate = {static_cast<HDC>(oppositeDC), w, h, highlight};
+    }
+    if (useBackdrop && g_rustCurveGraph && GraphCache_Ensure(w, h, g_plotBackground))
+    {
+        if (!g_plotBackground.valid)
+        {
+            Graphics background(g_plotBackground.memDC);
+            SetupPlotGraphics(background);
+            RenderPlotBackground(background, bounds, inner);
+            g_plotBackground.valid = true;
+        }
+        backgroundReady = BitBlt(dc, 0, 0, w, h, g_plotBackground.memDC, 0, 0, SRCCOPY) != FALSE;
+    }
+#else
+    (void)useBackdrop;
+    (void)cache;
+    (void)highlight;
+#endif
+    bool alternateReady;
+    {
+        Graphics g(dc);
+        SetupPlotGraphics(g);
+        if (!backgroundReady) RenderPlotBackground(g, bounds, inner);
+        alternateReady = RenderGraphContent(g, inner, ks, morphing, backgrounds, color, alternate);
+    }
+#if defined(HALLJOY_RUST_MAPPING)
+    if (cache) cache->alternateValid = alternateReady;
+#endif
+    if (alternateReady) GdiFlush();
 }
 
 // ----------------------------------------------------------------------------
@@ -912,16 +1004,30 @@ static PointF MarkerPoint(const RectF& inner, const KeyDeadzone& ks, bool morphi
     return LegacyMarkerPoint(inner, ks, g_kspMorph.fromKs, g_kspMorph.toKs, morphing, ease, raw, out);
 }
 
-static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDeadzone& ks, bool morphing)
+KeySettingsPanel_MarkerSample KeySettingsPanel_GetMarkerSample()
 {
-    if (!Ksp_IsKeySelected()) return;
-    uint16_t hid = g_kspSelectedHid;
-    if (!halljoy::keycode::IsSupported(hid)) return;
+    const auto hid = g_kspSelectedHid;
+    if (halljoy::keycode::IsSupported(hid))
+        return {hid, BackendUI_GetRawDepth(hid), BackendUI_GetAnalogDepth(hid)};
+    return {0, BackendUI_GetDeepestKeyRawDepth(), 0};
+}
 
-    float raw = (float)BackendUI_GetRawMilli(hid) / 1000.0f;
-    float out = (float)BackendUI_GetAnalogMilli(hid)/1000.f;
-    if(KeySettingsPanel_ActiveBinding(nullptr,nullptr))out=KeySettingsPanel_ApplySelectedCurve(raw);
-    const PointF p = MarkerPoint(inner, ks, morphing, raw, out);
+static PointF LiveMarkerPoint(const RectF& inner, const KeyDeadzone& ks, bool morphing,
+    const KeySettingsPanel_MarkerSample& sample)
+{
+    const float raw = sample.raw;
+    if (!sample.selectedHid)
+    {
+        // HID zero selects the global response, even if the deepest key has an override.
+        return MarkerPoint(inner, ks, morphing, raw, BackendCurve_ApplyByHid(0, raw));
+    }
+    const float output = KeySettingsPanel_ActiveBinding(nullptr, nullptr)
+        ? KeySettingsPanel_ApplySelectedCurve(raw) : sample.output;
+    return MarkerPoint(inner, ks, morphing, raw, output);
+}
+
+static void DrawCurveMarker(Graphics& g, const RectF& inner, PointF p, COLORREF accent)
+{
 
     {
         Pen vx(Color(70, 255, 255, 255), 1.0f);
@@ -933,7 +1039,7 @@ static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDead
     }
 
     {
-        Color fill = GpFromColorRef(UiTheme::Color_Accent(), 255);
+        Color fill = GpFromColorRef(accent, 255);
         Color ring = Color(255, 20, 20, 20);
         float rOuter = 5.6f;
         float rInner = 3.2f;
@@ -946,9 +1052,277 @@ static void DrawLiveMarkerOverlay(Graphics& g, const RectF& inner, const KeyDead
     }
 }
 
-// ---------------- Mouse interaction ----------------
+struct LiveCurveSpot
+{
+    PointF point;
+    float input = 0.0f;
+};
 
 #if defined(HALLJOY_RUST_MAPPING)
+static void DrawCurveTint(HDC dc, const RECT& frame, float plotHeight, const GraphCache& cache,
+    const LiveCurveSpot& spot)
+{
+    if (!cache.alternateValid || !cache.rustBitmap || cache.w != frame.right - frame.left ||
+        cache.h != frame.bottom - frame.top)
+        return;
+
+    halljoy_curve_graph_paint_tint_v1(dc, &frame, plotHeight,
+        {spot.point.X - frame.left, spot.point.Y - frame.top}, spot.input,
+        cache.rustBitmap, cache.alternateBitmap);
+}
+#endif
+
+// ---------------- Mouse interaction ----------------
+
+static std::array<PointF, 4> LegacyHandlePositions(const RectF& plot, const KeyDeadzone& ks)
+{
+    auto project = [&](float x, float y) {
+        return PointF(plot.X + x * plot.Width, plot.GetBottom() - y * plot.Height);
+    };
+    return {project(ks.low, ks.antiDeadzone), project(ks.cp1_x, ks.cp1_y),
+        project(ks.cp2_x, ks.cp2_y), project(ks.high, ks.outputCap)};
+}
+
+static std::array<PointF, 4> CurveHandlePositions(const RectF& plot, const KeyDeadzone& ks)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph)
+    {
+        const auto definition = GraphDefinition(ks);
+        HallJoyCurveGraphPoint points[4];
+        halljoy_curve_editor_handles(&definition, GraphBounds(plot), points);
+        return {PointF(points[0].x, points[0].y), PointF(points[1].x, points[1].y),
+            PointF(points[2].x, points[2].y), PointF(points[3].x, points[3].y)};
+    }
+#endif
+    return LegacyHandlePositions(plot, ks);
+}
+
+static DragTarget CurveHandleAt(const RectF& plot, const KeyDeadzone& ks, POINT cursor, float radius)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph)
+    {
+        const auto definition = GraphDefinition(ks);
+        return static_cast<DragTarget>(halljoy_curve_editor_hit(&definition, GraphBounds(plot),
+            {static_cast<float>(cursor.x), static_cast<float>(cursor.y)}, radius));
+    }
+#endif
+    const auto [start, first, second, end] = CurveHandlePositions(plot, ks);
+    auto hit = [&](const PointF& point) {
+        const float dx = point.X - cursor.x, dy = point.Y - cursor.y;
+        return dx * dx + dy * dy <= radius * radius;
+    };
+    if (hit(start)) return DragTarget::Start;
+    if (hit(end)) return DragTarget::End;
+    if (hit(first)) return DragTarget::C1;
+    if (hit(second)) return DragTarget::C2;
+    return DragTarget::None;
+}
+
+static constexpr float kCurveEditGap = 0.01f;
+static float CurveControlGap(const KeyDeadzone& ks)
+{
+    return std::min(kCurveEditGap, std::max(0.0f, ks.high - ks.low) / 3.0f);
+}
+
+void Ksp_LimitControlPointXs(KeyDeadzone& ks)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph)
+    {
+        auto definition = GraphDefinition(ks);
+        halljoy_curve_editor_limit_controls(&definition);
+        ks.cp1_x = definition.points[1].x;
+        ks.cp2_x = definition.points[2].x;
+        return;
+    }
+#endif
+    const float gap = CurveControlGap(ks);
+    const float firstMin = ks.low + gap, secondMax = ks.high - gap;
+    ks.cp1_x = std::clamp(ks.cp1_x, firstMin, std::max(firstMin, secondMax - gap));
+    ks.cp2_x = std::clamp(ks.cp2_x, std::min(ks.cp1_x + gap, secondMax), secondMax);
+}
+
+static bool MoveCurveHandle(const RectF& plot, KeyDeadzone& ks, POINT cursor, DragTarget target)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph)
+    {
+        auto definition = GraphDefinition(ks);
+        if (!halljoy_curve_editor_drag(&definition, GraphBounds(plot),
+            {static_cast<float>(cursor.x), static_cast<float>(cursor.y)}, static_cast<uint32_t>(target)))
+            return false;
+        ApplyGraphDefinition(ks, definition);
+        return true;
+    }
+#endif
+    if (plot.Width <= 1.0f || plot.Height <= 1.0f) return false;
+    const float x = std::clamp((cursor.x - plot.X) / plot.Width, 0.0f, 1.0f);
+    const float y = std::clamp((plot.GetBottom() - cursor.y) / plot.Height, 0.0f, 1.0f);
+    const float gap = CurveControlGap(ks);
+    switch (target)
+    {
+    case DragTarget::Start: ks.low = std::min(x, std::max(0.0f, ks.high - kCurveEditGap)); ks.antiDeadzone = y; break;
+    case DragTarget::End: ks.high = std::max(x, std::min(1.0f, ks.low + kCurveEditGap)); ks.outputCap = y; break;
+    case DragTarget::C1: ks.cp1_x = std::min(x, ks.cp2_x - gap); ks.cp1_y = y; break;
+    case DragTarget::C2: ks.cp2_x = std::max(x, ks.cp1_x + gap); ks.cp2_y = y; break;
+    default: return false;
+    }
+    Ksp_LimitControlPointXs(ks);
+    return true;
+}
+
+static bool IsControlPoint(DragTarget target)
+{
+    return target == DragTarget::C1 || target == DragTarget::C2;
+}
+
+static void ScrollCurveWeight(KeyDeadzone& ks, DragTarget target, int delta)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    if (g_rustCurveGraph)
+    {
+        auto definition = GraphDefinition(ks);
+        if (halljoy_curve_editor_wheel(&definition, static_cast<uint32_t>(target), delta))
+        {
+            ks.cp1_w = definition.weights[0];
+            ks.cp2_w = definition.weights[1];
+        }
+        return;
+    }
+#endif
+    float& weight = target == DragTarget::C1 ? ks.cp1_w : ks.cp2_w;
+    weight = std::clamp(weight + 0.05f * static_cast<float>(delta) / 120.0f, 0.0f, 1.0f);
+}
+
+#if defined(HALLJOY_RUST_MAPPING)
+static bool TestCurveCapture();
+static bool TestCurveHandleContrast();
+
+static bool TestGlobalLiveMarker()
+{
+    extern bool BackendUI_TestDeepestKeyPreview();
+    const auto selected = g_kspSelectedHid;
+    g_kspSelectedHid = 0;
+    const auto curve = Ksp_GetActiveSettings();
+    const RectF plot(0.f, 0.f, 240.f, 120.f);
+    const KeySettingsPanel_MarkerSample deepest{0, 0.42f, 0.95f};
+    const KeySettingsPanel_MarkerSample released{};
+    const KeySettingsPanel_MarkerSample selectedKey{4, 0.42f, 0.10f};
+    const auto global = LiveMarkerPoint(plot, curve, false, deepest);
+    const auto key = LiveMarkerPoint(plot, curve, false, selectedKey);
+    const float expectedX = plot.Width * (curve.invert ? 0.58f : 0.42f);
+    const float expectedY = plot.Height * (1.f - BackendCurve_ApplyByHid(0, 0.42f));
+    g_kspSelectedHid = selected;
+
+    return BackendUI_TestDeepestKeyPreview() && deepest.Visible() && !released.Visible() &&
+        KeySettingsPanel_MarkerSample{4, 0, 0}.Visible() &&
+        std::abs(global.X - expectedX) < 0.001f && std::abs(global.Y - expectedY) < 0.001f &&
+        std::abs(key.X - expectedX) < 0.001f && std::abs(key.Y - plot.Height * 0.9f) < 0.001f;
+}
+
+static bool TestPlotBackgroundCache()
+{
+    constexpr int width = 294, height = 146;
+    GraphCache cached, direct;
+    const bool ready = GraphCache_Ensure(width, height, cached) && GraphCache_Ensure(width, height, direct);
+    bool ok = ready && cached.rustBitmap && direct.rustBitmap;
+    if (ok)
+    {
+        const auto curve = Ksp_GetActiveSettings();
+        for (const int w : {width, width - 18, width})
+        {
+            RenderGraphToDC(cached.memDC, w, height, curve, false, {});
+            RenderGraphToDC(direct.memDC, w, height, curve, false, {}, false);
+            GdiFlush();
+            for (int y = 0; y < height; y += 3)
+                for (int x = 0; x < w; x += 3)
+                    ok &= GetPixel(cached.memDC, x, y) == GetPixel(direct.memDC, x, y);
+        }
+    }
+    GraphCache_Free(cached);
+    GraphCache_Free(direct);
+    return ok;
+}
+
+static bool TestLiveCurveTint()
+{
+    constexpr int width = 294, height = 146;
+    constexpr LONG left = 17, top = 23;
+    const RECT frame{left, top, left + width, top + height};
+    GraphCache cached, reference, painted;
+    bool ok = GraphCache_Ensure(width, height, cached) && GraphCache_Ensure(width, height, reference) &&
+        GraphCache_Ensure(frame.right, frame.bottom, painted);
+    if (ok)
+    {
+        KeyDeadzone curve{};
+        curve.low = 0.0f;
+        curve.high = 1.0f;
+        curve.cp1_x = curve.cp1_y = 0.33f;
+        curve.cp2_x = curve.cp2_y = 0.67f;
+        const RectF inner = GraphInnerFromBounds(RectF(0, 0, width, height));
+        const int x = static_cast<int>(inner.X + inner.Width * 0.5f);
+        const int y = static_cast<int>(inner.Y + inner.Height * 0.5f);
+
+        const COLORREF amber = RGB(255, 170, 0);
+        const COLORREF blue = kMouseCurveAccent;
+        for (const COLORREF base : {amber, blue})
+        {
+            const bool amberBase = base == amber;
+            const COLORREF highlight = amberBase ? blue : amber;
+            RenderGraphToDC(reference.memDC, width, height, curve, false, {}, true, highlight);
+            RenderGraphToDC(cached.memDC, width, height, curve, false, {}, true, base, &cached, highlight);
+            const auto render = [&](float input) {
+                BitBlt(painted.memDC, left, top, width, height, cached.memDC, 0, 0, SRCCOPY);
+                DrawCurveTint(painted.memDC, frame, inner.Height, cached,
+                    {PointF(left + x + 0.5f, top + y + 0.5f), input});
+                GdiFlush();
+            };
+            const auto pixel = [&](int dx, int dy) { return GetPixel(painted.memDC, left + x + dx, top + y + dy); };
+            const auto original = [&](int dx, int dy) { return GetPixel(cached.memDC, x + dx, y + dy); };
+            const auto channel = [&](COLORREF color) { return amberBase ? GetBValue(color) : GetRValue(color); };
+            const auto matchesHighlight = [&](int dx, int dy) {
+                const auto actual = pixel(dx, dy);
+                const auto expected = GetPixel(reference.memDC, x + dx, y + dy);
+                const bool exact = actual == expected;
+                if (!exact)
+                    std::printf("LIVE_CURVE_TINT pixel=(%d,%d) actual=%06lx expected=%06lx\n", dx, dy, actual, expected);
+                return exact;
+            };
+            render(0.05f);
+            ok &= pixel(0, 0) == original(0, 0) && pixel(0, 8) == original(0, 8);
+            render(0.10f);
+            const auto partial = channel(pixel(0, 0));
+            render(0.15f);
+            const bool center = matchesHighlight(0, 0);
+            const bool ramp = partial > channel(original(0, 0)) && channel(pixel(0, 0)) > partial;
+            const auto mixAt = [&](int dx, int dy) {
+                const int start = channel(original(dx, dy));
+                const int end = channel(GetPixel(reference.memDC, x + dx, y + dy));
+                return end > start ? static_cast<float>(channel(pixel(dx, dy)) - start) / (end - start) : -1.0f;
+            };
+            const float nearMix = mixAt(0, 8);
+            const float middle = mixAt(0, 18);
+            const float edgeVertical = mixAt(0, 26);
+            const float edgeHorizontal = mixAt(26, 0);
+            const bool feathered = nearMix > 0.7f && nearMix < 0.99f && middle > 0.30f && middle < nearMix &&
+                edgeVertical > 0.0f && edgeVertical < 0.30f && edgeHorizontal > 0.0f && edgeHorizontal < 0.30f;
+            const bool outside = pixel(0, 48) == original(0, 48) && pixel(60, 0) == original(60, 0) &&
+                pixel(32, 32) == original(32, 32);
+            const bool backdrop = pixel(0, -8) == original(0, -8);
+            if (!cached.alternateValid || !center || !ramp || !feathered || !outside || !backdrop)
+                std::printf("LIVE_CURVE_TINT base=%06lx alternate=%d center=%d ramp=%d falloff=%.3f/%.3f/%.3f/%.3f outside=%d backdrop=%d\n",
+                    base, cached.alternateValid, center, ramp, nearMix, middle, edgeVertical, edgeHorizontal, outside, backdrop);
+            ok &= cached.alternateValid && center && ramp && feathered && outside && backdrop;
+        }
+    }
+    GraphCache_Free(cached);
+    GraphCache_Free(reference);
+    GraphCache_Free(painted);
+    return ok;
+}
+
 bool KeySettingsPanel_TestRustGraph()
 {
     struct RestoreMode {
@@ -1047,225 +1421,272 @@ bool KeySettingsPanel_TestRustGraph()
             }))
             return false;
     }
-    return true;
+    for (const RectF bounds : {RectF(8, 24, 312, 156), RectF(-5, -81, 490, 276)}) {
+        for (const auto& curve : curves) {
+            const auto reference = LegacyHandlePositions(bounds, curve);
+            const auto actual = CurveHandlePositions(bounds, curve);
+            for (unsigned index = 0; index < actual.size(); ++index) {
+                if (!close(reference[index].X, actual[index].X) || !close(reference[index].Y, actual[index].Y))
+                    return false;
+            }
+            const auto cp = actual[2];
+            const POINT hit{std::lround(cp.X), std::lround(cp.Y)};
+            KeySettingsPanel_EnableRustGraph(false);
+            const auto expected = CurveHandleAt(bounds, curve, hit, 10.0f);
+            KeySettingsPanel_EnableRustGraph(true);
+            if (CurveHandleAt(bounds, curve, hit, 10.0f) != expected) return false;
+            for (auto target : {DragTarget::Start, DragTarget::End, DragTarget::C1, DragTarget::C2}) {
+                KeyDeadzone legacyEdit = curve, rustEdit = curve;
+                const POINT cursor{std::lround(bounds.X + 0.6f * bounds.Width), std::lround(bounds.Y)};
+                KeySettingsPanel_EnableRustGraph(false);
+                if (!MoveCurveHandle(bounds, legacyEdit, cursor, target)) return false;
+                if (IsControlPoint(target)) ScrollCurveWeight(legacyEdit, target, -60);
+                KeySettingsPanel_EnableRustGraph(true);
+                MoveCurveHandle(bounds, rustEdit, cursor, target);
+                if (IsControlPoint(target)) ScrollCurveWeight(rustEdit, target, -60);
+                const auto a = GraphDefinition(legacyEdit), b = GraphDefinition(rustEdit);
+                for (unsigned index = 0; index < 4; ++index)
+                    if (!close(a.points[index].x, b.points[index].x) || !close(a.points[index].y, b.points[index].y))
+                        return false;
+                if (!close(a.weights[0], b.weights[0]) || !close(a.weights[1], b.weights[1]))
+                    return false;
+            }
+        }
+    }
+    extern bool KeySettingsPanel_TestRustCurveHistory();
+    extern bool KeySettingsPanel_TestRustCurveActions();
+    extern bool KeySettingsPanel_TestRustPresetCatalog();
+    KeySettingsPanel_EnableRustGraph(true);
+    return TestGlobalLiveMarker() && TestPlotBackgroundCache() && TestLiveCurveTint() && TestCurveHandleContrast() &&
+        TestCurveCapture() &&
+        KeySettingsPanel_TestRustCurveHistory() &&
+        KeySettingsPanel_TestRustCurveActions() && KeySettingsPanel_TestRustPresetCatalog();
 }
 #endif
 
-static float DistSq2(PointF a, POINT b)
+bool KeySettingsPanel_CurveDragging()
 {
-    float dx = a.X - (float)b.x;
-    float dy = a.Y - (float)b.y;
-    return dx * dx + dy * dy;
+    return g_drag != DragTarget::None;
+}
+
+static bool CurveDragMatchesActive()
+{
+    return g_dragProfileRevision == halljoy::profile_runtime::revision.load(std::memory_order_acquire) &&
+        g_dragCurveIdentity == ActiveCurveIdentity();
+}
+
+void KeySettingsPanel_CancelCurveDrag(HWND parent)
+{
+    if (!KeySettingsPanel_CurveDragging()) return;
+    const bool sameCurve = CurveDragMatchesActive();
+    const DragTarget old = std::exchange(g_drag, DragTarget::None);
+    Ksp_EndCurveHistoryGesture();
+    if (GetCapture() == parent) ReleaseCapture();
+    if (IsControlPoint(old)) InvalidateCpHint(parent);
+    if (sameCurve && parent == g_kspParent)
+    {
+        UpdateInfoLabelIfNeeded(true);
+        Ksp_SyncUI();
+        Ksp_RequestSave(parent);
+    }
+    InvalidateRect(parent, nullptr, FALSE);
 }
 
 bool Ksp_GraphHandleMouse(HWND parent, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    // A captured gesture may never write into a different key/action/profile.
-    if(g_drag!=DragTarget::None && (g_dragProfileRevision!=halljoy::profile_runtime::revision.load(std::memory_order_acquire) ||
-        g_dragCurveIdentity!=ActiveCurveIdentity())) {
-        g_drag=DragTarget::None;if(GetCapture()==parent)ReleaseCapture();
-        InvalidateCpHint(parent);InvalidateRect(parent,nullptr,FALSE);return true;
-    }
-    RectF grOuter = GraphRectF(parent);
-    RectF gr = GraphInnerFromBounds(grOuter);
-
-    POINT pt{};
-    if (msg == WM_MOUSEWHEEL)
+    if (KeySettingsPanel_CurveDragging() && !CurveDragMatchesActive())
     {
-        pt.x = (short)LOWORD(lParam);
-        pt.y = (short)HIWORD(lParam);
-        ScreenToClient(parent, &pt);
+        KeySettingsPanel_CancelCurveDrag(parent);
+        if (msg != WM_SETCURSOR) return true;
     }
-    else
-    {
-        pt.x = (short)LOWORD(lParam);
-        pt.y = (short)HIWORD(lParam);
-    }
+    const HWND capture = (msg == WM_SETCURSOR || KeySettingsPanel_CurveDragging()) ? GetCapture() : nullptr;
+    if (KeySettingsPanel_CurveDragging() && capture != parent)
+        KeySettingsPanel_CancelCurveDrag(parent);
 
-    float margin = (float)S(parent, 16);
-    bool inArea =
-        (pt.x >= grOuter.X - margin && pt.x <= grOuter.GetRight() + margin &&
-            pt.y >= grOuter.Y - margin && pt.y <= grOuter.GetBottom() + margin);
+    if (msg == WM_MOUSEMOVE && !KeySettingsPanel_CurveDragging()) return false;
 
-    if (!inArea && msg == WM_LBUTTONDOWN) return false;
-
-    KeyDeadzone ks = Ksp_GetActiveSettings();
-
-    auto toScr = [&](float x, float y) -> PointF {
-        return PointF(gr.X + x * gr.Width, gr.GetBottom() - y * gr.Height);
-        };
-
-    PointF p0 = toScr(ks.low, ks.antiDeadzone);
-    PointF p3 = toScr(ks.high, ks.outputCap);
-    PointF p1 = toScr(ks.cp1_x, ks.cp1_y);
-    PointF p2 = toScr(ks.cp2_x, ks.cp2_y);
-
-    float hitR = (float)S(parent, 10);
-    float hitRSq = hitR * hitR;
-
-    auto setCursor = [&](bool hover) {
-        SetCursor(LoadCursorW(nullptr, hover ? IDC_HAND : IDC_ARROW));
-        };
-
-    // Capture can be lost without WM_LBUTTONUP (Alt-Tab, a menu, another
-    // window taking capture). A drag must never survive it, or later plain
-    // mouse movement would keep editing and saving the curve.
-    if (g_drag != DragTarget::None && msg != WM_LBUTTONDOWN && msg != WM_LBUTTONUP &&
-        GetCapture() != parent)
-    {
-        const DragTarget old = g_drag;
-        g_drag = DragTarget::None;
-        if (old == DragTarget::C1 || old == DragTarget::C2)
-            InvalidateCpHint(parent);
-        UpdateInfoLabelIfNeeded(true);
-        Ksp_SyncUI();
-        InvalidateRect(parent, nullptr, FALSE);
-        Ksp_RequestSave(parent);
-    }
+    const RectF outer = GraphRectF(parent);
+    const RectF plot = GraphInnerFromBounds(outer);
+    const POINT cursor{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+    const auto nearGraph = [&]() {
+        const float margin = static_cast<float>(S(parent, 16));
+        return cursor.x >= outer.X - margin && cursor.x <= outer.GetRight() + margin &&
+            cursor.y >= outer.Y - margin && cursor.y <= outer.GetBottom() + margin;
+    };
+    const auto hit = [&]() {
+        return CurveHandleAt(plot, Ksp_GetActiveSettings(), cursor, static_cast<float>(S(parent, 10)));
+    };
 
     switch (msg)
     {
+    case WM_SETCURSOR:
+        // Windows asks on each move. Use the same handle hit as button down.
+        if (capture)
+        {
+            if (capture != parent || !KeySettingsPanel_CurveDragging()) return false;
+        }
+        else if (!nearGraph() || hit() == DragTarget::None) return false;
+        SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+        return true;
+
     case WM_LBUTTONDOWN:
     {
+        if (!nearGraph()) return false;
         Ksp_GraphCancelSelectionFade();
-        DragTarget old = g_drag;
-        g_drag = DragTarget::None;
+        const auto target = hit();
+        if (target == DragTarget::None) return false;
 
-        if (DistSq2(p0, pt) <= hitRSq) g_drag = DragTarget::Start;
-        else if (DistSq2(p3, pt) <= hitRSq) g_drag = DragTarget::End;
-        else if (DistSq2(p1, pt) <= hitRSq) g_drag = DragTarget::C1;
-        else if (DistSq2(p2, pt) <= hitRSq) g_drag = DragTarget::C2;
-
-        if (g_drag != DragTarget::None)
-        {
-            SetFocus(parent);
-            SetCapture(parent);
-            g_dragProfileRevision=halljoy::profile_runtime::revision.load(std::memory_order_acquire);
-            g_dragCurveIdentity=ActiveCurveIdentity();
-
-            // FIX #2: update hint immediately when a CP is grabbed
-            if (g_drag == DragTarget::C1 || g_drag == DragTarget::C2)
-                InvalidateCpHint(parent);
-
-            if (old != g_drag) InvalidateRect(parent, nullptr, FALSE);
-            UpdateInfoLabelIfNeeded(true);
-            return true;
-        }
-        return false;
+        SetFocus(parent);
+        SetCapture(parent);
+        if (GetCapture() != parent) return false;
+        g_drag = target;
+        g_dragProfileRevision = halljoy::profile_runtime::revision.load(std::memory_order_acquire);
+        g_dragCurveIdentity = ActiveCurveIdentity();
+        SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+        if (IsControlPoint(g_drag)) InvalidateCpHint(parent);
+        InvalidateRect(parent, nullptr, FALSE);
+        UpdateInfoLabelIfNeeded(true);
+        return true;
     }
 
     case WM_MOUSEMOVE:
     {
-        if (g_drag == DragTarget::None)
+        auto settings = Ksp_GetActiveSettings();
+        if (MoveCurveHandle(plot, settings, cursor, g_drag))
         {
-            bool hover =
-                (DistSq2(p0, pt) <= hitRSq) || (DistSq2(p3, pt) <= hitRSq) ||
-                (DistSq2(p1, pt) <= hitRSq) || (DistSq2(p2, pt) <= hitRSq);
-
-            if (hover != g_hoverHandle)
-            {
-                g_hoverHandle = hover;
-                setCursor(hover);
-            }
-            return false;
+            Ksp_SaveActiveSettings(settings);
+            UpdateInfoLabelIfNeeded(false);
+            RECT invalid{};
+            if (KeySettingsPanel_GetGraphRect(parent, &invalid))
+                InvalidateRect(parent, &invalid, FALSE);
+            Ksp_InvalidateCurveFeedback(parent);
         }
-
-        if (gr.Width <= 1.0f || gr.Height <= 1.0f)
-            return true; // Collapsed graph: no finite position to store.
-        float nx = (float)(pt.x - gr.X) / gr.Width;
-        float ny = (float)(gr.GetBottom() - pt.y) / gr.Height;
-        nx = std::clamp(nx, 0.0f, 1.0f);
-        ny = std::clamp(ny, 0.0f, 1.0f);
-
-        float minGap = 0.01f;
-
-        if (g_drag == DragTarget::Start)
-        {
-            if (nx > ks.high - minGap) nx = ks.high - minGap;
-            ks.low = nx;
-            ks.antiDeadzone = ny;
-            ks.cp1_x = std::clamp(ks.cp1_x, ks.low + minGap, ks.high - minGap);
-            ks.cp2_x = std::clamp(ks.cp2_x, ks.cp1_x + minGap, ks.high - minGap);
-            Ksp_SaveActiveSettings(ks);
-        }
-        else if (g_drag == DragTarget::End)
-        {
-            if (nx < ks.low + minGap) nx = ks.low + minGap;
-            ks.high = nx;
-            ks.outputCap = ny;
-            ks.cp1_x = std::clamp(ks.cp1_x, ks.low + minGap, ks.high - minGap);
-            ks.cp2_x = std::clamp(ks.cp2_x, ks.cp1_x + minGap, ks.high - minGap);
-            Ksp_SaveActiveSettings(ks);
-        }
-        else if (g_drag == DragTarget::C1)
-        {
-            ks.cp1_x = std::clamp(nx, ks.low + minGap, ks.cp2_x - minGap);
-            ks.cp1_y = ny;
-            Ksp_SaveActiveSettings(ks);
-        }
-        else if (g_drag == DragTarget::C2)
-        {
-            ks.cp2_x = std::clamp(nx, ks.cp1_x + minGap, ks.high - minGap);
-            ks.cp2_y = ny;
-            Ksp_SaveActiveSettings(ks);
-        }
-
-        UpdateInfoLabelIfNeeded(false);
-        RECT rcInv = GraphRectR(parent);
-        InvalidateRect(parent, &rcInv, FALSE);
         return true;
     }
 
     case WM_MOUSEWHEEL:
     {
-        if (g_drag != DragTarget::C1 && g_drag != DragTarget::C2) return false;
-        int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-        if (delta == 0) return true;
+        if (!IsControlPoint(g_drag)) return false;
+        const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+        if (!delta) return true;
 
-        float step = 0.05f;
-        float d = step * (float)delta / 120.0f;
-
-        if (g_drag == DragTarget::C1)
-            ks.cp1_w = std::clamp(ks.cp1_w + d, 0.0f, 1.0f);
-        else
-            ks.cp2_w = std::clamp(ks.cp2_w + d, 0.0f, 1.0f);
-
-        Ksp_SaveActiveSettings(ks);
-
-        RECT rcInv = GraphRectR(parent);
-        InvalidateRect(parent, &rcInv, FALSE);
-
-        // FIX #2: invalidate hint so percent updates live
+        auto settings = Ksp_GetActiveSettings();
+        ScrollCurveWeight(settings, g_drag, delta);
+        Ksp_SaveActiveSettings(settings);
+        RECT invalid{};
+        if (KeySettingsPanel_GetGraphRect(parent, &invalid))
+            InvalidateRect(parent, &invalid, FALSE);
         InvalidateCpHint(parent);
-
         UpdateInfoLabelIfNeeded(false);
         Ksp_RequestSave(parent);
         return true;
     }
 
     case WM_LBUTTONUP:
-        if (g_drag != DragTarget::None)
-        {
-            DragTarget old = g_drag;
-            g_drag = DragTarget::None;
-            ReleaseCapture();
-
-            // FIX #2: hide/update hint immediately on release
-            if (old == DragTarget::C1 || old == DragTarget::C2)
-                InvalidateCpHint(parent);
-
-            if (old != DragTarget::None) InvalidateRect(parent, nullptr, FALSE);
-            UpdateInfoLabelIfNeeded(true);
-            Ksp_SyncUI();
-            InvalidateRect(parent, nullptr, FALSE);
-            Ksp_RequestSave(parent);
-            return true;
-        }
-        return false;
+        if (!KeySettingsPanel_CurveDragging()) return false;
+        KeySettingsPanel_CancelCurveDrag(parent);
+        SetCursor(LoadCursorW(nullptr, hit() == DragTarget::None ? IDC_ARROW : IDC_SIZEALL));
+        return true;
     }
-
     return false;
 }
+
+#if defined(HALLJOY_RUST_MAPPING)
+static LRESULT CALLBACK CurveCaptureTestWindow(HWND window, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg == WM_CAPTURECHANGED || msg == WM_CANCELMODE)
+        KeySettingsPanel_CancelCurveDrag(window);
+    return DefWindowProcW(window, msg, wParam, lParam);
+}
+
+POINT KeySettingsPanel_TestCurvePoint(HWND page)
+{
+    const auto points = CurveHandlePositions(GraphInnerFromBounds(GraphRectF(page)), Ksp_GetActiveSettings());
+    return {std::lround(points[1].X), std::lround(points[1].Y) - ParentScrollY(page)};
+}
+
+static bool TestCurveCapture()
+{
+    return halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyCurveCursor", [] {
+        WNDCLASSW cls{};
+        cls.hInstance = GetModuleHandleW(nullptr);
+        cls.lpfnWndProc = CurveCaptureTestWindow;
+        cls.lpszClassName = L"HallJoyCurveCaptureCheck";
+        if (!RegisterClassW(&cls)) return false;
+
+        const HWND page = CreateWindowW(cls.lpszClassName, L"", WS_POPUP, 0, 0, 740, 500,
+            nullptr, nullptr, cls.hInstance, nullptr);
+        const HWND other = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 50, 50,
+            nullptr, nullptr, cls.hInstance, nullptr);
+        bool ok = page && other;
+        if (ok)
+        {
+            const auto plot = GraphInnerFromBounds(GraphRectF(page));
+            const auto handles = CurveHandlePositions(plot, Ksp_GetActiveSettings());
+            const LPARAM click = MAKELPARAM(std::lround(handles[3].X), std::lround(handles[3].Y));
+            const auto begin = [&]() {
+                return Ksp_GraphHandleMouse(page, WM_LBUTTONDOWN, 0, click) &&
+                    g_drag == DragTarget::End && GetCapture() == page;
+            };
+            const HCURSOR moveCursor = LoadCursorW(nullptr, IDC_SIZEALL);
+            const HCURSOR arrow = LoadCursorW(nullptr, IDC_ARROW);
+            for (const auto& handle : handles)
+            {
+                const LONG x = std::lround(handle.X), y = std::lround(handle.Y);
+                for (const int dx : {0, -S(page, 4), S(page, 4)})
+                {
+                    SetCursor(arrow);
+                    ok &= Ksp_GraphHandleMouse(page, WM_SETCURSOR, 0, MAKELPARAM(x + dx, y)) &&
+                        GetCursor() == moveCursor;
+                }
+            }
+            SetCursor(arrow);
+            ok &= !Ksp_GraphHandleMouse(page, WM_SETCURSOR, 0, 0) && GetCursor() == arrow;
+            if (ok && begin())
+            {
+                ok = GetCursor() == moveCursor &&
+                    Ksp_GraphHandleMouse(page, WM_SETCURSOR, 0, 0) && GetCursor() == moveCursor &&
+                    Ksp_GraphHandleMouse(page, WM_LBUTTONUP, 0, 0) && GetCursor() == arrow &&
+                    !KeySettingsPanel_CurveDragging() && GetCapture() != page;
+            }
+            else ok = false;
+            if (ok && begin())
+            {
+                SetCapture(other);
+                ok = !KeySettingsPanel_CurveDragging() && GetCapture() == other;
+                ReleaseCapture();
+            }
+            else ok = false;
+
+            if (ok && begin())
+            {
+                SendMessageW(page, WM_CANCELMODE, 0, 0);
+                ok = !KeySettingsPanel_CurveDragging() && GetCapture() != page;
+            }
+            else ok = false;
+
+            if (ok && begin())
+            {
+                const auto prior = Ksp_GetActiveSettings();
+                --g_dragProfileRevision;
+                ok = Ksp_GraphHandleMouse(page, WM_MOUSEMOVE, MK_LBUTTON, 0) &&
+                    !KeySettingsPanel_CurveDragging() && GetCapture() != page &&
+                    Ksp_GetActiveSettings().high == prior.high &&
+                    Ksp_GetActiveSettings().outputCap == prior.outputCap;
+            }
+            else ok = false;
+        }
+        if (page)
+        {
+            KeySettingsPanel_CancelCurveDrag(page);
+            DestroyWindow(page);
+        }
+        if (other) DestroyWindow(other);
+        UnregisterClassW(cls.lpszClassName, cls.hInstance);
+        return ok;
+    });
+}
+#endif
 
 // ----------------------------------------------------------------------------
 // Graph composition
@@ -1295,7 +1716,8 @@ static bool CaptureGraphFrame(KspGraphFrame* out)
     return out->width > 1 && out->height > 1;
 }
 
-static void DrawGraphRetainedContent(HDC hdc, const KspGraphFrame& frame, bool drawThreshold=true)
+static void DrawGraphRetainedContent(HDC hdc, const KspGraphFrame& frame, bool drawThreshold=true,
+    const LiveCurveSpot* spot = nullptr)
 {
     const RectF& bounds = frame.bounds;
     const int w = frame.width;
@@ -1333,7 +1755,8 @@ static void DrawGraphRetainedContent(HDC hdc, const KspGraphFrame& frame, bool d
 
         if (need)
         {
-            RenderGraphToDC(g_cache.memDC, w, h, ks, morphing, backgrounds);
+            RenderGraphToDC(g_cache.memDC, w, h, ks, morphing, backgrounds, true,
+                RGB(255, 170, 0), &g_cache, UiTheme::Color_Accent());
             g_cache.lastKs = ks;
             g_cache.lastMode = mode;
             g_cache.lastMorphing = morphing;
@@ -1341,10 +1764,16 @@ static void DrawGraphRetainedContent(HDC hdc, const KspGraphFrame& frame, bool d
             g_cache.valid = true;
         }
 
-        BitBlt(hdc,
-            (int)std::lround(bounds.X), (int)std::lround(bounds.Y),
-            w, h,
-            g_cache.memDC, 0, 0, SRCCOPY);
+        const LONG left = std::lround(bounds.X);
+        const LONG top = std::lround(bounds.Y);
+        BitBlt(hdc, left, top, w, h, g_cache.memDC, 0, 0, SRCCOPY);
+#if defined(HALLJOY_RUST_MAPPING)
+        if (spot)
+            DrawCurveTint(hdc, RECT{left, top, left + w, top + h}, GraphInnerFromBounds(bounds).Height,
+                g_cache, *spot);
+#else
+        (void)spot;
+#endif
     }
     const float progress=SelectionProgress();
     if(g_selectionFade.running) {
@@ -1367,71 +1796,179 @@ static void DrawGraphRetainedContent(HDC hdc, const KspGraphFrame& frame, bool d
     marker.DrawLine(&thresholdPen,inner.X,y,inner.GetRight(),y);
 }
 
-static void DrawCurveHandles(Graphics& g,const RectF& bounds,const KeyDeadzone& ks,float opacity) {
-    if(opacity<=0)return;
-    RectF inner = GraphInnerFromBounds(bounds);
-    auto toScr = [&](float x, float y) -> PointF {
-        return PointF(inner.X + x * inner.Width, inner.GetBottom() - y * inner.Height);
-        };
+static void DrawCurveHandles(Graphics& g, const RectF& bounds, const KeyDeadzone& ks, float opacity,
+    bool mouse = false)
+{
+    if (opacity <= 0.0f) return;
+    const auto [p0, p1, p2, p3] = CurveHandlePositions(GraphInnerFromBounds(bounds), ks);
+    const auto alpha = [opacity](float value) { return static_cast<BYTE>(std::lround(value * opacity)); };
 
-    PointF p0 = toScr(ks.low, ks.antiDeadzone);
-    PointF p3 = toScr(ks.high, ks.outputCap);
-    PointF p1 = toScr(ks.cp1_x, ks.cp1_y);
-    PointF p2 = toScr(ks.cp2_x, ks.cp2_y);
+    // GDI+ measures custom dashes in multiples of the pen width.
+    constexpr float guideWidth = 1.7f;
+    const float guideDashes[] = {6.2f / guideWidth, 3.6f / guideWidth};
+    const COLORREF guideColor = mouse ? RGB(119, 170, 226) : RGB(226, 175, 92);
+    Pen guide(GpFromColorRef(guideColor), guideWidth);
+    guide.SetDashPattern(guideDashes, 2);
+    guide.SetDashCap(DashCapRound);
+    auto drawGuide = [&](PointF endpoint, PointF control, float weight) {
+        guide.SetColor(GpFromColorRef(guideColor, alpha(212.0f + 32.0f * std::clamp(weight, 0.0f, 1.0f))));
+        g.DrawLine(&guide, endpoint, control);
+    };
+    drawGuide(p0, p1, ks.cp1_w);
+    drawGuide(p3, p2, ks.cp2_w);
 
-    const BYTE alpha=(BYTE)std::lround(255.f*opacity);
-    Color hFill(alpha, 255, 255, 255), hOutline(alpha, 0, 0, 0);
-    DrawHandle(g, p0, 5.0f, true, hFill, hOutline);
-    DrawHandle(g, p3, 5.0f, true, hFill, hOutline);
-    DrawHandle(g, p1, 4.0f, false, hFill, hOutline);
-    DrawHandle(g, p2, 4.0f, false, hFill, hOutline);
+    const Color white(alpha(255.0f), 255, 255, 255), black(alpha(255.0f), 0, 0, 0);
+    DrawHandle(g, p0, 5.0f, white, black);
+    DrawHandle(g, p3, 5.0f, white, black);
 
-    float w1 = std::clamp(ks.cp1_w, 0.0f, 1.0f);
-    float w2 = std::clamp(ks.cp2_w, 0.0f, 1.0f);
-    BYTE a1 = (BYTE)std::clamp((int)std::lround(20.0f + 140.0f * w1), 0, 255);
-    BYTE a2 = (BYTE)std::clamp((int)std::lround(20.0f + 140.0f * w2), 0, 255);
-
-    Pen g1(Color((BYTE)std::lround(a1*opacity), 255, 255, 255), 1.0f);
-    Pen g2(Color((BYTE)std::lround(a2*opacity), 255, 255, 255), 1.0f);
-    g1.SetDashStyle(DashStyleDot);
-    g2.SetDashStyle(DashStyleDot);
-
-    g.DrawLine(&g1, p0, p1);
-    g.DrawLine(&g2, p3, p2);
+    const auto rim = GpFromColorRef(mouse ? RGB(151, 196, 241) : RGB(241, 196, 115), alpha(255.0f));
+    const auto core = GpFromColorRef(mouse ? RGB(25, 40, 54) : RGB(54, 40, 25), alpha(255.0f));
+    constexpr float ringWidth = 1.6f;
+    constexpr float ringRadius = 4.65f - ringWidth / 2.0f;
+    DrawHandle(g, p1, ringRadius, core, rim, ringWidth);
+    DrawHandle(g, p2, ringRadius, core, rim, ringWidth);
 }
 
-static void DrawGraphViewportOverlay(HDC hdc, const KspGraphFrame& frame, bool drawLive=true)
+#if defined(HALLJOY_RUST_MAPPING)
+static RectF EditorFrame(const RECT& rect)
+{
+    return RectF(float(rect.left), float(rect.top), float(rect.right - rect.left), float(rect.bottom - rect.top));
+}
+
+HallJoyCurveGraphBounds CurveEditor_PlotBounds(const RECT& frame)
+{
+    return GraphBounds(GraphInnerFromBounds(EditorFrame(frame)));
+}
+
+void CurveEditor_DrawMouseGraph(HDC hdc, const RECT& frame, const KeyDeadzone& curve, float input, float target)
+{
+    const int width = frame.right - frame.left;
+    const int height = frame.bottom - frame.top;
+    if (width <= 1 || height <= 1) return;
+    const auto bounds = EditorFrame(frame);
+    const auto inner = GraphInnerFromBounds(bounds);
+    const LiveCurveSpot spot{
+        PointF(inner.X + inner.Width * std::clamp(input, 0.0f, 1.0f),
+            inner.GetBottom() - inner.Height * std::clamp(target, 0.0f, 1.0f)),
+        input
+    };
+    if (GraphCache_Ensure(width, height, g_mouseGraph))
+    {
+        if (!g_mouseGraph.valid || !SameKs2(curve, g_mouseGraph.lastKs))
+        {
+            RenderGraphToDC(g_mouseGraph.memDC, width, height, curve, false, {}, true,
+                kMouseCurveAccent, &g_mouseGraph, RGB(255, 170, 0));
+            g_mouseGraph.lastKs = curve;
+            g_mouseGraph.valid = true;
+        }
+        BitBlt(hdc, frame.left, frame.top, width, height, g_mouseGraph.memDC, 0, 0, SRCCOPY);
+        DrawCurveTint(hdc, frame, inner.Height, g_mouseGraph, spot);
+    }
+    else
+    {
+        const int state = SaveDC(hdc);
+        OffsetViewportOrgEx(hdc, frame.left, frame.top, nullptr);
+        RenderGraphToDC(hdc, width, height, curve, false, {}, false, kMouseCurveAccent);
+        RestoreDC(hdc, state);
+    }
+
+    Graphics graphics(hdc);
+    SetupPlotGraphics(graphics);
+    graphics.SetClip(bounds);
+    if (input > 0.0f)
+        DrawCurveMarker(graphics, inner, spot.point, RGB(255, 170, 0));
+    DrawCurveHandles(graphics, bounds, curve, 1.0f, true);
+}
+
+void CurveEditor_ReleaseMouseCache()
+{
+    GraphCache_Free(g_mouseGraph);
+}
+
+static bool TestCurveHandleContrast()
+{
+    const RectF bounds(0, 0, 180, 90);
+    Bitmap bitmap(180, 90, PixelFormat32bppARGB);
+    Graphics graphics(&bitmap);
+    const Color background(255, 27, 27, 27), fill(255, 215, 136, 25);
+    graphics.Clear(background);
+    SolidBrush fillBrush(fill);
+    graphics.FillRectangle(&fillBrush, 90, 0, 90, 90);
+    graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+
+    KeyDeadzone curve{};
+    curve.low = 0.05f; curve.cp1_x = 0.35f;
+    curve.antiDeadzone = curve.cp1_y = 0.25f;
+    curve.high = 0.95f; curve.cp2_x = 0.65f;
+    curve.outputCap = curve.cp2_y = 0.75f;
+    curve.cp1_w = curve.cp2_w = 0.0f;
+    DrawCurveHandles(graphics, bounds, curve, 1.0f);
+    graphics.Flush(FlushIntentionSync);
+
+    auto pixel = [&](int x, int y) {
+        Color color;
+        bitmap.GetPixel(x, y, &color);
+        return color;
+    };
+    const auto points = CurveHandlePositions(GraphInnerFromBounds(bounds), curve);
+    for (int index : {1, 2})
+    {
+        const PointF point = points[index];
+        const int x = static_cast<int>(std::lround(point.X));
+        const int y = static_cast<int>(std::lround(point.Y));
+        const int side = index == 1 ? 1 : -1;
+        if (pixel(x, y).GetR() > 65) return false;
+        int amberRim = 0;
+        for (int dx = 3; dx <= 5; ++dx)
+            for (int dy = -2; dy <= 2; ++dy)
+            {
+                const Color rimPixel = pixel(x + side * dx, y + dy);
+                amberRim += rimPixel.GetG() > 148 && rimPixel.GetB() > 65 &&
+                    rimPixel.GetR() > rimPixel.GetG() + 20;
+            }
+        if (amberRim < 2) return false;
+    }
+
+    auto guideContrast = [&](int firstX, int y, Color behind) {
+        int lit = 0, gaps = 0;
+        for (int x = firstX; x < firstX + 25; ++x)
+        {
+            const Color center = pixel(x, y);
+            lit += center.GetG() > behind.GetG() + 10 && center.GetB() > behind.GetB() + 20 &&
+                center.GetR() > center.GetG() + 20;
+            gaps += center.GetValue() == behind.GetValue();
+        }
+        return lit >= 4 && gaps >= 2;
+    };
+    return guideContrast(25, 65, background) && guideContrast(130, 25, fill);
+}
+#endif
+
+static void DrawGraphViewportOverlay(HDC hdc, const KspGraphFrame& frame, const LiveCurveSpot* spot = nullptr)
 {
     const RectF& bounds = frame.bounds;
     const KeyDeadzone& ks = frame.settings;
-    const bool morphing = frame.morphing;
 
-    // The live marker is intentionally excluded from every retained cache.
+    Graphics g(hdc);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+    g.SetClip(bounds);
+
+    // Keep the marker and handles on the same graphics context, in that order.
+    if (spot)
     {
-        Graphics gg(hdc);
-        gg.SetSmoothingMode(SmoothingModeAntiAlias);
-        gg.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-        gg.SetCompositingQuality(CompositingQualityHighQuality);
-        gg.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-
-        gg.SetClip(bounds);
-        RectF innerAbs = GraphInnerFromBounds(bounds);
-
-        if(drawLive)DrawLiveMarkerOverlay(gg, innerAbs, ks, morphing);
+        const auto state = g.Save();
+        g.SetCompositingQuality(CompositingQualityHighQuality);
+        DrawCurveMarker(g, GraphInnerFromBounds(bounds), spot->point, UiTheme::Color_Accent());
+        g.Restore(state);
     }
 
     // Old handles fade out in place; new handles fade in above the live marker.
-    // Hit testing and actual output already belong to the selected action.
-    {
-        Graphics g(hdc);
-        g.SetSmoothingMode(SmoothingModeAntiAlias);
-        g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-        g.SetClip(bounds);
-        const float progress=SelectionProgress();
-        for(const auto& layer:g_selectionFade.handles)
-            DrawCurveHandles(g,bounds,layer.settings,layer.opacity*(1.f-progress));
-        DrawCurveHandles(g,bounds,ks,progress);
-    }
+    const float progress = SelectionProgress();
+    for (const auto& layer : g_selectionFade.handles)
+        DrawCurveHandles(g, bounds, layer.settings, layer.opacity * (1.f - progress));
+    DrawCurveHandles(g, bounds, ks, progress);
 }
 
 bool Ksp_GraphBeginSelectionFade() {
@@ -1523,7 +2060,7 @@ bool KeySettingsPanel_TestSelectionFade(const std::function<bool(unsigned,unsign
     auto render=[&]() {
         CaptureGraphFrame(&frame);frame.bounds.X=frame.bounds.Y=0;
         DrawGraphRetainedContent(dc,frame);
-        DrawGraphViewportOverlay(dc,frame,false); // handles are tested, live telemetry is not frozen
+        DrawGraphViewportOverlay(dc,frame); // handles are tested without live telemetry
         GdiFlush();const auto* bytes=static_cast<const unsigned char*>(bits);
         return std::vector<unsigned char>(bytes,bytes+w*h*4);
     };
@@ -1555,26 +2092,27 @@ bool KeySettingsPanel_TestSelectionFade(const std::function<bool(unsigned,unsign
 }
 #endif
 
-void Ksp_GraphDrawRetainedContent(HDC hdc, const RECT&)
-{
-    KspGraphFrame frame{};
-    if (CaptureGraphFrame(&frame))
-        DrawGraphRetainedContent(hdc, frame);
-}
-
-void Ksp_GraphDrawViewportOverlay(HDC hdc, const RECT&)
-{
-    KspGraphFrame frame{};
-    if (CaptureGraphFrame(&frame))
-        DrawGraphViewportOverlay(hdc, frame);
-}
-
-void Ksp_GraphDraw(HDC hdc, const RECT&)
+void Ksp_GraphDraw(HDC hdc, const RECT& paint)
 {
     KspGraphFrame frame{};
     if (!CaptureGraphFrame(&frame)) return;
-    DrawGraphRetainedContent(hdc, frame);
-    DrawGraphViewportOverlay(hdc, frame);
+    const RECT bounds{
+        static_cast<LONG>(std::floor(frame.bounds.X)), static_cast<LONG>(std::floor(frame.bounds.Y)),
+        static_cast<LONG>(std::ceil(frame.bounds.GetRight())), static_cast<LONG>(std::ceil(frame.bounds.GetBottom()))
+    };
+    RECT visible{};
+    if (!IntersectRect(&visible, &bounds, &paint)) return;
+    const auto sample = KeySettingsPanel_GetMarkerSample();
+    LiveCurveSpot spot;
+    const LiveCurveSpot* live = nullptr;
+    if (sample.Visible())
+    {
+        spot.point = LiveMarkerPoint(GraphInnerFromBounds(frame.bounds), frame.settings, frame.morphing, sample);
+        spot.input = sample.raw;
+        live = &spot;
+    }
+    DrawGraphRetainedContent(hdc, frame, true, live);
+    DrawGraphViewportOverlay(hdc, frame, live);
 }
 
 // -----------------------------------------------------------------------------
@@ -1582,15 +2120,16 @@ void Ksp_GraphDraw(HDC hdc, const RECT&)
 // -----------------------------------------------------------------------------
 void KeySettingsPanel_Shutdown()
 {
+    g_drag = DragTarget::None;
     if (g_kspParent && GetCapture() == g_kspParent)
         ReleaseCapture();
-
-    g_drag = DragTarget::None;
-    g_hoverHandle = false;
     g_lastInfoText.clear();
 
     Ksp_GraphCancelSelectionFade();
     GraphCache_Free();
+#if defined(HALLJOY_RUST_MAPPING)
+    GraphCache_Free(g_plotBackground);
+#endif
 }
 
 #if defined(HALLJOY_ANALOG_SIMULATOR)

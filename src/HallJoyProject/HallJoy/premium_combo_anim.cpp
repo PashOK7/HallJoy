@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "premium_combo_internal.h"
+#include "ui_font.h"
 
 using namespace PremiumComboInternal;
 
@@ -86,17 +87,16 @@ static void StartArrowAnim(State* st, float to, DWORD durMs, DWORD now)
 
 void PremiumComboInternal::EnsureAnimTimer(State* st)
 {
-    if (!st || !st->hwnd || st->animTimerArmed) return;
-    st->animTimerArmed = SetTimer(st->hwnd, PC_TIMER_ANIM, PC_ANIM_TICK_MS, nullptr) != 0;
+    if (!st || !st->hwnd || st->animationTimer.Running()) return;
+    st->animationTimer.Start(st->hwnd, PC_TIMER_ANIM, PC_ANIM_TICK_MS);
 }
 
 void PremiumComboInternal::StopAnimTimerIfIdle(State* st)
 {
-    if (!st->animTimerArmed || st->popupAnim != PopupAnimMode::None || st->arrowAnimRunning ||
+    if (!st->animationTimer.Running() || st->popupAnim != PopupAnimMode::None || st->arrowAnimRunning ||
         st->extraIconAnimRunning || st->selAnimRunning)
         return;
-    KillTimer(st->hwnd, PC_TIMER_ANIM);
-    st->animTimerArmed = false;
+    st->animationTimer.Stop();
 }
 
 void PremiumComboInternal::PopupStartAnim(State* st, PopupAnimMode mode)
@@ -113,7 +113,7 @@ void PremiumComboInternal::PopupStartAnim(State* st, PopupAnimMode mode)
         st->popupShownAlpha = -1;
         st->popupHasShownY = false;
     }
-    const DWORD now = GetTickCount();
+    const DWORD now = static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds());
     st->popupAnim = mode;
     st->popupAnimStartTick = now;
     st->popupAnimDurationMs = opening ? PC_POPUP_OPEN_MS : PC_POPUP_CLOSE_MS;
@@ -206,6 +206,21 @@ void PremiumComboInternal::OpenDropDown(State* st)
 
     int popH = rows * itemH + 2; // border
     int popW = std::max(comboW, S(st->hwnd, 140));
+    if (HDC dc = GetDC(st->hwnd)) {
+        const auto font = SelectObject(dc, UiLocaleFont(GetFont(st), WinUtil_GetDpiForWindowCompat(st->hwnd)));
+        const int rowPadding = S(st->hwnd, 22 + (n > rows ? 16 : 0));
+        for (int i = 0; i < n; ++i) {
+            const auto* caption = st->uiItems[i] ? UiText(st->items[i].c_str()) : st->items[i].c_str();
+            RECT measured{};
+            DrawTextW(dc, caption, -1, &measured, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            // Editable rows may switch from their action icons to the two confirmation buttons.
+            const bool editable = i < static_cast<int>(st->itemBtnMask.size()) && st->itemBtnMask[i] != BTN_NONE;
+            popW = std::max(popW, static_cast<int>(measured.right) + rowPadding +
+                (editable ? S(st->hwnd, 138) : 0));
+        }
+        SelectObject(dc, font);
+        ReleaseDC(st->hwnd, dc);
+    }
 
     RECT pr{};
     pr.left = wr.left;
@@ -221,6 +236,9 @@ void PremiumComboInternal::OpenDropDown(State* st)
     if (GetMonitorInfoW(mon, &mi))
     {
         RECT wa = mi.rcWork;
+        const int fittedWidth = std::min(popW, static_cast<int>(wa.right - wa.left));
+        pr.left = std::clamp(pr.left, wa.left, wa.right - fittedWidth);
+        pr.right = pr.left + fittedWidth;
         if (pr.bottom > wa.bottom && (wr.top - popH) >= wa.top)
         {
             st->popupOpensUp = true;
@@ -303,7 +321,7 @@ void PremiumComboInternal::CloseDropDown(State* st, bool keepFocusOnCombo)
     else
     {
         // No popup window => ensure arrow ends down
-        StartArrowAnim(st, 0.0f, PC_POPUP_CLOSE_MS, GetTickCount());
+        StartArrowAnim(st, 0.0f, PC_POPUP_CLOSE_MS, static_cast<DWORD>(halljoy::display_pacer::AnimationMilliseconds()));
     }
 
     if (st->hwnd)

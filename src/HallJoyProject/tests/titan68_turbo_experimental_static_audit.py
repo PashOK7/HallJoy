@@ -19,8 +19,8 @@ checks = {
         "SendAndAwait(control, &stats, 0x36, true)",
         "SendAndAwait(control, &stats, 0x36, false)")) and "SendAndAwait(control, &stats, 0x37," not in source,
     "real report07 values reach HallJoy native path": all(x in source for x in (
-        "PublishVisualAnalog", "g_hidAtKeyIndex", "g_milli",
-        "bool Owns(std::uint16_t hid)", "std::uint16_t Get(std::uint16_t hid)")),
+        "PublishVisualAnalog", "g_hidAtKeyIndex", "g_depth",
+        "bool Owns(std::uint16_t hid)", "float GetDepth(std::uint16_t hid)")),
     "experimental build selects Titan only": "defined(HALLJOY_TITAN68_TURBO_EXPERIMENTAL)" in catalog and "Titan68TurboDiagnostic_GetNativeBackendDescriptor" in catalog,
     "experimental build does not use transport-only compile path": "HALLJOY_TITAN68_TURBO_EXPERIMENTAL;HALLJOY_PRODUCTION" in project and "HALLJOY_DIAGNOSTIC" not in project.split("HallJoyTitan68TurboExperimental", 1)[1].split("</ItemDefinitionGroup>", 1)[0],
     "normal backend tick remains available": "#if defined(HALLJOY_TITAN68_TURBO_DIAGNOSTIC)" in backend and "HALLJOY_TITAN68_TURBO_EXPERIMENTAL" not in backend,

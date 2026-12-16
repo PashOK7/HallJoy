@@ -217,8 +217,8 @@ int main()
 
     {
         // ATK keyboards on the Hex80 protocol (generated from the ATK hub).
-        static_assert(kModels.size() == 2 + kAtkFamilyModels.size() && kAtkFamilyModels.size() == 15);
-        const std::array<std::size_t, 15> keys{{ 61, 61, 64, 64, 68, 68, 68, 68, 68, 81, 80, 81, 80, 80, 67 }};
+        static_assert(kModels.size() == 2 + kAtkFamilyModels.size() && kAtkFamilyModels.size() == 16);
+        const std::array<std::size_t, 16> keys{{ 61, 61, 64, 64, 68, 68, 68, 68, 68, 68, 81, 80, 81, 80, 80, 67 }};
         std::array<const Model*, 0x10000> owner{};
         for (const auto* model : kModels)
             for (std::size_t i = 0; i < model->productCount; ++i) {
@@ -249,6 +249,9 @@ int main()
         // Slot = row * hub matrix cols: 5x14 EDGE 60, 5x15 RS6, 6x15 RS7 V2, 6x16 RS7.
         assert(kAtkEdge60Model.slots == 70 && kAtkEdge60SlotToHid[1 * 14 + 2] == 0x1a);
         assert(kAtkRs6Model.slots == 75 && kAtkRs6SlotToHid[1 * 15 + 2] == 0x1a && kAtkRs6SlotToHid[4 * 15 + 10] == 0x409);
+        static_assert(FindModel(0x1330) == &kAtkRs6v2Model && kAtkRs6v2Model.slots == 80);
+        static_assert(kAtkRs6v2SlotToHid[14] == 0x4c && kAtkRs6v2SlotToHid[30] == 0x49);
+        static_assert(kAtkRs6v2SlotToHid[18] == 0x1a && kAtkRs6v2SlotToHid[75] == 0x409);
         assert(kAtkRs7v2Model.slots == 90 && kAtkRs7v2SlotToHid[2 * 15 + 2] == 0x1a && kAtkRs7v2SlotToHid[0] == 0x29);
         assert(kAtkRs7Model.slots == 96 && kAtkRs7SlotToHid[2 * 16 + 2] == 0x1a && kAtkRs7SlotToHid[0 * 16 + 15] == 0x4c);
         // DUCKBREAD boards report 0.01 mm and have no 02 96 24: fixed scale.
@@ -259,6 +262,6 @@ int main()
     }
 
     std::cout << "hex80 protocol tests passed: Hex80 104 slots/87 keys, MAD68 HE V2 75 slots/68 keys, "
-                 "15 ATK family models\n";
+                 "16 ATK family models\n";
     return 0;
 }

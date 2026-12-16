@@ -1,14 +1,38 @@
 use std::io::{self, Write};
 use std::slice;
 
+pub const CLIENT_LIMIT: usize = 16;
+pub const CLIENT_IDLE_MS: u32 = 5000;
+
+// Keep a slot occupied until both its socket and worker have been reclaimed.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_overlay_slot_v1(occupied: u32, stopping: u32) -> u32 {
+    if stopping != 0 { return CLIENT_LIMIT as u32; }
+    occupied.trailing_ones().min(CLIENT_LIMIT as u32)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_overlay_idle_ms_v1() -> u32 { CLIENT_IDLE_MS }
+
+#[test]
+fn slot_limit_shutdown_and_reuse() {
+    for slot in 0..CLIENT_LIMIT {
+        let mask = u32::MAX ^ (1 << slot);
+        assert_eq!(halljoy_overlay_slot_v1(mask, 0), slot as u32);
+        assert_eq!(halljoy_overlay_slot_v1(mask, 1), CLIENT_LIMIT as u32);
+    }
+    assert_eq!(halljoy_overlay_slot_v1(0xffff, 0), CLIENT_LIMIT as u32);
+}
+
 const MAX_HEADERS: usize = 8 * 1024;
 const MAX_TARGET: usize = 2 * 1024;
 const MAX_BODY: usize = 4 * 1024;
+pub const MAX_REQUEST: usize = MAX_HEADERS + MAX_BODY;
 const MAX_METRIC: u64 = 1_000_000_000;
 
 #[repr(u32)]
 #[derive(Debug, PartialEq, Eq)]
-enum ParseError {
+pub enum ParseError {
     NeedMore = 0,
     BadRequest = 2,
     MethodNotAllowed,
@@ -18,13 +42,13 @@ enum ParseError {
 }
 
 #[derive(Default, Debug)]
-struct Request<'a> {
-    target: &'a [u8],
-    origin: Option<&'a [u8]>,
-    cookie: Option<&'a [u8]>,
-    host: Option<&'a [u8]>,
-    frame_bytes: usize,
-    keep_alive: bool,
+pub struct Request<'a> {
+    pub target: &'a [u8],
+    pub origin: Option<&'a [u8]>,
+    pub cookie: Option<&'a [u8]>,
+    pub host: Option<&'a [u8]>,
+    pub frame_bytes: usize,
+    pub keep_alive: bool,
 }
 
 fn trim_ows(mut value: &[u8]) -> &[u8] {
@@ -56,7 +80,7 @@ fn find(bytes: &[u8], delimiter: &[u8]) -> Option<usize> {
         .position(|part| part == delimiter)
 }
 
-fn parse(buffered: &[u8]) -> Result<Request<'_>, ParseError> {
+pub fn parse(buffered: &[u8]) -> Result<Request<'_>, ParseError> {
     use ParseError::*;
     let Some(header_end) = find(buffered, b"\r\n\r\n") else {
         return Err(if buffered.len() > MAX_HEADERS {
@@ -227,10 +251,14 @@ pub unsafe extern "C" fn halljoy_overlay_origin_allowed_v1(
 ) -> u32 {
     let host = (!host.is_null()).then(|| unsafe { slice::from_raw_parts(host, host_size) });
     let origin = (!origin.is_null()).then(|| unsafe { slice::from_raw_parts(origin, origin_size) });
+    u32::from(origin_allowed(host, origin, port))
+}
+
+pub fn origin_allowed(host: Option<&[u8]>, origin: Option<&[u8]>, port: u16) -> bool {
     let mut address = [0; 24];
     let mut writer = io::Cursor::new(address.as_mut_slice());
     if write!(writer, "127.0.0.1:{port}").is_err() {
-        return 0;
+        return false;
     }
     let end = writer.position() as usize;
     let loopback = &address[..end];
@@ -243,12 +271,12 @@ pub unsafe extern "C" fn halljoy_overlay_origin_allowed_v1(
                     name.eq_ignore_ascii_case(b"localhost") && suffix == expected_port
                 })
     }) {
-        return 0;
+        return false;
     }
-    u32::from(origin.is_none_or(|value| value.strip_prefix(b"http://") == Some(loopback)))
+    origin.is_none_or(|value| value.strip_prefix(b"http://") == Some(loopback))
 }
 
-fn session_cookie(cookie: &[u8], secret: &[u8]) -> bool {
+pub fn session_cookie(cookie: &[u8], secret: &[u8]) -> bool {
     if secret.is_empty() {
         return false;
     }
@@ -294,7 +322,7 @@ const METRICS: [&[u8]; 10] = [
     b"label_build_us",
 ];
 
-fn metrics(query: &[u8]) -> Option<[u64; METRICS.len()]> {
+pub fn metrics(query: &[u8]) -> Option<[u64; METRICS.len()]> {
     let mut values = [None; METRICS.len()];
     for field in query.split(|&c| c == b'&') {
         let Some(eq) = field.iter().position(|&c| c == b'=') else {

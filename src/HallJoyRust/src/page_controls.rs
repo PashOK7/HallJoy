@@ -1,4 +1,11 @@
-use crate::ui_scene::Rect;
+#[path = "slider_row.rs"]
+pub mod slider_row;
+
+use crate::{
+    ui_raster::{fill, rounded_rect, stroke},
+    ui_scene::Rect,
+};
+use tiny_skia::{PathBuilder, Pixmap, Rect as RasterRect};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -77,6 +84,78 @@ pub struct PaintPlan {
 }
 
 impl PaintPlan {
+    pub fn raster_bounds(&self) -> Rect {
+        let mut raster = Rect::default();
+        for (index, item) in self.commands[..self.count as usize].iter().enumerate() {
+            let b = item.bounds;
+            let x2 = b.x + b.width;
+            let y2 = b.y + b.height;
+            let pad = (item.stroke_width * 0.5).ceil();
+            let rect = Rect::new(
+                (b.x.min(x2) - pad).floor() as i32,
+                (b.y.min(y2) - pad).floor() as i32,
+                (b.x.max(x2) + pad).ceil() as i32,
+                (b.y.max(y2) + pad).ceil() as i32,
+            );
+            raster = if index == 0 {
+                rect
+            } else {
+                Rect::new(
+                    raster.left.min(rect.left),
+                    raster.top.min(rect.top),
+                    raster.right.max(rect.right),
+                    raster.bottom.max(rect.bottom),
+                )
+            };
+        }
+        raster
+    }
+
+    pub fn rasterize(&self, region: Rect) -> Option<Pixmap> {
+        let width = u32::try_from(region.width()).ok()?;
+        let height = u32::try_from(region.height()).ok()?;
+        if width.checked_mul(height)? > 4_194_304 {
+            return None;
+        }
+        let mut image = Pixmap::new(width, height)?;
+        self.paint(&mut image.as_mut(), region, 0.5);
+        Some(image)
+    }
+
+    fn paint(&self, surface: &mut tiny_skia::PixmapMut<'_>, region: Rect, pixel_offset: f32) {
+        let rgba = |argb: u32| {
+            let [a, r, g, b] = argb.to_be_bytes();
+            [r, g, b, a]
+        };
+        for item in &self.commands[..self.count as usize] {
+            let b = item.bounds;
+            let x = b.x - region.left as f32 + pixel_offset;
+            let y = b.y - region.top as f32 + pixel_offset;
+            let path = match item.shape {
+                Shape::Rounded => RasterRect::from_xywh(x, y, b.width, b.height)
+                    .and_then(|rect| rounded_rect(rect, item.radius)),
+                Shape::Ellipse => {
+                    RasterRect::from_xywh(x, y, b.width, b.height).and_then(PathBuilder::from_oval)
+                }
+                Shape::Line => {
+                    let mut line = PathBuilder::new();
+                    line.move_to(x, y);
+                    line.line_to(x + b.width, y + b.height);
+                    line.finish()
+                }
+            };
+            let Some(path) = path else {
+                continue;
+            };
+            if item.fill != 0 {
+                fill(surface, &path, rgba(item.fill), None);
+            }
+            if item.stroke_width > 0.0 {
+                stroke(surface, &path, rgba(item.stroke), item.stroke_width);
+            }
+        }
+    }
+
     fn push(&mut self, command: Command) {
         self.commands[self.count as usize] = command;
         self.count += 1;
@@ -92,6 +171,56 @@ pub struct Theme {
     muted: u32,
 }
 
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_page_raster_bounds_v1(plan: &PaintPlan) -> Rect {
+    plan.raster_bounds()
+}
+
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halljoy_page_raster_paint_v1(
+    plan: &PaintPlan,
+    bounds: &Rect,
+    bytes: *mut u8,
+    length: usize,
+    half_pixel_aligned: bool,
+) -> bool {
+    let (width, height) = (bounds.width(), bounds.height());
+    if bytes.is_null()
+        || width <= 0
+        || height <= 0
+        || width as u64 * height as u64 > 4_194_304
+        || width as usize * height as usize * 4 != length
+    {
+        return false;
+    }
+    let pixels = unsafe { std::slice::from_raw_parts_mut(bytes, length) };
+    pixels.fill(0);
+    let Some(mut surface) = tiny_skia::PixmapMut::from_bytes(pixels, width as u32, height as u32)
+    else {
+        return false;
+    };
+    let pixel_offset = if half_pixel_aligned { 0.0 } else { 0.5 };
+    plan.paint(&mut surface, *bounds, pixel_offset);
+    for bgra in pixels.chunks_exact_mut(4) {
+        bgra.swap(0, 2);
+    }
+    true
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            background: crate::ui_palette::colorref(crate::ui_palette::CONTROL),
+            border: crate::ui_palette::colorref(crate::ui_palette::BORDER),
+            accent: crate::ui_palette::colorref(crate::ui_palette::ACCENT),
+            text: crate::ui_palette::colorref(crate::ui_palette::TEXT),
+            muted: crate::ui_palette::colorref(crate::ui_palette::MUTED),
+        }
+    }
+}
+
 impl Theme {
     fn caption(&self, bounds: Rect, align: CaptionAlign, enabled: bool) -> Caption {
         Caption {
@@ -102,7 +231,7 @@ impl Theme {
     }
 }
 
-const fn rgb(r: u32, g: u32, b: u32) -> u32 {
+pub const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
 }
 
@@ -305,9 +434,75 @@ pub extern "C" fn halljoy_page_slider_value_v1(
     (i64::from(minimum) + (t * range as f64).round() as i64) as i32
 }
 
+pub fn parse_slider_number(text: &str, decimals: u32, minimum: i32, maximum: i32) -> Option<i32> {
+    if text.len() > 32 {
+        return None;
+    }
+    let scale = 10_i32.checked_pow(decimals)?;
+    let (whole, fraction) = match text.trim().split_once(['.', ',']) {
+        Some((whole, fraction)) if decimals != 0 && !fraction.is_empty() => (whole, fraction),
+        Some(_) => return None,
+        None => (text.trim(), ""),
+    };
+    if (whole.is_empty() && fraction.is_empty())
+        || !whole.bytes().all(|c| c.is_ascii_digit())
+        || !fraction.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let whole = if whole.is_empty() { 0 } else { whole.parse::<i32>().ok()? };
+    // Trailing zeroes do not change the value, so allow e.g. 12.50 for a tenths slider.
+    let fraction = fraction.trim_end_matches('0');
+    let fraction_scale = 10_i32.checked_pow(decimals.checked_sub(fraction.len() as u32)?)?;
+    let ticks = whole.checked_mul(scale)?.checked_add(
+        if fraction.is_empty() { 0 } else { fraction.parse::<i32>().ok()?.checked_mul(fraction_scale)? }
+    )?;
+    (minimum..=maximum).contains(&ticks).then_some(ticks)
+}
+
+/// The caller provides a readable UTF-16 buffer and an output for one validated tick value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halljoy_page_parse_slider_number_v1(
+    text: *const u16,
+    len: usize,
+    decimals: u32,
+    minimum: i32,
+    maximum: i32,
+    output: *mut i32,
+) -> bool {
+    if text.is_null() || output.is_null() || !(1..=32).contains(&len) {
+        return false;
+    }
+    let Ok(text) = String::from_utf16(unsafe { std::slice::from_raw_parts(text, len) }) else {
+        return false;
+    };
+    if let Some(ticks) = parse_slider_number(&text, decimals, minimum, maximum) {
+        unsafe { output.write(ticks) };
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_slider_input_validates_units_range_and_precision() {
+        for (text, expected) in [
+            ("12,5", Some(125)), (" 12.50 ", Some(125)), (".1", Some(1)),
+            ("100", Some(1000)), ("0", None), ("-6.1", None), ("100.1", None),
+            ("12.55", None), ("1,2.3", None), ("1e2", None), ("12%", None),
+            ("99999999999", None), ("", None), ("NaN", None), ("12.", None),
+        ] {
+            assert_eq!(parse_slider_number(text, 1, 1, 1000), expected, "{text}");
+        }
+        assert_eq!(parse_slider_number("0", 0, 0, 1000), Some(0));
+        assert_eq!(parse_slider_number("1000", 0, 0, 1000), Some(1000));
+        assert_eq!(parse_slider_number("1001", 0, 0, 1000), None);
+        assert_eq!(parse_slider_number("10.2", 0, 0, 1000), None);
+        assert_eq!(parse_slider_number("3.1", 1, 0, 30), None);
+    }
 
     #[test]
     fn slider_render_and_pointer_share_the_range_and_endpoints() {

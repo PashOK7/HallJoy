@@ -96,15 +96,15 @@ assert "--halljoy-test-drunkdeer-log-growth" in (HALL / "main.cpp").read_text(
     encoding="utf-8")
 
 # Digital Raw Input must remain a logger-only side channel: only the analogue
-# matrix processing publishes into g_milli.
+# matrix processing publishes into g_depth.
 digital = backend[backend.index("void DrunkDeerDiagnostic_RecordRawKeyboardEvent"):]
-assert "g_milli" not in digital
+assert "g_depth" not in digital and "g_milli" not in digital
 assert "NativeAnalogRouting_Claim" not in digital
 assert "BeginAutomaticDigitalMapping" not in digital
 assert "EndAutomaticDigitalMapping" not in digital
 process_matrix = backend[backend.index("void ProcessMatrix("):
     backend.index("void ObserveHeaders(")]
 assert "ObserveAutomaticMapping" not in process_matrix
-assert "code < g_milli.size()" in process_matrix
+assert "code < g_depth.size()" in process_matrix and "g_depth[code].exchange(depth," in process_matrix
 
 print("drunkdeer diagnostic static audit passed")

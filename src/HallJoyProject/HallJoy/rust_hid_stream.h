@@ -18,6 +18,7 @@
 namespace halljoy::rust_hid_stream {
 constexpr DWORD kMaxReport = 4096;
 using Frame = std::array<std::uint16_t, keycode::kCount>;
+using DepthFrame = std::array<float, keycode::kCount>;
 using Report = std::array<std::uint8_t, kMaxReport>;
 
 struct Handle {
@@ -126,6 +127,16 @@ inline Published Publish(physical_analog::Publication& publication, const Codes&
         const auto depth = frame[codes.code[i]];
         result.changed |= publication.Publish(static_cast<std::uint8_t>(i + 1), depth, now, true);
         if (depth) ++result.active;
+    }
+    return result;
+}
+inline Published Publish(physical_analog::Publication& publication, const Codes& codes,
+    const DepthFrame& frame, std::uint64_t now) {
+    Published result{};
+    for (unsigned i = 0; i < codes.size; ++i) {
+        const auto depth = frame[codes.code[i]];
+        result.changed |= publication.PublishDepth(static_cast<std::uint8_t>(i + 1), depth, now, true);
+        if (depth > 0) ++result.active;
     }
     return result;
 }

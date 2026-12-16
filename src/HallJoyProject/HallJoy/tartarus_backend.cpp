@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -129,7 +130,7 @@ void Run(const Candidate& c) {
    DebugLog_Write(L"[tartarus] analog stream verified keys=20 report=6 Synapse=1");
   }
   const auto now=GetTickCount64();
-  for(unsigned i=0;i<values.size();++i)g_values.Publish(static_cast<std::uint8_t>(i+1),values[i],now);
+  for(unsigned i=0;i<values.size();++i)g_values.PublishDepth(static_cast<std::uint8_t>(i+1),halljoy_depth_ratio(buffer[i+1],255),now);
   g_last.store(now);++g_ok;g_connected.store(true);
  }
  Clear();
@@ -178,6 +179,7 @@ void Notify(){std::lock_guard<std::mutex> lock(g_service);if(g_wake)SetEvent(g_w
 bool Present(){return g_present.load();}
 bool Connected(){return g_connected.load();}
 bool Owns(std::uint16_t hid){return Connected() && g_values.Owns(hid);}
+float GetDepth(std::uint16_t hid){return Owns(hid)?g_values.ReadDepth(hid,GetTickCount64(),kHold).value:0.0f;}
 std::uint16_t Get(std::uint16_t hid){return Owns(hid)?g_values.Read(hid,GetTickCount64(),kHold).milli:0;}
 void Telemetry(NativeAnalogBackendTelemetry* out) {
  if(!out)return;*out={};
@@ -198,6 +200,6 @@ const NativeAnalogBackendDescriptor& Tartarus_GetNativeBackendDescriptor() {
  static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
  "razer-tartarus",L"Razer Tartarus Pro (experimental)",NativeAnalogProtocol::TartarusPro,
  NativeAnalogStartPhase::BeforeUap,NativeAnalogBackendFlag_StreamTransport|NativeAnalogBackendFlag_ReadOnlyProbe,
- &Prepare,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }};
+ &Prepare,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { g_values.Observations(sink); }, nullptr, &GetDepth};
  return d;
 }

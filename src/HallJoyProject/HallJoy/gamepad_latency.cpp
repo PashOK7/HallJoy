@@ -125,7 +125,7 @@ struct State {
         const int scale=GetDpiForWindow(hwnd);auto unit=[&](int x){return MulDiv(x,scale,96);};
         auto fill=[&](RECT rect,COLORREF color){HBRUSH brush=CreateSolidBrush(color);FillRect(dc,&rect,brush);DeleteObject(brush);};
         fill(rc,RGB(22,27,37));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(225,233,245));
-        auto oldFont=SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
+        auto oldFont=SelectObject(dc,GetStockObject(SYSTEM_FONT));
         const bool axis=signal<4;
         const double value=edges.known?std::clamp(current.value,axis?-1.:0.,1.):0.;
         const int left=unit(32),right=std::max(left+1,int(rc.right)-unit(32));
@@ -152,7 +152,7 @@ struct State {
         HFONT large=CreateFontW(-unit(30),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         if(large)SelectObject(dc,large);
         RECT title{left,unit(54),right,unit(102)};DrawTextW(dc,heading,-1,&title,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
-        SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));if(large)DeleteObject(large);
+        SelectObject(dc,GetStockObject(SYSTEM_FONT));if(large)DeleteObject(large);
         wchar_t text[768]{};
         swprintf_s(text,L"Raw value: %+.8f | press %llu / release %llu\nPoll gap %.3f ms (max %.3f) | read %.3f ms | last change to GDI %.3f ms\nLive controller output. No extra deadzone, smoothing or animation.\nHost timings are not physical key latency; camera includes display delay. CSV changes: %u (overwritten %llu).",
             current.value,static_cast<unsigned long long>(edges.presses),static_cast<unsigned long long>(edges.releases),
@@ -193,7 +193,7 @@ LRESULT CALLBACK Proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             auto control=[&](const wchar_t* type,const wchar_t* name,DWORD style,int x,int w,int id){
                 const auto scale=GetDpiForWindow(hwnd);auto s=[&](int v){return MulDiv(v,scale,96);};
                 HWND c=CreateWindowExW(0,type,name,WS_CHILD|WS_VISIBLE|WS_TABSTOP|style,s(x),s(8),s(w),s(type[0]==L'C'?240:28),hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
-                SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);return c;
+                SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(SYSTEM_FONT)),TRUE);return c;
             };
             p->devices=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_VSCROLL,8,265,DeviceId);
             p->signals=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST,280,150,SignalId);

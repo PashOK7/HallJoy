@@ -12,8 +12,24 @@ enum SelectorMode {
 #[repr(C)]
 #[derive(Default)]
 pub struct SelectorPlacement {
-    bounds: Rect,
+    pub bounds: Rect,
     mode: SelectorMode,
+}
+
+impl SelectorPlacement {
+    pub fn icon_button(&self, dpi: u32) -> Option<Rect> {
+        if self.mode != SelectorMode::Icon {
+            return None;
+        }
+        let side = self.bounds.height();
+        let right = self.bounds.right - side - scale(dpi, 4);
+        Some(Rect::new(
+            right - side,
+            self.bounds.top,
+            right,
+            self.bounds.bottom,
+        ))
+    }
 }
 
 fn selector_height(tab_height: i32, dpi: u32) -> i32 {
@@ -54,7 +70,7 @@ pub extern "C" fn halljoy_profile_selector_place_v1(
 
 // Preserve the tab order across row changes and keep room for the profile
 // controls on the last row. Only compress labels if no split fits at full width.
-fn layout_tabs(
+pub fn layout_tabs(
     width: i32,
     row_height: i32,
     dpi: u32,
@@ -62,7 +78,7 @@ fn layout_tabs(
     widths: &[i32],
     tabs: &mut [Rect],
 ) -> u32 {
-    if widths.is_empty() {
+    if widths.is_empty() || widths.len() != tabs.len() {
         return 0;
     }
     let inset = scale(dpi, 2);
@@ -123,9 +139,160 @@ pub unsafe extern "C" fn halljoy_tabs_layout_v1(
     layout_tabs(width, row_height, dpi, reserve_profile != 0, widths, tabs)
 }
 
+/// Physical-pixel drawing shared by the Windows backbuffer and the Linux widget.
+/// The host can draw captions between the two passes, and present only its damage.
+pub struct TabChrome<'a> {
+    tabs: &'a [Rect],
+    position: f32,
+    highlight: Option<Rect>,
+}
+
+impl<'a> TabChrome<'a> {
+    pub fn new(tabs: &'a [Rect], selected: i32, camera: f32) -> Self {
+        let position = (if camera >= 0.0 {
+            camera
+        } else {
+            selected.max(0) as f32
+        })
+        .min(tabs.len().saturating_sub(1) as f32);
+        let highlight = (selected >= 0)
+            .then(|| {
+                let index = position as usize;
+                let a = *tabs.get(index)?;
+                let b = tabs.get(index + 1).copied().unwrap_or(a);
+                let fraction = position - index as f32;
+                if a.top != b.top {
+                    return Some(if fraction < 0.5 { a } else { b });
+                }
+                // Preserve the pixel rounding of the Windows reference, including
+                // when columns become narrower towards the end of a row.
+                let lerp = |from: i32, to: i32| {
+                    let round = if from <= to { 0.5 } else { -0.5 };
+                    (from as f32 + (to - from) as f32 * fraction + round) as i32
+                };
+                Some(Rect::new(
+                    lerp(a.left, b.left),
+                    lerp(a.top, b.top),
+                    lerp(a.right, b.right),
+                    lerp(a.bottom, b.bottom),
+                ))
+            })
+            .flatten();
+        Self {
+            tabs,
+            position,
+            highlight,
+        }
+    }
+
+    pub fn text_color(&self, index: usize, muted: u32, text: u32) -> u32 {
+        let amount = (1.0 - (index as f32 - self.position).abs()).clamp(0.0, 1.0);
+        let channel = |shift: u32| {
+            let start = ((muted >> shift) & 255) as i32;
+            let end = ((text >> shift) & 255) as i32;
+            ((start as f32 + (end - start) as f32 * amount + 0.5) as u32) << shift
+        };
+        channel(0) | channel(8) | channel(16)
+    }
+
+    pub fn paint_background(
+        &self,
+        client: Rect,
+        page: Option<Rect>,
+        background: u32,
+        selected: u32,
+        border: u32,
+        mut fill: impl FnMut(Rect, u32),
+    ) {
+        if let Some(page) = page {
+            for rect in [
+                Rect::new(client.left, client.top, client.right, page.top),
+                Rect::new(client.left, page.top, page.left, page.bottom),
+                Rect::new(page.right, page.top, client.right, page.bottom),
+                Rect::new(client.left, page.bottom, client.right, client.bottom),
+            ] {
+                fill(rect, background);
+            }
+        } else {
+            fill(client, background);
+        }
+        for &tab in self.tabs {
+            fill(tab, background);
+        }
+        if let Some(rect) = self.highlight {
+            fill(rect, selected);
+        }
+        for &tab in self.tabs {
+            paint_border(tab, border, &mut fill);
+        }
+    }
+
+    pub fn paint_foreground(
+        &self,
+        page: Option<Rect>,
+        accent: u32,
+        border: u32,
+        mut fill: impl FnMut(Rect, u32),
+    ) {
+        if let Some(rect) = self
+            .highlight
+            .filter(|rect| rect.width() > 0 && rect.height() > 0)
+        {
+            let a = rect.left + 2;
+            let b = rect.right - 2;
+            let y = rect.bottom - 2;
+            let (left, right) = (a.min(b), a.max(b) + 1);
+            // A two-pixel horizontal stroke with capped ends. This is the
+            // shape of the existing tab indicator down to individual pixels.
+            fill(Rect::new(left + 1, y - 1, right, y), accent);
+            fill(Rect::new(left, y, right, y + 1), accent);
+        }
+        if let Some(page) = page {
+            paint_border(page, border, &mut fill);
+        }
+    }
+}
+
+fn paint_border(rect: Rect, color: u32, fill: &mut impl FnMut(Rect, u32)) {
+    if rect.width() == 0 || rect.height() == 0 {
+        return;
+    }
+    let Rect {
+        left,
+        top,
+        right,
+        bottom,
+    } = rect;
+    fill(Rect::new(left, top, right, top + 1), color);
+    fill(Rect::new(left, bottom - 1, right, bottom), color);
+    fill(Rect::new(left, top + 1, left + 1, bottom - 1), color);
+    fill(Rect::new(right - 1, top + 1, right, bottom - 1), color);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chrome_uses_the_same_row_and_keeps_the_bottom_border_under_the_indicator() {
+        let tabs = [Rect::new(2, 2, 30, 26), Rect::new(2, 26, 33, 50)];
+        for (camera, top) in [(0.25, 2), (0.75, 26)] {
+            let chrome = TabChrome::new(&tabs, 1, camera);
+            let mut bitmap = [[0; 40]; 55];
+            let mut fill = |rect: Rect, color: u32| {
+                for y in rect.top..rect.bottom {
+                    for x in rect.left..rect.right {
+                        bitmap[y as usize][x as usize] = color;
+                    }
+                }
+            };
+            chrome.paint_background(Rect::new(0, 0, 40, 55), None, 1, 2, 3, &mut fill);
+            chrome.paint_foreground(None, 4, 3, &mut fill);
+            assert_eq!(bitmap[top + 2][6], 2);
+            assert_eq!(bitmap[top + 22][10], 4);
+            assert_eq!(bitmap[top + 23][10], 3);
+        }
+    }
 
     #[test]
     fn wraps_before_profile_overlap_and_fits_long_labels_in_two_rows() {

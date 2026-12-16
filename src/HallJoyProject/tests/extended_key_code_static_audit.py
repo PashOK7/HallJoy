@@ -22,7 +22,7 @@ for marker in (
     assert marker in backend + bindings + profile + layout + ui + page + protocol, marker
 
 assert "!native.owned || halljoy::keycode::IsStandardHid(hidKeycode)" in backend
-assert "NativeAnalogBackends_ReadMilli(hidKeycode)" in backend
+assert "NativeAnalogBackends_ReadDepth(hidKeycode)" in backend
 assert "consider(halljoy::keycode::kOem1)" in backend
 assert "consider(halljoy::keycode::kFn)" in backend
 assert "Bindings_GetButtonMaskChunkCount()" in bindings

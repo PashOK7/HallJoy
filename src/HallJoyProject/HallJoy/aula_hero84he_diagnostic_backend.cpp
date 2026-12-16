@@ -470,6 +470,7 @@ void AulaHero84HeDiagnostic_NotifyRawInputReady(bool registered)
 
 const NativeAnalogBackendDescriptor& AulaHero84HeDiagnostic_GetNativeBackendDescriptor()
 {
-    static const NativeAnalogBackendDescriptor descriptor{kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor), "aula-hero84he-diagnostic", L"AULA HERO84 HE diagnostic (no input ownership)", NativeAnalogProtocol::AulaHero84HeDiagnostic, NativeAnalogStartPhase::BeforeUap, NativeAnalogBackendFlag_PolledTransport | NativeAnalogBackendFlag_ReadOnlyProbe | NativeAnalogBackendFlag_RequiresRawInput, &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry};
+    static const NativeAnalogBackendDescriptor descriptor{kNativeAnalogBackendAbiVersion, sizeof(NativeAnalogBackendDescriptor), "aula-hero84he-diagnostic", L"AULA HERO84 HE diagnostic (no input ownership)", NativeAnalogProtocol::AulaHero84HeDiagnostic, NativeAnalogStartPhase::BeforeUap, NativeAnalogBackendFlag_PolledTransport | NativeAnalogBackendFlag_ReadOnlyProbe | NativeAnalogBackendFlag_RequiresRawInput, &Prepare, &Start, &Stop, &Notify, &Present, &Connected, &Owns, &Get, &Telemetry, nullptr, nullptr, nullptr,
+        +[](std::uint16_t) { return 0.0f; }};
     return descriptor;
 }

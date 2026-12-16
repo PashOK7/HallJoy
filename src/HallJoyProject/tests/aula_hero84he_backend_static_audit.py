@@ -44,18 +44,22 @@ checks = {
     "live map is read-only 83": "BuildAssignmentRead(0" in source and "ParseAssignmentResponse" in source,
     "typed assignments and complete remaps": "hero84::DecodeAssignment" in source and "native_layout::Publish" in source and "g_factory.Bind" in source,
     "only approved transmit builders": all(marker in source for marker in (
-        "BuildIdentityRead", "BuildAssignmentRead", "BuildDirectRead")),
+        "BuildIdentityRead", "BuildAssignmentRead", "BuildDirectRead", "BuildSavedRangeRead")),
     "forbidden builders absent": all(marker not in source + protocol for marker in (
         "Build(0x94, 0x00", "Build(0x94, 0x03", "Build(0x94, 0x04",
-        "Build(0x94, 0x05", "Build(0x98", "HidD_SetFeature", "HidD_SetOutputReport")),
-    "selected-key one-request loop": has(r"Plan\(\s*&positions\s*\)") and has(r"s\.Exchange\(q,\s*&r,\s*&us,") and has(r"next\s*\+=\s*std::chrono::milliseconds\(1\)"),
+        "Build(0x98", "HidD_SetFeature", "HidD_SetOutputReport")),
+    "selected-key one-request loop": has(r"schedule\.Plan\(positions,\s*nowMs,\s*remapped\)") and has(r"s\.Exchange\(q,\s*&r,\s*&us,") and has(r"next\s*\+=\s*std::chrono::milliseconds\(1\)"),
     "reply matched, foreign reports skipped": "HidD_FlushQueue(handle.v)" in source and has(r"accept\(\*response\)") and "++g_foreign" in source
         and "ParseDirectResponse(x, positions.data(), count, &samples)" in source,
     "identity retried": has(r"attempt\s*<\s*3\s*&&\s*!read") and "ParseIdentityResponse(x, &uuid)" in source,
     "not-ready stages reach HallJoy.log": all(m in source for m in (
         '"hero84.not_ready"', '"hero84.session_ready"', '"hero84.no_exact_interface"', "HeroStage::SessionLost")),
     "freshness fails neutral": "kFreshMs = 750" in source and ".Read(hid, GetTickCount64(), kFreshMs)" in source and ".Owns(hid)" in source,
-    "adaptive range is observed": "g_top" in source and "g_bottom" in source and has(r"top\s*>\s*bottom\s*\+\s*32"),
+    "HERO84 saved-range reads follow identity and physical map": (
+        "0x110000000005ull" in source
+        and has(r"if \(!Map\(s\)\)\s*\{[^{}]*return false;\s*\}[^{}]*if \(UsesSavedRange\(\)\)\s*\{\s*ReadSavedRanges\(s\);")),
+    "fixed scale uses shared Rust conversion": (
+        "halljoy_hero84_set_range" in source and "halljoy_hero84_travel_depth(&travel, x.current, UsesSavedRange())" in source),
     "bounded stop cancels active I/O": has(r"CancelIoEx\(g_active,\s*nullptr\)") and "kStopTimeoutMs = 3000" in source,
     "read-only descriptor flags": has(r"NativeAnalogBackendFlag_PolledTransport\s*\|\s*NativeAnalogBackendFlag_ReadOnlyProbe"),
 }

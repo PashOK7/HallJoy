@@ -26,7 +26,7 @@ struct RustObservationView {
     const std::array<std::uint64_t, keycode::kMaskChunkCount>* covered;
     std::uint64_t sparse, invalid, capacityLoss;
 };
-static_assert(sizeof(observation::Event) == 48 && offsetof(observation::Event, kind) == 40);
+static_assert(sizeof(observation::Event) == 56 && offsetof(observation::Event, depth) == 48 && offsetof(observation::Event, kind) == 40);
 static_assert(sizeof(RustObservationConfig) == 88 && offsetof(RustObservationConfig, keys) == 64);
 static_assert(sizeof(AttackContext) == 32 && offsetof(AttackContext, physical) == 24);
 static_assert(sizeof(RustObservationSinks) == 32 && sizeof(RustObservationView) == 48);

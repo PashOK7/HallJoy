@@ -23,7 +23,8 @@ struct KeyboardRenderKey
     const wchar_t* label = nullptr;
     bool selected = false;
     bool disabled = false;
-    bool dropHover = false;
+    float dropHover = 0.0f;
+    bool mouseSlot = false;
     float v01 = -1.0f;         // < 0 reads the current analog value
 };
 // Millisecond animation time from a monotonic high-resolution clock.
@@ -32,6 +33,9 @@ void KeyboardRender_DrawKeyD2D(ID2D1RenderTarget* rt, const KeyboardRenderKey& k
 int KeyboardRender_BoundIconHitRects(const RECT& key, POINT notch, UINT dpi, int count, RECT (&out)[4]);
 #if defined(HALLJOY_RUST_MAPPING)
 void KeyboardRender_EnableRustPaint(bool enabled);
+void KeyboardRender_DrawHousingD2D(ID2D1RenderTarget* rt, const RECT& bounds, float radius, float glow);
+bool KeyboardRender_PushMouseLayerD2D(ID2D1RenderTarget* rt, const RECT& bounds, float opacity, bool glowing);
+void KeyboardRender_DrawMouseShellD2D(ID2D1RenderTarget* rt, const RECT& bounds, float glow);
 #endif
 // Centered single-line text in the key font family.
 void KeyboardRender_DrawTextD2D(ID2D1RenderTarget* rt, const wchar_t* text, const RECT& area, COLORREF color,
@@ -68,3 +72,8 @@ void KeyboardRender_OnGearClicked(uint16_t hid);
 // Call KeyboardRender_ClearSuppressedBinding() after drawing.
 void KeyboardRender_SetSuppressedBinding(uint16_t hid, int padIndex, BindAction action);
 void KeyboardRender_ClearSuppressedBinding();
+
+enum class BindingLandingOwner { Key, Palette, Swap, Count };
+void KeyboardRender_SetLandingBinding(BindingLandingOwner owner, uint16_t hid, int padIndex, BindAction action);
+void KeyboardRender_RetargetDropHover(uint16_t hid, bool highlighted, DWORD now);
+float KeyboardRender_DropHoverAlpha(uint16_t hid, DWORD now);

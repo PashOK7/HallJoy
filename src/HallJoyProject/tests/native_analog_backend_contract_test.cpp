@@ -38,10 +38,13 @@ int main()
         &Owns,
         &Read,
         &Telemetry,
+        nullptr, nullptr, nullptr,
+        +[](std::uint16_t hid) { return hid == 0x1A ? 0.500125f : 0.0f; },
     };
     assert(NativeAnalogBackendDescriptor_IsValid(valid));
     assert(valid.ownsHid(0x1A));
     assert(valid.getMilli(0x1A) == 500);
+    assert(valid.getDepth(0x1A) == 0.500125f);
     assert(valid.getSnapshotV2 == nullptr);
 
     auto invalid = valid;
@@ -58,6 +61,9 @@ int main()
     assert(!NativeAnalogBackendDescriptor_IsValid(invalid));
     invalid = valid;
     invalid.flags = 0x80000000u;
+    assert(!NativeAnalogBackendDescriptor_IsValid(invalid));
+    invalid = valid;
+    invalid.getDepth = nullptr;
     assert(!NativeAnalogBackendDescriptor_IsValid(invalid));
     return 0;
 }

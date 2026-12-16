@@ -33,6 +33,7 @@ struct Hex80Telemetry
 // Startup-only classification. Known Hex80 PIDs are excluded from UAP only
 // after the read-only 0x96 travel-info and travel-buffer probes both validate.
 bool Hex80_PrepareProtocolRouting();
+int Hex80_TestRs6V2();
 bool Hex80_Start();
 void Hex80_Stop();
 void Hex80_NotifyDeviceChange();

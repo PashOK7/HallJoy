@@ -75,8 +75,8 @@ checks = {
         "EmbeddedAnalogStack_Prepare" not in main
         and "NativeAnalogBackends_AnyProtocolDevicePresent()" in backend),
     "real analogue sources aggregate through one common registry": (
-        "NativeAnalogBackends_ReadMilli(hidKeycode)" in backend
-        and "result.milli = std::max" in registry
+        "NativeAnalogBackends_ReadDepth(hidKeycode)" in backend
+        and "result.depth = std::max" in registry
         and "cache.wootingReady && (modeCode != 0 ||" in backend
         and "cache.providerV2Raw.owned.test(hidKeycode)" in backend),
     "digital depth emulation is absent": (

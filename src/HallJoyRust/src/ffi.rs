@@ -55,3 +55,24 @@ unsafe extern "C" fn halljoy_rust_build_frame_v1(
     unsafe { output.write(frame) };
     1
 }
+
+#[cfg(test)]
+pub(crate) fn desktop_frame(
+    config: &Configuration,
+    filtered: &Depths,
+    thresholds: &Depths,
+    state: &mut State,
+) -> Frame {
+    let view = InputView {
+        filtered,
+        button_thresholds: thresholds,
+        action_filtered: [std::ptr::null(); ACTION_COUNT],
+        mouse_axes: [0.; 2],
+        mouse_enabled: 0,
+        mouse_target: 0,
+    };
+    let mut output = Frame::default();
+    // Same ABI and storage contract as the desktop host.
+    assert_eq!(unsafe { halljoy_rust_build_frame_v1(config, &view, state, &mut output) }, 1);
+    output
+}

@@ -3,6 +3,11 @@
 #endif
 #include <windows.h>
 #include "display_pacer.h"
+#include <commctrl.h>
+#if defined(HALLJOY_RUST_MAPPING)
+#include <cstdio>
+#include "test_thread_desktop.h"
+#endif
 
 #if defined(HALLJOY_RUST_MAPPING)
 extern "C" {
@@ -145,4 +150,136 @@ unsigned __stdcall Pacer::Run(void* parameter) {
 }
 
 } // namespace halljoy::display_pacer
+#endif
+
+namespace halljoy::display_pacer {
+
+#if defined(HALLJOY_RUST_MAPPING)
+namespace {
+constexpr UINT kAnimationFrame = WM_APP + 664;
+bool g_frameTimers = true;
+}
+
+LRESULT CALLBACK FrameTimer::WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+    UINT_PTR, DWORD_PTR reference)
+{
+    auto& timer = *reinterpret_cast<FrameTimer*>(reference);
+    if (message == WM_NCDESTROY) {
+        timer.Stop();
+    } else if (message == kAnimationFrame && timer.pacer_.FrameConsumed(wParam)) {
+        timer.pacer_.SetMonitor(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
+        return SendMessageW(window, WM_TIMER, timer.id_, 0);
+    }
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+#endif
+
+void EnableFrameTimers(bool enabled)
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    g_frameTimers = enabled;
+#else
+    (void)enabled;
+#endif
+}
+
+bool FrameTimersEnabled()
+{
+#if defined(HALLJOY_RUST_MAPPING)
+    return g_frameTimers;
+#else
+    return false;
+#endif
+}
+
+ULONGLONG AnimationMilliseconds()
+{
+    return FrameTimersEnabled() ? static_cast<ULONGLONG>(NowSeconds() * 1000.0) : GetTickCount64();
+}
+
+bool FrameTimer::Start(HWND window, UINT_PTR id, UINT interval)
+{
+    if (!window) return false;
+    if (window_ == window && id_ == id) return true;
+    Stop();
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto instance = reinterpret_cast<UINT_PTR>(this);
+    if (FrameTimersEnabled() && SetWindowSubclass(window, WindowProc, instance, instance)) {
+        if (pacer_.Start(window, kAnimationFrame, MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST))) {
+            window_ = window;
+            id_ = id;
+            return true;
+        }
+        RemoveWindowSubclass(window, WindowProc, instance);
+    }
+#endif
+    if (!SetTimer(window, id, interval, nullptr)) return false;
+    window_ = window;
+    id_ = id;
+    return true;
+}
+
+void FrameTimer::Stop()
+{
+    const HWND window = window_;
+    window_ = nullptr;
+    if (!window) return;
+#if defined(HALLJOY_RUST_MAPPING)
+    if (pacer_.Running()) {
+        pacer_.Stop();
+        RemoveWindowSubclass(window, WindowProc, reinterpret_cast<UINT_PTR>(this));
+        return;
+    }
+#endif
+    KillTimer(window, id_);
+}
+
+} // namespace halljoy::display_pacer
+
+
+#if defined(HALLJOY_RUST_MAPPING)
+bool halljoy::display_pacer::TestFrameTimers()
+{
+    const bool success = halljoy::test_desktop::RunOnPrivateDesktop(L"HallJoyFrameTimers", [] {
+        HWND window = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 32, 32,
+            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!window) return false;
+
+        struct Counters { unsigned first{}, second{}; } counts;
+        const auto count = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) -> LRESULT {
+            auto& current = *reinterpret_cast<Counters*>(data);
+            if (msg == WM_TIMER) {
+                if (wp == 1) ++current.first;
+                if (wp == 2) ++current.second;
+                return 0;
+            }
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        };
+        bool ok = SetWindowSubclass(window, count, 3, reinterpret_cast<DWORD_PTR>(&counts)) != FALSE;
+        FrameTimer first, second;
+        // A 3 second fallback timer cannot make this test pass.
+        ok = ok && first.Start(window, 1, 3000) && second.Start(window, 2, 3000);
+        const auto pump = [&](auto done) {
+            const ULONGLONG end = GetTickCount64() + 1000;
+            while (!done() && GetTickCount64() < end) {
+                MSG message{};
+                while (PeekMessageW(&message, window, 0, 0, PM_REMOVE)) {
+                    DispatchMessageW(&message);
+                    if (done() || GetTickCount64() >= end) break;
+                }
+                if (!done()) MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+            return done();
+        };
+        ok = ok && pump([&] { return counts.first && counts.second; });
+        first.Stop();
+        const auto before = counts;
+        ok = ok && pump([&] { return counts.second >= before.second + 2; });
+        ok &= counts.first == before.first;
+        DestroyWindow(window);
+        return ok && !first.Running() && !second.Running();
+    });
+    std::printf("UI_DISPLAY_FRAME_TIMERS=%s\n", success ? "PASS" : "FAIL");
+    return success;
+}
 #endif

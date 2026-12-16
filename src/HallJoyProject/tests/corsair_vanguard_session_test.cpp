@@ -111,7 +111,9 @@ static void CheckLayoutForTest() {
     NativeAnalogBackendTelemetry status{};
     Telemetry(&status);
     if(device.reads==1)assert(!status.connected && status.verifiedLayoutToken==0);
-    if(device.reads==3) {
+    // Cancel during the fourth read. The driver must publish the first
+    // three frames (idle, chord, release) and discard the in-flight reply.
+    if(device.reads==4) {
         assert(status.connected);
         observedLayout=status.verifiedLayoutToken;
         g_stop.store(true);
@@ -174,7 +176,7 @@ int main() {
         g_stop.store(false);
         const auto wakeBefore=wakes;
         assert(!Run(L"fake exact interface"));
-        assert(claims==1 && device.reads==3 && device.closes==2 && !Connected());
+        assert(claims==1 && device.reads==4 && device.closes==2 && !Connected());
         assert(wakes>wakeBefore && Get(4)==0);
         const auto* preset=halljoy::layout_identity::Match(observedLayout);
         assert(preset && wcscmp(preset,presets[i])==0);

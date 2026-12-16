@@ -24,7 +24,8 @@ checks = {
     "official identity and assignment only": "Build(0x82, 0x01" in protocol and "Build(0x83, layer" in protocol,
     "direct candidate explicitly marked": "firmware-derived-read-only-candidate" in source,
     "forbidden command builders absent": all(x not in protocol for x in (
-        "Build(0x94, 0x00", "Build(0x94, 0x04", "Build(0x94, 0x05", "Build(0x98")),
+        "Build(0x94, 0x00", "Build(0x94, 0x03", "Build(0x94, 0x04", "Build(0x98")),
+    "legacy diagnostic never calls the new saved-range getter": "BuildSavedRangeRead" not in source,
     "no feature or configuration API": "HidD_SetFeature" not in source and "HidD_SetOutputReport" not in source,
     "one outstanding staged request": "outstanding_limit=1" in source and "Exchange(session, request" in source,
     "active traffic waits for raw input": all(x in source for x in (

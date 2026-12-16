@@ -122,6 +122,14 @@ int main()
     assert(DecodeTravelInfo(info.data(), info.size(), &decoded));
     assert(decoded.maximum == 340 && decoded.unitCode == 1 && decoded.formatCode == 8);
     assert(ToMilli(170, 340) == 500);
+    assert(infoRequest[5] == 0);
+    assert(BuildTravelInfoRequest(true)[5] == 0x18);
+    assert(BuildUnsubscribeRequest(true)[5] == 0x18);
+    info[5] = 5;
+    assert(!DecodeTravelInfo(info.data(), info.size(), &decoded));
+    assert(!DecodeTravelInfo(info.data(), 11, &decoded, true));
+    assert(DecodeTravelInfo(info.data(), info.size(), &decoded, true));
+    assert(decoded.maximum == 340);
 
     Report live{};
     live[0] = 1; live[1] = 0x21; live[5] = 5; live[6] = 1;

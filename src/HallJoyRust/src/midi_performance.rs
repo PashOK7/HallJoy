@@ -8,6 +8,7 @@ const CTRL_BINDING: usize = SHIFT_BINDING + 1;
 const SUSTAIN_FIRST: usize = CTRL_BINDING + 1;
 const CONTROL_COUNT: usize = 2 + CHANNELS;
 pub(crate) const CLEANUP_CAPACITY: usize = ADDRESSES + CHANNELS;
+const SILENT_LAYER: usize = ADDRESSES + 1;
 const SHIFT: u8 = 1;
 const CTRL: u8 = 2;
 
@@ -15,7 +16,8 @@ pub fn resolve_note(base: u16, shift: u16, control: u16, modifiers: u8) -> u16 {
     if base == 0 || usize::from(base) > ADDRESSES {
         return 0;
     }
-    let layer = if modifiers & CTRL != 0 {
+    let use_control = modifiers & CTRL != 0;
+    let layer = if use_control {
         control
     } else if modifiers != 0 {
         shift
@@ -25,6 +27,8 @@ pub fn resolve_note(base: u16, shift: u16, control: u16, modifiers: u8) -> u16 {
     match usize::from(layer) {
         0 => base,
         1..=ADDRESSES => layer,
+        // Older Virtual Piano files marked absent black notes as silent.
+        SILENT_LAYER if !use_control => base,
         _ => 0,
     }
 }
@@ -59,8 +63,8 @@ impl Default for Controls {
 #[repr(C)]
 #[derive(Default)]
 pub struct ControlUpdate {
-    message: u32,
-    modifiers: u8,
+    pub(crate) message: u32,
+    pub(crate) modifiers: u8,
 }
 
 impl Controls {
@@ -246,7 +250,8 @@ mod tests {
     fn resolves_silent_and_inherited_layers_with_ctrl_priority() {
         assert_eq!(resolve_note(50, 51, 61, SHIFT | CTRL), 61);
         assert_eq!(resolve_note(50, 0, 61, SHIFT), 50);
-        assert_eq!(resolve_note(50, SHIFT_BINDING as u16, 61, SHIFT), 0);
+        assert_eq!(resolve_note(50, SILENT_LAYER as u16, 61, SHIFT), 50);
+        assert_eq!(resolve_note(50, 51, SILENT_LAYER as u16, SHIFT | CTRL), 0);
         assert_eq!(resolve_note(SUSTAIN_FIRST as u16, 0, 0, 0), 0);
     }
 

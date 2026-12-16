@@ -192,7 +192,7 @@ class LayoutPipelineTests(unittest.TestCase):
 
 class FinalLayoutBatchTests(unittest.TestCase):
     def test_reviewed_reports_offline(self):
-        expected={'Razer':[61,62,65,104,61,104,84,108,108,88,105],'NuPhy':[61,83,82],
+        expected={'Razer':[61,62,65,104,61,104,84,108,108,88,105],'NuPhy':[61,84,82],
                   'Wooting':[61,62,61,62,84,85,88,87,88,108,109,108,109,61,62,63,64,3,84,85,86,87]}
         catalog=p.read_catalog()
         with patch('urllib.request.urlopen',side_effect=AssertionError('Unexpected network')):
@@ -201,7 +201,12 @@ class FinalLayoutBatchTests(unittest.TestCase):
                 self.assertEqual(sorted(len(r['keys']) for r in reports),sorted(counts))
                 for r in reports:
                     p.validate_report(r)
-                    self.assertEqual(r['identity']['products'],[]) # No guessed regional auto-match.
+                    if r['model'] == 'Air75 HE':
+                        self.assertEqual(r['identity']['protocol'], 'open-air75he')
+                        self.assertEqual(r['identity']['products'], ['AIR75-HE-19F5-6120-ANSI'])
+                        self.assertTrue(r['identity']['requiresVerifiedSession'])
+                    else:
+                        self.assertEqual(r['identity']['products'], [])
                     by_hid={k['hid']:k for k in r['keys']}
                     if r['model']=='UwU + UwU RGB':
                         self.assertEqual(set(by_hid),{29,27,6})

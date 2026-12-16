@@ -1,0 +1,779 @@
+use super::*;
+use halljoy_mapping::{
+    curve_graph::Definition,
+    curve_presets::{AUTO_MATCH, resolve},
+    gamepad_profile::CurveTarget,
+};
+use std::{fs, path::Path};
+
+const STATE_FILE: &str = "_preset_state.ini";
+
+struct Preset {
+    name: String,
+    path: PathBuf,
+    curve: Definition,
+}
+
+#[derive(Default)]
+pub(super) struct CurvePresets {
+    entries: Vec<Preset>,
+    scope: Option<(Option<u16>, CurveTarget)>,
+    selected: Option<String>,
+    menu: Menu,
+}
+
+pub(super) struct PresetApplication {
+    pub name: String,
+    pub curve: Definition,
+    pub enable_override: bool,
+}
+
+fn library(store: &Store) -> PathBuf {
+    store.root.join("CurvePresets")
+}
+
+fn load_preset(path: &Path) -> io::Result<Definition> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(invalid("Curve presets must be regular files."));
+    }
+    let bytes = crate::profiles::read_profile(path, true)?
+        .ok_or_else(|| invalid("Curve preset disappeared."))?;
+    ProfileDocument::read_curve_preset(&bytes).map_err(invalid)
+}
+
+fn preset_name(path: &Path) -> Option<&str> {
+    let name = path.file_stem()?.to_str()?;
+    (path.extension()?.eq_ignore_ascii_case("ini")
+        && !name.eq_ignore_ascii_case("_preset_state")
+        && !name.starts_with('.'))
+    .then_some(name)
+}
+
+fn available_path(store: &Store, name: &str, except: Option<&Path>) -> io::Result<PathBuf> {
+    let name = store::name(name)?;
+    let dir = library(store);
+    fs::create_dir_all(&dir)?;
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX")
+        || (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit()
+        || name.eq_ignore_ascii_case("_preset_state")
+    {
+        return Err(invalid("Choose a name that is valid on Windows."));
+    }
+    let taken = fs::read_dir(&dir)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    let taken: std::collections::BTreeSet<_> = taken
+        .iter()
+        .filter(|path| Some(path.as_path()) != except)
+        .filter_map(|path| preset_name(path).map(str::to_lowercase))
+        .collect();
+    for index in 0..10_000 {
+        let candidate = if index == 0 {
+            name.to_owned()
+        } else {
+            format!("{name} ({index})")
+        };
+        if !taken.contains(&candidate.to_lowercase()) {
+            return Ok(dir.join(format!("{candidate}.ini")));
+        }
+    }
+    Err(invalid("Could not find an available curve preset name."))
+}
+
+impl CurvePresets {
+    fn refresh(&mut self, store: &Store) -> io::Result<()> {
+        let list = match fs::read_dir(library(store)) {
+            Ok(list) => list,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.entries.clear();
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut entries = Vec::new();
+        for entry in list {
+            let path = entry?.path();
+            if let Some(name) = preset_name(&path)
+                && let Ok(curve) = load_preset(&path)
+            {
+                entries.push(Preset {
+                    name: name.to_owned(),
+                    path,
+                    curve,
+                });
+            }
+        }
+        entries.sort_by_cached_key(|entry| (entry.name.to_lowercase(), entry.name.clone()));
+        entries.dedup_by(|a, b| a.name.to_lowercase() == b.name.to_lowercase());
+        self.entries = entries;
+        Ok(())
+    }
+
+    fn set_scope(
+        &mut self,
+        store: &Store,
+        scope: (Option<u16>, CurveTarget),
+        curve: &Definition,
+    ) -> io::Result<()> {
+        if self.scope == Some(scope) {
+            return Ok(());
+        }
+        let initial = self.scope.is_none();
+        if initial {
+            self.refresh(store)?;
+        }
+        self.scope = Some(scope);
+        self.menu = Menu::default();
+        self.selected = if initial {
+            crate::profiles::read_profile(&library(store).join(STATE_FILE), false)?
+                .and_then(|bytes| ProfileDocument::parse(&bytes).ok())
+                .and_then(|doc| doc.get("UI", "ActiveName").map(str::to_owned))
+        } else {
+            None
+        };
+        if self.row().is_none() {
+            let row = resolve(curve, AUTO_MATCH, self.entries.len() as u32, |index| {
+                self.entries.get(index as usize).map(|entry| entry.curve)
+            })
+            .row;
+            self.selected = self
+                .entries
+                .get(row as usize)
+                .map(|entry| entry.name.clone());
+        }
+        Ok(())
+    }
+
+    fn row(&self) -> Option<usize> {
+        let name = self.selected.as_ref()?.to_lowercase();
+        self.entries
+            .iter()
+            .position(|entry| entry.name.to_lowercase() == name)
+    }
+
+    pub(super) fn select(
+        &mut self,
+        store: &Store,
+        scope: (Option<u16>, CurveTarget),
+        name: Option<String>,
+    ) -> io::Result<()> {
+        self.scope = Some(scope);
+        self.selected = name;
+        let mut state = ProfileDocument::default();
+        state.set("HallJoyPersistence", "SchemaVersion", 1);
+        state.set("HallJoyPersistence", "Kind", "CurveState");
+        state.set(
+            "UI",
+            "ActiveName",
+            self.selected.as_deref().unwrap_or_default(),
+        );
+        store::write(&library(store).join(STATE_FILE), &state.serialize(), true)
+    }
+
+    fn selected_preset(&self) -> Option<&Preset> {
+        self.row().and_then(|row| self.entries.get(row))
+    }
+
+    fn application(&self, path: &Path, enable_override: bool) -> io::Result<PresetApplication> {
+        Ok(PresetApplication {
+            name: preset_name(path)
+                .ok_or_else(|| invalid("Invalid curve preset path."))?
+                .to_owned(),
+            curve: load_preset(path)?,
+            enable_override,
+        })
+    }
+
+    fn save_selected(&mut self, store: &Store, curve: Definition) -> io::Result<()> {
+        let preset = self
+            .selected_preset()
+            .ok_or_else(|| invalid("Select a curve preset first."))?;
+        let path = preset.path.clone();
+        let name = preset.name.clone();
+        load_preset(&path)?;
+        store::write(&path, &ProfileDocument::encode_curve_preset(curve), true)?;
+        self.refresh(store)?;
+        self.select(store, self.scope.unwrap(), Some(name))
+    }
+
+    fn create(&mut self, store: &Store, name: &str, curve: Definition) -> io::Result<()> {
+        let path = available_path(store, name, None)?;
+        store::write(&path, &ProfileDocument::encode_curve_preset(curve), false)?;
+        self.refresh(store)?;
+        self.select(
+            store,
+            self.scope.unwrap(),
+            preset_name(&path).map(str::to_owned),
+        )
+    }
+
+    fn rename(
+        &mut self,
+        store: &Store,
+        path: &Path,
+        name: &str,
+        curve: Definition,
+    ) -> io::Result<()> {
+        load_preset(path)?;
+        let new_path = available_path(store, name, Some(path))?;
+        if new_path == path {
+            return Ok(());
+        }
+        let selected = self
+            .selected_preset()
+            .is_some_and(|entry| entry.path == path);
+        if selected {
+            // Windows saves the current edited curve when renaming the active preset.
+            store::write(
+                &new_path,
+                &ProfileDocument::encode_curve_preset(curve),
+                false,
+            )?;
+        } else {
+            fs::hard_link(path, &new_path)?;
+        }
+        if let Err(error) = fs::remove_file(path) {
+            let _ = fs::remove_file(&new_path);
+            return Err(error);
+        }
+        self.refresh(store)?;
+        if selected {
+            self.select(
+                store,
+                self.scope.unwrap(),
+                preset_name(&new_path).map(str::to_owned),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, store: &Store, path: &Path) -> io::Result<()> {
+        let selected = self
+            .selected_preset()
+            .is_some_and(|entry| entry.path == path);
+        fs::remove_file(path)?;
+        self.refresh(store)?;
+        if selected {
+            self.select(store, self.scope.unwrap(), None)?;
+        }
+        Ok(())
+    }
+}
+
+const CONFIRM_MS: u32 = 1600;
+
+struct InlineName {
+    path: Option<PathBuf>,
+    text: String,
+    focus: bool,
+}
+
+impl InlineName {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        typing: &mut Vec<egui::Id>,
+    ) -> Option<Command> {
+        let id = ui.id().with(("preset-name", &self.path));
+        if self.focus {
+            use egui::text::{CCursor, CCursorRange};
+            let mut state = egui::text_edit::TextEditState::default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(self.text.chars().count()),
+            )));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|mem| mem.request_focus(id));
+            self.focus = false;
+        }
+        typing.push(id);
+        let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let commit = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let response = fields::editor(ui, id, rect, &mut self.text, tr("Preset name"), false);
+        if cancel || commit || !response.has_focus() {
+            ui.memory_mut(|m| m.surrender_focus(id));
+            if cancel || self.text.trim().is_empty() {
+                return Some(Command::Cancel);
+            }
+            return Some(Command::Commit(self.path.clone(), self.text.clone()));
+        }
+        None
+    }
+}
+
+enum Command {
+    Apply(PathBuf),
+    Edit(InlineName),
+    Commit(Option<PathBuf>, String),
+    Cancel,
+    Delete(PathBuf),
+}
+
+#[derive(Default)]
+struct Menu {
+    editing: Option<InlineName>,
+    pending: Option<(PathBuf, f64)>,
+}
+
+impl Menu {
+    fn row(
+        &mut self,
+        ui: &mut egui::Ui,
+        typing: &mut Vec<egui::Id>,
+        height: f32,
+        entry: Option<&Preset>,
+        selected: bool,
+    ) -> Option<Command> {
+        use halljoy_mapping::{
+            combo_popup::{Row, icons::Icon},
+            ui_palette,
+        };
+        let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), height));
+        let scale = ui.ctx().pixels_per_point();
+        let geometry = Row::preset(
+            (rect.width() * scale).round() as i32,
+            (rect.height() * scale).round() as i32,
+            (96. * scale).round() as u32,
+            entry.is_none(),
+        );
+        let area = |bounds| combo_pixels(rect, scale, bounds);
+        let path = entry.map(|p| &p.path);
+        let inactive = self.editing.is_none();
+        let editing = self.editing.as_mut().filter(|e| e.path.as_ref() == path);
+        let name = entry.map_or(tr("+ Create New Preset..."), |p| p.name.as_str());
+        let id = ui.id().with(("preset-row", path));
+        let hot = ui.rect_contains_pointer(rect) && inactive;
+        paint_combo_item(
+            ui,
+            rect,
+            area(geometry.text),
+            if editing.is_some() { "" } else { name },
+            hot,
+            selected,
+        );
+        if let Some(editor) = editing {
+            return editor.show(ui, area(geometry.edit), typing);
+        }
+        if self.editing.is_some() {
+            return None;
+        }
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-preset-row", name)), id));
+        let hit = ui.interact(rect, id, Sense::click());
+        hit.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name)
+        });
+        if let Some(preset) = entry {
+            for (icon, bounds, label) in [
+                (Icon::Rename, geometry.secondary, "Rename"),
+                (Icon::Delete, geometry.primary, "Delete"),
+            ] {
+                let button = area(bounds);
+                let action = ui
+                    .interact(button, id.with(icon), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let color = match (icon, action.hovered(), hot) {
+                    (Icon::Delete, true, _) => [255, 80, 80],
+                    (Icon::Delete, _, true) => [25; 3],
+                    (Icon::Rename, _, true) => [12; 3],
+                    _ => ui_palette::MUTED,
+                };
+                paint_remap_texture(
+                    ui.painter(),
+                    button,
+                    GamepadTexture::ComboAction(icon, ui_palette::colorref(color)),
+                );
+                if action.clicked() {
+                    return Some(if icon == Icon::Delete {
+                        Command::Delete(preset.path.clone())
+                    } else {
+                        Command::Edit(InlineName {
+                            path: Some(preset.path.clone()),
+                            text: preset.name.clone(),
+                            focus: true,
+                        })
+                    });
+                }
+                if icon == Icon::Delete
+                    && self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|(path, _)| path == &preset.path)
+                {
+                    egui::Tooltip::for_widget(&action).show(|ui| {
+                        ui.label(tr("Click again to confirm delete"));
+                    });
+                } else {
+                    action.on_hover_text(tr(label));
+                }
+            }
+        }
+        hit.clicked().then(|| match entry {
+            Some(preset) => Command::Apply(preset.path.clone()),
+            None => Command::Edit(InlineName {
+                path: None,
+                text: String::new(),
+                focus: true,
+            }),
+        })
+    }
+
+    fn confirm(&mut self, path: &Path, now: f64, shift: bool) -> bool {
+        let elapsed = self
+            .pending
+            .take()
+            .filter(|(p, _)| p == path)
+            .map(|(_, at)| ((now - at) * 1000.).round() as u32);
+        if halljoy_mapping::curve_presets::halljoy_curve_preset_delete_confirmed(
+            shift as u32,
+            elapsed.is_some() as u32,
+            elapsed.unwrap_or_default(),
+            CONFIRM_MS,
+        ) != 0
+        {
+            true
+        } else {
+            self.pending = Some((path.to_owned(), now));
+            false
+        }
+    }
+}
+
+impl CurvePresets {
+    fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        typing: &mut Vec<egui::Id>,
+        store: &Store,
+        curve: Definition,
+        face: Rect,
+    ) -> io::Result<Option<PresetApplication>> {
+        use halljoy_mapping::combo_popup::icons::Icon;
+        let selected = self.row();
+        let dirty = selected.is_some_and(|row| {
+            resolve(&curve, row as i32, self.entries.len() as u32, |index| {
+                self.entries.get(index as usize).map(|entry| entry.curve)
+            })
+            .dirty
+                != 0
+        });
+        let caption = selected.map_or(tr("Custom"), |row| self.entries[row].name.as_str());
+        let width = face.width();
+        let (anchor, icon) = combo_face_actions(ui, face, "keyboard-curve-preset", caption, dirty);
+        let popup = egui::Popup::default_response_id(&anchor);
+        if let Some(icon) = icon {
+            egui::Popup::close_id(ui.ctx(), popup);
+            self.menu = Menu::default();
+            if icon == Icon::Save {
+                self.save_selected(store, curve)?;
+            } else if let Some(preset) = self.selected_preset() {
+                return self.application(&preset.path, false).map(Some);
+            }
+            return Ok(None);
+        }
+        if anchor.clicked() && !egui::Popup::is_id_open(ui.ctx(), popup) {
+            self.menu = Menu::default();
+            self.refresh(store)?;
+        }
+        let now = ui.input(|i| i.time);
+        if self
+            .menu
+            .pending
+            .as_ref()
+            .is_some_and(|(_, at)| now - at > CONFIRM_MS as f64 / 1000.)
+        {
+            self.menu.pending = None;
+        }
+        let mut command = None;
+        let selected = self.row();
+        combo_popup(&anchor, width.max(240.), |ui, height| {
+            let count = self.entries.len() + 1;
+            egui::ScrollArea::vertical()
+                .max_height(height * 10.)
+                .show_rows(ui, height, count, |ui, visible| {
+                    if let Some(edit) = self.menu.editing.as_ref() {
+                        let index = match &edit.path {
+                            Some(path) => self.entries.iter().position(|p| p.path == *path),
+                            None => Some(count - 1),
+                        };
+                        if !index.is_some_and(|row| visible.contains(&row)) {
+                            self.menu.editing = None;
+                        }
+                    }
+                    for index in visible {
+                        if let Some(action) = self.menu.row(
+                            ui,
+                            typing,
+                            height,
+                            self.entries.get(index),
+                            selected == Some(index),
+                        ) {
+                            command = Some(action);
+                        }
+                    }
+                });
+        });
+        if !anchor.enabled() || !egui::Popup::is_id_open(ui.ctx(), popup) {
+            self.menu = Menu::default();
+        }
+        let Some(command) = command else {
+            return Ok(None);
+        };
+        ui.ctx().request_repaint();
+        match command {
+            Command::Edit(editor) => {
+                self.menu.pending = None;
+                self.menu.editing = Some(editor);
+                return Ok(None);
+            }
+            Command::Delete(path) => {
+                if !self
+                    .menu
+                    .confirm(&path, now, ui.input(|i| i.modifiers.shift))
+                {
+                    ui.ctx()
+                        .request_repaint_after(Duration::from_millis(CONFIRM_MS as u64 + 1));
+                    return Ok(None);
+                }
+                self.delete(store, &path)?;
+            }
+            Command::Apply(path) => {
+                self.menu = Menu::default();
+                egui::Popup::close_id(ui.ctx(), popup);
+                return self.application(&path, true).map(Some);
+            }
+            Command::Commit(path, name) => {
+                let result = if let Some(path) = path {
+                    self.rename(store, &path, &name, curve)
+                } else {
+                    self.create(store, &name, curve)
+                };
+                if let Err(e) = result {
+                    if let Some(edit) = self.menu.editing.as_mut() {
+                        edit.focus = true;
+                    }
+                    return Err(e);
+                }
+            }
+            Command::Cancel => {}
+        }
+        self.menu = Menu::default();
+        egui::Popup::close_id(ui.ctx(), popup);
+        Ok(None)
+    }
+}
+
+impl App {
+    pub(super) fn preset_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        target: CurveTarget,
+        curve: Definition,
+        face: Rect,
+    ) -> Option<PresetApplication> {
+        let result = self
+            .curve_presets
+            .set_scope(&self.store, (self.key, target), &curve)
+            .and_then(|_| {
+                self.curve_presets
+                    .controls(ui, &mut self.typing, &self.store, curve, face)
+            });
+        match result {
+            Ok(apply) => apply,
+            Err(error) => {
+                self.result(Err(error));
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preset_catalog_creates_selects_saves_renames_and_deletes_windows_files() {
+        let root =
+            std::env::temp_dir().join(format!("halljoy-curve-library-{}", std::process::id()));
+        let store = Store::at(root.clone()).unwrap();
+        let scope = (None, CurveTarget::Global);
+        let curve = ProfileDocument::default().keyboard_curve(None).unwrap();
+        let mut library = CurvePresets::default();
+        library.set_scope(&store, scope, &curve).unwrap();
+        assert!(library.create(&store, "../invalid", curve).is_err());
+        library.create(&store, "Soft", curve).unwrap();
+        library.create(&store, "soft", curve).unwrap();
+        let selected = library.selected_preset().unwrap().path.clone();
+        assert_eq!(preset_name(&selected), Some("soft (1)"));
+        let mut next = curve;
+        next.points[3].y = 0.6;
+        library.save_selected(&store, next).unwrap();
+        assert!((load_preset(&selected).unwrap().points[3].y - 0.6).abs() < 0.001);
+        assert_eq!(
+            load_preset(&selected.with_file_name("Soft.ini"))
+                .unwrap()
+                .points[3]
+                .y,
+            1.0
+        );
+        library.rename(&store, &selected, "Gentle", next).unwrap();
+        assert!(!selected.exists());
+        let mut reopened = CurvePresets::default();
+        reopened.set_scope(&store, scope, &next).unwrap();
+        let selected = reopened.selected_preset().unwrap().path.clone();
+        assert_eq!(preset_name(&selected), Some("Gentle"));
+        reopened.delete(&store, &selected).unwrap();
+        assert!(reopened.selected_preset().is_none());
+        assert_eq!(reopened.entries.len(), 1);
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn delete_confirmation_is_bounded_and_file_specific() {
+        let mut menu = Menu::default();
+        let a = Path::new("one.ini");
+        let b = Path::new("two.ini");
+        assert!(!menu.confirm(a, 0., false));
+        assert!(!menu.confirm(b, 0.2, false));
+        assert!(!menu.confirm(b, 1.81, false));
+        assert!(menu.confirm(b, 3.41, false));
+        assert!(menu.confirm(a, 4., true));
+        assert!(menu.pending.is_none());
+    }
+
+    #[test]
+    fn preset_popup_handles_pointer_inline_edits_and_embedded_icons() {
+        use egui::{Event, Key, Modifiers, PointerButton, RawInput};
+        use halljoy_mapping::combo_popup::icons::Icon;
+        let root =
+            std::env::temp_dir().join(format!("halljoy-preset-actions-{}", std::process::id()));
+        let store = Store::at(root.clone()).unwrap();
+        let mut library = CurvePresets::default();
+        let mut curve = ProfileDocument::default().keyboard_curve(None).unwrap();
+        library
+            .set_scope(&store, (None, CurveTarget::Global), &curve)
+            .unwrap();
+        library.create(&store, "Soft", curve).unwrap();
+        let ctx = egui::Context::default();
+        let frame = |library: &mut CurvePresets, curve: Definition, events| {
+            let mut anchor = egui::Id::NULL;
+            let mut apply = None;
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(440., 360.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        anchor = ui.id().with("keyboard-curve-preset");
+                        let (face, _) = super::super::panels::curve_controls(
+                            ui, false, curve.linear, true, |_| {},
+                        );
+                        if let Some(result) =
+                            library.controls(ui, &mut vec![], &store, curve, face).unwrap()
+                        {
+                            apply = Some(result);
+                        }
+                    });
+                },
+            );
+            (anchor, apply)
+        };
+        let click = |library: &mut CurvePresets, curve, at| {
+            frame(library, curve, vec![Event::PointerMoved(at)]);
+            let event = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(library, curve, vec![event(true)]);
+            let result = frame(library, curve, vec![event(false)]).1;
+            // read_response returns the previous pass. Let the popup settle
+            // after its hidden measurement pass before reading hit rectangles.
+            frame(library, curve, vec![]);
+            frame(library, curve, vec![]);
+            result
+        };
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let (anchor, _) = frame(&mut library, curve, vec![]);
+        let center = |id| ctx.read_response(id).unwrap().rect.center();
+        let face = center(anchor);
+        let popup = egui::Popup::default_response_id(&ctx.read_response(anchor).unwrap());
+        let row = |name: &str| {
+            ctx.data(|d| {
+                d.get_temp::<egui::Id>(egui::Id::new(("test-preset-row", name)))
+                    .unwrap()
+            })
+        };
+        curve.points[3].y = 0.6;
+        frame(&mut library, curve, vec![]);
+        let restore = click(&mut library, curve, center(anchor.with(Icon::Revert))).unwrap();
+        assert_eq!(restore.curve.points[3].y, 1.0);
+        assert!(!restore.enable_override && !egui::Popup::is_id_open(&ctx, popup));
+        click(&mut library, curve, center(anchor.with(Icon::Save)));
+        assert!(!egui::Popup::is_id_open(&ctx, popup));
+        assert!(
+            (load_preset(&library.selected_preset().unwrap().path)
+                .unwrap()
+                .points[3]
+                .y
+                - 0.6)
+                .abs()
+                < 0.001
+        );
+        click(&mut library, curve, face);
+        assert!(egui::Popup::is_id_open(&ctx, popup));
+        let rename = center(row("Soft").with(Icon::Rename));
+        assert!(click(&mut library, curve, rename).is_none());
+        assert!(library.menu.editing.is_some());
+        frame(&mut library, curve, vec![Event::Text("Cancelled".into())]);
+        frame(&mut library, curve, vec![key(Key::Escape)]);
+        assert_eq!(library.selected.as_deref(), Some("Soft"));
+        assert!(!egui::Popup::is_id_open(&ctx, popup));
+        click(&mut library, curve, face);
+        click(&mut library, curve, center(row("Soft").with(Icon::Rename)));
+        frame(&mut library, curve, vec![Event::Text("Gentle".into())]);
+        frame(&mut library, curve, vec![key(Key::Enter)]);
+        assert_eq!(library.selected.as_deref(), Some("Gentle"));
+        click(&mut library, curve, face);
+        click(
+            &mut library,
+            curve,
+            center(row(tr("+ Create New Preset..."))),
+        );
+        frame(&mut library, curve, vec![Event::Text("New".into())]);
+        frame(&mut library, curve, vec![key(Key::Enter)]);
+        assert_eq!(library.selected.as_deref(), Some("New"));
+        click(&mut library, curve, face);
+        let del = center(row("New").with(Icon::Delete));
+        click(&mut library, curve, del);
+        assert!(egui::Popup::is_id_open(&ctx, popup));
+        assert_eq!(library.entries.len(), 2);
+        click(&mut library, curve, del);
+        assert_eq!(library.entries.len(), 1);
+        assert!(library.selected.is_none());
+        click(&mut library, curve, face);
+        let apply = click(&mut library, curve, center(row("Gentle"))).unwrap();
+        assert!(apply.enable_override);
+        assert_eq!(apply.name, "Gentle");
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

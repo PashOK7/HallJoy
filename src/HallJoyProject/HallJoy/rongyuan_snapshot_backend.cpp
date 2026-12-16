@@ -510,9 +510,9 @@ void Publish(unsigned page, const mg::Values &values, std::uint64_t now) {
     if (!mg::Decode(model->matrix->data() + slot * 4))
       continue;
     const auto id = static_cast<std::uint8_t>(slot + 1);
-    const auto value = mg::Normalize(values[i], g_units.load(), model->rangeUm);
-    g_factory.Publish(id, value, now);
-    g_assigned.Publish(id, value, now);
+    const auto value = mg::Depth(values[i], g_units.load(), model->rangeUm);
+    g_factory.PublishDepth(id, value, now);
+    g_assigned.PublishDepth(id, value, now);
   }
   if(mg::PhysicalMetadata(model->board)) ObservePage(page,values,*model);
   g_last.store(now);
@@ -730,6 +730,9 @@ bool Connected() { return FreshConnection(); }
 bool Owns(std::uint16_t hid) {
   return Connected() && (Remapped() ? g_assigned : g_factory).Owns(hid);
 }
+float GetDepth(std::uint16_t hid) {
+  return Owns(hid) ? (Remapped() ? g_assigned : g_factory).ReadDepth(hid, GetTickCount64(), kFreshMs).value : 0.0f;
+}
 std::uint16_t Get(std::uint16_t hid) {
   return Owns(hid) ? (Remapped() ? g_assigned : g_factory)
                          .Read(hid, GetTickCount64(), kFreshMs)
@@ -794,7 +797,7 @@ RongYuanSnapshot_GetNativeBackendDescriptor() {
       &Connected,
       &Owns,
       &Get,
-      &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_assigned : g_factory).Observations(sink); }};
+      &Telemetry, nullptr, +[](halljoy::observation::Sink sink) { (Remapped() ? g_assigned : g_factory).Observations(sink); }, nullptr, &GetDepth};
   return d;
 }
 bool RongYuanSnapshot_TryRunSelfTest(int& result) noexcept {

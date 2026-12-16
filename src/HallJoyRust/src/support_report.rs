@@ -101,7 +101,7 @@ fn push_bounded<T>(window: &mut VecDeque<T>, value: T, limit: usize) -> bool {
 }
 
 impl History {
-    fn push(&mut self, line: &[u8]) -> bool {
+    pub fn push(&mut self, line: &[u8]) -> bool {
         if line.len() >= LINE_BYTES {
             return false;
         }
@@ -117,7 +117,7 @@ impl History {
         }
     }
 
-    fn emit(&self, mut write: impl FnMut(&[u8]) -> bool) -> bool {
+    pub fn emit(&self, mut write: impl FnMut(&[u8]) -> bool) -> bool {
         let mut events = self.events.iter().peekable();
         let mut states = self.states.iter().peekable();
         loop {

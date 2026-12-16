@@ -8,18 +8,45 @@ extern "C" {
 
 enum {
     HALLJOY_K4_DEPTH_PACKET_BYTES = 32,
-    HALLJOY_K4_DEPTH_MAX_PAGES = 23,
     HALLJOY_K4_DEPTH_SLOTS = 114
 };
 
-// The OS adapter owns the HID report ID byte and verifies the transport length.
-uint32_t halljoy_k4_depth_request_v1(uint32_t travel, uint8_t output[HALLJOY_K4_DEPTH_PACKET_BYTES]);
-uint32_t halljoy_k4_depth_status_v1(const uint8_t reply[HALLJOY_K4_DEPTH_PACKET_BYTES]);
-// Returns 0 for rejection, 1 for another page, or 2 for the last page.
-uint32_t halljoy_k4_depth_page_v1(const uint8_t reply[HALLJOY_K4_DEPTH_PACKET_BYTES], uint32_t index);
-// Rejected frames leave output untouched. At least count packets must be readable.
-uint32_t halljoy_k4_depth_decode_v1(const uint8_t reports[][HALLJOY_K4_DEPTH_PACKET_BYTES], uint32_t count,
+typedef enum HallJoyK4DepthResultV1 {
+    HALLJOY_K4_DEPTH_OK = 0,
+    HALLJOY_K4_DEPTH_UNVERIFIED = 1,
+    HALLJOY_K4_DEPTH_CANCELLED = 2,
+    HALLJOY_K4_DEPTH_FLUSH = 3,
+    HALLJOY_K4_DEPTH_EXCHANGE = 4,
+    HALLJOY_K4_DEPTH_STATUS = 5,
+    HALLJOY_K4_DEPTH_READ = 6,
+    HALLJOY_K4_DEPTH_FRAME_DEADLINE = 7,
+    HALLJOY_K4_DEPTH_INVALID_FRAME = 8
+} HallJoyK4DepthResultV1;
+
+// Zero-initialize for each opened handle. A failed operation revokes proof.
+typedef struct HallJoyK4DepthSessionV1 {
+    uint8_t verified;
+} HallJoyK4DepthSessionV1;
+
+// Callbacks are synchronous. The adapter verifies the report length and ID.
+typedef struct HallJoyK4DepthPortV1 {
+    void* context;
+    uint64_t (*now)(void*);
+    uint32_t (*cancelled)(void*);
+    uint32_t (*flush)(void*);
+    uint32_t (*exchange)(void*, const uint8_t*, uint8_t*);
+    uint32_t (*read)(void*, uint8_t*);
+} HallJoyK4DepthPortV1;
+
+uint32_t halljoy_k4_session_prove_v1(HallJoyK4DepthSessionV1*, const HallJoyK4DepthPortV1*);
+uint32_t halljoy_k4_session_read_v1(HallJoyK4DepthSessionV1*, const HallJoyK4DepthPortV1*,
     uint16_t output[HALLJOY_K4_DEPTH_SLOTS]);
+uint32_t halljoy_k4_session_read_depth_v2(HallJoyK4DepthSessionV1*, const HallJoyK4DepthPortV1*,
+    float output[HALLJOY_K4_DEPTH_SLOTS]);
+
+uint32_t halljoy_k4_pump_v1(HallJoyK4DepthSessionV1*, const HallJoyK4DepthPortV1*,
+    void* context, void (*publish)(void*, const float*));
+
 typedef struct HallJoyK4SparseV1 {
     uint16_t depth[HALLJOY_K4_DEPTH_SLOTS];
     uint32_t session, sequence, next_page, next_slot;

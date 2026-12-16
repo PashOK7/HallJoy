@@ -114,9 +114,9 @@ int main() {
     for (auto& event : snapshots) event.timing = observation::Timing::HostSnapshot;
     assert(Replay(snapshots, 2).touch.quality == TouchQuality::SnapshotMotion);
     auto single = Replay({Event(0, 1), Event(500, 10001), Event(0, 20001)}, 3);
-    assert(single.touch.quality == TouchQuality::SparseInterval && single.touch.sparse == 1);
+    assert(single.touch.quality == TouchQuality::SparseInterval && single.touch.sparse == 1 && Velocity(single) == 127);
     auto unknown = Replay({Event(500, 10001), Event(0, 20001)}, 2);
-    assert(unknown.touch.quality == TouchQuality::UnresolvedTiming && unknown.touch.intervalUs == 0);
+    assert(unknown.touch.quality == TouchQuality::UnresolvedTiming && unknown.touch.intervalUs == 0 && Velocity(unknown) == 127);
     auto equal = Replay({Event(0, 1), Event(100, 1001), Event(200, 1001), Event(0, 2001)}, 1);
     assert(equal.touch.quality == TouchQuality::UnresolvedTiming);
     auto gap = Replay({Event(0, 1), Event(100, 1001), Event(200, 101001), Event(0, 102001)}, 1);
@@ -149,7 +149,7 @@ int main() {
     const auto& sparse=traced.attacks[1];
     assert(sparse.touch.quality==TouchQuality::SparseInterval && sparse.motion.gap &&
         sparse.motion.priorUs==3001 && sparse.motion.startDepth==0 &&
-        sparse.touch.intervalUs==1000000 && sparse.velocity==VelocityForSpeed(500,Profile{}));
+        sparse.touch.intervalUs==1000000 && sparse.touch.speedMilli==500 && sparse.velocity==127);
     assert(sparse.motion.count==2 && sparse.motion.Point(0).depth==0 &&
         sparse.motion.Point(1).depth==500 && sparse.context.hid==4 &&
         sparse.context.source==1 && sparse.context.code==61);
@@ -185,6 +185,9 @@ int main() {
     assert(ValidTouch(absolute) && VelocityForSpeed(3999,absolute)==0 &&
         VelocityForSpeed(4000,absolute)==10 && VelocityForSpeed(45000,absolute)==56 &&
         VelocityForSpeed(180000,absolute)==115 && VelocityForSpeed(1000000000,absolute)==115);
+    const auto capped = Replay({Event(0, 1000), Event(500, 101000), Event(0, 109000)}, 1, absolute);
+    assert(capped.messages.size() == 2 && Velocity(capped) == 115 &&
+           capped.touch.quality == TouchQuality::SparseInterval && capped.touch.speedMilli == 5000);
     assert(Replay(Stroke(1000),1,absolute).messages.empty()); // No MIDI off/on-zero at the dead zone.
     assert(Velocity(Replay(Stroke(10000),1,absolute))>0);
     auto zoom=absolute;zoom.velocityAxisMaximum=1000000;

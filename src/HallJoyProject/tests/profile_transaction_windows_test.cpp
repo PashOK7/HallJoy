@@ -40,7 +40,7 @@ extern bool KeyboardSubpages_TestGamepadTesterFrameSync();
 #ifdef HALLJOY_DISABLE_MIDI
 extern bool RemapPanel_TestGamepadOnly();
 #else
-extern bool MidiSettingsPage_TestInteractions();
+extern bool MidiSettingsPage_TestInteractions(int& failedLine);
 #endif
 namespace {
 void Check(bool value, const char* reason) { if (!value) throw std::runtime_error(reason); }
@@ -388,6 +388,37 @@ bool HallJoy_RunProfileTransactionTests() {
             "legacy trigger profile did not load as single-key bindings");
         Bindings_Apply(triggerSnapshot);
         result << "trigger_multikey_append_replace_remove_persistence=PASS\n";
+
+        const auto rx = BindAction::Axis_RX_Plus;
+        BindingActions_ApplyForPad(3, rx, 7);
+        BindingActions_AppendForPad(3, rx, 9, true);
+        BindingActions_AppendForPad(3, rx, 10);
+        BindingActions_AppendForPad(3, rx, 11, true);
+        const auto ry = BindAction::Axis_RY_Plus;
+        Bindings_SetAxisPlusForPad(3, Axis::RY, 0);
+        BindingActions_AppendForPad(3, ry, 14); // Explicit standalone key, no Ctrl seed.
+        const auto checkCompound = [&](const BindingsSnapshot& restored) {
+            const auto& binding = restored.axes[3][static_cast<unsigned>(Axis::RX)];
+            const auto& standalone = restored.axes[3][static_cast<unsigned>(Axis::RY)];
+            return binding.plusHids == AxisKeys{7, 9, 10, 11} && binding.plusCompound == 0b1011 &&
+                standalone.plusHids == AxisKeys{14} && standalone.plusCompound == 0;
+        };
+        BindingsSnapshot compoundSnapshot{}, restoredCompound{};
+        Bindings_Capture(compoundSnapshot);
+        const auto compoundExport = root / L"compound-export.ini";
+        Check(SettingsIni_Save(compoundExport.c_str()) &&
+            Profile_WriteBindingsSnapshot(compoundExport.c_str(), compoundSnapshot) &&
+            Profile_PrepareIni(compoundExport.c_str(), restoredCompound) && checkCompound(restoredCompound),
+            "compound stick membership did not survive profile export");
+        Check(WritePrivateProfileStringW(L"Pad4_Axes", L"RX_Plus_Compound", L"16", compoundExport.c_str()) &&
+            !Profile_PrepareIni(compoundExport.c_str(), restoredCompound) && checkCompound(restoredCompound),
+            "compound mask referencing an empty slot was accepted or changed the snapshot");
+        const auto compoundBindings = root / L"compound-bindings.ini";
+        Check(Profile_SaveIni(compoundBindings.c_str()) &&
+            Profile_PrepareIni(compoundBindings.c_str(), restoredCompound) && checkCompound(restoredCompound),
+            "compound stick membership did not survive application bindings save");
+        Bindings_Apply(triggerSnapshot);
+        result << "compound_stick_profile_roundtrip=PASS\n";
         const auto curvePath = fs::path(AppPaths_CurvePresetsDir()) / L"Roundtrip.ini";
         fs::create_directories(curvePath.parent_path());
         Check(KeyboardProfiles::SavePreset(curvePath.wstring(), perKey), "curve preset write failed");
@@ -686,7 +717,27 @@ bool HallJoy_RunProfileTransactionTests() {
         Bindings_Apply(beforeMidiTest);
         result << "gamepad_only_remap_and_dormant_profile_roundtrip=PASS\n";
 #else
-        Check(MidiSettingsPage_TestInteractions(), "MIDI settings interaction/retained viewport test failed");
+        const auto previousMidi = halljoy::midi::Get();
+        const bool previousPads = Settings_GetVirtualGamepadsEnabled();
+        halljoy::midi::Profile midiOnly;
+        midiOnly.enabled = true;
+        midiOnly.port = L"Test output";
+        midiOnly.keys[4] = 61;
+        halljoy::midi::Apply(midiOnly);
+        Settings_SetVirtualGamepadsEnabled(false);
+        Check(GlobalProfiles_Save(L"MidiOnly"), "MIDI-only bundle save failed");
+        halljoy::midi::Apply(halljoy::midi::Profile{});
+        Settings_SetVirtualGamepadsEnabled(true);
+        Check(GlobalProfiles_Load(L"MidiOnly") && !Settings_GetVirtualGamepadsEnabled() &&
+              halljoy::midi::Get()->enabled && halljoy::midi::Get()->keys[4] == 61 &&
+              halljoy::midi::Get()->port == midiOnly.port, "MIDI-only bundle roundtrip failed");
+        halljoy::midi::Apply(*previousMidi);
+        Settings_SetVirtualGamepadsEnabled(previousPads);
+        result << "midi_only_profile_roundtrip=PASS\n";
+        int failedMidiLine = 0;
+        if (!MidiSettingsPage_TestInteractions(failedMidiLine))
+            throw std::runtime_error("MIDI settings interaction failed at midi_settings_page.cpp line " +
+                std::to_string(failedMidiLine));
         result << "midi_settings_curve_thresholds_scroll_cache_preserves_routes=PASS\n";
 #endif
         Check(halljoy::profiles::test::Run(), "game profile catalog/activation/recovery tests failed");

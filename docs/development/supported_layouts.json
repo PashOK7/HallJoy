@@ -47,10 +47,24 @@
    ]
   },
   {
+   "brand": "ATK",
+   "model": "RS6 V2",
+   "presets": [
+    "ATK RS6 + RS6 Ultra + RS6 Air ANSI"
+   ]
+  },
+  {
    "brand": "ATTACK SHARK",
    "model": "R85 HE",
    "presets": [
     "ATTACK SHARK R85 HE + R85 Ultra ANSI"
+   ]
+  },
+  {
+   "brand": "ATTACK SHARK",
+   "model": "R98 HE",
+   "presets": [
+    "ATTACK SHARK R98 GT + R98 HE + R98 Pro + R98 Ultra ANSI"
    ]
   },
   {
@@ -72,6 +86,13 @@
    "model": "AG75",
    "presets": [
     "Aula AG75 ANSI"
+   ]
+  },
+  {
+   "brand": "AULA",
+   "model": "HERO84 HE",
+   "presets": [
+    "Aula HERO84 HE ANSI"
    ]
   },
   {
@@ -118,12 +139,33 @@
    ]
   },
   {
+   "brand": "AULA",
+   "model": "WIN 68 HE",
+   "presets": [
+    "Aula WIN 68 HE Standard ANSI"
+   ]
+  },
+  {
    "brand": "Corsair",
    "model": "K70 PRO TKL",
    "presets": [
     "Corsair K70 PRO TKL ANSI",
     "Corsair K70 PRO TKL ISO",
     "Corsair K70 PRO TKL JIS"
+   ]
+  },
+  {
+   "brand": "CritHit",
+   "model": "C-LAVA 81 PRO",
+   "presets": [
+    "CritHit C-LAVA 81 PRO ANSI"
+   ]
+  },
+  {
+   "brand": "Dark Project",
+   "model": "ALU87B Gamma",
+   "presets": [
+    "Dark Project ALU87B Gamma ANSI"
    ]
   },
   {
@@ -192,6 +234,13 @@
    ]
   },
   {
+   "brand": "EPOMAKER",
+   "model": "Magcore 87",
+   "presets": [
+    "EPOMAKER Magcore 87 ANSI"
+   ]
+  },
+  {
    "brand": "Everglide",
    "model": "SU75 Pro",
    "presets": [
@@ -213,10 +262,33 @@
    ]
   },
   {
+   "brand": "GamaKay",
+   "model": "TK75 TMR",
+   "presets": [
+    "GamaKay TK75 TMR ANSI",
+    "GamaKay TK75 TMR ISO"
+   ]
+  },
+  {
    "brand": "GravaStar",
    "model": "Mercury V75",
    "presets": [
     "GravaStar Mercury V75 ANSI"
+   ]
+  },
+  {
+   "brand": "HATOR",
+   "model": "Skyfall 65 MAG Ultima 8K Wireless",
+   "presets": [
+    "HATOR Skyfall 65 MAG Ultima 8K Wireless ANSI",
+    "HATOR Skyfall 65 MAG Ultima 8K Wireless ISO"
+   ]
+  },
+  {
+   "brand": "HATOR",
+   "model": "Skyfall 80 MAG Ultra 8K",
+   "presets": [
+    "HATOR Skyfall 80 MAG Ultra 8K ANSI"
    ]
   },
   {
@@ -274,15 +346,6 @@
   },
   {
    "brand": "Keychron",
-   "model": "K3 HE",
-   "presets": [
-    "Keychron K3 HE ANSI",
-    "Keychron K3 HE ISO",
-    "Keychron K3 HE JIS"
-   ]
-  },
-  {
-   "brand": "Keychron",
    "model": "K4 HE",
    "presets": [
     "Keychron K4 HE ANSI - Imported",
@@ -317,15 +380,6 @@
   },
   {
    "brand": "Keychron",
-   "model": "Q1 HE 8K",
-   "presets": [
-    "Keychron Q1 HE 8K ANSI",
-    "Keychron Q1 HE 8K ISO",
-    "Keychron Q1 HE 8K JIS"
-   ]
-  },
-  {
-   "brand": "Keychron",
    "model": "Q12 HE",
    "presets": [
     "Keychron Q12 HE ANSI",
@@ -350,15 +404,6 @@
   },
   {
    "brand": "Keychron",
-   "model": "Q3 HE 8K",
-   "presets": [
-    "Keychron Q3 HE 8K ANSI",
-    "Keychron Q3 HE 8K ISO",
-    "Keychron Q3 HE 8K JIS"
-   ]
-  },
-  {
-   "brand": "Keychron",
    "model": "Q4 HE",
    "presets": [
     "Keychron Q4 HE ANSI"
@@ -375,25 +420,11 @@
   },
   {
    "brand": "Keychron",
-   "model": "Q5 HE 8K",
-   "presets": [
-    "Keychron Q5 HE 8K ANSI"
-   ]
-  },
-  {
-   "brand": "Keychron",
    "model": "Q6 HE",
    "presets": [
     "Keychron Q6 HE ANSI",
     "Keychron Q6 HE ISO",
     "Keychron Q6 HE JIS"
-   ]
-  },
-  {
-   "brand": "Keychron",
-   "model": "Q6 HE 8K",
-   "presets": [
-    "Keychron Q6 HE 8K ANSI"
    ]
   },
   {
@@ -444,6 +475,13 @@
    "model": "MAD68R",
    "presets": [
     "MADLIONS MAD68R ANSI"
+   ]
+  },
+  {
+   "brand": "MADLIONS",
+   "model": "NANO68 Pro",
+   "presets": [
+    "MADLIONS NANO68 Pro ANSI"
    ]
   },
   {
@@ -499,6 +537,14 @@
    "presets": [
     "MonsGeek FUN60 Pro ANSI"
    ]
+  },
+  {
+   "brand": "MonsGeek",
+   "model": "FUN60 Ultra",
+   "presets": [
+    "MonsGeek FUN60 Ultra HE ANSI"
+   ],
+   "shownAs": "Ultra HE"
   },
   {
    "brand": "MonsGeek",

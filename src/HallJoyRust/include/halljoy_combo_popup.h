@@ -57,6 +57,7 @@ void halljoy_combo_scalar_frame_v1(uint32_t start, uint32_t now, uint32_t durati
 void halljoy_combo_selection_frame_v1(uint32_t start, uint32_t now, uint32_t duration,
     float distance, int32_t direction, HallJoyComboSelectionFrame* frame);
 
+int32_t halljoy_combo_item_height_v1(int32_t anchor, int32_t configured, int32_t fallback);
 int32_t halljoy_combo_visible_rows_v1(int32_t count, int32_t limit);
 int32_t halljoy_combo_reveal_v1(int32_t top, int32_t index, int32_t rows, int32_t max_top);
 int32_t halljoy_combo_move_hot_v1(int32_t hot, int32_t selected, int32_t count, int32_t delta);
@@ -67,6 +68,12 @@ int32_t halljoy_combo_drag_v1(int32_t current, int32_t max_top,
 int32_t halljoy_combo_row_at_v1(int32_t count, int32_t top, int32_t rows, int32_t item_height, int32_t y);
 
 #ifdef __cplusplus
+uint32_t halljoy_combo_row_colors_v1(uint32_t accent, uint32_t text, bool hot,
+    bool selected, bool confirming, uint32_t* text_color);
+enum class HallJoyComboIcon : uint32_t { Save = 1, Revert, Rename, Delete };
+bool halljoy_combo_icon_draw_v1(HDC dc, const RECT* bounds, HallJoyComboIcon kind, uint32_t color);
+bool halljoy_combo_face_draw_v1(HDC dc, const RECT* bounds, uint32_t dpi,
+    const uint32_t* colors, bool hovered, bool arrow_hot, float progress);
 uint32_t halljoy_combo_face_click_v1(int32_t* pending, int32_t hit, bool down, bool dropped);
 void halljoy_combo_popup_frame_v1(uint32_t start, uint32_t now, uint32_t duration,
     int32_t start_y, int32_t target_y, float from_position, uint32_t from_alpha,

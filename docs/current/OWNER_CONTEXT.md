@@ -1,17 +1,13 @@
 # HallJoy — действующий контекст владельца
 
 [Аудит сохранности исправлений](LOST_FIXES_AUDIT_2026-11-17.md), 2026-11-17.
-Это короткий вход. Все прежние записи сохранены в
-[полной истории решений](../archive/OWNER_CONTEXT_BEFORE_CODEX_2026-10-31.md).
-История читается по модели/функции; поздние решения владельца важнее ранних аудитов.
-Не требовать повторного подтверждения записанного решения без новых данных.
-Не использовать краткое резюме для отмены не упомянутого в нём решения.
+[Полная история решений](../archive/OWNER_CONTEXT_BEFORE_CODEX_2026-10-31.md)
+читается по теме. Решения действуют и важнее старых аудитов. Уточнять лишь при новых противоречиях.
 
 ## Работа и безопасность файлов
 
-- Рабочий корень — `HallJoy-main/`; читать оба AGENTS.md. В локальной папке нет
-  `.git`; публикация идёт через отдельный очищенный клон. Не делать `git init`.
-- [Рабочая сборка](RUST_MIGRATION_STAGE1_2026-12-02.md#рабочая-сборка-на-rust) использует Rust без UAP.
+- Корень `HallJoy-main/` без `.git`. Читать оба AGENTS.md. Публикация через отдельный очищенный клон. Не делать `git init`.
+- [Сборка Rust](RUST_MIGRATION_STAGE1_2026-12-02.md) без UAP. [План](../development/RUST_MIGRATION_PLAN.md): Windows и Linux с нативным HID.
 - Общение с владельцем на русском. Обычный UI, логи, сообщения, комментарии кода,
   пользовательский README и патчноуты на английском. Исторические scoped исключения
   диагностических заголовков не расширять на обычное приложение.
@@ -19,17 +15,16 @@
   цели, не затирать чужие изменения. Перед широкими правками — проверенный бекап
   с путями, SHA-256 и способом отката. Не удалять рабочие сборки, уникальные captures
   и бекапы по возрасту. Соблюдать [структуру проекта](PROJECT_LAYOUT.md).
-- Визуал оценивает владелец. Агент проверяет код и автотесты без визуальных прогонов.
-  Программный PASS не является аппаратным тестом, измерением FPS или гарантией USB.
+- Владелец разрешил визуально сравнивать Windows и Linux. PASS не заменяет тест железа и замер FPS.
 - Главное окно не управляется игровыми нажатиями, кроме назначенных биндов,
   захвата и ввода в открытые мышью поля. Редактор имеет отдельную политику:
   [MAIN_WINDOW_KEYBOARD_POLICY](MAIN_WINDOW_KEYBOARD_POLICY.md).
 
 ## Аналог, идентификация и раскладки
 
-- Production не имитирует глубину цифровыми состояниями, длительностью удержания,
-  цифровым отпусканием и fallback-кривыми. Синтетика — только в явно изолированных
-  автотестах. Отсутствующий источник не заменять скрытой симуляцией.
+- Для аналога важен живой ход каждой клавиши по USB. Тип датчика любой.
+- Синтетика хода (цифровые события, время удержания, fallback-кривые) допустима
+  только в изолированных автотестах.
 - Для рассматриваемых Keychron HE согласован путь кастомной прошивки по исходникам
   Keychron и FAR AnalogSense, а не универсальный бинарный патчер. Аналог считается
   обеспеченным этим путём; добавление геометрии не блокировать повторным поиском
@@ -123,11 +118,9 @@
 ## Текущий baseline и отложенные направления
 
 Публикация по локальной записи: [1.6.19.1](RELEASE_1.6.19.1_PUBLICATION_2026-12-02.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
-[MIDI M2](MIDI_M2_TOUCH_2026-11-15.md), [настройки](MIDI_SETTINGS_UI_2026-11-15.md): отдельная вкладка с живым графиком при MIDI on. Default: 1 pad, MIDI off. Musical gate open.
-2026-11-15: владелец запросил обычный тестовый EXE и следующий релиз без MIDI.
-Код MIDI доступен для разработки с /p:HallJoyMidi=true. Обычная сборка оставляет
-данные прежних MIDI-профилей для совместимости. GitHub-релиз после ручной проверки
-владельца. [Состояние MIDI](../development/MIDI_ROADMAP.md).
+2026-12-16 [1.7.0 prep](RELEASE_1.7.0_PREPARATION_2026-12-16.md) MIDI optional. Owner reviewed the latest Windows build.
+[CritHit C-LAVA 81 PRO](CRITHIT_C_LAVA_81_PRO_2026-12-16.md) USB 19F5:9054 Supported, подтверждена в игре.
+1.7 includes [Ctrl groups](AXIS_MULTIKEY_2026-10-09.md) from #18. Leave #15, #17 and #18 open.
 
 K4 HJO — нативный Rust и onboard. [История маршрутов](K4_UAP_MODE_2026-12-02.md).
 Встроенный pad исчезает вне HallJoy. Постоянный pad не согласован.
@@ -148,6 +141,9 @@ Wired ANSI 1.19.7. Обратный отклик после кривой; Roblox
 [K70 PRO TKL](CORSAIR_K70_PRO_TKL_2026-11-07.md): Supported USB 1.12.54; ISO log34 confirmed.
 
 Рабочий порядок: [AGENT_WORKFLOW](../development/AGENT_WORKFLOW.md).
+
+[R98 HE](ATTACK_SHARK_R98HE_2026-12-05.md): 3743 USB ANSI Supported.
+[5075 V3 HE](AKKO_5075_V3_HE_2026-12-05.md): 2807 USB ANSI Experimental.
 
 [R82 HE](ATTACK_SHARK_R82HE_LOG27_2026-10-31.md): Experimental, discovery rev2, ретест pending. [Redragon](REDRAGON_TESTER_FEEDBACK_2026-10-31.md): K552-M ISO/K686BG-RGB Supported, Sheet/build PASS.
 
@@ -171,8 +167,7 @@ board 2466 ждёт проверки.
 2026-11-16 [NJ98 RF rev8](KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md): late pages applied; vendor10ms command handoff restored. RF retest pending; USB confirmed.
 
 [IPI Flash 75 PRO / Gemini Seven-Star](IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md):
-Supported USB 1CA6:1A10, board 001A0010, 82-key ANSI auto-layout. Лог и проверки
-каталога, таблицы и образа сохранены в отчёте.
+Supported USB 1CA6:1A10, board 001A0010, 82-key ANSI auto-layout.
 
 2026-11-13 [ARDOR Viper](ARDOR_VIPER_2026-11-13.md): raw82-channel0x23
 trial replaces lossy events. Tester confirmed operation 11-15. ANSI auto-layout
@@ -201,10 +196,18 @@ mode and restore only owned changes. Main!C548 yellow, tester log pending.
 
 [FUN68 / AK980](FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md): 3091 Supported; 2811 yellow; 8043 incomplete.
 
-2026-12-02 [AULA WIN68 Standard](../protocols/AULA_WIN60HE_STANDARD_PROTOCOL.md):
-USB `2E3C:C365` experimental, C156 yellow, hardware retest pending.
+2026-12-05 [AULA WIN68 Standard](../protocols/AULA_WIN60HE_STANDARD_PROTOCOL.md):
+`2E3C:C365` USB SI2828 ANSI Supported. Sheet C156 verified green.
 
 [Akko MOD68](AKKO_MOD68_3163_2026-12-02.md): 3163 USB ANSI Supported, Main!C43 green.
 
+[K3 HE и Q HE 8K](KEYCHRON_COMPOUND_LAYOUTS.md): Experimental, low quality expected.
+
 2026-12-02 [1.6.19](RELEASE_1.6.19_PUBLICATION_2026-12-02.md): published; EXE 4224267b; CPU90%.
 2026-12-02 [1.6.19.1](RELEASE_1.6.19.1_PUBLICATION_2026-12-02.md): published; EXE 623d1586; CPU90%.
+
+[Magcore 87](EPOMAKER_MAGCORE_87_2026-12-09.md): USB ANSI Supported.
+
+ALU87B Gamma + HATOR Skyfall 80 MAG Ultra 8K ANSI USB Supported.
+[Otiim](REDRAGON_OTIIM_K729_2026-12-14.md), [HS65](EVOFOX_RONIN_HS65_3934_2026-12-16.md) USB Experimental.
+Sheet 2026-12-14 — Fire Phoenix BK-X68 USB No firmware, [ATK RS6 V2](ATK_RS6_V2_2026-12-12.md) USB ANSI Supported, [TK75 TMR](GAMAKAY_2026-10-23.md) 4226 ANSI USB + 2.4 GHz Supported.

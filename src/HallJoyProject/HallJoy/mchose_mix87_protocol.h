@@ -1,4 +1,5 @@
 #pragma once
+#include "analog_depth_rust.h"
 #include <array>
 #include <algorithm>
 #include <cstdint>
@@ -71,7 +72,7 @@ inline std::uint16_t DepthMilli(unsigned raw, unsigned maximum) noexcept {
     return maximum ? static_cast<std::uint16_t>((raw * 1000u + maximum / 2) / maximum) : 0;
 #endif
 }
-struct Sample {unsigned hid=0;std::uint16_t milli=0;};
+struct Sample {unsigned hid=0;std::uint16_t milli=0;float depth=0.0f;};
 // Mix87 III 1.22 (fingerprinted) has only 341; other Mix87 III versions and
 // the other ARM boards are not version-bound and some keep the switch table in
 // RAM, so they accept the plausible range used for the RISC-V family.
@@ -80,7 +81,7 @@ inline bool Decode(const Report& p,const std::array<bool,256>& allowed,Sample& s
     const auto hid=Hid(p[1],p[2],p[3]);
     const auto [depth, maximum] = DepthFields(p);
     if(!hid || !allowed[hid] || (exact341?maximum!=341:(maximum<200 || maximum>600)) || depth>maximum)return false;
-    s={hid,DepthMilli(depth, maximum)};return true;
+    s={hid,DepthMilli(depth, maximum),halljoy_depth_ratio(depth,maximum)};return true;
 }
 // Other M HUB ARM boards on the Mix87 III design (2026-10-02 review of each
 // official image: same 55/AA dispatcher, 03 (31-byte reply), E0 flash read,

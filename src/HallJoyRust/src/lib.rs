@@ -1,70 +1,129 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod addressed;
+mod addressed_schedule;
 mod aula;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod w669;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod vendor_hid;
+#[cfg(any(windows, test))]
+mod button_threshold_ui;
 mod corsair;
-#[cfg(any(windows, test))]
-mod combo_popup;
-#[cfg(any(windows, test))]
-mod curve_graph;
+mod k70_session;
+mod vanguard_session;
+pub mod combo_popup;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod configuration_bindings;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod configuration_layout;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod curve_graph;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod curve_history;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod curve_presets;
 mod driveall;
 mod drunkdeer;
 mod ffi;
-mod game_profiles;
+pub mod game_profiles;
 mod hex80;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+mod rs6;
+#[cfg(any(windows, test))]
+mod backend_lifecycle;
+#[cfg(any(windows, test))]
+mod hid_discovery;
 mod hid_claims;
 mod hid_session;
+pub mod hid_registry;
 mod input_shortcuts;
 #[cfg(windows)]
 mod keyboard_hook;
-#[cfg(any(windows, test))]
-mod keyboard_window_layout;
-#[cfg(any(windows, test))]
-mod keyboard_paint;
+pub mod keyboard_window_layout;
+pub mod window_placement;
+pub mod keyboard_paint;
+pub mod preview_glow;
 pub mod keychron;
-mod keychron_depth;
+pub mod keychron_depth;
+mod keychron_round;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod keychron_hid;
 mod logitech;
+#[path = "magcore87_hid.rs"]
+pub mod magcore87;
 mod madlions;
+#[cfg(feature = "portable-hid-catalog")]
+pub use madlions::session as madlions_hid;
 mod mchose;
 mod melgeek;
 mod midi;
+pub mod midi_settings;
+pub mod output_plan;
+#[cfg(feature = "portable-hid-catalog")]
+pub use midi::desktop as midi_desktop;
 mod midi_performance;
 mod midi_delivery;
 #[cfg(windows)]
 mod winmm_midi;
 mod neo65;
-mod nuphy;
-mod overlay_http;
-#[cfg(any(windows, test))]
-mod overlay_palette;
-mod overlay_state;
-#[cfg(any(windows, test))]
-mod page_controls;
-#[cfg(any(windows, test))]
-mod page_scroll;
-#[cfg(any(windows, test))]
-mod profile_strip;
-mod profile_storage;
-mod razer;
-mod rongyuan;
+#[cfg(feature = "portable-hid-catalog")]
+pub use neo65::session as neo65_hid;
+pub mod mouse_preview;
+pub mod mouse_speed;
+pub mod mouse_wheel;
+pub mod nuphy;
+pub mod open_air75;
+pub mod overlay_http;
+pub mod overlay_palette;
+pub mod editor_canvas;
+pub mod overlay_state;
+pub mod page_controls;
+pub mod page_scroll;
+pub mod language;
+pub mod profile_strip;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod gamepad_profile;
+pub mod profile_storage;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod profile_catalog;
+pub mod profiles_page;
+pub mod profile_files;
+pub mod razer;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod remap_drop;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod remap_index;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod remap_edit;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod remap_scene;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod settings_pages;
+pub mod remap_layout;
+pub mod remap_icons;
+pub mod rongyuan;
 pub mod runtime_command;
 mod sayo;
 mod sparklink;
 mod steelseries;
-mod support_report;
+pub mod support_report;
+pub mod support_banner_layout;
 mod system_input;
-#[cfg(any(windows, test))]
-mod tab_transition;
-mod tray;
+pub mod tab_transition;
+pub mod tester_view;
+pub mod tray;
 mod vigem_delivery;
 mod vigem_transport;
-mod wooting;
+pub mod wooting;
 #[cfg(windows)]
 mod windows_host;
 #[cfg(windows)]
 mod windows_hid_io;
-#[cfg(any(windows, test))]
-mod ui_scene;
+pub mod ui_scene;
+pub mod ui_palette;
+mod ui_raster;
+pub mod ui_text;
 #[cfg(windows)]
 mod windows_ui_preview;
 #[cfg(windows)]
@@ -88,14 +147,32 @@ pub const BUTTON_COUNT: usize = 15;
 pub const SIDE_COUNT: usize = AXIS_COUNT * 2 + 2;
 pub const ACTION_COUNT: usize = SIDE_COUNT + BUTTON_COUNT;
 pub const SIDE_CAPACITY: usize = 8;
+/// Private ABI: keep membership and HID together when compacting a side.
+pub const COMPOUND_KEY: u16 = 0x8000;
+pub fn side_hid(slot: u16) -> u16 { slot & !COMPOUND_KEY }
+pub fn side_contains(side: &[u16; SIDE_CAPACITY], hid: u16) -> bool {
+    side.iter().any(|&v| side_hid(v) == hid)
+}
 pub const MASK_CHUNKS: usize = KEY_COUNT.div_ceil(u64::BITS as usize);
 pub const DEFAULT_BUTTON_THRESHOLD: f32 = 0.1;
 
 pub type Depths = [f32; KEY_COUNT];
 
+#[unsafe(no_mangle)]
+pub extern "C" fn calibrated_depth(raw: u32, low: u16, high: u16) -> f32 {
+    halljoy_depth_ratio(raw.saturating_sub(u32::from(low)), u32::from(high.saturating_sub(low)))
+}
+
+/// Scale a device's native reading without quantizing its travel.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_depth_ratio(raw: u32, full: u32) -> f32 {
+    if full == 0 { 0.0 } else { raw.min(full) as f32 / full as f32 }
+}
+
 #[repr(C)]
 pub struct Configuration {
     /// Axis sides in LX, LY, RX, RY order, minus then plus, followed by LT and RT.
+    /// A stick direction or trigger may set bit 15 on each compound group member.
     pub sides: [[u16; SIDE_CAPACITY]; SIDE_COUNT],
     pub button_masks: [[u64; MASK_CHUNKS]; BUTTON_COUNT],
     pub snappy_joystick: u8,
@@ -126,7 +203,7 @@ pub struct State {
 }
 
 #[repr(C)]
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
     pub buttons: u64,
     pub axes: [i16; AXIS_COUNT],
@@ -149,29 +226,45 @@ impl Input<'_> {
         self.action_filtered[action].unwrap_or(self.filtered)[key]
     }
 
-    fn strongest(&self, keys: &[u16; SIDE_CAPACITY], action: usize) -> f32 {
-        let mut depths = keys
-            .iter()
-            .copied()
-            .filter(|&key| key != 0)
-            .map(|key| self.depth(usize::from(key), action));
-        let first = depths.next().unwrap_or(0.0);
-        depths.fold(
-            first,
-            |strongest, depth| {
-                if strongest < depth { depth } else { strongest }
-            },
-        )
-    }
+
 }
 
 pub fn build_frame(config: &Configuration, input: &Input<'_>, state: &mut State) -> Frame {
+    build_frame_from(config, state, |key, action| input.depth(key, action),
+        input.button_thresholds, input.mouse.as_ref())
+}
+
+fn build_frame_from(
+    config: &Configuration,
+    state: &mut State,
+    depth: impl Fn(usize, usize) -> f32,
+    thresholds: &Depths,
+    mouse: Option<&Mouse>,
+) -> Frame {
+    let strongest = |action: usize| {
+        let mut strongest = None;
+        let mut sum = 0.0;
+        let mut members = 0;
+        for &encoded in &config.sides[action] {
+            let key = usize::from(side_hid(encoded));
+            if key == 0 || key >= KEY_COUNT { continue; }
+            let value = depth(key, action);
+            if encoded & COMPOUND_KEY != 0 {
+                sum += finite_or_zero(value).clamp(0.0, 1.0);
+                members += 1;
+            } else if strongest.is_none_or(|old| old < value) {
+                strongest = Some(value);
+            }
+        }
+        let independent = strongest.unwrap_or(0.0);
+        if members == 0 { independent } else { (sum / members as f32).max(independent) }
+    };
     let mut axes = core::array::from_fn(|axis| {
-        let minus = input.strongest(&config.sides[axis * 2], axis * 2);
-        let plus = input.strongest(&config.sides[axis * 2 + 1], axis * 2 + 1);
+        let minus = strongest(axis * 2);
+        let plus = strongest(axis * 2 + 1);
         stick(resolve_axis(axis, minus, plus, config, state))
     });
-    if let Some(mouse) = &input.mouse {
+    if let Some(mouse) = mouse {
         let first_axis = if mouse.right_stick { 2 } else { 0 };
         for (axis, value) in axes[first_axis..first_axis + 2].iter_mut().zip(mouse.axes) {
             *axis = merge_mouse(*axis, value);
@@ -180,12 +273,12 @@ pub fn build_frame(config: &Configuration, input: &Input<'_>, state: &mut State)
 
     let triggers = core::array::from_fn(|trigger| {
         let side = AXIS_COUNT * 2 + trigger;
-        (finite_or_zero(input.strongest(&config.sides[side], side)).clamp(0.0, 1.0) * 255.0).round()
+        (finite_or_zero(strongest(side)).clamp(0.0, 1.0) * 255.0).round()
             as u8
     });
     let mut buttons = 0;
     for (button, mask) in config.button_masks.iter().enumerate() {
-        if button_pressed(mask, input, SIDE_COUNT + button) {
+        if button_pressed(mask, &depth, thresholds, SIDE_COUNT + button) {
             buttons |= 1 << button;
         }
     }
@@ -196,13 +289,18 @@ pub fn build_frame(config: &Configuration, input: &Input<'_>, state: &mut State)
     }
 }
 
-fn button_pressed(mask: &[u64; MASK_CHUNKS], input: &Input<'_>, action: usize) -> bool {
+fn button_pressed(
+    mask: &[u64; MASK_CHUNKS],
+    depth: &impl Fn(usize, usize) -> f32,
+    thresholds: &Depths,
+    action: usize,
+) -> bool {
     for (chunk, mut bits) in mask.iter().copied().enumerate() {
         while bits != 0 {
             let key = chunk * u64::BITS as usize + bits.trailing_zeros() as usize;
             bits &= bits - 1;
-            if let Some(&threshold) = input.button_thresholds.get(key) {
-                let depth = input.depth(key, action);
+            if let Some(&threshold) = thresholds.get(key) {
+                let depth = depth(key, action);
                 if depth.is_finite() && depth >= normalize_button_threshold(threshold) {
                     return true;
                 }

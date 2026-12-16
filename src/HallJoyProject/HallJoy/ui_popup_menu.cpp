@@ -67,12 +67,20 @@ void Paint(HWND h, State* st, HDC target) {
             text.left += icon + S(h, 8);
         }
         if (!item.detail.empty()) {
-            RECT detail = text;
-            SetTextColor(dc, hot ? RGB(222, 228, 240) : UiTheme::Color_TextMuted());
-            DrawTextW(dc, item.detail.c_str(), -1, &detail, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             RECT measure{ 0, 0, 0, 0 };
             DrawTextW(dc, item.detail.c_str(), -1, &measure, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
-            text.right = std::max(text.left, text.right - (measure.right - measure.left) - S(h, 16));
+            RECT labelMeasure{};
+            DrawTextW(dc, item.text.c_str(), -1, &labelMeasure, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            const int gap = S(h, 16);
+            const int room = std::max(0L, text.right - text.left - gap);
+            const int desired = measure.right - measure.left;
+            const int detailWidth = static_cast<int>(labelMeasure.right) + desired <= room
+                ? desired : std::min(desired, room / 2);
+            RECT detail = text;
+            detail.left = detail.right - detailWidth;
+            SetTextColor(dc, hot ? RGB(222, 228, 240) : UiTheme::Color_TextMuted());
+            DrawTextW(dc, item.detail.c_str(), -1, &detail, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            text.right = std::max(text.left, detail.left - gap);
         }
         SetTextColor(dc, !item.enabled ? UiTheme::Color_TextMuted() : UiTheme::Color_Text());
         DrawTextW(dc, item.text.c_str(), -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -174,7 +182,7 @@ UINT Track(HWND owner, const std::vector<Item>& items, POINT anchor) {
     MONITORINFO mi{ sizeof(mi) };
     GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &mi);
     const RECT work = mi.rcWork;
-    width = std::min(width, std::min<int>(S(h, 560), work.right - work.left));
+    width = std::min<int>(width, work.right - work.left);
     for (auto& row : st.rows) row.right = width - 1;
     const int height = std::min<int>(st.contentHeight, work.bottom - work.top);
     int x = std::clamp<int>(anchor.x, work.left, work.right - width);

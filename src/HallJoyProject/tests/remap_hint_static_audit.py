@@ -14,7 +14,10 @@ for guard in ("BINDINGS_MAX_GAMEPADS", "Bindings_GetAxisForPad", "Bindings_GetTr
     assert guard in hint, guard
 assert "Remap_StopBindingHint(hPanel, st);" in source[source.index("static LRESULT CALLBACK IconSubclassProc"):]
 assert "msg == WM_MOUSEWHEEL || msg == WM_VSCROLL || msg == WM_CANCELMODE" in source
-assert "case WM_SHOWWINDOW:\n        if (!wParam) Remap_StopBindingHint" in source
+visibility = source.split("case WM_SHOWWINDOW:", 1)[1].split("case WM_LBUTTONDOWN:", 1)[0]
+hide = visibility.split("if (!wParam)", 1)[1].split("if (st && wParam)", 1)[0]
+assert "Remap_StopBindingHint(hWnd, st);" in hide
+assert "if (st && (st->dragging || st->landing.hid)) StopAllPanelAnim_Immediate(hWnd, st);" in hide
 assert "case WM_DESTROY:\n        Remap_StopBindingHint" in source
 click = keys[keys.index("if (msg == WM_LBUTTONUP && g_activeSubTab == 0"):]
 assert click.index("DefSubclassProc(") < click.index("RemapPanel_ShowBindingHint(")

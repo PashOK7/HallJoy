@@ -2,9 +2,9 @@
 #[derive(Clone, Copy, Default)]
 pub struct Reading {
     adc: u16,
-    travel: u16,
+    pub(crate) travel: u16,
     status: u16,
-    milli: u16,
+    pub(crate) milli: u16,
 }
 
 #[unsafe(no_mangle)]
@@ -27,6 +27,11 @@ pub unsafe extern "C" fn halljoy_hex80_payload(
     } else {
         -1
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_hex80_depth(raw: u16, maximum: u16, deadzone: u16) -> f32 {
+    crate::calibrated_depth(raw.into(), deadzone, maximum)
 }
 
 #[unsafe(no_mangle)]
@@ -110,4 +115,78 @@ mod tests {
         });
         assert_eq!(output[0].milli, 501);
     }
+}
+
+// A missed chunk invalidates sweep statistics. Only consecutive misses
+// terminate a session, including failures that straddle a sweep boundary.
+#[repr(u8)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Sweep {
+    Cancelled,
+    Complete,
+    Partial,
+    Lost,
+}
+
+pub(crate) fn sweep<E>(
+    slots: usize,
+    failures: &mut u8,
+    mut chunk: impl FnMut(usize, u8, u32) -> Result<Option<bool>, E>,
+) -> Result<Sweep, E> {
+    if !(1..=256).contains(&slots) { return Ok(Sweep::Lost); }
+    let mut result = Sweep::Complete;
+    for offset in (0..slots).step_by(4) {
+        let count = (slots - offset).min(4) as u8;
+        match chunk(offset, count, 30)? {
+            None => return Ok(Sweep::Cancelled),
+            Some(true) => *failures = 0,
+            Some(false) => {
+                result = Sweep::Partial;
+                *failures = failures.saturating_add(1);
+                if *failures >= 8 { return Ok(Sweep::Lost); }
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_hex_sweep_v1(
+    slots: usize,
+    failures: &mut u8,
+    context: *mut std::ffi::c_void,
+    poll: extern "C" fn(*mut std::ffi::c_void, u16, u8, u32) -> i32,
+) -> u8 {
+    let Ok(result) = sweep::<std::convert::Infallible>(slots, failures, |offset, count, timeout| {
+        Ok(match poll(context, offset as u16, count, timeout) {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        })
+    });
+    result as u8
+}
+
+#[test]
+fn hex_sweep_handles_short_tail_cancel_and_lost_pages_across_rounds() {
+    let mut misses = 0;
+    let mut chunks = Vec::new();
+    let result = sweep::<()>(75, &mut misses, |offset, count, timeout| {
+        chunks.push((offset, count, timeout));
+        Ok(Some(offset < 48))
+    });
+    assert_eq!(result, Ok(Sweep::Partial));
+    assert_eq!(chunks.len(), 19);
+    assert_eq!(chunks.last(), Some(&(72, 3, 30)));
+    assert_eq!(misses, 7);
+    assert_eq!(sweep::<()>(75, &mut misses, |offset, _, _| {
+        assert_eq!(offset, 0);
+        Ok(Some(false))
+    }), Ok(Sweep::Lost));
+    assert_eq!(sweep::<()>(80, &mut misses, |offset, _, _| {
+        assert!(offset <= 4);
+        Ok((offset == 0).then_some(true))
+    }), Ok(Sweep::Cancelled));
+    assert_eq!(misses, 0);
+    assert_eq!(sweep::<()>(80, &mut misses, |_, _, _| Ok(Some(true))), Ok(Sweep::Complete));
 }

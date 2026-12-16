@@ -20,6 +20,21 @@
 #include "stability_trace.h"
 #if defined(HALLJOY_RUST_MAPPING)
 #include "halljoy_profile_storage.h"
+#include "ui_language.h"
+
+extern "C" unsigned halljoy_startup_language_v1(const wchar_t (&tag)[LOCALE_NAME_MAX_LENGTH]);
+
+static bool SelectFirstLanguage(const std::wstring& path) {
+    wchar_t saved[32]{};
+    if (!path.empty() && GetPrivateProfileStringW(L"Window", L"Language", L"", saved,
+            static_cast<DWORD>(std::size(saved)), path.c_str())) return false;
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
+    static_assert(LOCALE_NAME_MAX_LENGTH == 85);
+    const auto language = GetUserDefaultUILanguage();
+    if (language) LCIDToLocaleName(MAKELCID(language, SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0);
+    using namespace halljoy::ui_language;
+    return Set(static_cast<Language>(halljoy_startup_language_v1(locale)));
+}
 #endif
 
 namespace fs = std::filesystem;
@@ -104,6 +119,7 @@ namespace
 static bool PersistActiveProfile(const wchar_t* settingsIniPath, const std::wstring& name)
 {
     if (!settingsIniPath || !*settingsIniPath) return false;
+    SettingsIni_WaitForAutosave();
     ActiveProfileSaveContext context{ settingsIniPath, name.c_str() };
     const auto result = IniUtil_SaveAtomic(
         settingsIniPath,
@@ -445,8 +461,20 @@ ProfileStartupResult GlobalProfiles_InitializeStartup() {
         halljoy::perf::Mark("profiles.prepared");
         if (prepared && SettingsIni_Load(settings.c_str())) {
             halljoy::perf::Mark("profiles.settings_loaded");
-            halljoy::profile_runtime::CommitLease commit;
-            if (commit) { apply(); halljoy::perf::Mark("profiles.applied"); return result; }
+            const bool applied = [&] {
+                halljoy::profile_runtime::CommitLease commit;
+                if (!commit) return false;
+                apply();
+                return true;
+            }();
+            if (applied) {
+                halljoy::perf::Mark("profiles.applied");
+#if defined(HALLJOY_RUST_MAPPING)
+                if (SelectFirstLanguage(settings) && !SettingsIni_SaveWindow(settings.c_str()))
+                    StabilityTrace_WriteCritical(L"WARN", L"settings", L"language.initial_save_failed");
+#endif
+                return result;
+            }
         }
     }
 
@@ -508,6 +536,9 @@ ProfileStartupResult GlobalProfiles_InitializeStartup() {
     }
 #endif
     if (!source.empty()) SettingsIni_Load(source.c_str());
+#if defined(HALLJOY_RUST_MAPPING)
+    SelectFirstLanguage(source);
+#endif
     Bindings_Apply(bindings);
     GlobalProfiles_SetActiveName(L"Default");
     GlobalProfiles_SetDirty(false);

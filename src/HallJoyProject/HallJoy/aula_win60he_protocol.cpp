@@ -254,6 +254,9 @@ bool DecodeSyncInfo(const FrameView& frame, SyncInfo* out) noexcept
         out->buildLabel[i] =
             static_cast<char>(p[kSyncBuildDescriptorOffset + i]);
 
+    // GK8440 identifies itself by the board field. The exact-board policy
+    // still requires the matched USB pair and sync envelope.
+    if (out->boardId == 0x02040101u) return true;
     return out->appVersion[0] == 'A' && out->appVersion[1] == 'p' &&
         out->appVersion[2] == 'p' && out->appVersion[3] == ' ' &&
         out->appVersion[4] == 'V' && out->buildLabel[0] != '\0';
@@ -436,7 +439,7 @@ bool IsExpectedAulaWin60HeMaxFirmware(const SyncInfo& sync) noexcept
 
 namespace
 {
-bool HasStructured6x21SyncDescriptors(const SyncInfo& sync) noexcept
+bool HasStructured6x21SyncDescriptors(const SyncInfo& sync, bool requireLabels = true) noexcept
 {
     const auto printableAscii = [](const char* text, std::size_t bytes) noexcept {
         bool meaningful = false;
@@ -458,11 +461,11 @@ bool HasStructured6x21SyncDescriptors(const SyncInfo& sync) noexcept
         sync.rawPayload[kSyncAppLengthOffset] == kSyncDescriptorBytes &&
         sync.rawPayload[kSyncBuildLengthOffset] == kSyncDescriptorBytes &&
         sync.rawPayload[kSyncTrailerOffset] == 0xFFu &&
-        sync.appVersion[0] == 'A' && sync.appVersion[1] == 'p' &&
+        (!requireLabels || (sync.appVersion[0] == 'A' && sync.appVersion[1] == 'p' &&
         sync.appVersion[2] == 'p' && sync.appVersion[3] == ' ' &&
         sync.appVersion[4] == 'V' &&
         printableAscii(sync.appVersion.data(), kSyncAppVersionBytes) &&
-        printableAscii(sync.buildLabel.data(), kSyncBuildLabelBytes);
+        printableAscii(sync.buildLabel.data(), kSyncBuildLabelBytes)));
 }
 }
 
@@ -475,7 +478,7 @@ bool IsExactKnownBoard6x21Firmware(
     // protocol signature: the physical V75 reports 00/04/00 while Aula reports
     // C0/01/00. Do not pin unknown semantics across exact known models.
     return expectedBoardId != 0u && sync.boardId == expectedBoardId &&
-        HasStructured6x21SyncDescriptors(sync);
+        HasStructured6x21SyncDescriptors(sync, expectedBoardId != 0x02040101u);
 }
 
 bool IsAula6x21FamilyFirmware(const SyncInfo& sync) noexcept

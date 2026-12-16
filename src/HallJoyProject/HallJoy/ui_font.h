@@ -12,6 +12,30 @@
 #include <mutex>
 #include <tuple>
 #include "ui_language.h"
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_ui_caption.h"
+
+struct UiCaptionFont {
+    int32_t em = 0;
+    int32_t weight = 0;
+
+    explicit operator bool() const { return em != 0; }
+};
+
+// Keep the actual Windows fallback for bitmap, linked, or explicitly styled fonts.
+inline UiCaptionFont UiRustCaptionFont(HDC dc) {
+    LOGFONTW spec{};
+    const auto selected = GetCurrentObject(dc, OBJ_FONT);
+    if (!selected || !GetObjectW(selected, sizeof(spec), &spec) ||
+        spec.lfHeight >= 0 || spec.lfWidth != 0 || spec.lfItalic || spec.lfUnderline ||
+        spec.lfStrikeOut || spec.lfEscapement != 0 || spec.lfOrientation != 0 ||
+        (spec.lfWeight != FW_NORMAL && spec.lfWeight != FW_BOLD)) return {};
+    wchar_t family[LF_FACESIZE]{};
+    if (!GetTextFaceW(dc, ARRAYSIZE(family), family) || wcscmp(family, L"Segoe UI") != 0)
+        return {};
+    return {-spec.lfHeight, spec.lfWeight};
+}
+#endif
 
 // Only request system-installed fonts by name. Never embed, copy or download
 // Windows font files. See docs/development/INTERFACE_LANGUAGES.md.
@@ -45,7 +69,7 @@ inline const wchar_t* UiFontFamily() {
     return i >= 0 && installed[i] ? names[i] : L"Segoe UI";
 }
 inline HFONT UiLocaleFont(HFONT original, unsigned dpi = 96) {
-    if (!original) original = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+    if (!original) original = static_cast<HFONT>(GetStockObject(SYSTEM_FONT));
     if (!UiUsesLocaleFont()) return original;
     LOGFONTW font{};
     if (!GetObjectW(original, sizeof(font), &font)) return original;

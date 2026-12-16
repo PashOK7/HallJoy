@@ -5,6 +5,19 @@
 
 namespace halljoy::window_placement {
 struct Rect { int x, y, w, h; };
+#if defined(HALLJOY_RUST_MAPPING)
+static_assert(sizeof(Rect) == 16);
+extern "C" Rect halljoy_window_fit_v1(Rect, const Rect*, std::size_t);
+extern "C" int halljoy_window_scale_v1(int, int, int);
+inline Rect Fit(Rect r, const std::vector<Rect>& workAreas)
+{
+    return halljoy_window_fit_v1(r, workAreas.data(), workAreas.size());
+}
+inline int ScaleSize(int value, int oldDpi, int dpi)
+{
+    return halljoy_window_scale_v1(value, oldDpi, dpi);
+}
+#else
 inline Rect Fit(Rect r, const std::vector<Rect>& workAreas)
 {
     if (workAreas.empty()) return r;
@@ -34,4 +47,5 @@ inline int ScaleSize(int value, int oldDpi, int dpi)
     if (oldDpi < 48 || oldDpi > 768 || dpi < 48 || dpi > 768) return value;
     return static_cast<int>(std::clamp<std::int64_t>((std::int64_t(value) * dpi + oldDpi / 2) / oldDpi, 1, 10000));
 }
+#endif
 }

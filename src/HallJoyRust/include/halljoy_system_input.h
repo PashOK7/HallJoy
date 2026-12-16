@@ -11,7 +11,7 @@ struct InputPredicate {
 
 struct InputReader {
     void* context;
-    std::uint32_t (*read)(void*, std::uint32_t);
+    float (*read)(void*, std::uint32_t);
 };
 
 struct Shortcuts {
@@ -20,7 +20,7 @@ struct Shortcuts {
 };
 static_assert(sizeof(Shortcuts) == 1548);
 
-inline constexpr std::size_t ShortcutActions = 19;
+inline constexpr std::size_t ShortcutActions = 20;
 inline constexpr std::size_t AnalogKeyCapacity = 228;
 inline constexpr std::size_t FiredCapacity = 4;
 enum class ShortcutControl : std::uint32_t { Seed = 1, ResetAnalog, BeginCapture, CancelCapture, TakeCapture };
@@ -35,7 +35,7 @@ extern "C" std::uint32_t halljoy_shortcut_resume_observation_v1(const Shortcuts*
     std::uint32_t, bool, InputPredicate) noexcept;
 extern "C" std::size_t halljoy_shortcut_analog_keys_v1(const Shortcuts*, const std::uint32_t*,
     std::uint8_t (*)[AnalogKeyCapacity]) noexcept;
-extern "C" std::size_t halljoy_shortcut_poll_v1(Shortcuts*, const std::uint32_t*, InputPredicate,
+extern "C" std::size_t halljoy_shortcut_poll_v2(Shortcuts*, const std::uint32_t*, InputPredicate,
     InputPredicate, InputReader, std::uint8_t (*)[FiredCapacity]) noexcept;
 
 inline constexpr std::size_t PressRouteCount = 0x484;

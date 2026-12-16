@@ -114,6 +114,13 @@ public:
         return value;
     }
 
+    float GetDepth(std::uint16_t code) const {
+        float value = 0.0f;
+        const auto sources = sources_.load();
+        for (const auto& source : *sources) value = std::max(value, source->session.GetDepth(code));
+        return value;
+    }
+
     void Observe(halljoy::observation::Sink sink) const {
         const auto sources = sources_.load();
         for (const auto& source : *sources) source->session.Observe(sink);

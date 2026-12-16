@@ -109,7 +109,7 @@ def main() -> int:
     require("AddressedAnalog_PrepareProtocolRouting" not in app and
             "AddressedAnalog_Start" not in app,
             "production startup bypasses the central catalog")
-    require("NativeAnalogBackends_ReadMilli" in core,
+    require("NativeAnalogBackends_ReadDepth" in core,
             "common analogue read path bypasses the central catalog")
     require("RealtimeLoop_NotifyInputChanged" in backend,
             "Addressed publications do not wake the common realtime path")

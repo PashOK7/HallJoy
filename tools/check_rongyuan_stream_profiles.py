@@ -73,6 +73,177 @@ def check_client_evidence(m, key):
     assert header_row(m, m['matrix']) in header, key
 from akko_5075_v5_profiles import checked_akko5075_profiles
 profiles.extend(checked_akko5075_profiles())
+akko_v3 = json.loads((DATA/'akko-5075-v3-he.json').read_bytes())
+akko_v3_matrix = json.loads((DATA/'akko-5075-v5-he.json').read_bytes())['matrices']['ANSI']
+assert (akko_v3['board'], akko_v3['vid'], akko_v3['pid']) == (2807, 0x3151, 0x502f)
+assert hashlib.sha256(bytes(akko_v3_matrix)).hexdigest() == akko_v3['matrix_sha256']
+akko_vendor = ROOT / '.local/research/akko-5075v5-20261124/vendor/resources/app/dist/js'
+if akko_vendor.is_dir():
+    for name, digest in akko_v3['sources'].items():
+        assert hashlib.sha256((akko_vendor/name).read_bytes()).hexdigest() == digest, name
+    index = (akko_vendor/'index.14e69e81.js').read_text(encoding='utf-8')
+    classes = (akko_vendor/'fd425c23.js').read_text(encoding='utf-8')
+    record = index.split('{id:2807,vid:12625,pid:20527,', 1)[1].split('},{id:', 1)[0]
+    assert f'name:"{akko_v3["vendor_name"]}"' in record and 'keyLayout:m.Common82_SG9000' in record
+    assert f'case"{akko_v3["vendor_name"]}":return new e5(a);' in classes
+    matrix = re.search(r'class e5 extends i\{defaultMatrix=(\[[0-9,]+\])', classes)[1]
+    assert json.loads(matrix) == akko_v3_matrix
+profiles.append(dict(akko_v3, matrix=akko_v3_matrix, evidence='akko-5075-v3-he.json'))
+m1_uk = json.loads((DATA/'monsgeek-m1-v5-tmr-2536.json').read_bytes())
+assert (m1_uk['board'], m1_uk['vid'], m1_uk['pid']) == (2536, 0x3151, 0x5030)
+assert hashlib.sha256(bytes(m1_uk['matrix'])).hexdigest() == m1_uk['matrix_sha256']
+assert m1_uk['matrix'][40:44] == [0, 0, 100, 0] and m1_uk['matrix'][300:304] == [0, 0, 50, 0]
+assert hashlib.sha256((DATA/'monsgeek_m1_v5_tmr_uk_iso.json').read_bytes()).hexdigest() == m1_uk['report_sha256']
+m1_vendor = ROOT / '.local/research/monsgeek-20260922'
+if all((m1_vendor/name).is_file() for name in m1_uk['sources']):
+    for name, digest in m1_uk['sources'].items():
+        assert hashlib.sha256((m1_vendor/name).read_bytes()).hexdigest() == digest, name
+    index = (m1_vendor/'index.13c08899.js').read_text(encoding='utf-8')
+    classes = (m1_vendor/'a0c3a7d8.js').read_text(encoding='utf-8')
+    record = index.split('{id:2536,vid:12625,pid:20528,', 1)[1].split('},{id:', 1)[0]
+    assert f'name:"{m1_uk["vendor_name"]}"' in record and 'Common82_M1_V5_UK' in record
+    assert f'case"{m1_uk["vendor_name"]}":return new d8(a);' in classes
+    matrix = re.search(r'class d8 extends k\{defaultMatrix=(\[[0-9,]+\])', classes)[1]
+    assert json.loads(matrix) == m1_uk['matrix']
+profiles.append(dict(m1_uk, evidence='monsgeek-m1-v5-tmr-2536.json'))
+m1_family_file = 'monsgeek-m1-v5-tmr-family.json'
+m1_family = json.loads((DATA/m1_family_file).read_bytes())
+local_sources = {}
+for path, digest in m1_family['sources'].items():
+    source = ROOT/path
+    if source.is_file():
+        raw = source.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == digest, path
+        local_sources[source.name] = raw.decode('utf-8')
+
+family = m1_family['models']
+assert [m['board'] for m in family] == [2247, 2536, 2679, 2949, 4158, 4211, 4212]
+for name in ('index.13c08899.js', 'index.dc20bdb4.js'):
+    if name not in local_sources:
+        continue
+    index = local_sources[name]
+    rows = re.split(r'(?=\{id:\d+,vid:\d+,pid:\d+,)', index)[1:]
+    retail = [row for row in rows if re.search(r'displayName:"M1 V5 TMR(?: ISO)?"', row)]
+    assert len(retail) == len(family), name
+    for m in family:
+        fields = ','.join(f'{key}:{m[field]}' for key,field in [('id','board'),('vid','vid'),('pid','pid')])
+        record = next(row for row in retail if row.startswith('{' + fields + ','))
+        assert f'name:"{m["vendor_name"]}"' in record and f'.{m["vendor_layout"]},' in record
+        assert 'company:"MonsGeek"' in record and 'magnetism:!0' in record
+for m in family:
+    board = m['board']
+    matrix = list(bytes.fromhex(m['matrix_hex']))
+    assert len(matrix) == 512 and hashlib.sha256(bytes(matrix)).hexdigest() == m['matrix_sha256']
+    iso = m['vendor_layout'] in ('Common82_M1_V5_UK', 'Common82_M1_V5_ISO')
+    assert iso == (board in (2536, 4158, 4211))
+    assert matrix[42] == (100 if iso else 0) and matrix[302] == (50 if iso else 0)
+    classes = local_sources.get('a0c3a7d8.js')
+    if classes:
+        assert 'class k extends t{' in classes and 'from"./26f7a06d.js"' in classes
+        assert f'case"{m["vendor_name"]}":return new {m["vendor_class"]}(a);' in classes
+        prefix = f'class {m["vendor_class"]} extends {m["parent"]}{{defaultMatrix='
+        assert json.loads(classes.split(prefix, 1)[1].split(']', 1)[0] + ']') == matrix
+    assert header_row(m, matrix) in header
+    if board not in (2536, 2949):
+        profiles.append(dict(m, matrix=matrix, evidence=m1_family_file))
+assert {int(board) for board in re.findall(r'RY1B-(\d+)",4000,false,\{\{', '\n'.join(
+    line for line in header.splitlines() if 'L"MonsGeek M1 V5 TMR"' in line
+))} == {m['board'] for m in family}
+
+fun60_he_file = 'fun60-ultra-he.json'
+fun60_he = json.loads((DATA / fun60_he_file).read_bytes())
+he_matrix = fun60_he['matrix']
+assert len(he_matrix) == 512 and hashlib.sha256(bytes(he_matrix)).hexdigest() == fun60_he['matrix_sha256']
+assert [(m['board'], m['vid'], m['pid']) for m in fun60_he['models']] == [(2381, 0x3151, 0x502d), (2387, 0x3151, 0x5030)]
+assert he_matrix[4 * 59:4 * 60] == [0, 0, 0, 0]
+assert [he_matrix[4 * slot:4 * slot + 4] for slot in (65, 71, 77, 83)] == [
+    [0, 0, 230, 0], [10, 1, 0, 0], [0, 0, 101, 0], [0, 0, 228, 0]]
+layout_bytes = (ROOT / fun60_he['layout']).read_bytes()
+assert hashlib.sha256(layout_bytes).hexdigest() == fun60_he['layout_sha256']
+he_layout = json.loads(layout_bytes)
+assert he_layout['identity']['products'] == [m['product'] for m in fun60_he['models']]
+hid_set = {0x409 if entry == [10, 1, 0, 0] else entry[2]
+           for entry in (he_matrix[i:i + 4] for i in range(0, 512, 4))
+           if any(entry)}
+assert len(hid_set) == 61 and hid_set == {k['hid'] for k in he_layout['keys']}
+for path, digest in fun60_he['sources'].items():
+    source = ROOT / path
+    if source.is_file():
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == digest, path
+for model in fun60_he['models']:
+    firmware = ROOT / model['firmware']
+    if firmware.is_file():
+        assert hashlib.sha256(firmware.read_bytes()).hexdigest() == model['firmware_sha256'], firmware
+    profiles.append(dict(model, matrix=he_matrix, evidence=fun60_he_file))
+assert (ROOT / fun60_he['review']).is_file()
+
+
+gamakay_file = 'gamakay-tk75-tmr-4226.json'
+gamakay = json.loads((DATA / gamakay_file).read_bytes())
+assert (gamakay['board'], gamakay['vid'], gamakay['pid']) == (4226, 0x3151, 0x5030)
+gamakay_ansi = next(m for m in profiles if m['board'] == gamakay['shared_geometry_of'])
+matrix = gamakay_ansi['matrix']
+assert len(matrix) == 512 and hashlib.sha256(bytes(matrix)).hexdigest() == gamakay['matrix_sha256']
+assert gamakay_ansi['product'] == gamakay['product'] and gamakay['range_um'] == 3300
+gamakay_sources = {}
+for path, digest in gamakay['sources'].items():
+    source = ROOT / path
+    if source.is_file():
+        raw = source.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == digest, path
+        gamakay_sources[source.name] = raw.decode('utf-8')
+if index := gamakay_sources.get('index.0406f2f2.js'):
+    retail = index.split('{id:4226,vid:12625,pid:20528,', 1)[1].split('},{id:', 1)[0]
+    assert f'name:"{gamakay["vendor_name"]}"' in retail and f'.{gamakay["vendor_layout"]},' in retail
+    assert 'magnetism:!0' in retail and 'max:3.3,step:.01' in retail
+    assert re.search(r'case u.Common81_DK82US:case u.Common81_DK82US_v2:case u.Common82_JK_TK75_US_A:return', index)
+if loader := gamakay_sources.get('adc55c07.js'):
+    assert f'{gamakay["vendor_name"]}:()=>t(()=>import("./ef7e0582.js")' in loader
+for name in ('ef7e0582.js', '19feb1a8.js'):
+    if source := gamakay_sources.get(name):
+        assert 'from"./e28fba1a.js"' in source
+        body = re.sub(r'default\w*Matrix=\[[0-9,]+\];?', '', source)
+        assert re.search(r'class \w+ extends t\{\}export', body)
+        assert json.loads(re.search(r'defaultMatrix=(\[[0-9,]+\])', source)[1]) == matrix
+if parent := gamakay_sources.get('e28fba1a.js'):
+    assert 'FEA_CMD_SET_MAGNETISM_REPOR=27' in parent and 'FEA_CMD_GET_FEATURE_LIST=230' in parent
+profiles.append(dict(gamakay, matrix=matrix, evidence=gamakay_file))
+
+ronin_file = 'evofox-ronin-hs65.json'
+ronin = json.loads((DATA / ronin_file).read_bytes())
+original = next(m for m in profiles if m['board'] == 3669)
+assert (ronin['board'], ronin['vid'], ronin['pid']) == (3934, 0x3151, 0x5029)
+assert (ronin['shared_geometry_of'], ronin['range_um'], original['range_um']) == (3669, 3300, 4000)
+matrix = original['matrix']
+assert hashlib.sha256(bytes(matrix)).hexdigest() == ronin['matrix_sha256']
+report = json.loads((DATA / 'evofox_ronin_hs65_ansi.json').read_bytes())
+assert report['identity']['products'] == [original['product'], ronin['product']]
+assert matrix[40:44] == [0, 0, 100, 0] and matrix[260:264] == [10, 1, 0, 0]
+ansi = {matrix[i+2] for i in range(0,512,4) if i != 40 and matrix[i:i+2] == [0,0] and matrix[i+2]}
+assert len(ansi) == 65 and ansi | {0x409} == {x['hid'] for x in report['keys']}
+for path, digest in ronin['sources'].items():
+    source = ROOT / path
+    if not source.is_file():
+        continue
+    raw = source.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == digest, path
+    text = raw.decode('utf8')
+    if source.name.startswith('index.'):
+        for board in (3669,3934):
+            record = text.split(f'{{id:{board},vid:12625,pid:20521,',1)[1].split('},{id:',1)[0]
+            assert f'name:"{ronin["vendor_name"]}"' in record and f'.{ronin["vendor_layout"]},' in record
+            assert 'magnetism:!0' in record and ('max:3.3,step:.005' in record) == (board == 3934)
+    elif source.name == 'bb1428d2.js':
+        assert 'ry5088_sg_9006_b_1m_8k:()=>t(()=>import("./9bf789a5.js")' in text
+    elif source.name == '9bf789a5.js':
+        assert 'from"./e5cc7338.js"' in text
+        assert json.loads(re.search(r'defaultMatrix=(\[[0-9,]+\])', text)[1]) == matrix
+    elif source.name == 'e5cc7338.js':
+        assert 'FEA_CMD_SET_MAGNETISM_REPOR=27' in text and 'FEA_CMD_GET_FEATURE_LIST=230' in text
+    elif source.name == 'b189a34a.js':
+        assert text.count('type:"key"') == 66 and text.count('type:"knob"') == 3
+profiles.append(dict(ronin, matrix=matrix, evidence=ronin_file))
+
 from urx_core75he_profiles import checked_urx_core75he
 profiles.extend(checked_urx_core75he())
 seen = set()
@@ -80,7 +251,7 @@ for m in profiles:
     key = (m['board'], m['vid'], m['pid'])
     assert key not in seen
     seen.add(key)
-    if m.get('evidence') in ('keydous-nj98v4s.json', 'akko-5075-v5-he.json', 'urx-core75he.json'):
+    if m.get('evidence') in ('keydous-nj98v4s.json', 'akko-5075-v3-he.json', 'akko-5075-v5-he.json', 'urx-core75he.json', 'monsgeek-m1-v5-tmr-2536.json', m1_family_file, fun60_he_file, gamakay_file, ronin_file):
         assert header_row(m, m['matrix']) in header, key
         continue
     if m.get('evidence') == 'fun87-he-4088.json':
@@ -154,19 +325,27 @@ confirmed=group.get('confirmed_devices',[])
 retained_trials=group.get('retained_trial_devices',[])
 # A confirmed device may name an approved alias tuple: the yellow notice compares the
 # USB PID the keyboard actually reports, which is the alias PID for such a revision.
-aliases={(a['board'],a['vid'],a['pid']):(a.get('canonical_board',a['board']),a['canonical_pid'])
+aliases={(a['board'],a['vid'],a['pid']):a
          for a in json.loads((ROOT/'docs/research/usb-identity-audit/approved-aliases.json').read_bytes())['aliases']}
 for device in confirmed + retained_trials:
-    board,pid=aliases.get((device['board'],12625,device['pid']),(device['board'],device['pid']))
+    vid=device.get('vid')
+    board,pid=device['board'],device['pid']
+    alias=aliases.get((board,vid if vid is not None else 0x3151,pid))
+    if alias:
+        board,pid=alias.get('canonical_board',board),alias['canonical_pid']
+        vid=alias['canonical_vid']
     if device.get('transport')=='receiver':
         # Receiver5038 is shared: this exception follows exact remote3365 proof,
         # never a USB-only alias. Production-image tests execute the Model gate.
         assert (device['board'],device['pid'],device['brand'],device['model'])==(3365,0x5038,'EPOMAKER','HE108')
         receiver=(ROOT/'src/HallJoyProject/HallJoy/rongyuan_receiver_client.h').read_text(encoding='utf-8')
-        assert 'return vid==0x3151 && pid==0x5038 && board==3365;' in receiver
-        assert '(keydous || He108Trial(vid,pid,board)) ? ry_stream::Find(board,0x3151,0x5030)' in receiver
+        policy=(ROOT/'src/HallJoyRust/src/rongyuan.rs').read_text(encoding='utf-8')
+        assert '(0x3151, 0x5038, 3365 | 4226)' in policy
+        assert 'return halljoy_ry_stream_first_rf(vid,pid,board);' in receiver
+        assert 'vid==0x3151 && pid==0x5038 && (board==3365 || board==4226)' in receiver
+        assert '(keydous || StreamFirstTrial(vid,pid,board)) ? ry_stream::Find(board,0x3151,0x5030)' in receiver
         pid=0x5030
-    matches=[m for m in profiles if m['board']==board and m['pid']==pid]
+    matches=[m for m in profiles if m['board']==board and m['pid']==pid and (vid is None or m['vid']==vid)]
     assert len(matches)==1 and (matches[0]['brand'],matches[0]['model'])==(device['brand'],device['model'])
     spec=json.loads((ROOT/'tools/layout_catalog.json').read_bytes())['brands'][device['brand']]
     layout=next((m for m in spec['models'] if matches[0]['product'] in m['products']),None)
@@ -174,7 +353,7 @@ for device in confirmed + retained_trials:
         assert device in retained_trials and int(device['token'],16)==0, device
     else:
         assert int(device['token'],16)==int(hashlib.sha256(layout['id'].encode()).hexdigest()[:16],16)
-# A retail row can be Supported on another route while a different board
+# A retail row can be Supported on another route or board while a variant
 # retains the stream testing notice. Require both exact device entries.
 for trial in retained_trials:
     assert not any((trial['token'],trial['pid'])==(m['token'],m['pid']) for m in confirmed)
@@ -182,12 +361,20 @@ for trial in retained_trials:
         (trial['brand'],trial['model'])==(m.get('brand'),m.get('model'))
         and (trial['board'],trial['pid'])!=(m.get('board'),m['pid'])
         for owner in catalog['groups']
-        for other in (owner, *owner.get('additional_routes', [])) if other is not group
+        for other in (owner, *owner.get('additional_routes', []))
         for m in other.get('confirmed_devices',[])
     ), trial
 profile_names={(m['brand'].lower(),m['model'].lower()) for m in profiles}
 catalog_names={(m['brand'].lower(),m['model'].lower())
                for m in group['models']+confirmed+retained_trials}
-assert profile_names==catalog_names
+# 4226 and 3590 share both PID and preset. The backend must use the
+# verified board mask instead of suppressing trial notices for the token.
+assert (gamakay_ansi['brand'], gamakay_ansi['model'], gamakay_ansi['board']) == ('GamaKay', 'TK75 TMR', 3590)
+status = (ROOT / 'src/HallJoyProject/HallJoy/keyboard_support_status.h').read_text(encoding='utf8')
+assert 'protocol == 22 && vid == 0x3151 && (pid == 0x5030 || pid == 0x5038) && board == 4226)\n        return ~NoticeMask{RongYuanStream};' in status
+assert not any(m['token'] == '8014C5D18BD9F4F0' for m in confirmed)
+assert ('gamakay', 'tk75 tmr') not in catalog_names
+catalog_names.add((gamakay_ansi['brand'].lower(), gamakay_ansi['model'].lower()))
+assert profile_names==catalog_names, profile_names ^ catalog_names
 assert group['protocol']==22 and group['flag']==65536
 print(f'RONGYUAN_STREAM_PROFILES=PASS revisions={len(seen)} models={len(group["models"])}')

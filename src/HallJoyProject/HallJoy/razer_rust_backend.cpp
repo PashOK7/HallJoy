@@ -13,6 +13,7 @@
 namespace halljoy::razer_rust {
 namespace {
 using namespace rust_hid_stream;
+using Frame = DepthFrame;
 constexpr auto kProtocol = NativeAnalogProtocol::RazerHuntsmanStream;
 static_assert(Frame{}.size() == HALLJOY_RAZER_KEY_COUNT);
 
@@ -44,7 +45,7 @@ std::vector<Target> Discover() {
 }
 
 bool Decode(const Target& source, const Report& report, DWORD bytes, Frame& frame) {
-    return halljoy_razer_decode_v1(source.vid, source.pid, report.data(), bytes, frame.data()) != 0;
+    return halljoy_razer_decode_depth_v2(source.vid, source.pid, report.data(), bytes, frame.data()) != 0;
 }
 
 Codes Bind(physical_analog::Publication& publication) {

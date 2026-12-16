@@ -9,6 +9,12 @@ namespace halljoy::keyboard_support
 using NoticeMask = std::uint64_t;
 enum FrozenModel : NoticeMask { NA87 = 1, NA87Pro = 2, ND75 = 4, Hero84 = 8, Azoth96 = 16, X68 = 32, FamilyCandidate = 64, Mg75Pro = 128, AttackShark = 256, GravaStar = 512, Ipi = 1024, Redragon = 2048, NuPhy = 4096, AulaRm = 8192, Slice75 = 16384, RongYuan = 32768, RongYuanStream = 65536, TartarusPro = 131072, Neo65 = 262144, SparkLinkV2 = 524288, SteelSeriesApex = 1048576, Mad68DualLimited = 2097152, Mix87Limited = 4194304, Alumix104Research = 8388608, AtkHex80Family = 16777216, MchoseFamily = 33554432, RoyalKludgeHe = 67108864, LogitechRapid = 134217728, RedSquareAlumix68 = 268435456, GenericProtocol = 536870912, MelGeekMade68Air = 1073741824, KeyboardBusy = 2147483648u, CorsairVanguard = 1ull << 32, CorsairVanguardPending = 1ull << 33, CorsairK70TklPending = 1ull << 35, WomierDepthPending = 1ull << 36, FuryCubeM30 = 1ull << 37, MadlionsNano68Pro = 1ull << 38, MchoseDepthPending = 1ull << 39, UrxDepthPending = 1ull << 40, NuPhyVirtualGamepad = 1ull << 41 };
 inline constexpr NoticeMask AulaWin68Standard = 1ull << 42;
+inline constexpr NoticeMask EpomakerHe80 = 1ull << 43;
+inline constexpr NoticeMask KeychronStock = 1ull << 44;
+inline constexpr NoticeMask FirePhoenixBkX68 = 1ull << 46;
+inline constexpr NoticeMask CritHit = 1ull << 34;
+inline constexpr NoticeMask DarkProjectGamma = 1ull << 47;
+inline constexpr NoticeMask EpomakerMagcore87 = 1ull << 45;
 inline constexpr NoticeMask LimitedModels = Mad68DualLimited | Mix87Limited | CorsairVanguard;
 // Protocol 28 is the exact 0C45:80AC research backend. Present means the
 // physical device was found; connected would falsely imply usable analog.
@@ -27,9 +33,19 @@ inline NoticeMask ResearchNotice(unsigned protocol, unsigned vid, unsigned pid,
         return static_cast<unsigned>(RedSquareAlumix68);
     return 0u;
 }
-inline constexpr NoticeMask ImplementedModels = NA87 | Hero84 | Mg75Pro | AttackShark | GravaStar | Ipi | Redragon | AulaRm | AulaWin68Standard | Slice75 | RongYuan | RongYuanStream | TartarusPro | Neo65 | SparkLinkV2 | SteelSeriesApex | AtkHex80Family | MchoseFamily | RoyalKludgeHe | LogitechRapid | RedSquareAlumix68 | GenericProtocol | MelGeekMade68Air | CorsairVanguard | WomierDepthPending | FuryCubeM30 | MadlionsNano68Pro | MchoseDepthPending | UrxDepthPending;
-// Akko boards 3779 and 3951 share the USB ID and ANSI preset token.
+inline constexpr NoticeMask ImplementedModels = CritHit | KeychronStock | NA87 | Hero84 | FirePhoenixBkX68 | EpomakerHe80 | EpomakerMagcore87 | DarkProjectGamma | Mg75Pro | AttackShark | GravaStar | Ipi | Redragon | AulaRm | AulaWin68Standard | Slice75 | RongYuan | RongYuanStream | TartarusPro | Neo65 | SparkLinkV2 | SteelSeriesApex | AtkHex80Family | MchoseFamily | RoyalKludgeHe | LogitechRapid | RedSquareAlumix68 | GenericProtocol | MelGeekMade68Air | CorsairVanguard | WomierDepthPending | FuryCubeM30 | MadlionsNano68Pro | MchoseDepthPending | UrxDepthPending;
+inline constexpr bool IsAttackSharkR98He(unsigned vid, unsigned pid, unsigned board) noexcept {
+    return vid == 0x3151 && pid == 0x5029 && board == 3743;
+}
+
 inline constexpr NoticeMask NativeBoardNoticeMask(unsigned protocol,unsigned vid,unsigned pid,unsigned board) noexcept {
+    // The R98 HE and R98 Pro share both the USB identity and the layout token.
+    if (protocol == 17 && IsAttackSharkR98He(vid, pid, board))
+        return ~NoticeMask{AttackShark};
+    // 4226 shares its ANSI token with 3590. Require the verified board on USB and RF.
+    if (protocol == 22 && vid == 0x3151 && (pid == 0x5030 || pid == 0x5038) && board == 4226)
+        return ~NoticeMask{RongYuanStream};
+    // Akko boards 3779 and 3951 share the USB ID and ANSI preset token.
     return protocol==22 && vid==0x38ee && pid==1 && board==3951
         ? ~NoticeMask{RongYuanStream} : ~NoticeMask{0};
 }
@@ -59,8 +75,6 @@ inline NoticeMask ClassifyFrozen(unsigned vid, unsigned pid, std::wstring_view n
     }
     if (((vid == 0x1c4f && pid == 0xee88) || (vid == 0x1ca2 && pid == 0x0401)) &&
         (name == L"NA87 PRO" || name == L"IROK NA87 PRO")) return NA87Pro;
-    if (vid == 0x372e && pid == 0x103e &&
-        (name == L"HERO84 HE" || name == L"AULA HERO84 HE" || name == L"HERO84HE")) return Hero84;
     if (vid == 0x1ca5 && pid == 0x0807 && name == L"IROK MG75 PRO") return Mg75Pro;
     if (vid == 0x0b05 && pid == 0x1c10) return Azoth96;
     if (vid == 0x3151 && (pid == 0x5029 || pid == 0x502d || pid == 0x502f || pid == 0x5030))
@@ -85,7 +99,7 @@ inline bool ShouldAutoSaveSupportLog(const StatusSnapshot& s) noexcept {
     if (!s.searchCompleted || s.communicationWarning) return false;
     // A busy keyboard is fixed by closing the other program; not a log incident.
     const auto advisoryOnly = LimitedModels | Alumix104Research | KeyboardBusy | WomierDepthPending |
-        MchoseDepthPending | UrxDepthPending | NuPhyVirtualGamepad;
+        MchoseDepthPending | UrxDepthPending | NuPhyVirtualGamepad | KeychronStock;
     const auto other = s.frozenModels & ~advisoryOnly;
     if ((s.frozenModels & advisoryOnly) && !other) return false;
     // A keyboard HallJoy will not support is a known answer, not a log incident.

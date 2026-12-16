@@ -1,4 +1,4 @@
-//! Packet codec for the Keychron and Lemokey readers currently in UAP.
+//! Packet codec for native Keychron and Lemokey travel.
 //! The transport removes the HID report ID before passing a reply to this codec.
 
 const KEYCHRON_HE: u8 = 0xa9;
@@ -112,6 +112,149 @@ fn legacy_raw(reply: &[u8], version: u8) -> Option<u8> {
     reply.get(travel_index).copied()
 }
 
+// Only these catalogued variants use the reviewed model-specific stock routes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StockProfile {
+    Existing,
+    K3,
+    He8k,
+}
+
+fn stock_profile(id: (u16, u16)) -> StockProfile {
+    match id {
+        (0x3434, 0x0e30..=0x0e32) => StockProfile::K3,
+        (0x3434, 0x1010..=0x1012 | 0x1030..=0x1032 | 0x1050 | 0x1060) => StockProfile::He8k,
+        _ => StockProfile::Existing,
+    }
+}
+
+// Transferred by value through the C ABI. A max of zero identifies the
+// existing byte decoder, whose framing and response curve are retained.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StockTravel {
+    version: u8,
+    floor: u8,
+    pub maximum: u16,
+}
+
+impl StockTravel {
+    pub fn open(
+        id: (u16, u16),
+        version_reply: &Packet,
+        mut exchange: impl FnMut(&Packet) -> Option<Packet>,
+    ) -> Option<Self> {
+        let TravelProtocol::Legacy { version } = decode_version(version_reply)? else {
+            return None;
+        };
+        let (floor, maximum) = match stock_profile(id) {
+            StockProfile::Existing => (0, 0),
+            StockProfile::K3 if version == 4 => (5, 174),
+            StockProfile::He8k if version == 5 => {
+                // Both the depth and axis maximum are expressed in the
+                // device's native unit. A valid maximum needs no conversion.
+                let axis_maximum = (version_reply[4] & 1 != 0)
+                    .then(|| exchange(&request(0x50)))
+                    .flatten()
+                    .filter(|reply| has_command(reply, 0x50))
+                    .map(|reply| u16::from_le_bytes([reply[3], reply[4]]))
+                    .filter(|&value| value != 0);
+                let maximum = match axis_maximum {
+                    Some(value) => value,
+                    None => {
+                        let info = exchange(&request(0x10))?;
+                        if !has_command(&info, 0x10) {
+                            return None;
+                        }
+                        // The Launcher supplies 3.35 mm for these exact models.
+                        match info[8] {
+                            2 => 335,
+                            3 => 3350,
+                            _ => return None,
+                        }
+                    }
+                };
+                (0, maximum)
+            }
+            _ => return None,
+        };
+        Some(Self { version, floor, maximum })
+    }
+
+    pub fn sample(self, request: &Packet, reply: &Packet) -> Option<(u8, f32)> {
+        if self.maximum == 0 {
+            let raw = legacy_raw(reply, self.version)?;
+            return Some((u8::from(raw != 0), normalize(raw)));
+        }
+        // A delayed reply for a different position may have the same opcode.
+        if !has_command(reply, LEGACY_TRAVEL) || reply[3..5] != request[2..4] {
+            return None;
+        }
+        let raw = match self.version {
+            4 => u16::from(reply[6]),
+            5 => u16::from_le_bytes([reply[5], reply[6]]),
+            _ => return None,
+        };
+        let depth = if raw < u16::from(self.floor) {
+            0.0
+        } else {
+            f32::from(raw.min(self.maximum)) / f32::from(self.maximum)
+        };
+        Some((u8::from(depth > 0.0), depth))
+    }
+}
+
+/// Open a stock decoder using the version report and a read-only exchange.
+/// The packets and output must be live, disjoint storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halljoy_keychron_stock_open_v1(
+    vid: u16,
+    pid: u16,
+    version: *const Packet,
+    context: *mut std::ffi::c_void,
+    exchange: extern "C" fn(*mut std::ffi::c_void, *const Packet, *mut Packet) -> u32,
+    output: *mut StockTravel,
+) -> u32 {
+    let (Some(version), Some(output)) = (unsafe { version.as_ref() }, unsafe { output.as_mut() })
+    else {
+        return 0;
+    };
+    let Some(stock) = StockTravel::open((vid, pid), version, |request| {
+        let mut reply = [0; PACKET_BYTES];
+        (exchange(context, request, &mut reply) != 0).then_some(reply)
+    }) else {
+        return 0;
+    };
+    *output = stock;
+    1
+}
+
+/// Read one requested stock position. A rejected reply writes neither output.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halljoy_keychron_stock_sample_v1(
+    stock: *const StockTravel,
+    request: *const Packet,
+    reply: *const Packet,
+    active: *mut u8,
+    depth: *mut f32,
+) -> u32 {
+    let (Some(stock), Some(request), Some(reply), Some(active), Some(depth)) = (
+        unsafe { stock.as_ref() },
+        unsafe { request.as_ref() },
+        unsafe { reply.as_ref() },
+        unsafe { active.as_mut() },
+        unsafe { depth.as_mut() },
+    ) else {
+        return 0;
+    };
+    let Some((new_active, new_depth)) = stock.sample(request, reply) else {
+        return 0;
+    };
+    *active = new_active;
+    *depth = new_depth;
+    1
+}
+
 fn normalize(travel: u8) -> f32 {
     if travel < 5 {
         0.0
@@ -194,6 +337,42 @@ pub unsafe extern "C" fn halljoy_keychron_far_decode_v1(
     1
 }
 
+/// Reads count complete packets and writes full-resolution depths.
+/// The readable packet array and writable result storage must not overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halljoy_keychron_far_decode_depth_v2(
+    rows: u8,
+    columns: u8,
+    packets: *const Packet,
+    count: u32,
+    output: *mut f32,
+    slots: u32,
+) -> u32 {
+    const MAX_PAGES: usize = MAX_SLOTS / PAGE_BYTES + 1;
+    let Some(matrix) = Matrix::new(rows, columns) else {
+        return 0;
+    };
+    if packets.is_null()
+        || output.is_null()
+        || slots as usize != matrix.slots()
+        || matrix.slots() > MAX_SLOTS
+        || count as usize != matrix.far_pages()
+    {
+        return 0;
+    }
+
+    let packets = unsafe { std::slice::from_raw_parts(packets, count as usize) };
+    let mut pages: [&[u8]; MAX_PAGES] = [&[]; MAX_PAGES];
+    for (page, packet) in pages.iter_mut().zip(packets) {
+        *page = packet;
+    }
+    let depths = unsafe { std::slice::from_raw_parts_mut(output, matrix.slots()) };
+    if !matrix.decode_far(&pages[..packets.len()], depths) {
+        return 0;
+    }
+    1
+}
+
 /// Lists the due slots for one pass, in row-major order. Each buffer has
 /// `slots` entries. Zero HID denotes a hole. All buffers must be disjoint.
 #[unsafe(no_mangle)]
@@ -270,6 +449,17 @@ pub unsafe extern "C" fn halljoy_keychron_legacy_reply_v1(
     1
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn halljoy_keychron_legacy_reply_depth_v2(
+    packet: *const Packet, version: u8, raw: *mut u8, depth: *mut f32,
+) -> u32 {
+    let Some(value) = unsafe { packet.as_ref() }.and_then(|packet| legacy_raw(packet, version)) else { return 0; };
+    let (Some(raw), Some(depth)) = (unsafe { raw.as_mut() }, unsafe { depth.as_mut() }) else { return 0; };
+    *raw = value;
+    *depth = normalize(value);
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +494,51 @@ mod tests {
         assert_eq!(decode_legacy(&reply[..6], 4), None);
         reply[1] = 0x31;
         assert_eq!(decode_legacy(&reply, 4), None);
+    }
+
+    #[test]
+    fn stock_scale_preserves_native_wide_values_and_k3_full_press() {
+        let mut version = version_request();
+        version[2] = 4;
+        let k3 = StockTravel::open((0x3434, 0x0e31), &version, |_| {
+            panic!("K3 uses its fixed factory range");
+        }).unwrap();
+        let command = Matrix::new(6, 16).unwrap().legacy_request(17).unwrap();
+        let mut reply = [0; PACKET_BYTES];
+        reply[..2].copy_from_slice(&command[..2]);
+        reply[3..5].copy_from_slice(&command[2..4]);
+        for (raw, expected) in [(0, 0.0), (4, 0.0), (5, 5.0 / 174.0), (173, 173.0 / 174.0), (174, 1.0)] {
+            reply[6] = raw;
+            assert_eq!(k3.sample(&command, &reply), Some((u8::from(expected > 0.0), expected)));
+        }
+        reply[3] += 1;
+        assert!(k3.sample(&command, &reply).is_none());
+        reply[3] -= 1;
+
+        version[2] = 5;
+        version[4] = 1;
+        let wide = StockTravel::open((0x3434, 0x1060), &version, |request| {
+            assert_eq!(request[1], 0x50);
+            let mut answer = *request;
+            answer[3..5].copy_from_slice(&3700u16.to_le_bytes());
+            Some(answer)
+        }).unwrap();
+        for raw in [0u16, 1, 255, 256, 2001, 3700] {
+            reply[5..7].copy_from_slice(&raw.to_le_bytes());
+            assert_eq!(wide.sample(&command, &reply), Some((u8::from(raw != 0), f32::from(raw) / 3700.0)));
+        }
+        version[4] = 0;
+        for (unit, maximum) in [(2, 335), (3, 3350)] {
+            let fallback = StockTravel::open((0x3434, 0x1010), &version, |request| {
+                assert_eq!(request[1], 0x10);
+                let mut answer = *request;
+                answer[8] = unit;
+                Some(answer)
+            }).unwrap();
+            assert_eq!(fallback.maximum, maximum);
+        }
+        assert!(StockTravel::open((0x3434, 0x1010), &version, |_| None).is_none());
+        assert!(StockTravel::open((0x3434, 0x0e31), &version, |_| None).is_none());
     }
 
     #[test]

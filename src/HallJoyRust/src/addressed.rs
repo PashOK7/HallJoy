@@ -4,9 +4,9 @@ type Packet = [u8; 64];
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
-    key: u8,
+    pub(crate) key: u8,
     pressed: u8,
-    raw: u16,
+    pub(crate) raw: u16,
     secondary: u16,
 }
 
@@ -30,7 +30,7 @@ pub extern "C" fn halljoy_addressed_header(
     header(packet, command, subcommand, length)
 }
 
-fn samples(packet: &Packet, keys: &[u8], strict: bool) -> Option<[Sample; BATCH]> {
+pub(crate) fn samples(packet: &Packet, keys: &[u8], strict: bool) -> Option<[Sample; BATCH]> {
     let length = keys.len() * 6;
     if strict {
         if !header(packet, 0x94, 2, length) {
@@ -104,6 +104,44 @@ pub extern "C" fn halljoy_addressed_milli(
     let span = u32::from(released - bottom);
     let milli = (u32::from(released - raw) * 1000 + span / 2) / span;
     if milli < 8 { 0 } else { milli.min(1000) as u16 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_addressed_depth(raw: u16, released: u16, bottom: u16, strict: bool) -> f32 {
+    let span = released.saturating_sub(bottom);
+    if span <= 256 || raw >= released || (strict && (raw == 0 || bottom == 0 || released > 0x7fff)) {
+        return 0.0;
+    }
+    let descent = u32::from(released - raw);
+    if descent * 2000 < u32::from(span) * 15 { return 0.0; }
+    crate::halljoy_depth_ratio(descent, span.into())
+}
+
+// Legacy BY boards have no saved ranges. Keep their Windows boundary
+// behavior separate from the fixed calibration of strict models.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_addressed_legacy_v1(
+    raw: u16,
+    released: &mut u16,
+    bottom: &mut u16,
+) -> f32 {
+    if !(500..=20000).contains(&raw) { return 0.0; }
+    if *released == 0 { *released = raw; }
+    if *bottom == 0 { *bottom = released.checked_sub(8400).filter(|&v| v != 0).unwrap_or(500); }
+    if raw < 20000 { *released = (*released).max(raw); }
+    if raw > 500 { *bottom = (*bottom).min(raw); }
+    halljoy_addressed_depth(raw, *released, *bottom, false)
+}
+
+#[test]
+fn addressed_legacy_outliers_do_not_change_limits() {
+    let (mut top, mut end) = (0, 0);
+    for raw in [12000, 0, 400, 500, 20000, u16::MAX] {
+        halljoy_addressed_legacy_v1(raw, &mut top, &mut end);
+        assert_eq!((top, end), (12000, 3600));
+    }
+    let depth = halljoy_addressed_legacy_v1(9101, &mut top, &mut end);
+    assert!((depth - 2899.0 / 8400.0).abs() < 1e-6);
 }
 
 #[cfg(test)]

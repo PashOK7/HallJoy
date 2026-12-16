@@ -12,7 +12,12 @@ bool Gen3ReplayCase(Gen3Case mode) {
     g_pid.store(tg::kPid);
     unsigned frames=0,mappingSweeps=0,claims=0;
     bool ok=true,sawRemap=false,sawFallback=false,sawRecoveredRemap=false;
-    auto exchange=[&](const tp::Report& request,tp::Report& reply) {
+    auto exchange=[&](const tp::Report& request,tp::Report& reply,unsigned filter=0) {
+#if defined(HALLJOY_RUST_MAPPING)
+        if(filter!=(request[1]==0xf3?1u:0u)){ok=false;return ExchangeResult::Failed;}
+#else
+        (void)filter;
+#endif
         reply={};
         if(!tg::ReadOnlyRequest(request)){ok=false;return ExchangeResult::Failed;}
         reply[1]=request[1];

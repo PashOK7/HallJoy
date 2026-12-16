@@ -85,6 +85,8 @@ int  g_activeSubTab = 0;
 
 void KeyboardUI_OnEngineStateChanged()
 {
+    if (g_hPageConfig)
+        PostMessageW(g_hPageConfig, WM_APP + 362, 0, 0);
     if (g_hPageGlobal)
         SendMessageW(g_hPageGlobal, WM_APP + 362, 0, 0);
     if (g_hSubTab)
@@ -105,6 +107,9 @@ void KeyboardUI_SetDragHoverHid(uint16_t hid)
 
     uint16_t old = g_dragHoverHid;
     g_dragHoverHid = hid;
+    const DWORD now = KeyboardRender_AnimationTick();
+    KeyboardRender_RetargetDropHover(old, false, now);
+    KeyboardRender_RetargetDropHover(hid, true, now);
 
     if (halljoy::keycode::IsSupported(old) && g_btnByHid[old])
         InvalidateRect(g_btnByHid[old], nullptr, FALSE);
@@ -164,38 +169,10 @@ static void TickConfigLiveMarker()
     if (g_activeSubTab != 1) return;      // Configuration tab
     if (!g_hPageConfig) return;
 
-    static uint16_t s_lastHid = 0;
-    static uint16_t s_lastRawM = 0xFFFF;
-    static uint16_t s_lastOutM = 0xFFFF;
-
-    uint16_t hid = g_selectedHid;
-    if (!halljoy::keycode::IsSupported(hid)) hid = 0;
-
-    if (hid != s_lastHid)
-    {
-        s_lastHid = hid;
-        s_lastRawM = 0xFFFF;
-        s_lastOutM = 0xFFFF;
-
-        RECT gr{};
-        if (KeySettingsPanel_GetGraphRect(g_hPageConfig, &gr))
-            InvalidateRect(g_hPageConfig, &gr, FALSE);
-        else
-            InvalidateRect(g_hPageConfig, nullptr, FALSE);
-
-        return;
-    }
-
-    if (hid == 0) return;
-
-    uint16_t rawM = BackendUI_GetRawMilli(hid);
-    uint16_t outM = BackendUI_GetAnalogMilli(hid);
-
-    if (rawM == s_lastRawM && outM == s_lastOutM)
-        return;
-
-    s_lastRawM = rawM;
-    s_lastOutM = outM;
+    static KeySettingsPanel_MarkerSample lastSample{};
+    const auto sample = KeySettingsPanel_GetMarkerSample();
+    if (sample == lastSample) return;
+    lastSample = sample;
 
     RECT gr{};
     if (KeySettingsPanel_GetGraphRect(g_hPageConfig, &gr))
@@ -272,12 +249,9 @@ void KeyboardUI_OnGamepadTesterFrame()
     SendMessageW(tester, WM_APP_TESTER_LIVE_REFRESH, 0, 0);
 }
 
-bool KeyboardUI_SaveBindingsAfterUserChange(HWND sourceWindow)
+void KeyboardUI_QueueBindingSave(HWND sourceWindow)
 {
     KeyboardPageMain_RequestCanvasFrame();
-    if (!GlobalProfiles_Save(GlobalProfiles_GetActiveName()))
-        return false;
-
     GlobalProfiles_SetDirty(true);
     if (g_hPageGlobal && IsWindow(g_hPageGlobal))
         PostMessageW(g_hPageGlobal, WM_APP_KEYBOARD_GLOBAL_PROFILE_DIRTY, 0, 0);
@@ -285,8 +259,8 @@ bool KeyboardUI_SaveBindingsAfterUserChange(HWND sourceWindow)
     HWND root = sourceWindow ? GetAncestor(sourceWindow, GA_ROOT) : nullptr;
     if (root)
         PostMessageW(root, WM_APP + 1, 0, 0);
-    return true;
 }
+
 
 static uint64_t HashAnalogTelemetry(const BackendAnalogTelemetry& telemetry)
 {
@@ -363,6 +337,12 @@ void KeyboardUI_OnAnalogPreview()
     if (anyDirty) KeyboardPageMain_RequestCanvasFrame();
 
     TickConfigLiveMarker();
+    extern void KeyboardSubpages_RefreshLiveControls(HWND mousePage);
+    KeyboardSubpages_RefreshLiveControls(g_hPageMouse);
+#ifndef HALLJOY_DISABLE_MIDI
+    if (g_hPageMidi) MidiSettingsPage_Tick(g_hPageMidi);
+#endif
+    KeyboardUI_OnGamepadTesterFrame();
 }
 
 #ifdef _MSC_VER
@@ -382,6 +362,7 @@ static halljoy::keyboard_support::NoticeMask NativeSupportNotices(const BackendA
         notices |= research;
         notices |= halljoy::keyboard_support::GenericNotice(device.connected, device.genericProtocol);
         notices |= halljoy::keyboard_support::BusyNotice(device.present, device.connected, device.accessBusy);
+        if (device.lowQualityStock) notices |= halljoy::keyboard_support::KeychronStock;
     }
     return notices;
 }
@@ -454,6 +435,26 @@ bool KeyboardUI_TestNativeSupportNotices() noexcept
 
     akko.connected = false;
     if (NativeSupportNotices(telemetry) != CorsairK70TklPending) return false;
+
+    BackendAnalogTelemetry aulaTelemetry{};
+    aulaTelemetry.nativeProtocolCount = 1;
+    auto& aula = aulaTelemetry.nativeProtocols[0];
+    aula.protocol = static_cast<std::uint16_t>(NativeAnalogProtocol::AulaHero84He);
+    aula.vendorId = 0x372e;
+    aula.productId = 0x103e;
+    aula.present = aula.connected = true;
+    aula.verifiedLayoutToken = halljoy::layout_identity::Token("aula-hero84", "110000000005");
+    if (!aula.verifiedLayoutToken || NativeSupportNotices(aulaTelemetry) != 0) return false;
+    aula.productId = 0x103f;
+    if (NativeSupportNotices(aulaTelemetry) != Hero84) return false;
+    aula.productId = 0x103e;
+    aula.connected = false;
+    aula.accessBusy = true;
+    if (NativeSupportNotices(aulaTelemetry) != KeyboardBusy) return false;
+    aula.connected = true;
+    aula.accessBusy = false;
+    aula.verifiedLayoutToken = 0x4845110000000003ull; // HERO 68 HE shares the USB identity.
+    if (NativeSupportNotices(aulaTelemetry) != Hero84) return false;
 
     using namespace halljoy::nuphy_gamepad;
     if (NuPhyGamepadWarning(telemetry,{Bit(0),Bit(0)})) return false; // UAP still starting.
@@ -582,7 +583,7 @@ void KeyboardUI_OnTimerTick(HWND)
     }
 
     static bool s_lastMouseSlotsState = false;
-    bool mouseSlotsState = Settings_GetMouseToStickEnabled();
+    bool mouseSlotsState = Settings_GetMouseBindingsPreview();
     if (mouseSlotsState != s_lastMouseSlotsState)
     {
         s_lastMouseSlotsState = mouseSlotsState;
@@ -595,9 +596,6 @@ void KeyboardUI_OnTimerTick(HWND)
     }
 
     KeyboardUI_OnAnalogPreview();
-#ifndef HALLJOY_DISABLE_MIDI
-    if (g_hPageMidi) MidiSettingsPage_Tick(g_hPageMidi);
-#endif
 
     // NEW: gear anim redraw for keys with override toggle animation
     TickOverrideGearAnim();
@@ -631,8 +629,5 @@ void KeyboardUI_OnTimerTick(HWND)
         if (g_hPageRemap) PostMessageW(g_hPageRemap, WM_APP + 43, 0, 0);
     }
 #endif
-    // Fallback for static keyboards, mouse-only changes and the owners of
-    // classic per-key painting. Animated input also gets a display-paced call.
-    KeyboardUI_OnGamepadTesterFrame();
 
 }

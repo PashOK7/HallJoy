@@ -242,7 +242,7 @@
           "variant": "ANSI",
           "count": 61,
           "source": "docs/research/neo-k617-layouts/redragon_k617_he_ansi.json",
-          "sha256": "a78d0aa71f545ac7187cf2004e021d11376f3cd08541b983f75a911ddfd5dfad",
+          "sha256": "5d9459954a0010bdfae4a7bfd0eac29b7a189f06dd6afd808648961ffc35edd5",
           "products": [
             "7153USHEXYXCPARGB"
           ],
@@ -295,6 +295,32 @@
           "factory": "K552BrFactoryMap",
           "products": [
             "7295BRHEXYXK552JCARGB"
+          ]
+        },
+        {
+          "adapter": "reviewed-report",
+          "brand": "Redragon",
+          "id": "redragon_otiim_ansi",
+          "model": "Otiim Magnetic K729RGB-M",
+          "variant": "ANSI",
+          "count": 87,
+          "source": "docs/research/redragon_otiim_ansi.json",
+          "sha256": "2cf05b41f25a6d7512c390232a3d4fc0473e7b2493ef54c76a76dc85e33ad2e3",
+          "products": [
+            "K729RGB-M-19F5-FB3A"
+          ]
+        },
+        {
+          "adapter": "reviewed-report",
+          "brand": "Redragon",
+          "id": "redragon_otiim_abnt2",
+          "model": "Otiim Magnetic K729RGB-M",
+          "variant": "ABNT2",
+          "count": 89,
+          "source": "docs/research/redragon_otiim_abnt2.json",
+          "sha256": "ae67585b30e3aa00b45cac2b1dbcc5dd2d0620f3b943d435fba31d2ef6d50d10",
+          "products": [
+            "K729RGB-M-19F5-FB52"
           ]
         }
       ],
@@ -459,10 +485,12 @@
           "model": "Air75 HE",
           "variant": "ANSI",
           "brand": "NuPhy",
-          "count": 83,
+          "count": 84,
           "source": "docs/research/final-layout-reports/nuphy_air75_he_ansi.json",
-          "sha256": "01bb1d76a03b0b94ced68e792e944db12369d4bb01910ccbc7f239149b524619",
-          "products": [],
+          "sha256": "3e7898dffaa4ab6671c24d7c8b7e40a2a669d4633790c941a5f20c8e6b6bb9da",
+          "products": [
+            "AIR75-HE-19F5-6120-ANSI"
+          ],
           "url": ""
         },
         {
@@ -988,15 +1016,16 @@
         },
         {
           "id": "atk_rs6_ansi",
-          "model": "RS6 + RS6 Ultra + RS6 Air",
+          "model": "RS6 + RS6 Ultra + RS6 Air + RS6 V2",
           "brand": "ATK",
           "variant": "ANSI",
           "count": 68,
           "source": "docs/research/atk-family-layout-reports/atk_rs6_ansi.json",
-          "sha256": "00bccc5d0b9687f9ff064066ca3ebe7e9b68a655b67ffae51375fd62cc1ebfad",
+          "sha256": "c7430f879a76e1b2115845359d03eb0ce78e10163eef2c5352876ec12a9dc71a",
           "products": [
             "ATK-RS6",
-            "ATK-RS6AIR"
+            "ATK-RS6AIR",
+            "ATK-RS6V2"
           ],
           "url": ""
         },
@@ -1426,6 +1455,26 @@
         }
       ]
     },
+    "Fire Phoenix": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/FIRE_PHOENIX_BK_X68_2026-12-12.md",
+      "models": [
+        {
+          "id": "fire_phoenix_bk_x68_ansi",
+          "brand": "Fire Phoenix",
+          "model": "BK-X68",
+          "variant": "ANSI",
+          "count": 68,
+          "source": "docs/research/fire_phoenix_bk_x68_ansi.json",
+          "sha256": "5481ccd7df20c9d6926e83f63c90560224c5852667b96ef76abe821a372237a0",
+          "products": [
+            "BK-X68-0C45-80CC"
+          ],
+          "url": ""
+        }
+      ]
+    },
     "EPOMAKER": {
       "adapter": "reviewed-report",
       "runtime": true,
@@ -1592,6 +1641,32 @@
             "RY1B-3703"
           ],
           "url": "https://gearhub.top/v4/"
+        },
+        {
+          "id": "epomaker_he80_ansi",
+          "brand": "EPOMAKER",
+          "model": "HE80",
+          "variant": "ANSI",
+          "count": 82,
+          "source": "docs/research/epomaker-layouts/epomaker_he80_ansi.json",
+          "sha256": "7b4926a2bdb628b20a59de69a77af6b659617b22ee111f2a205d5b1eb413e72f",
+          "products": [
+            "HE80-0C45-8092"
+          ],
+          "url": ""
+        },
+        {
+          "id": "epomaker_magcore87_ansi",
+          "brand": "EPOMAKER",
+          "model": "Magcore 87",
+          "variant": "ANSI",
+          "count": 88,
+          "source": "docs/research/epomaker-layouts/epomaker_magcore87_ansi.json",
+          "sha256": "f54ad3aaad959abd0bf78010a25c95cf42c3dc8be76535d2e296bfa069404b5b",
+          "products": [
+            "MAGCORE87-369B-00B0"
+          ],
+          "url": ""
         }
       ]
     },
@@ -1620,9 +1695,27 @@
           "variant": "ANSI",
           "count": 82,
           "source": "docs/research/rongyuan-stream/monsgeek_m1_v5_tmr_ansi.json",
-          "sha256": "196db93e6eb6c66d5ed3b9cff68066397276cb96a462dba935ccbe67f8e1483b",
+          "sha256": "2cccfa82f7cab6f0cd2e6f75f8d8187f96c35c07a3829211941a4feea3f30bab",
           "products": [
-            "RY1B-2949"
+            "RY1B-2247",
+            "RY1B-2679",
+            "RY1B-2949",
+            "RY1B-4212"
+          ],
+          "url": ""
+        },
+        {
+          "id": "monsgeek_m1_v5_tmr_uk_iso",
+          "model": "M1 V5 TMR",
+          "brand": "MonsGeek",
+          "variant": "ISO",
+          "count": 84,
+          "source": "docs/research/rongyuan-stream/monsgeek_m1_v5_tmr_uk_iso.json",
+          "sha256": "cf967a8819f2b39982069e26e2c803f8392876426d9d8afe4c521b52f1e2c0b1",
+          "products": [
+            "RY1B-2536",
+            "RY1B-4158",
+            "RY1B-4211"
           ],
           "url": ""
         },
@@ -1688,6 +1781,20 @@
           "sha256": "7dd84d0678b23a92c1d61a9d4f3ca27713c5b27694705166bb4bc3a543fb5303",
           "products": [
             "RY1B-2352"
+          ],
+          "url": ""
+        },
+        {
+          "id": "ry_layout_2381",
+          "brand": "MonsGeek",
+          "model": "FUN60 Ultra",
+          "variant": "ANSI",
+          "count": 61,
+          "source": "docs/research/rongyuan-layouts/ry_layout_2381.json",
+          "sha256": "2ede9bff3ffbd20e5ad73f5d7e584fc6810826821179e32cbcc80228c9fab564",
+          "products": [
+            "RY1B-2381",
+            "RY1B-2387"
           ],
           "url": ""
         },
@@ -2023,6 +2130,19 @@
             "11000000004D",
             "11000000004E",
             "110000000059"
+          ],
+          "adapter": "reviewed-report"
+        },
+        {
+          "id": "akko_5075_v3_he_ansi",
+          "brand": "Akko",
+          "model": "5075 V3 HE",
+          "variant": "ANSI",
+          "count": 83,
+          "source": "docs/research/rongyuan-stream/akko_5075_v3_he_ansi.json",
+          "sha256": "ad9d4324d225d80bafd1280c3c61ca8a6275e20bda8b631dc5d161f48c3eb895",
+          "products": [
+            "RY1B-2807"
           ],
           "adapter": "reviewed-report"
         },
@@ -2820,6 +2940,21 @@
             "RY1B-2858"
           ],
           "url": ""
+        },
+        {
+          "adapter": "reviewed-report",
+          "id": "hator_skyfall_80_mag_ultra_ansi",
+          "brand": "HATOR",
+          "model": "Skyfall 80 MAG Ultra 8K",
+          "variant": "ANSI",
+          "count": 82,
+          "source": "docs/research/hator_skyfall_80_mag_ultra_ansi.json",
+          "sha256": "81d68639bcb7bab4fb2a165ad15cf83bece23bb7cf0cf4ea438abce5b71ab875",
+          "products": [
+            "RY1B-2853",
+            "RY1B-2856"
+          ],
+          "url": ""
         }
       ]
     },
@@ -3142,27 +3277,106 @@
         }
       ]
     },
-      "URX": {
-        "adapter": "reviewed-report",
-        "runtime": true,
-        "guide": "docs/current/URX_CORE_75HE_2026-11-26.md",
-        "models": [
-          {
-            "id": "urx_core75he_ansi",
-            "brand": "URX",
-            "model": "Core 75HE",
-            "variant": "ANSI",
-            "count": 81,
-            "source": "docs/research/rongyuan-stream/urx_core75he_ansi.json",
-            "sha256": "effa70fe93d98a267ac00f34668b3ebb8ccbc2926b71ed5a00362c1a0cfd3862",
-            "products": [
-              "RY1B-4175",
-              "RY1B-4248",
-              "RY1B-4325"
-            ],
-            "url": "https://hub.urx.co.in/"
-          }
-        ]
-      }
+    "URX": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/URX_CORE_75HE_2026-11-26.md",
+      "models": [
+        {
+          "id": "urx_core75he_ansi",
+          "brand": "URX",
+          "model": "Core 75HE",
+          "variant": "ANSI",
+          "count": 81,
+          "source": "docs/research/rongyuan-stream/urx_core75he_ansi.json",
+          "sha256": "effa70fe93d98a267ac00f34668b3ebb8ccbc2926b71ed5a00362c1a0cfd3862",
+          "products": [
+            "RY1B-4175",
+            "RY1B-4248",
+            "RY1B-4325"
+          ],
+          "url": "https://hub.urx.co.in/"
+        }
+      ]
+    },
+    "CIDOO": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/CIDOO_C75_2026-12-06.md",
+      "models": [
+        {
+          "id": "cidoo_c75_ansi",
+          "brand": "CIDOO",
+          "model": "C75",
+          "variant": "ANSI",
+          "count": 81,
+          "source": "docs/research/cidoo-c75-ansi.json",
+          "sha256": "2e3af6c0829be02d852ff1d0fae786ac475517b60bf76bac4d49095559d5fc84",
+          "products": [],
+          "url": "https://cidootech.com/blogs/software/cidoo-c75-driver"
+        }
+      ]
+    },
+    "Dark Project": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/DARK_PROJECT_ALU87B_GAMMA_2026-12-14.md",
+      "models": [
+        {
+          "id": "dark_project_alu87b_gamma_ansi",
+          "brand": "Dark Project",
+          "model": "ALU87B Gamma",
+          "variant": "ANSI",
+          "count": 87,
+          "source": "docs/research/dark_project_alu87b_gamma_ansi.json",
+          "url": "https://darkproject.eu/product/87bGamma",
+          "sha256": "596b1d0aae40cd3996fd60b5681433aed7e492fedfbbcaea3a81e49a7e7557db",
+          "products": [
+            "02040101"
+          ]
+        }
+      ]
+    },
+    "CritHit": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/CRITHIT_C_LAVA_81_PRO_2026-12-16.md",
+      "models": [
+        {
+          "id": "crithit_c_lava_81_pro_ansi",
+          "brand": "CritHit",
+          "model": "C-LAVA 81 PRO",
+          "variant": "ANSI",
+          "count": 81,
+          "source": "docs/research/crithit_c_lava_81_pro_ansi.json",
+          "url": "https://crit-hit.ru/drivers_and_manual",
+          "sha256": "646464b1fb8c179b5afed66ced8fb8a21bf6a3f6b91d9c5410410facacc3672e",
+          "products": [
+            "C-LAVA81-PRO-19F5-9054"
+          ]
+        }
+      ]
+    },
+    "EvoFox": {
+      "adapter": "reviewed-report",
+      "runtime": true,
+      "guide": "docs/current/EVOFOX_RONIN_HS65_3934_2026-12-16.md",
+      "models": [
+        {
+          "id": "evofox_ronin_hs65_ansi",
+          "brand": "EvoFox",
+          "model": "Ronin HS65",
+          "variant": "ANSI",
+          "count": 66,
+          "source": "docs/research/rongyuan-stream/evofox_ronin_hs65_ansi.json",
+          "url": "https://qmk.top/v4/",
+          "sha256": "51418ff68987af347d68f827799bbe4aac038518443073282fe3c66ca434eb3e",
+          "products": [
+            "RY1B-3669",
+            "RY1B-3934"
+          ]
+        }
+      ]
+    }
   }
 }

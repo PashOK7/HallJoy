@@ -1,3 +1,7 @@
+#[cfg(feature = "portable-hid-catalog")]
+#[path = "neo65_session.rs"]
+pub mod session;
+
 const SLOTS: usize = 80;
 type Packet = [u8; 33];
 

@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#if defined(HALLJOY_RUST_MAPPING)
+#include "halljoy_editor_canvas.h"
+#endif
 
 namespace halljoy::layout_editor {
 inline constexpr float kMaxZoom = 64.0f;
@@ -49,10 +52,15 @@ struct PixelGrid {
     float minorOpacity;
 };
 inline PixelGrid GridForScale(float scale) {
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto style = halljoy_editor_grid_style(scale);
+    return {style.major, style.minor};
+#else
     // Layout pixels, not screen pixels. Suppress subpixel-density lines on zoom-out.
     int majorStep = 5;
     while (majorStep * scale < 4.0f && majorStep < 3125) majorStep *= 5;
     return {majorStep, std::clamp((scale - 1.5f) / 1.5f, 0.0f, 1.0f)};
+#endif
 }
 inline int RowY(const KeyDef& key, int row) {
     return std::clamp(KeyboardLayout_KeyY(key) + (row - key.row) * KEYBOARD_ROW_PITCH_Y, 0, 4000);
@@ -61,16 +69,26 @@ struct View {
     float scale = 1, x = 0, y = 0;
     bool ready = false;
     void Fit(float width, float height, float areaW, float areaH) {
+#if defined(HALLJOY_RUST_MAPPING)
+        const auto view = halljoy_editor_fit(width, height, areaW, areaH);
+        scale = view.scale; x = view.x; y = view.y;
+#else
         scale = std::clamp(std::min((areaW - 32) / std::max(1.0f, width),
             (areaH - 32) / std::max(1.0f, height)), 0.05f, kMaxZoom);
         x = (areaW - width * scale) / 2; y = (areaH - height * scale) / 2;
+#endif
         ready = true;
     }
     void Zoom(float px, float py, float factor) {
+#if defined(HALLJOY_RUST_MAPPING)
+        const auto view = halljoy_editor_zoom({scale, x, y}, px, py, factor);
+        scale = view.scale; x = view.x; y = view.y;
+#else
         const float next = std::clamp(scale * factor, 0.05f, kMaxZoom);
         x = px - (px - x) * next / scale;
         y = py - (py - y) * next / scale;
         scale = next;
+#endif
     }
 };
 struct Draft {

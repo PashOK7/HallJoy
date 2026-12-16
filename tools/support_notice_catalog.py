@@ -10,8 +10,13 @@ ROOT=Path(__file__).resolve().parents[1]
 CATALOG=ROOT/'docs/development/keyboard_support_notices.json'
 HEADER=ROOT/'src/HallJoyProject/HallJoy/support_notice_catalog.h'
 def suppress_confirmed(condition, route):
+    seen = set()
     for device in route.get('confirmed_devices', []):
         assert not route.get('tokens') or device['token'] in route['tokens']
+        predicate = (device['token'], device['pid'])
+        if predicate in seen:
+            continue
+        seen.add(predicate)
         condition += f" && !(token==0x{int(device['token'],16):016X}ull && productId=={device['pid']}u)"
     return condition
 
@@ -28,10 +33,14 @@ def render(data):
             key=(model['brand'],model['model'])
             assert key not in seen,key
             seen.add(key)
-            assert model['status'] in ('Implemented; awaiting hardware testing', 'Implemented; layout pending')
-        # Generic-protocol models: the runtime flag comes from backend telemetry
-        # (no catalog token), so no NativeNotice condition is generated.
-        if group.get('runtime')=='generic-telemetry':continue
+            assert model['status'] in (
+                'Implemented; awaiting hardware testing',
+                'Implemented; awaiting hardware testing; low quality expected',
+                'Implemented; layout pending',
+            )
+        # These notices depend on live telemetry rather than a layout token.
+        # Keychron's stock advisory only applies after a stock travel sample.
+        if group.get('runtime') in ('generic-telemetry', 'backend-telemetry'):continue
         condition=f"protocol=={group['protocol']}u"
         if group.get('tokens'):
             condition+=' && ('+' || '.join(f'token==0x{int(t,16):016X}ull' for t in group['tokens'])+')'

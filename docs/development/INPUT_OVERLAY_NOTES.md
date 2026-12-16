@@ -1,5 +1,21 @@
 # Input Overlay Notes
 
+## Shared editor and server state, 2026-12-14
+
+The Windows overlay text editor and Linux panel use the Rust module
+`overlay_field` for port and color values. A draft can be incomplete.
+Starting the server requires a valid port in the range 1–65535. A sign,
+a sixth digit, zero or overflow cannot select a different listening port.
+An RGB color has six hexadecimal digits with an optional leading #.
+The Linux panel keeps an invalid port after focus changes, including the
+separate mouse press and release frames of a click on Start. Escape while
+editing discards the draft. Copy feedback lasts two seconds on both systems.
+
+A Linux scene replacement is published only on success. If the scene fails,
+the server stops and reports the error so clients cannot read key values
+against the previous geometry. The user can retry after changing the layout.
+
+
 HallJoy now has an `Input Overlay` tab next to `Global settings`.
 
 Current state:
@@ -13,12 +29,15 @@ Current state:
 - key border intensity, inner ring, and outer glow scale with analog depth.
 - visual effects can be toggled individually: smoothing, glass keys, rim lighting, bloom, edge sweep, micro-scale, and label contrast.
 - each visual effect has its own normalized `0-100%` strength slider in the `Input Overlay` tab.
-- overlay refresh interval is adjustable from the `Input Overlay` tab.
+- the `Input Overlay` tab edits refresh intervals from 1 to 100 ms on both desktops. Loading an existing profile still accepts values through 250 ms.
+- The Rust editor positions the server buttons, address, port and mode fields from measured translations. Style and refresh sliders share the physical-pixel layout with the Windows page. Narrow windows put the refresh track below its caption and wrap long labels.
+- Both servers reserve up to 16 clients with a five-second idle deadline. On shutdown the Linux listener wakes idle connections before joining workers.
 - indicator and label colors are selectable through a compact HSV palette plus editable `#RRGGBB` values. The main square maps saturation horizontally and value vertically, so the left edge gives grayscale, the top-right gives saturated bright color, and the bottom gives black; the slim side strip selects hue.
 - color picker rendering keeps separate cached DIB palettes for indicator and label color, so dragging inside the HSV square reuses prebuilt pixels instead of regenerating the gradient on every repaint.
 - color picker drags are locked to the control part where the mouse press started: saturation/value square drags cannot accidentally become hue-strip drags, and hue-strip drags cannot jump into the square.
 - color picker UI keeps its own hue/saturation/value cursor state, so dragging into black or grayscale does not reset the hue strip or teleport the selector to the generic black corner.
-- default overlay look uses green `#00FF72`, top-to-bottom raw depth, 8 ms refresh, and tuned per-effect strengths. Existing profiles keep their selected interval, and 1 ms remains available as an explicit maximum-load option.
+- the overlay defaults to green `#00FF72`, top-to-bottom raw depth, and tuned effect strengths. In the Rust build the default 1 ms minimum lets the browser request each display frame. An existing saved interval stays in effect.
+- the browser keeps one snapshot request in flight. It measures the selected interval from the start of the request and waits for a new frame before requesting the next snapshot.
 - the `Input Overlay` tab uses a custom styled scrollbar when its controls do not fit vertically.
 - overlay settings are saved as global app settings: port, fill direction, depth display mode, visual effects, effect strengths, refresh interval, and indicator color.
 - if the overlay server was running when HallJoy closed, it starts automatically on the next launch.

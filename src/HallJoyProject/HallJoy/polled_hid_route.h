@@ -69,6 +69,7 @@ public:
     bool Connected() const { return driver_.Connected(); }
     bool Owns(std::uint16_t code) const { return Connected() && driver_.Owns(code); }
     std::uint16_t Get(std::uint16_t code) const { return Connected() ? driver_.Get(code) : 0; }
+    float GetDepth(std::uint16_t code) const { return Connected() ? driver_.GetDepth(code) : 0.0f; }
     void Observe(observation::Sink sink) const { if (Connected()) driver_.Observe(sink); }
 
     void Telemetry(NativeAnalogBackendTelemetry* out) const {
@@ -95,10 +96,11 @@ private:
                 self.driver_.Clear();
                 // Only local cancellation stops the worker. A driver's own
                 // cancellation on unplug is a recoverable session error.
-                if (self.Stopping()) break;
-                self.driver_.Recovering(*source, error, error != previousError);
+                const auto decision = halljoy_hid_recovery_v1(self.Stopping() ? 1u : 0u, error, previousError, 500);
+                if (!decision.retry) break;
+                self.driver_.Recovering(*source, error, decision.log != 0);
                 previousError = error;
-                const auto retryMs = halljoy_hid_retry_delay_v1(error, false, 500);
+                const auto retryMs = decision.delay_ms;
                 if (WaitForSingleObject(self.cancel_, retryMs) != WAIT_TIMEOUT) break;
             }
             return 0u;

@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "ui_language.h"
 #include <windows.h>
+#include "analog_depth_rust.h"
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -163,6 +164,7 @@ ExchangeResult ExchangeReport(HANDLE handle,const tp::Report& request,tp::Report
 bool Exchange(HANDLE handle,const tp::Report& request,tp::Report& reply){
  return ExchangeReport(handle,request,reply,RequestFlavor::Legacy)==ExchangeResult::Received;
 }
+#if !defined(HALLJOY_RUST_MAPPING)
 bool ReadRanges(HANDLE h,tp::Ranges& ranges) {
  tp::Ranges next{};tp::Report reply{};
  for(unsigned start=0;start<68;start+=12) {
@@ -179,12 +181,15 @@ bool ReadRanges(HANDLE h,tp::Ranges& ranges) {
  }
  ranges=next;return true;
 }
+#endif
 std::uint64_t Gen3NowUs(){
  static const std::uint64_t frequency=[](){LARGE_INTEGER f{};return QueryPerformanceFrequency(&f)?static_cast<std::uint64_t>(f.QuadPart):std::uint64_t{0};}();
  LARGE_INTEGER t{};if(!frequency || !QueryPerformanceCounter(&t))return GetTickCount64()*1000;
  const auto ticks=static_cast<std::uint64_t>(t.QuadPart);
  return (ticks/frequency)*1000000+(ticks%frequency)*1000000/frequency;
 }
+enum class MiniResult { Stopped, Rejected, RetryRadio };
+#if !defined(HALLJOY_RUST_MAPPING)
 template<class ExchangeGen3>
 bool Gen3Ranges(ExchangeGen3& exchange,unsigned layout,tp::Ranges& ranges) {
  tp::Ranges next{};tp::Report reply{};
@@ -201,6 +206,7 @@ bool Gen3Ranges(ExchangeGen3& exchange,unsigned layout,tp::Ranges& ranges) {
  for(unsigned i=0;i<68;++i)if(tp::kMap[i]>=4 && tp::kMap[i]<=29 && next[i].high<=next[i].low){SupportLog_Event("apex.gen3_calibration_unusable",i);return false;}
  ranges=next;return true;
 }
+#endif
 bool Gen3PublishMappings(std::uint64_t token,const tg::Mappings& maps,const tp::Ranges& ranges,const tp::Matrix& values,std::uint64_t now,unsigned layout){
  const auto index=1u-g_assignedIndex.load();auto& assigned=g_assigned[index];assigned.Clear();
  std::array<halljoy::native_layout::Key,68> keys{};
@@ -213,7 +219,7 @@ bool Gen3PublishMappings(std::uint64_t token,const tg::Mappings& maps,const tp::
   remapped+=maps[i].assigned!=key.factory;special+=maps[i].kind!=tg::MappingKind::Keyboard;
   if(ranges[i].high>ranges[i].low){
    if(!assigned.Bind(static_cast<std::uint8_t>(i+1),maps[i].assigned))return false;
-   assigned.Publish(static_cast<std::uint8_t>(i+1),tp::Normalize(values[i],ranges[i]),now);
+   assigned.PublishDepth(static_cast<std::uint8_t>(i+1),calibrated_depth(values[i],ranges[i].low,ranges[i].high),now);
   }
  }
  if(!halljoy::native_layout::Publish(token,keys.data(),keyCount))return false;
@@ -225,6 +231,190 @@ void Gen3UseFactory(std::uint64_t token,unsigned reason){
  if(g_gen3RemapReady.exchange(false))halljoy::native_layout::Clear(token);
  SupportLog_Event("apex.gen3_factory_mapping",reason);
 }
+#if defined(HALLJOY_RUST_MAPPING)
+// The session holds the callbacks only while this call is on the stack.
+// Rust submits complete snapshots. OS ownership, layout tokens and the
+// existing lock-free publications remain on this side of the ABI.
+template<class Transfer, class Claim, class Clock>
+MiniResult RunApexSession(std::uint16_t pid, Transfer transfer, Claim claim, Clock clock,
+                          unsigned refreshDelayMs = 2000) {
+    struct Link {
+        Transfer& transfer;
+        Claim& claim;
+        Clock& clock;
+        const bool gen3;
+        bool refused = false;
+        std::uint64_t token = 0, frames = 0, releases = 0, changes = 0, lastLog = 0;
+        std::uint64_t previousUs = 0, sumUs = 0;
+        unsigned activeMax = 0, low = 4096, high = 0;
+        tp::Matrix previous{};
+        tg::Mappings mappings{};
+
+        void Log() const {
+            if (!frames) return;
+            if (gen3) {
+                SupportLog_Event("apex.gen3_frames", frames, SupportLog_Data(g_maxIntervalUs.load()));
+                SupportLog_Event("apex.gen3_sensor_changes", changes, SupportLog_Data(releases));
+                SupportLog_Event("apex.gen3_observed_raw_minmax", low, SupportLog_Data(high));
+                SupportLog_Event("apex.gen3_update_interval_us", g_averageIntervalUs.load(), SupportLog_Data(g_maxIntervalUs.load()));
+                DebugLog_Write(L"[steelseries_apex] Gen3 frames=%llu sensor_changes=%llu returned_to_low=%llu average_update_interval_us=%u max_update_interval_us=%u",
+                               frames, changes, releases, g_averageIntervalUs.load(), g_maxIntervalUs.load());
+            } else {
+                SupportLog_Event("apex.mini_frames", frames, SupportLog_Data(activeMax));
+                SupportLog_Event("apex.mini_releases", releases);
+            }
+        }
+
+        bool Publish(std::uint8_t layout, const std::uint16_t* keys, const HallJoyApexMapping* aliases,
+                     const tp::Range* ranges, const std::uint16_t* raw, const float* depths) {
+            if (g_stop.load()) return false;
+            const auto now = clock();
+            const auto us = Gen3NowUs();
+            if (!frames) {
+                if (!claim()) {
+                    refused = true;
+                    SupportLog_Event(gen3 ? "apex.gen3_ownership_refused" : "apex.mini_ownership_refused", g_pid.load());
+                    return false;
+                }
+                if (gen3 || !layout)
+                    token = halljoy::layout_identity::Token("steelseries-apex", gen3 ? tg::LayoutProduct(layout) : mp::kAnsiProduct);
+                if (gen3 && !token) SupportLog_Event("apex.gen3_layout_missing", layout);
+                unsigned count = 0, spanMin = 4096, spanMax = 0;
+                for (unsigned i = 0; i < 68; ++i) {
+                    if (!keys[i] || ranges[i].high <= ranges[i].low) continue;
+                    if (!g_values.Bind(static_cast<std::uint8_t>(i + 1), keys[i])) {
+                        refused = true;
+                        SupportLog_Event("apex.bind_refused", i);
+                        return false;
+                    }
+                    ++count;
+                    const unsigned span = ranges[i].high - ranges[i].low;
+                    spanMin = std::min(spanMin, span);
+                    spanMax = std::max(spanMax, span);
+                }
+                g_layoutToken.store(token);
+                g_mapped.store(count);
+                lastLog = now;
+                if (gen3) {
+                    SupportLog_Event("apex.gen3_calibrated_keys", count, SupportLog_Data((std::uint64_t(spanMin) << 32) | spanMax));
+                    SupportLog_Event("apex.gen3_stage", 5);
+                    SupportLog_Event("apex.gen3_analog_connected", count);
+                } else {
+                    SupportLog_Event("apex.mini_first_sample", count, SupportLog_Data(layout == 0));
+                }
+            }
+            if (gen3 && token) {
+                if (!aliases) {
+                    if (g_gen3RemapReady.load()) Gen3UseFactory(token, 2);
+                } else {
+                    bool changed = !g_gen3RemapReady.load();
+                    for (unsigned i = 0; i < 68; ++i) {
+                        const tg::Mapping m{aliases[i].assigned, static_cast<tg::MappingKind>(aliases[i].kind)};
+                        changed |= !(mappings[i] == m);
+                        mappings[i] = m;
+                    }
+                    if (changed) {
+                        tp::Ranges limits{};
+                        tp::Matrix samples{};
+                        std::copy_n(ranges, 68, limits.begin());
+                        std::copy_n(raw, 68, samples.begin());
+                        if (!Gen3PublishMappings(token, mappings, limits, samples, now, layout)) Gen3UseFactory(token, 1);
+                    }
+                }
+            }
+            auto* assigned = gen3 && g_gen3RemapReady.load() ? &g_assigned[g_assignedIndex.load()] : nullptr;
+            unsigned active = 0;
+            for (unsigned i = 0; i < 68; ++i) {
+                if (!keys[i] || ranges[i].high <= ranges[i].low) continue;
+                const auto slot = static_cast<std::uint8_t>(i + 1);
+                const auto depth = depths[i];
+                active += depth > 0;
+                if (!depth && g_values.PhysicalDepth(slot)) ++releases;
+                if (gen3) {
+                    changes += previous[i] != raw[i];
+                    previous[i] = raw[i];
+                    low = std::min(low, unsigned(raw[i]));
+                    high = std::max(high, unsigned(raw[i]));
+                }
+                g_values.PublishDepth(slot, depth, now);
+                if (assigned) assigned->PublishDepth(slot, depth, now);
+            }
+            activeMax = std::max(activeMax, active);
+            if (frames) {
+                const auto interval = static_cast<unsigned>(std::min<std::uint64_t>(0xffffffff, us - previousUs));
+                sumUs += interval;
+                g_maxIntervalUs.store(std::max(interval, g_maxIntervalUs.load()));
+                const auto avg = g_averageIntervalUs.load();
+                g_averageIntervalUs.store(gen3 ? static_cast<unsigned>(sumUs / frames) :
+                    avg ? static_cast<unsigned>((std::uint64_t(avg) * 7 + interval) / 8) : interval);
+            }
+            previousUs = us;
+            ++frames;
+            ++g_ok;
+            g_last.store(now);
+            g_connected.store(true);
+            if ((gen3 && (frames == 1 || frames == 100 || frames == 1000)) ||
+                now - lastLog >= (gen3 ? 30000u : 1000u)) {
+                Log();
+                lastLog = now;
+            }
+            return true;
+        }
+    } link{transfer, claim, clock, pid == tg::kPid};
+
+    HallJoyApexHost host{
+        &link,
+        [](void* ctx, const std::uint8_t* tx, std::uint8_t* rx, std::uint32_t filter) -> std::int32_t {
+            tp::Report request{}, reply{};
+            std::copy_n(tx, request.size(), request.begin());
+            const auto result = static_cast<Link*>(ctx)->transfer(request, reply, filter);
+            if (result == ExchangeResult::Received) std::copy(reply.begin(), reply.end(), rx);
+            return static_cast<std::int32_t>(result);
+        },
+        [](void* ctx) -> std::uint64_t { return static_cast<Link*>(ctx)->clock(); },
+        [] { return g_stop.load(); },
+        [](std::uint32_t ms) { WaitForSingleObject(g_wake, ms); },
+        [](const char* name, std::uint64_t value, std::uint64_t detail) {
+            if (detail) SupportLog_Event(name, value, SupportLog_Data(detail));
+            else SupportLog_Event(name, value);
+        },
+        [](void* ctx, std::uint8_t layout, const std::uint16_t* keys, const HallJoyApexMapping* map,
+           const tp::Range* ranges, const std::uint16_t* raw, const float* depths) {
+            return static_cast<Link*>(ctx)->Publish(layout, keys, map, ranges, raw, depths);
+        }
+    };
+    const auto result = halljoy_apex_run_v1(&host, pid, refreshDelayMs);
+    link.Log();
+    if (link.gen3) SupportLog_Event("apex.gen3_session_end", g_stop.load() ? 1 : 0);
+    if (g_stop.load()) return MiniResult::Stopped;
+    if (result || link.refused) ++g_bad;
+    if (result == 2) {
+        SupportLog_Event("apex.mini_radio_retry", mp::kReceiverRecoveryMs);
+        return MiniResult::RetryRadio;
+    }
+    return result || link.refused ? MiniResult::Rejected : MiniResult::Stopped;
+}
+
+template<class ExchangeGen3, class Claim, class Clock>
+void RunGen3(ExchangeGen3&& exchange, Claim&& claim, Clock&& clock, unsigned refreshDelayMs = 2000) {
+    RunApexSession(tg::kPid, [&](const tp::Report& request, tp::Report& reply, unsigned filter) {
+        return exchange(request, reply, filter);
+    }, claim, clock, refreshDelayMs);
+}
+
+MiniResult RunMini(HANDLE handle, const Candidate& candidate) {
+    SupportLog_Event("apex.mini_begin", candidate.pid);
+    const auto flavor = candidate.pid == mp::kReceiverPid ? RequestFlavor::MiniRadio : RequestFlavor::Mini;
+    return RunApexSession(candidate.pid, [&](const tp::Report& request, tp::Report& reply, unsigned filter) {
+        const LateReply late = filter == 2 ? +[](const tp::Report& p) { return halljoy_apex_late_v1(2, p.data()); } : nullptr;
+        return ExchangeReport(handle, request, reply, flavor, late);
+    }, [&] {
+        return NativeAnalogRouting_Claim(tp::kVid, candidate.pid, candidate.path.c_str(), NativeAnalogProtocol::SteelSeriesApex) ||
+            NativeAnalogRouting_IsClaimedBy(candidate.path.c_str(), NativeAnalogProtocol::SteelSeriesApex);
+    }, [] { return GetTickCount64(); });
+}
+
+#else
 template<class ExchangeGen3,class Claim,class Clock>
 void RunGen3(ExchangeGen3&& exchange,Claim&& claim,Clock&& clock,unsigned refreshDelayMs=2000) {
  SupportLog_Event("apex.gen3_revision",1);
@@ -296,10 +486,10 @@ void RunGen3(ExchangeGen3&& exchange,Claim&& claim,Clock&& clock,unsigned refres
   }
   auto* assigned=g_gen3RemapReady.load()?&g_assigned[g_assignedIndex.load()]:nullptr;
   for(unsigned i=0;i<68;++i){
-   const auto value=tp::Normalize(values[i],ranges[i]);
+   const auto value=calibrated_depth(values[i],ranges[i].low,ranges[i].high);
    if(ranges[i].high>ranges[i].low){observedMin=std::min(observedMin,unsigned(values[i]));observedMax=std::max(observedMax,unsigned(values[i]));changes+=values[i]!=previous[i];releases+=previous[i]>ranges[i].low && values[i]<=ranges[i].low;}
-   g_values.Publish(static_cast<std::uint8_t>(i+1),value,now);
-   if(assigned)assigned->Publish(static_cast<std::uint8_t>(i+1),value,now);
+   g_values.PublishDepth(static_cast<std::uint8_t>(i+1),value,now);
+   if(assigned)assigned->PublishDepth(static_cast<std::uint8_t>(i+1),value,now);
   }
   previous=values;
   if(previousPublishUs){
@@ -348,8 +538,6 @@ void RunGen3(ExchangeGen3&& exchange,Claim&& claim,Clock&& clock,unsigned refres
  }
  log();SupportLog_Event("apex.gen3_session_end",g_stop.load()?1:0);
 }
-
-enum class MiniResult { Stopped, Rejected, RetryRadio };
 
 MiniResult RunMini(HANDLE handle, const Candidate& candidate) {
     SupportLog_Event("apex.mini_begin", candidate.pid);
@@ -448,6 +636,7 @@ MiniResult RunMini(HANDLE handle, const Candidate& candidate) {
     return result;
 }
 
+#endif
 struct MiniSuspension {
  std::wstring path;
  std::uint64_t retryAt;  // Zero means wait for device removal.
@@ -488,9 +677,14 @@ void Run(const Candidate& c,std::vector<MiniSuspension>& miniBlocked) {
   return;
  }
  if(c.pid==tg::kPid){
-  auto exchange=[&](const tp::Report& request,tp::Report& reply){
+  auto exchange=[&](const tp::Report& request,tp::Report& reply,unsigned filter=0){
+#if defined(HALLJOY_RUST_MAPPING)
+   const LateReply late=filter==1?+[](const tp::Report& p){return halljoy_apex_late_v1(1,p.data());}:nullptr;
+#else
+   (void)filter;
    // Required Gen3 sensor replies echo F3; a late F5 or B6 is never sensor data.
    const LateReply late=request[1]==0xf3?+[](const tp::Report& p){return p[1]==0xf5 || p[1]==0xb6;}:nullptr;
+#endif
    return ExchangeReport(input.v,request,reply,RequestFlavor::Gen3,late);
   };
   RunGen3(exchange,[&]{
@@ -499,6 +693,53 @@ void Run(const Candidate& c,std::vector<MiniSuspension>& miniBlocked) {
   },[]{return static_cast<std::uint64_t>(GetTickCount64());});
   Clear();return;
  }
+#if defined(HALLJOY_RUST_MAPPING)
+ struct Link { HANDLE handle; const Candidate& device; } link{input.v,c};
+ HallJoyApexLegacyHost host{
+  &link,
+  [](void* ctx,const std::uint8_t* tx,std::uint8_t* rx)->std::int32_t {
+   if(g_stop.load())return 0;
+   tp::Report request{},reply{};
+   std::copy_n(tx,request.size(),request.begin());
+   const bool ok=Exchange(static_cast<Link*>(ctx)->handle,request,reply);
+   if(g_stop.load())return 0;
+   if(!ok)return -1;
+   std::copy(reply.begin(),reply.end(),rx);
+   return 1;
+  },
+  []()->std::uint64_t{return GetTickCount64();},
+  [](){WaitForSingleObject(g_wake,1);},
+  [](const char* name,std::uint64_t value,std::uint32_t detail){
+   if(detail)SupportLog_Event(name,value,SupportLog_Data(detail));
+   else SupportLog_Event(name,value);
+  },
+  [](const tp::Range* ranges){
+   unsigned mapped=0;
+   for(unsigned i=0;i<68;++i)if(ranges[i].high>ranges[i].low && tp::kMap[i]!=240){
+    if(!g_values.Bind(static_cast<std::uint8_t>(i+1),tp::kMap[i]))return false;
+    ++mapped;
+    DebugLog_Write(L"[steelseries_apex] calibration sensor=%u hid=%u min=%u max=%u",i,tp::kMap[i],ranges[i].low,ranges[i].high);
+   }
+   SupportLog_Event("apex.calibration_ready",mapped);
+   g_mapped.store(mapped);
+   return true;
+  },
+  [](void* ctx,const float* depths){
+   if(g_stop.load())return false;
+   const auto& device=static_cast<Link*>(ctx)->device;
+   if(!g_connected.load()){
+    if(!NativeAnalogRouting_Claim(tp::kVid,device.pid,device.path.c_str(),NativeAnalogProtocol::SteelSeriesApex) &&
+       !NativeAnalogRouting_IsClaimedBy(device.path.c_str(),NativeAnalogProtocol::SteelSeriesApex))return false;
+    SupportLog_Event("apex.analog_connected",g_mapped.load());
+   }
+   const auto now=GetTickCount64();
+   for(unsigned i=0;i<68;++i)g_values.PublishDepth(static_cast<std::uint8_t>(i+1),depths[i],now);
+   g_last.store(now);++g_ok;g_connected.store(true);
+   return true;
+  }
+ };
+ if(!halljoy_apex_legacy_run_v1(&host,tp::kMap.data()))++g_bad;
+#else
  tp::Report reply{};
  SupportLog_Event("apex.version_query",0x90);
  if(!Exchange(input.v,tp::VersionRequest(),reply)) {++g_bad;return;}
@@ -541,10 +782,11 @@ void Run(const Candidate& c,std::vector<MiniSuspension>& miniBlocked) {
    DebugLog_Write(L"[steelseries_apex] ADC matrix verified keys=%u W=%u A=%u S=%u D=%u; read-only 4.16.8 path",mapped,values[16],values[29],values[30],values[31]);
   }
   const auto now=GetTickCount64();
-  for(unsigned i=0;i<68;++i)g_values.Publish(static_cast<std::uint8_t>(i+1),tp::Normalize(values[i],ranges[i]),now);
+  for(unsigned i=0;i<68;++i)g_values.PublishDepth(static_cast<std::uint8_t>(i+1),calibrated_depth(values[i],ranges[i].low,ranges[i].high),now);
   g_last.store(now);++g_ok;g_connected.store(true);
   if(now==frameStart)WaitForSingleObject(g_wake,1);
  }
+#endif
  SupportLog_Event("apex.session_end",g_stop.load()?1:0);
  Clear();
 }
@@ -608,6 +850,7 @@ const halljoy::physical_analog::Publication& ActiveValues(){
         halljoy::native_layout::UsesRemapping(g_layoutToken.load())?g_assigned[g_assignedIndex.load()]:g_values;
 }
 bool Owns(std::uint16_t hid){return Connected() && ActiveValues().Owns(hid);}
+float GetDepth(std::uint16_t hid){return Owns(hid)?ActiveValues().ReadDepth(hid,GetTickCount64(),kHold).value:0.0f;}
 std::uint16_t Get(std::uint16_t hid){return Owns(hid)?ActiveValues().Read(hid,GetTickCount64(),kHold).milli:0;}
 void Telemetry(NativeAnalogBackendTelemetry* out) {
  if(!out)return;*out={};
@@ -736,8 +979,50 @@ int SteelSeriesApex_TestMini() {
             }
             return ExchangeResult::Received;
         };
+#if defined(HALLJOY_RUST_MAPPING)
+        // Exercise the same ABI and publication used by the shipped worker,
+        // then compare its request count with the original protocol fixture.
+        Clear();
+        g_stop.store(false);
+        unsigned claims = 0;
+        bool outputs = true;
+        const auto live = RunApexSession(mp::kPid, [&](const tp::Report& tx, tp::Report& rx, unsigned filter) {
+            if (tx[2] == 0xa2 && tx[4] == 0) {
+                frame = analogRequests / 3;
+                if (frame) {
+                    const auto w = frame == 2 ? 400 : 0;
+                    const auto second = frame == 2 ? 800 : 0;
+                    outputs = outputs && g_connected.load() && g_values.Read(26, 1).milli == w &&
+                              g_values.Read(4, 1).milli == second;
+                }
+                if (frame == 3) {
+                    g_stop.store(true);
+                    return ExchangeResult::Failed;
+                }
+            }
+            return exchange(tx, rx, filter == 2);
+        }, [&] { ++claims; return true; }, [] { return std::uint64_t{1}; });
+        const auto liveRequests = step;
+        const auto liveMapped = g_mapped.load();
+        const bool liveConnected = g_connected.load();
+        const bool liveToken = g_layoutToken.load() != 0;
+        const bool expectedRetry = false;
+        const bool interrupted = false;
+        if (!outputs || invalidCommand || claims != unsigned(liveConnected) ||
+            (live == MiniResult::RetryRadio) != expectedRetry ||
+            (live == MiniResult::Stopped) != g_stop.load() ||
+            (interrupted && (!liveConnected || g_values.Read(26, 1).milli != 400 ||
+                             g_values.Read(228, 1).milli != 800))) return 30;
+        Clear();
+        g_stop.store(false);
+        step = analogRequests = frame = 0;
+#endif
         const auto result = session.Start(exchange);
         if (invalidCommand) return 7;
+#if defined(HALLJOY_RUST_MAPPING)
+        if (liveConnected != static_cast<bool>(result) || (!result && liveRequests != step) ||
+            (result && (liveMapped != session.Mapped() || liveToken != session.Ansi()))) return 31;
+#endif
         switch (scenario) {
         case Scenario::NordicFirmware:
             if (result.error != mp::Error::Firmware || result.stage != mp::Stage::NordicVersion ||
@@ -887,8 +1172,50 @@ int SteelSeriesApex_TestMiniRadio() {
             }
             return ExchangeResult::Received;
         };
+#if defined(HALLJOY_RUST_MAPPING)
+        // Exercise the same ABI and publication used by the shipped worker,
+        // then compare its request count with the original protocol fixture.
+        Clear();
+        g_stop.store(false);
+        unsigned claims = 0;
+        bool outputs = true;
+        const auto live = RunApexSession(mp::kReceiverPid, [&](const tp::Report& tx, tp::Report& rx, unsigned filter) {
+            if (tx[2] == 0xa2 && tx[4] == 0) {
+                sweep = analog / 3;
+                if (sweep) {
+                    const auto w = sweep == 2 ? 400 : 0;
+                    const auto second = (sweep == 2 || sweep == 3) ? 800 : 0;
+                    outputs = outputs && g_connected.load() && g_values.Read(26, 1).milli == w &&
+                              g_values.Read(228, 1).milli == second;
+                }
+                if (sweep == 4) {
+                    g_stop.store(true);
+                    return ExchangeResult::Failed;
+                }
+            }
+            return exchange(tx, rx, filter == 2);
+        }, [&] { ++claims; return true; }, [] { return std::uint64_t{1}; });
+        const auto liveRequests = step;
+        const auto liveMapped = g_mapped.load();
+        const bool liveConnected = g_connected.load();
+        const bool liveToken = g_layoutToken.load() != 0;
+        const bool expectedRetry = scenario == Scenario::LayoutTimeout || scenario == Scenario::Offline || scenario == Scenario::BusyLive;
+        const bool interrupted = scenario == Scenario::BusyLive;
+        if (!outputs || invalidRequest || claims != unsigned(liveConnected) ||
+            (live == MiniResult::RetryRadio) != expectedRetry ||
+            (live == MiniResult::Stopped) != g_stop.load() ||
+            (interrupted && (!liveConnected || g_values.Read(26, 1).milli != 400 ||
+                             g_values.Read(228, 1).milli != 800))) return 30;
+        Clear();
+        g_stop.store(false);
+        step = analog = sweep = 0;
+#endif
         const auto result = session.Start(exchange);
         if (invalidRequest) return 7;
+#if defined(HALLJOY_RUST_MAPPING)
+        if (liveConnected != static_cast<bool>(result) || (!result && liveRequests != step) ||
+            (result && (liveMapped != session.Mapped() || liveToken != session.Ansi()))) return 31;
+#endif
         switch (scenario) {
         case Scenario::ReceiverFirmware:
             if (step!=1 || analog || result.stage!=mp::Stage::ReceiverVersion || result.error!=mp::Error::Firmware) return 8;
@@ -954,6 +1281,6 @@ const NativeAnalogBackendDescriptor& SteelSeriesApex_GetNativeBackendDescriptor(
  static const NativeAnalogBackendDescriptor d{kNativeAnalogBackendAbiVersion,sizeof(NativeAnalogBackendDescriptor),
  "steelseries_apex",L"SteelSeries Apex Pro",NativeAnalogProtocol::SteelSeriesApex,
  NativeAnalogStartPhase::BeforeUap,NativeAnalogBackendFlag_PolledTransport|NativeAnalogBackendFlag_ReadOnlyProbe,
- &Prepare,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { ActiveValues().Observations(sink); }};
+ &Prepare,&Start,&Stop,&Notify,&Present,&Connected,&Owns,&Get,&Telemetry, nullptr, +[](halljoy::observation::Sink sink) { ActiveValues().Observations(sink); }, nullptr, &GetDepth};
  return d;
 }

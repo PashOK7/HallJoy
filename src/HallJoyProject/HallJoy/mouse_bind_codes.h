@@ -12,6 +12,11 @@ static constexpr uint16_t kMouseBindHidX2 = 244;
 static constexpr uint16_t kMouseBindHidWheelUp = 245;
 static constexpr uint16_t kMouseBindHidWheelDown = 246;
 
+inline bool MouseBind_IsWheelHid(uint16_t hid) noexcept
+{
+    return hid == kMouseBindHidWheelUp || hid == kMouseBindHidWheelDown;
+}
+
 static inline bool MouseBind_IsPseudoHid(uint16_t hid)
 {
     return hid >= kMouseBindHidLButton && hid <= kMouseBindHidWheelDown;

@@ -49,10 +49,10 @@ require("analogHash != s_lastAnalogHash" in timer,
         "unchanged telemetry must not schedule a repaint")
 require("InvalidateDirtyBits(bits, chunk);" in dirty_keys and "g_activeSubTab" not in dirty_keys,
         "the always-visible keyboard preview must invalidate on every tab")
-tester_refresh = section(UI, "void KeyboardUI_OnGamepadTesterFrame", "bool KeyboardUI_SaveBindingsAfterUserChange")
+tester_refresh = section(UI, "void KeyboardUI_OnGamepadTesterFrame", "void KeyboardUI_QueueBindingSave")
 canvas = (ROOT / "HallJoy" / "keyboard_canvas.cpp").read_text(encoding="utf-8")
 require("HashGamepadReports()" in tester_refresh and "IsWindowVisible(tester)" in tester_refresh
-        and "KeyboardUI_OnGamepadTesterFrame();" in timer,
+        and "KeyboardUI_OnGamepadTesterFrame();" in dirty_keys,
         "gamepad report sampling must remain visible-only with a timer fallback")
 require("PaintKeyboardCanvas, nullptr, KeyboardUI_OnGamepadTesterFrame" in PAGE_MAIN
         and canvas.index("const HRESULT hr = st.target->EndDraw()") < canvas.index("st.presented();"),
@@ -66,15 +66,19 @@ require("Config_CustomStatusRect" in PAGES and "InvalidateRect(hWnd, &status, FA
 config_cache = section(PAGES, "static void Config_RenderCacheContent", "static void Config_MarkSurfaceDirty")
 config_proc = PAGES[PAGES.index("LRESULT CALLBACK KeyboardSubpages_ConfigPageProc"):]
 config_paint = section(config_proc, "case WM_PAINT:", "case WM_CTLCOLORSTATIC:")
-require("KeySettingsPanel_DrawGraphRetainedContent(hdc, rc)" in config_cache and
-        "KeySettingsPanel_DrawGraph(" not in config_cache,
-        "the Configuration retained page cache must never capture the live analog marker")
-require("KeySettingsPanel_DrawGraphViewportOverlay(memDC, rc)" in config_paint and
-        config_paint.index("CustomPageSurface_Present") <
-        config_paint.index("KeySettingsPanel_DrawGraphViewportOverlay"),
-        "the live graph layer must be composed after presenting retained content")
-viewport_overlay = section(KEY_GRAPH, "static void DrawGraphViewportOverlay", "void Ksp_GraphDrawRetainedContent")
-require(viewport_overlay.index("DrawLiveMarkerOverlay") < viewport_overlay.index("DrawCurveHandles"),
+require("KeySettingsPanel_DrawGraph" not in config_cache and
+        "KeySettingsPanel_DrawCurveFeedback" not in config_cache and
+        "DrawCpWeightHintIfNeeded" not in config_cache,
+        "the Configuration page cache must exclude the live curve and its feedback")
+require(config_paint.index("CustomPageSurface_Present") < config_paint.index("KeySettingsPanel_DrawGraph") <
+        config_paint.index("CustomPageSurface_DrawScrollbar"),
+        "compose the curve after retained content and before the scrollbar")
+config_capture_move = section(config_proc, "if (msg == WM_MOUSEMOVE && KeySettingsPanel_CurveDragging()",
+                              "const wchar_t* help = nullptr;")
+require("Config_MarkSurfaceDirty" not in config_capture_move,
+        "moving a curve handle must not rebuild the page cache")
+viewport_overlay = section(KEY_GRAPH, "static void DrawGraphViewportOverlay", "void Ksp_GraphDraw(")
+require(viewport_overlay.index("DrawCurveMarker") < viewport_overlay.index("DrawCurveHandles"),
         "graph handles must remain above the live marker after splitting retained and viewport layers")
 config_marker_tick = section(UI, "static void TickConfigLiveMarker", "// NEW: gear animation invalidation")
 require("KeySettingsPanel_GetGraphRect" in config_marker_tick and
@@ -155,16 +159,35 @@ require("Remap_IsRetainedIconHit(st, hit)" in remap_mouse_down and
 require("flatIndex >= 0 && flatIndex < (int)st->iconBtns.size()" in REMAP,
         "retained Remap icon hit classification must be bounded by the actual icon collection")
 
-binding_transaction = section(UI, "bool KeyboardUI_SaveBindingsAfterUserChange", "static uint64_t HashAnalogTelemetry")
-require("GlobalProfiles_Save(GlobalProfiles_GetActiveName())" in binding_transaction and
+binding_transaction = section(UI, "void KeyboardUI_QueueBindingSave", "static uint64_t HashAnalogTelemetry")
+require("PostMessageW(root, WM_APP + 1" in binding_transaction and
+        "GlobalProfiles_Save(" not in binding_transaction and
+        "RequestSettingsSave(hwnd);" in (ROOT / "HallJoy" / "app.cpp").read_text(encoding="utf-8") and
         "GlobalProfiles_SetDirty(true)" in binding_transaction and
         "PostMessageW(g_hPageGlobal, WM_APP_KEYBOARD_GLOBAL_PROFILE_DIRTY" in binding_transaction,
         "a user binding mutation must persist and mark/refresh the active global profile atomically")
 require("Profile_SaveIni(AppPaths_ActiveBindingsIni().c_str())" not in PAGE_MAIN and
-        "Profile_SaveIni(AppPaths_ActiveBindingsIni().c_str())" not in REMAP and
-        PAGE_MAIN.count("KeyboardUI_SaveBindingsAfterUserChange(") >= 8 and
-        REMAP.count("KeyboardUI_SaveBindingsAfterUserChange(") >= 2,
-        "Remap mutation paths must use the shared binding/profile dirty transaction")
+        "Profile_SaveIni(AppPaths_ActiveBindingsIni().c_str())" not in REMAP,
+        "Remap must use the shared binding/profile dirty transaction")
+key_drop = section(PAGE_MAIN, "case WM_LBUTTONUP:\n        if (g_kdrag.dragging)", "case WM_CANCELMODE:")
+palette_drop = section(REMAP, "case WM_LBUTTONUP:", "case WM_CANCELMODE:")
+palette_apply = section(REMAP, "static void ApplyBindingNow", "// ---------------- Icon subclass")
+key_unbind = section(PAGE_MAIN, "if (HitTestDisplayedIconOnButton(hBtn, hid, pt, picked, pickedRc, &clearPad))", "InvalidateRect(hBtn")
+swap_stop = section(PAGE_MAIN, "static void SwapFly_Stop()", "#if defined(HALLJOY_RUST_MAPPING)")
+save = "KeyboardUI_QueueBindingSave("
+require(all(save in path for path in (key_drop, palette_apply, key_unbind)) and
+        key_drop.count(save) == 1 and "BindingActions_CommitDrop(" in key_drop and
+        "BindingActions_CommitDrop(" in key_unbind and
+        key_drop.index("BindingActions_AppendForPad(pad, targetAction, src)") <
+        key_drop.index("SwapFly_Start") < key_drop.index(save) and
+        save not in swap_stop and "BindingActions_" not in swap_stop,
+        "both parts of the swap and every key or palette drop must queue one save on release independently of animation completion")
+require("KeyDrag_TryPickTargetKey(hWnd, point, dst, targetRect)" in key_drop and
+        "PlanKeyBindingDrop(src, dst, pad, action, copy, append" in key_drop and
+        "return halljoy_remap_key_drop(" in PAGE_MAIN and "g_kdrag.hoverHid" not in key_drop and
+        "halljoy_remap_palette_drop(Remap_TargetAt(hWnd, st, point, targetRect)" in palette_drop and
+        "profile_runtime::revision.load" in key_drop and "profile_runtime::revision.load" in palette_apply,
+        "Remap drops must use the release point and reject a stale profile revision")
 PROFILES = (ROOT / "HallJoy" / "profiles_page.cpp").read_text(encoding="utf-8")
 require("saved automatically" in PROFILES and 'L"Undo edits"' in PROFILES and
         'L"Global profile - unsaved"' not in PAGES,
@@ -189,10 +212,14 @@ spark_combos = section(PAGES, "static bool Config_UpdateSparkCombos(HWND hWnd, C
 require("DeferWindowPos" not in spark_combos and "SetWindowPos" not in spark_combos and
         "ShowWindow(combo, SW_HIDE)" in spark_combos,
         "Configuration Spark controls must remain hidden popup anchors during scrolling")
-key_combo_layout = section(KEY_SETTINGS, "void KeySettingsPanel_UpdateCustomControlsLayout", "void KeySettingsPanel_DrawControls")
-require("DeferWindowPos" not in key_combo_layout and "SetWindowPos" not in key_combo_layout and
-        "KeySettingsPanel_CloseCustomPopups" in key_combo_layout,
-        "Configuration mode/profile anchors must never move during scroll")
+key_combo_layout = section(KEY_SETTINGS, "void KeySettingsPanel_UpdateCustomControlsLayout",
+                           "void KeySettingsPanel_CancelComboFacePress")
+key_combo_close = section(KEY_SETTINGS, "void KeySettingsPanel_CloseCustomPopups()", "namespace {")
+require("if (!parent || g_kspCustomControls) return;" in key_combo_layout and
+        key_combo_layout.index("if (!parent || g_kspCustomControls) return;") < key_combo_layout.index("SetWindowPos") and
+        "PremiumCombo::ShowDropDown(combo, false)" in key_combo_close and
+        "if (g_kspCustomControls)\n            ShowWindow(combo, SW_HIDE);" in key_combo_close,
+        "retained Configuration mode/profile anchors stay still during scroll and hide when closed")
 
 require("g_overlaySmoothingStrengthPercent{ 15 }" in OVERLAY and
         "stg.smoothing===undefined?15:stg.smoothing" in OVERLAY,

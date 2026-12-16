@@ -13,7 +13,7 @@ runner = (ROOT / "tools" / "run_native_backend_checks.py").read_text(encoding="u
 test = (PROJECT / "tests" / "sparklink_row_freshness_test.cpp").read_text(encoding="utf-8")
 
 checks = {
-    "row-local values and fresh flags exist": "g_sparkRowHidMilli" in spark and "g_sparkRowFresh" in spark,
+    "row-local values and fresh flags exist": "g_sparkRowHidDepth" in spark and "g_sparkRowFresh" in spark,
     "freshness deadline is bounded from protocol and safe poll limits": all(x in spark for x in (
         "kSparkRouteTransactionTimeoutMs = 250", "kSparkMaxSafePollIntervalMs = 20", "kSparkRowFreshnessMs")),
     "stale or row-limit-retired rows are removed before aggregation": "SparkReconcileRowFreshness" in spark and "row < effectiveRows" in spark,

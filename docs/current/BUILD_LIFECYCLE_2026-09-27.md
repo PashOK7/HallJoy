@@ -52,3 +52,23 @@ without changing app code or global privilege/security settings. Installed hash
 read-only lifecycle inspection confirms WasRunning=true, Count5, Normal.
 Future elevated-target replacements require an elevated publisher; remembered
 owner authorization does not itself elevate the OS token.
+
+## 2026-12-05 Rust working build uses the common delivery path
+
+The Rust working script had linked directly over the running file in the
+temporary migration output folder. That forced shutdown before compilation
+and image checks. It now stages the same development configuration in the
+existing Rust object directory, runs the checks there, and calls the shared
+atomic publisher for `build/bin/Release/x64/HallJoy.exe`.
+
+The old interactive PID 5824 stayed active through compilation and image
+checks. An initial overlay stop check timed out and left the working release
+path untouched. The full retry passed and installed the hashed stage image.
+The one-time switch restored HallJoy at the canonical path as PID 6724 and
+updated the pinned taskbar shortcut. Process verification completed in
+3.37 seconds from the start of the switch. The prior Rust EXE and shortcut
+are archived in `.local/backups/rust-build-lifecycle-20261205/`.
+
+The canonical path has the owner's existing Windows `RUNASADMIN` setting.
+The headless checks run against the staging image before the identical bytes
+are installed. Installed SHA-256 `77e962043b8c9a51cf59c5c2fbf2b74da8259827c9a2f7f0dba886e1d067e280`.

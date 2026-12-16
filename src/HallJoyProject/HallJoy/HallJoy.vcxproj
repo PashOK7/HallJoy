@@ -15,6 +15,7 @@
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{2c32dca8-7c8e-4a7c-ac2e-46b7ea604942}</ProjectGuid>
     <RootNamespace>HallJoy</RootNamespace>
+    <HallJoyMidi Condition="'$(HallJoyMidi)'==''">true</HallJoyMidi>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -129,13 +130,14 @@
     <HallJoyBuildVariant>ProviderV2Qualification</HallJoyBuildVariant>
   </PropertyGroup>
   <PropertyGroup Condition="'$(HallJoyRustMapping)'=='true'">
-    <TargetName>HallJoy</TargetName>
-    <HallJoyBuildVariant>RustMapping</HallJoyBuildVariant>
+    <TargetName Condition="'$(HallJoyAnalogSimulator)'!='true'">HallJoy</TargetName>
+    <HallJoyBuildVariant Condition="'$(HallJoyAnalogSimulator)'!='true'">RustMapping</HallJoyBuildVariant>
     <HallJoyRustRoot>$(ProjectDir)..\..\HallJoyRust</HallJoyRustRoot>
     <HallJoyRustTarget>$(HallJoyBuildRoot)obj\rust-mapping</HallJoyRustTarget>
   </PropertyGroup>
   <PropertyGroup>
-    <OutDir>$(HallJoyBuildRoot)bin\$(HallJoyBuildVariant)\$(Configuration)\$(Platform)\</OutDir>
+    <OutDir Condition="'$(HallJoyRustMapping)'!='true' Or '$(HallJoyAnalogSimulator)'=='true'">$(HallJoyBuildRoot)bin\$(HallJoyBuildVariant)\$(Configuration)\$(Platform)\</OutDir>
+    <OutDir Condition="'$(HallJoyRustMapping)'=='true' And '$(HallJoyAnalogSimulator)'!='true'">$(HallJoyBuildRoot)obj\$(HallJoyBuildVariant)\$(Configuration)\$(Platform)\</OutDir>
     <IntDir>$(HallJoyBuildRoot)obj\$(HallJoyBuildVariant)\$(Configuration)\$(Platform)\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -790,6 +792,8 @@
     <ClCompile Include="razer_rust_backend.cpp" />
     <ClCompile Include="nuphy_rust_backend.cpp" />
     <ClCompile Include="madlions_rust_backend.cpp" />
+    <ClCompile Include="epomaker_he80_backend.cpp" />
+    <ClCompile Include="epomaker_magcore87_backend.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="BuildRustMapping" BeforeTargets="PrepareForBuild" DependsOnTargets="CheckUiLocalization" Condition="'$(HallJoyRustMapping)'=='true'">

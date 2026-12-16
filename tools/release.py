@@ -81,7 +81,8 @@ def bump_version(version):
     major, minor, patch, build = (int(x) for x in full_version(version).split('.'))
     public = f'{major}.{minor}.{patch}'
     path = ROOT / 'src/HallJoyProject/HallJoy/version.h'
-    text = path.read_bytes().decode()
+    previous = path.read_bytes()
+    text = previous.decode()
     text = re.sub(r'(HALLJOY_VERSION_MAJOR )\d+', rf'\g<1>{major}', text)
     text = re.sub(r'(HALLJOY_VERSION_MINOR )\d+', rf'\g<1>{minor}', text)
     text = re.sub(r'(HALLJOY_VERSION_PATCH )\d+', rf'\g<1>{patch}', text)
@@ -89,7 +90,10 @@ def bump_version(version):
     text = re.sub(r'HALLJOY_VERSION_TUPLE \d+,\d+,\d+,\d+', f'HALLJOY_VERSION_TUPLE {major},{minor},{patch},{build}', text)
     text = re.sub(r'\d+\.\d+\.\d+(?=(?:\.\d+)?")', public, text)
     text = re.sub(r'(HALLJOY_VERSION_STRING_FULL )"[^"]*"', rf'\g<1>"{major}.{minor}.{patch}.{build}"', text)
-    path.write_bytes(text.encode())
+    if text.encode() != previous:
+        if path.read_bytes() != previous:
+            raise SystemExit('Version header changed during release preparation')
+        path.write_bytes(text.encode())
     index = ROOT / 'docs/releases/README.md'
     text = index.read_bytes().decode('utf8')
     entry = f'- [{version}](RELEASE_NOTES_v{version}.md)\n'
@@ -130,6 +134,8 @@ def transfer(clone):
             dirs[:] = []
             continue
         dirs[:] = [d for d in dirs if d != '__pycache__' and (rel.parts or d not in SKIP_TOP)]
+        if rel.as_posix() in ('src/HallJoyRust', 'src/HallJoyLinux'):
+            dirs[:] = [d for d in dirs if d != 'target']
         for name in files:
             path = (rel / name).as_posix()
             if name.endswith('.pyc') or path in policy or path in LOCAL_ONLY:
@@ -269,6 +275,7 @@ def main():
     parser.add_argument('version')
     parser.add_argument('title')
     parser.add_argument('--publish', action='store_true')
+    parser.add_argument('--expected-exe-sha256', help='Require this exact reviewed Windows binary before publishing')
     args = parser.parse_args()
     if not re.fullmatch(r'\d+\.\d+\.\d+(\.[1-9]\d*)?', args.version):
         raise SystemExit('version must look like 1.6.10 or, for a hotfix, 1.6.9.1')
@@ -282,6 +289,8 @@ def main():
     run(sys.executable, 'tools/check_publication_inputs.py', '--root', clone)
     same_as_clone(clone)
     package, exe = build_and_package(args.version)
+    if args.expected_exe_sha256 and exe != args.expected_exe_sha256.lower():
+        raise SystemExit(f'Packaged EXE differs from the reviewed build ({exe}). Nothing pushed.')
     same_as_clone(clone)  # the build must not have changed a published file
     print(f'READY {args.version}: {len(written)} files, EXE {exe}, clone {clone.relative_to(ROOT)}')
     if not args.publish:

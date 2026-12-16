@@ -1,4 +1,5 @@
 #pragma once
+#include "analog_depth_rust.h"
 #include <array>
 #include <algorithm>
 #include <cstdint>
@@ -167,13 +168,13 @@ inline std::array<bool,256> Allowed() noexcept { return Allowed(Models[0]); }
 // keeps them in RAM, so this check is its only guard. A range, so a switch type
 // added by a later firmware is not rejected; zero or absurd values still are.
 inline bool KnownMaximum(unsigned maximum) noexcept { return maximum>=200 && maximum<=600; }
-struct Sample {unsigned hid=0;std::uint16_t milli=0;};
+struct Sample {unsigned hid=0;std::uint16_t milli=0;float depth=0.0f;};
 inline bool Decode(const Report& p,const std::array<bool,256>& allowed,Sample& s) noexcept {
     if(p[0]!=0xa0)return false;
     const auto hid=Hid(p[1],p[2],p[3]);
     const auto [depth, maximum] = DepthFields(p);
     if(!hid || !allowed[hid] || !KnownMaximum(maximum) || depth>maximum)return false;
-    s={hid,DepthMilli(depth, maximum)};return true;
+    s={hid,DepthMilli(depth, maximum),halljoy_depth_ratio(depth,maximum)};return true;
 }
 enum class ChangeResult { Verified, Unchanged, StaleProfile, ReadFailed, ReservedData, Uncertain, Rebooting };
 // One guarded flag transaction; lifecycle policy is owned by the caller.

@@ -14,7 +14,7 @@ for current records and preserved decisions. No application/device is started.
 | --- | --- | --- |
 | Workspace / Codex | [Agent workflow](development/AGENT_WORKFLOW.md), [project layout](current/PROJECT_LAYOUT.md) | `tools/project_context.py` |
 | Build / tests | [Build](development/BUILD_README.txt), [testing](development/TESTING.md) | `build_release.ps1`, `run_native_backend_checks.py` |
-| Rust migration | [Migration plan](development/RUST_MIGRATION_PLAN.md), [working build](current/RUST_MIGRATION_STAGE1_2026-12-02.md#рабочая-сборка-на-rust) | [build_rust_mapping.ps1](../tools/build_rust_mapping.ps1) |
+| Rust migration | [Migration plan](development/RUST_MIGRATION_PLAN.md), [Linux routes](development/LINUX_KEYBOARD_ROUTES.md), [Linux build and setup](development/LINUX_DESKTOP.md), [working build](current/RUST_MIGRATION_STAGE1_2026-12-02.md#рабочая-сборка-на-rust) | [build_rust_mapping.ps1](../tools/build_rust_mapping.ps1) |
 | Promote to Supported | [Agent commands and examples](development/SUPPORT_PROMOTION_TOOL.md) | [support_promotion.py](../tools/support_promotion.py), [read_support_sheet.js](../tools/read_support_sheet.js) |
 | Support / Sheet | [Support sync](development/SUPPORT_STATUS_SYNC.md), [Sheet rules](development/KEYBOARD_SHEET_RULES.md) | `supported_layouts.json`, `support_notice_catalog.py` |
 | Layout | [Pipeline](current/LAYOUT_PIPELINE.md), [catalog](KEYBOARD_LAYOUTS.md) | `layout_pipeline.py summary <Brand>` |
@@ -50,6 +50,8 @@ are under `tools/`. The focused command prints verified repository-relative path
 - [Codex migration and connection verification](current/CODEX_WORKFLOW_2026-10-31.md).
 
 ## History and evidence
+
+- [External keyboard protocol survey](research/OPEN_KEYBOARD_PROTOCOLS_2026-12-06.md).
 
 The [prior owner ledger](archive/OWNER_CONTEXT_BEFORE_CODEX_2026-10-31.md) and
 [prior index](archive/DOCUMENTATION_INDEX_BEFORE_CODEX_2026-10-31.md) preserve all

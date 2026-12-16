@@ -1,6 +1,7 @@
 // settings.h
 #pragma once
 #include <windows.h>
+#include "../../HallJoyRust/include/halljoy_mouse_speed.h"
 // Application-wide preferences, independent of game/input profiles.
 // Pause/Resume shortcuts in the packed halljoy::shortcuts format.
 // Slot 0: Pause/Resume toggle; slot 1: Pause; slot 2: Resume (separate mode).
@@ -8,6 +9,9 @@ unsigned Settings_GetPauseShortcut(unsigned slot);
 void Settings_SetPauseShortcut(unsigned slot, unsigned shortcut);
 bool Settings_GetPauseSeparate();
 void Settings_SetPauseSeparate(bool separate);
+// -1 keeps the install's default, 0 selects host mapping, 1 selects onboard.
+int Settings_GetK4OnboardPreference() noexcept;
+void Settings_SetK4OnboardPreference(int value) noexcept;
 bool Settings_GetMinimizeToTray();
 void Settings_SetMinimizeToTray(bool enabled);
 bool Settings_GetCloseToTray();
@@ -128,11 +132,43 @@ UINT Settings_GetSparkRowLimit();
 // Block physical mouse events when mouse->stick mode is active.
 void Settings_SetBlockMouseInput(bool on);
 bool Settings_GetBlockMouseInput();
+void Settings_SetBlockBoundMouseButtons(bool on);
+bool Settings_GetBlockBoundMouseButtons();
+void Settings_SetMouseKeepLeftButton(bool on);
+bool Settings_GetMouseKeepLeftButton();
+void Settings_SetMouseBlockShortcut(unsigned shortcut);
+unsigned Settings_GetMouseBlockShortcut();
 
 // Mouse -> gamepad stick emulation
 // When enabled, mouse delta is mapped to selected stick axes.
+void Settings_SetMouseBindingsPreview(bool visible);
+bool Settings_GetMouseBindingsPreview();
+constexpr int kMouseWheelDefaultPressMs = 42;
+constexpr int kMouseWheelMaxPressMs = 500;
+constexpr int kMouseWheelDefaultStepPercent = 25;
+constexpr int kMouseWheelDefaultDecay = 250;
+constexpr int kMouseWheelMaxDecay = 1000;
+void Settings_SetMouseWheelPressMs(int ms);
+int Settings_GetMouseWheelPressMs();
+void Settings_SetMouseWheelStepPercent(int percent);
+int Settings_GetMouseWheelStepPercent();
+void Settings_SetMouseWheelDecay(int percentPerSecond);
+int Settings_GetMouseWheelDecay();
 void Settings_SetMouseToStickEnabled(bool on);
 bool Settings_GetMouseToStickEnabled();
+constexpr int kMouseSpeedMaxSmoothingMs = 100;
+constexpr int kMouseSpeedMaxReturnMs = 2000;
+void Settings_SetMouseSpeedSmoothingMs(int ms);
+int Settings_GetMouseSpeedSmoothingMs();
+void Settings_SetMouseSpeedReturnMs(int ms);
+int Settings_GetMouseSpeedReturnMs();
+void Settings_SetMouseStickHold(bool on);
+bool Settings_GetMouseStickHold();
+
+using MouseSpeedCurve = HallJoyMouseCurveV1;
+constexpr int kMouseCurveScale = HallJoyMouseCurveScale;
+void Settings_SetMouseSpeedCurve(MouseSpeedCurve curve);
+MouseSpeedCurve Settings_GetMouseSpeedCurve();
 
 // 0 = Left stick, 1 = Right stick
 void Settings_SetMouseToStickTarget(int target);
@@ -141,19 +177,6 @@ int Settings_GetMouseToStickTarget();
 // Sensitivity multiplier in range [0.1 .. 8.0]
 void Settings_SetMouseToStickSensitivity(float v);
 float Settings_GetMouseToStickSensitivity();
-
-// Error-to-stick response gain/shape [0.2 .. 3.0], 1.0 = default
-void Settings_SetMouseToStickAggressiveness(float v);
-float Settings_GetMouseToStickAggressiveness();
-
-// Maximum target offset relative to radius [0.0 .. 6.0], 2.5 = default.
-// Controls only "distance from center" behavior, not directional assist.
-void Settings_SetMouseToStickMaxOffset(float v);
-float Settings_GetMouseToStickMaxOffset();
-
-// Follower speed multiplier [0.2 .. 3.0], 1.0 = default
-void Settings_SetMouseToStickFollowSpeed(float v);
-float Settings_GetMouseToStickFollowSpeed();
 
 // ---------------- DEBUG / TUNING (temporary) ----------------
 // All sizes are in "96-DPI pixels" (unscaled). UI scales them via WinUtil_ScalePx().

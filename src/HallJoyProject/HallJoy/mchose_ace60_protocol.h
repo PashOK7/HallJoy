@@ -100,7 +100,7 @@ struct Travel {
             ++rejected;
             return false;
         }
-        sample = {hid, jet75::DepthMilli(depth, maximum)};
+        sample = {hid, jet75::DepthMilli(depth, maximum), halljoy_depth_ratio(depth, maximum)};
         const auto key = hid == Fn ? 256 : hid;
         ++samples;
         if (!seen[key]) { seen[key] = true; ++distinct; }

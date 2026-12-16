@@ -24,8 +24,10 @@ for mutate in (lambda c:c.update(positive_cases=["factory"]),lambda c:c["require
     except ValueError:pass
     else:raise AssertionError("Invalid tester contract accepted")
 wrapper=(root/"tools/build_release.ps1").read_text(encoding="utf-8")
-assert wrapper.index("check_tester_delivery.py") < wrapper.index("publish_halljoy_build.ps1")
-assert "--exe $candidate" in wrapper
+assert wrapper.index("test_rust_image.ps1") < wrapper.index("publish_halljoy_build.ps1")
+image=(root/"tools/test_rust_image.ps1").read_text(encoding="utf-8")
+assert "-Candidate $candidate" in wrapper
+assert "check_tester_delivery.py" in image and "--exe $candidate" in image
 full=(root/"tools/build.ps1").read_text(encoding="utf-8")
 assert full.index("check_tester_delivery.py") < full.index("publish_halljoy_build.ps1")
 assert "--exe $exe" in full

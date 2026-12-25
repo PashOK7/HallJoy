@@ -178,7 +178,9 @@ fn wayland_foreground_needs_activation_and_rejects_untrusted_paths() {
         sync(&mut peer);
         peer
     });
-    let outcome = Monitor::new(conn, None, Live::default(), false);
+    // Unsupported drops the monitor as soon as the sync callback arrives.
+    // Keep the client alive until the peer also sends wl_display.delete_id.
+    let outcome = Monitor::new(conn.clone(), None, Live::default(), false);
     assert_eq!(
         outcome
             .err()
@@ -187,6 +189,7 @@ fn wayland_foreground_needs_activation_and_rejects_untrusted_paths() {
         Some(io::ErrorKind::Unsupported)
     );
     drop(server.join().unwrap());
+    drop(conn);
 }
 
 #[path = "focus_wayland_client.rs"]

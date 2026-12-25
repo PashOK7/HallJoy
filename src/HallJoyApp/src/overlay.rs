@@ -608,12 +608,11 @@ mod tests {
         path: &str,
         cookie: Option<&str>,
     ) -> (String, Vec<u8>) {
-        let request = stream.get_mut();
-        write!(request, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n").unwrap();
-        if let Some(cookie) = cookie {
-            write!(request, "Cookie: {cookie}\r\n").unwrap();
-        }
-        request.write_all(b"\r\n").unwrap();
+        // Send a complete header in one write. Splitting it across TCP writes
+        // can cost a delayed ACK and age a fresh tap past the 40 ms window.
+        let cookie = cookie.map(|c| format!("Cookie: {c}\r\n")).unwrap_or_default();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{cookie}\r\n");
+        stream.get_mut().write_all(request.as_bytes()).unwrap();
         let mut headers = String::new();
         loop {
             let bytes = stream.read_line(&mut headers).unwrap();
@@ -688,6 +687,7 @@ mod tests {
         let port = server.shared.port;
         let connect = || {
             let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            stream.set_nodelay(true).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();

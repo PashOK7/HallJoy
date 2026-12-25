@@ -392,7 +392,11 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let recorder = std::sync::Arc::new(Evidence::default());
         let log = Log::new(&root, false, recorder.clone()).unwrap();
-        let mut s = Session::open(Settings::from_profile(&doc).unwrap(), target.clone(), &recorder).unwrap();
+        let mut runner = super::super::Runner::default();
+        let wake = crate::platform::input_wake::Workers::new().unwrap();
+        let mut s = Session::open(
+            Settings::from_profile(&doc).unwrap(), target.clone(), &recorder, &mut runner, wake,
+        ).unwrap();
         wait_for(|| s.snapshot().1 == Status::Missing as u8);
         assert!(s.ports().iter().any(|e| e.id == endpoint.id && e.ambiguous));
         drop(duplicate);
@@ -428,6 +432,7 @@ mod tests {
         s.sample(Some(&keys));
         expect(&mut r, 0x6c3c90);
         drop(s);
+        runner.join();
         expect(&mut r, 0x3c80);
         expect(&mut r, 0x40b0);
         drop(log);

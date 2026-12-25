@@ -225,7 +225,7 @@ fn private_wayland_compositor_tracks_two_windows_and_close() {
         super::super::running(ctx.clone())
             .recv_timeout(Duration::from_secs(12))
             .unwrap(),
-        [APP]
+        [Window { path: APP.to_owned(), ..Window::default() }]
     );
 
     let second = spawn();

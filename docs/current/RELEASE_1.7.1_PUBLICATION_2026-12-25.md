@@ -8,3 +8,7 @@ Title: v1.7.1: Rust migration, input responsiveness and more keyboard support. P
 - Native suite and build_release.ps1: PASS. Workspace = clone for every tracked file.
 - EXE SHA-256 `b7afaa8f72d945938b7b48f6aaaa95c7bf342facd59383cd077b99ba54bde017`, version 1.7.1.0. Server-side SHA-256 of HallJoy.exe, LICENSE, SHA256SUMS.txt, THIRD_PARTY_NOTICES.md equals the package.
 - Clean-checkout tests: GitHub CI (Windows and Linux) on be8e9a6.
+
+## Post-release checks
+
+The [tag workflow](https://github.com/PashOK7/HallJoy/actions/runs/51833871350) built the Linux application on x86-64 and ARM64, then failed to compile five Linux test call sites. The follow-up on main updates X11 and Wayland window expectations, the relay policy fixture, ALSA worker lifecycle and the USB tester snapshot. No production code, tag or published Windows asset changed in this follow-up.

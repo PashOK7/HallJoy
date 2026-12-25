@@ -177,7 +177,7 @@ fn exercise(pid: u32, exe: &str) {
         focus_host::running(ctx.clone())
             .recv_timeout(TIMEOUT)
             .unwrap(),
-        [exe]
+        [Window { path: exe.to_owned(), ..Window::default() }]
     );
     name(title, utf8, "Заезд 1".as_bytes());
     assert_eq!(view().title, "Заезд 1");

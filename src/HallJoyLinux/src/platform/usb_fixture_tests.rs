@@ -219,7 +219,10 @@ fn usb_fixture_analog_input_to_kernel_gamepad_and_unplug() -> io::Result<()> {
     }
     travel(&mut gadget, 15, 0)?;
     let mut details = String::new();
-    super::diagnostics::append_sources(&mut details);
+    let catalog = crate::layouts::Catalog::load(&folder.join("Layouts"))?;
+    let mut tester = super::diagnostics::Tester::default();
+    engine.snapshot_for_ui(true, Some(&mut tester))?;
+    tester.append_sources(&mut details, &catalog);
     assert!(details.contains("MI_01 | HID 0001:0000 IN/OUT/F 64/0/0 B"), "{details}");
     assert!(!details.contains("MI_00") && !details.contains("/sys/"));
     let count = || super::diagnostics::live_report_count(

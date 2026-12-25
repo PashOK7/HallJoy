@@ -548,8 +548,7 @@ mod tests {
         let sink = reader(&mut k.relay.sink)?;
         let policy = Policy {
             keys: [16, 0, 0, 0],
-            midi: [0; 4],
-            mouse: 0,
+            ..Policy::default()
         };
         k.relay.ready = Instant::now();
         k.process(policy)?;

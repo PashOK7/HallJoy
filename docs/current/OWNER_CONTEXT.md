@@ -117,10 +117,10 @@
 
 ## Текущий baseline и отложенные направления
 
-Публикация по локальной записи: [1.7.0](RELEASE_1.7.0_PUBLICATION_2026-12-16.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
+Публикация по локальной записи: [1.7.1](RELEASE_1.7.1_PUBLICATION_2026-12-25.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
 [CritHit C-LAVA 81 PRO](CRITHIT_C_LAVA_81_PRO_2026-12-16.md) USB 19F5:9054 Supported, подтверждена в игре.
 [Версии](../releases/README.md#versioning-and-roadmap) 1.7.x — клавиатуры и исправления. 1.8 — Linux. 1.9 — скорость и размер без потери функций.
-2026-12-25 [1.7.1 prep](RELEASE_1.7.1_PREP_2026-12-25.md) Windows Rust, только локально.
+2026-12-25 [1.7.1](RELEASE_1.7.1_PUBLICATION_2026-12-25.md): published; EXE b7afaa8f.
 PR #15, #17, #18 closed. [Ctrl groups](AXIS_MULTIKEY_2026-10-09.md) adapted from #18.
 
 K4 HJO — нативный Rust и onboard. [История маршрутов](K4_UAP_MODE_2026-12-02.md).

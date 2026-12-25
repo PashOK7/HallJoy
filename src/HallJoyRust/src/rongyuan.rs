@@ -21,7 +21,7 @@ pub struct WiredProfile {
     pub keys: [u16; 128],
 }
 
-include!(concat!(env!("OUT_DIR"), "/rongyuan_wired_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/rongyuan_wired_catalog.rs"));
 
 fn profile_index(id: WiredIdentity) -> Option<usize> {
     INDEX
@@ -133,6 +133,11 @@ impl WiredTravel {
             }
         }
         state
+    }
+
+    #[cfg(feature="portable-hid-catalog")]
+    pub(crate) fn pending_page(&self)->Option<(usize,u32)>{
+        self.pending.as_ref().map(|p|(p.page,p.newer))
     }
 
     pub fn observe(&mut self, slot: u8, raw: u16) {
@@ -369,19 +374,19 @@ pub unsafe extern "C" fn halljoy_ry_stream(
 pub extern "C" fn halljoy_ry_stream_first_rf(vid: u32, pid: u32, board: u32) -> bool {
     matches!(
         (vid, pid, board),
-        (0x3151, 0x5038, 3365 | 4226) | (0x3151, 0x502b, 2306)
+        (0x3151, 0x5038, 2807 | 3365 | 4226) | (0x3151, 0x502b, 2306) | (0x3151, 0x5026, 2785)
     )
 }
 
 #[test]
 fn stream_first_requires_the_exact_receiver_and_remote_board() {
-    for (pid, board) in [(0x5038, 4226), (0x5038, 3365), (0x502b, 2306)] {
+    for (pid, board) in [(0x5038, 2807), (0x5038, 4226), (0x5038, 3365), (0x502b, 2306), (0x5026, 2785)] {
         assert!(halljoy_ry_stream_first_rf(0x3151, pid, board));
         assert!(!halljoy_ry_stream_first_rf(0x3150, pid, board));
         assert!(!halljoy_ry_stream_first_rf(0x3151, 0x5030, board));
         assert!(!halljoy_ry_stream_first_rf(0x3151, pid, board + 1));
     }
-    for board in [0, 2306, 3590, 3591, 3793, 4227] {
+    for board in [0, 2306, 2785, 3590, 3591, 3793, 4227] {
         assert!(!halljoy_ry_stream_first_rf(0x3151, 0x5038, board));
     }
     assert!(!halljoy_ry_stream_first_rf(0x3151, 0x502b, 4226));

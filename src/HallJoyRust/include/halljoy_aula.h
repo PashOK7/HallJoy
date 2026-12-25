@@ -38,6 +38,9 @@ bool halljoy_w669_travel_info(const std::uint8_t* report, bool win68, std::uint1
 bool halljoy_w669_snapshot(const std::uint8_t* report, std::uint16_t* output);
 bool halljoy_mg75_depth(const std::uint8_t* frame, std::uint16_t* output);
 void halljoy_hero84_depth(const std::uint8_t* report, std::size_t count, void* output);
+bool halljoy_hero84_trace_due(std::uint64_t elapsedMs,
+    std::uint16_t oldAdc, float oldDepth, bool oldLock,
+    std::uint16_t adc, float depth, bool lock);
 bool halljoy_hero84_set_range(HallJoyHeroTravel* sample, std::uint16_t released, std::uint16_t bottom);
 std::uint16_t halljoy_hero84_travel(HallJoyHeroTravel* sample, std::uint16_t current, bool fixed);
 float halljoy_hero84_travel_depth(HallJoyHeroTravel* sample, std::uint16_t current, bool fixed);

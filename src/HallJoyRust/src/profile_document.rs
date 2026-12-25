@@ -1,4 +1,7 @@
 use super::*;
+#[path = "profile_midi.rs"]
+mod midi;
+pub use midi::valid_winmm_id;
 use crate::configuration_bindings::Action;
 use crate::remap_edit::{self, Edit};
 
@@ -131,6 +134,18 @@ fn preset_shape(definition: Definition) -> Definition {
     definition
 }
 
+fn disk_section(name: &str) -> &str {
+    const SECTIONS: &[&str] = &[
+        "HallJoyPersistence", "HallJoyProfile", "Main", "Window", "Input",
+        "KeyboardLayout", "InputOverlay", "General", "MIDI", "LinuxShortcuts",
+        "Pad1_Axes", "Pad1_Triggers", "Pad1_Buttons",
+        "Pad2_Axes", "Pad2_Triggers", "Pad2_Buttons",
+        "Pad3_Axes", "Pad3_Triggers", "Pad3_Buttons",
+        "Pad4_Axes", "Pad4_Triggers", "Pad4_Buttons",
+    ];
+    SECTIONS.iter().copied().find(|s| name.eq_ignore_ascii_case(s)).unwrap_or(name)
+}
+
 impl ProfileDocument {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let text = decode(data)?;
@@ -165,7 +180,36 @@ impl ProfileDocument {
                 }
             }
         }
+        settings_doc.check_midi()?;
+        settings_doc.upgrade_piano_controls();
         Ok(settings_doc)
+    }
+
+    /// Early Virtual Piano exports stored the note layers but no explicit
+    /// control bindings. Resolve the legacy defaults in memory after merging
+    /// the two files. An explicit control table, even an empty one, wins.
+    fn upgrade_piano_controls(&mut self) {
+        use crate::midi_performance::{ADDRESSES, NOTES};
+        let Some(midi) = self.0.get_mut("midi") else { return };
+        let number = |name: &str| midi.get(name).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+        if number("controlbindings") != 0 || number("qwertylayers") != 1 {
+            return;
+        }
+        let has_layers = (4..=39).any(|hid| {
+            number(&format!("shiftk{hid}")) != 0 || number(&format!("ctrlk{hid}")) != 0
+        });
+        if !has_layers { return; }
+        // The channel in the palette may have changed since the notes were
+        // assigned. Use the first bound note by numeric HID, not INI order.
+        let first = (1..crate::KEY_COUNT)
+            .map(|hid| number(&format!("k{hid}")))
+            .find(|n| (1..=ADDRESSES).contains(n));
+        let Some(note) = first else { return };
+        for (hid, code) in crate::remap_scene::piano_controls(((note - 1) / NOTES) as u16) {
+            let empty = midi.get(&format!("k{hid}")).is_none_or(|value| value.is_empty() || value == "0");
+            if empty { midi.insert(format!("controlk{hid}"), code.to_string()); }
+        }
+        midi.insert("controlbindings".into(), "1".into());
     }
 
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
@@ -180,6 +224,16 @@ impl ProfileDocument {
             .entry(section.to_ascii_lowercase())
             .or_default()
             .insert(key.to_ascii_lowercase(), value.to_string());
+    }
+
+    /// Keep a disabled pad bank available for re-enabling, while all
+    /// interactive surfaces use the engine's active count.
+    pub fn active_gamepads(&self) -> usize {
+        let main = self.0.get("main");
+        let value = |key| main.and_then(|m| m.get(key)).and_then(|s|unsigned(s)).unwrap_or(1);
+        crate::output_plan::halljoy_output_count_v1(
+            value("virtualgamepads"), value("virtualgamepadsenabled")
+        ) as usize
     }
 
     pub fn use_layout_from(&mut self,global:&Self){
@@ -230,6 +284,9 @@ impl ProfileDocument {
         let mut text = String::new();
         use std::fmt::Write;
         for (section, keys) in &self.0 {
+            // Windows ignores case. Keep the public section spellings stable
+            // for profile tools that treat section names as case-sensitive.
+            let section = disk_section(section);
             writeln!(text, "[{section}]").unwrap();
             for (key, value) in keys {
                 writeln!(text, "{key}=\"{value}\"").unwrap();
@@ -248,12 +305,20 @@ impl ProfileDocument {
 
     /// The persisted bytes, mapping and editor indexes must describe one revision.
     pub fn prepare_bundle(&self) -> Result<(Vec<u8>,GamepadProfile,Vec<Configuration>)> {
+        self.prepare_for_save(false)
+    }
+
+    /// The root INI also holds machine preferences. Distinguish it from a
+    /// named or exported profile without processing the binding table twice.
+    pub fn prepare_for_save(&self, root: bool) -> Result<(Vec<u8>,GamepadProfile,Vec<Configuration>)> {
         let mut copy = self.clone();
+        copy.check_midi()?;
+        copy.remove("Main", "PollingMs");
         // Win32 rejects sparse bundles. Complete only absent fields with the
         // defaults used when loading a legacy named profile on either host.
         for (section,fields) in [
             ("Main",&[("VirtualGamepads",1),("VirtualGamepadsEnabled",1),
-                ("SparkPollMode",0),("SparkRowLimit",0),("MouseToStickEnabled",0),
+                ("SparkPollMode",if root {2} else {0}),("SparkRowLimit",0),("MouseToStickEnabled",0),
                 ("MouseToStickTarget",1),("MouseToStickSensitivity",1000)][..]),
             ("Input",&[("CurveMode",1),("Invert",0),("SnappyJoystick",0),
                 ("LastKeyPriority",0),("LastKeyPrioritySensitivity",120),
@@ -271,7 +336,7 @@ impl ProfileDocument {
             copy.write_pad(pad, config);
         }
         copy.set("HallJoyPersistence", "SchemaVersion", 1);
-        copy.set("HallJoyPersistence", "Kind", "ProfileSettings");
+        copy.set("HallJoyPersistence", "Kind", if root { "Settings" } else { "ProfileSettings" });
         copy.set("HallJoyProfile", "BundleVersion", 1);
         copy.set("General", "Pads", MAX_PADS);
         let bytes = copy.serialize();

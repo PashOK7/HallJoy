@@ -111,18 +111,29 @@ impl PaintPlan {
         raster
     }
 
+    /// Faces already inset their one-pixel stroke by half a pixel.
+    /// Sliders use integer track coordinates and need the extra offset.
     pub fn rasterize(&self, region: Rect) -> Option<Pixmap> {
+        self.rasterize_at(region, true)
+    }
+
+    pub fn rasterize_slider(&self, region: Rect) -> Option<Pixmap> {
+        self.rasterize_at(region, false)
+    }
+
+    fn rasterize_at(&self, region: Rect, aligned: bool) -> Option<Pixmap> {
         let width = u32::try_from(region.width()).ok()?;
         let height = u32::try_from(region.height()).ok()?;
         if width.checked_mul(height)? > 4_194_304 {
             return None;
         }
         let mut image = Pixmap::new(width, height)?;
-        self.paint(&mut image.as_mut(), region, 0.5);
+        self.paint(&mut image.as_mut(), region, aligned);
         Some(image)
     }
 
-    fn paint(&self, surface: &mut tiny_skia::PixmapMut<'_>, region: Rect, pixel_offset: f32) {
+    fn paint(&self, surface: &mut tiny_skia::PixmapMut<'_>, region: Rect, half_pixel_aligned: bool) {
+        let pixel_offset = if half_pixel_aligned { 0.0 } else { 0.5 };
         let rgba = |argb: u32| {
             let [a, r, g, b] = argb.to_be_bytes();
             [r, g, b, a]
@@ -201,8 +212,7 @@ pub unsafe extern "C" fn halljoy_page_raster_paint_v1(
     else {
         return false;
     };
-    let pixel_offset = if half_pixel_aligned { 0.0 } else { 0.5 };
-    plan.paint(&mut surface, *bounds, pixel_offset);
+    plan.paint(&mut surface, *bounds, half_pixel_aligned);
     for bgra in pixels.chunks_exact_mut(4) {
         bgra.swap(0, 2);
     }
@@ -486,6 +496,35 @@ pub unsafe extern "C" fn halljoy_page_parse_slider_number_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aligned_button_stroke_matches_the_native_surface_at_four_scales() {
+        let mut plan = PaintPlan::default();
+        for (w, h) in [(210, 28), (263, 35), (315, 42), (420, 56)] {
+            let region = Rect::new(13, 29, 13 + w, 29 + h);
+            halljoy_page_button_plan_v1(&region, &Theme::default(), false, false, true, false, &mut plan);
+            let image = plan.rasterize(region).unwrap();
+            // The Windows host uses an expanded clip and aligned pixels. Compare every
+            // pixel, including partial coverage on the closing segment of the path.
+            let full = plan.raster_bounds();
+            let mut reference = Pixmap::new(full.width() as u32, full.height() as u32).unwrap();
+            plan.paint(&mut reference.as_mut(), full, true);
+            for y in 0..h {
+                for x in 0..w {
+                    let expected = reference.pixel(
+                        (x + region.left - full.left) as u32,
+                        (y + region.top - full.top) as u32,
+                    );
+                    assert_eq!(image.pixel(x as u32, y as u32), expected, "{x},{y} in {w}x{h}");
+                }
+            }
+            for (y, ink) in [(0, crate::ui_palette::BORDER), (1, crate::ui_palette::CONTROL)] {
+                let p = image.pixel((w / 2) as u32, y).unwrap();
+                assert_eq!([p.red(), p.green(), p.blue()], ink);
+                assert_eq!(p.alpha(), 255);
+            }
+        }
+    }
 
     #[test]
     fn exact_slider_input_validates_units_range_and_precision() {

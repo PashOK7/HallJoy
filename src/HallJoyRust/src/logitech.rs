@@ -85,9 +85,110 @@ pub unsafe extern "C" fn halljoy_logitech_frame(
     if report[4] != 0 { 0 } else { 1 }
 }
 
+/// A pending key-down is scoped to the same physical keyboard and session.
+/// The client never needs to publish the digital event as analog travel.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Press {
+    pub hid: u16,
+    pub time: u64,
+}
+
+/// Match one unambiguous moving position at a time. A competing use of
+/// the same position in the same batch is ambiguous in both directions.
+/// Returns flattened (id, HID) pairs, and retains only unexpired retries.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_logitech_resolve_v1(
+    table: &[u16; 256],
+    started: &[u64; 256],
+    depth: &[u16; 256],
+    now: u64,
+    learned: &mut [u16; 256],
+    pending: &mut [Press; 32],
+    count: &mut usize,
+    pairs: &mut [u16; 64],
+) -> usize {
+    const BEFORE: u64 = 400;
+    const AFTER: u64 = 60;
+    let length = (*count).min(pending.len());
+    *count = 0;
+    if length == 0 { return 0; }
+    let mut candidates = [0u16; 256];
+    let mut positions = [0u8; 32];
+    let mut found = 0;
+    for i in 0..length {
+        let p = pending[i];
+        if p.hid == 0 || table.contains(&p.hid) || learned.contains(&p.hid) { continue; }
+        let mut ids = (0..256).filter(|&id| {
+            table[id] == 0 && learned[id] == 0 && depth[id] != 0 && started[id] != 0
+                && started[id].saturating_add(BEFORE) >= p.time
+                && started[id] <= p.time.saturating_add(AFTER)
+        });
+        if let Some(id) = ids.next() {
+            if ids.next().is_some() { continue; }
+            let slot = &mut candidates[id];
+            if *slot == 0 {
+                positions[found] = id as u8;
+                found += 1;
+                *slot = p.hid;
+            } else if *slot != p.hid {
+                *slot = u16::MAX;
+            }
+        } else if now <= p.time.saturating_add(AFTER) {
+            pending[*count] = p;
+            *count += 1;
+        }
+    }
+    let mut written = 0;
+    for &id in &positions[..found] {
+        let hid = candidates[usize::from(id)];
+        if hid == u16::MAX || positions[..found].iter()
+            .any(|&other| other != id && candidates[usize::from(other)] == hid)
+        {
+            continue;
+        }
+        learned[usize::from(id)] = hid;
+        pairs[written * 2] = u16::from(id);
+        pairs[written * 2 + 1] = hid;
+        written += 1;
+    }
+    written
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_learning_rejects_ambiguous_pairs_in_either_direction_and_expired_events() {
+        let mut table = [0; 256];
+        table[12] = 4;
+        let mut learned = [0; 256];
+        let mut travel = [0; 256];
+        let mut started = [0; 256];
+        let mut pending = [Press::default(); 32];
+        let mut count = 0;
+        let mut pairs = [0; 64];
+        let mut step = |time, analog: &[(usize, u64)], keys: &[u16]| {
+            travel.fill(0);
+            for &(id, start) in analog { started[id] = start; travel[id] = 40; }
+            for &hid in keys { pending[count] = Press { hid, time }; count += 1; }
+            let n = halljoy_logitech_resolve_v1(&table, &started, &travel, time, &mut learned,
+                &mut pending, &mut count, &mut pairs);
+            pairs[..2 * n].to_vec()
+        };
+        assert!(step(1000, &[(33, 995)], &[7, 9]).is_empty());
+        assert!(step(1100, &[(33, 995), (44, 1002)], &[7]).is_empty());
+        assert!(step(1300, &[(33, 1200)], &[4]).is_empty());
+        assert!(step(1601, &[(33, 1200)], &[7]).is_empty());
+        assert_eq!(step(1700, &[(33, 1300)], &[7]), [33, 7]);
+        assert!(step(1800, &[(44, 1790)], &[7]).is_empty());
+        assert!(step(2000, &[(12, 1900)], &[9]).is_empty());
+        assert_eq!(step(2060, &[(44, 2060)], &[]), [44, 9]);
+        assert!(step(2200, &[], &[10]).is_empty());
+        assert!(step(2261, &[], &[]).is_empty());
+        assert!(step(2270, &[(11, 2261)], &[]).is_empty());
+    }
 
     #[test]
     fn logitech_long_frames_handle_missing_terminal_and_empty_releases() {

@@ -643,6 +643,13 @@ int WINAPI wWinMain(
     if (DebugLog_TryRunExitWatchdogCommand())
         return 0;
 
+#if defined(HALLJOY_RUST_MAPPING)
+    // Includes early returns from headless UI checks and normal/relaunch exits.
+    // DLL_PROCESS_DETACH is too late for Rust TLS to release GDI objects.
+    struct UiThreadCleanup final {
+        ~UiThreadCleanup() noexcept { halljoy_ui_compositor_release_thread_v1(); }
+    } uiThreadCleanup;
+#endif
     int supportArgc=0;
     auto supportArgv=CommandLineToArgvW(GetCommandLineW(), &supportArgc);
     const bool supportTest=supportArgv && supportArgc==2 && wcscmp(supportArgv[1], L"--halljoy-support-self-test")==0;
@@ -826,6 +833,13 @@ int WINAPI wWinMain(
         DWORD bytes = 0;
         ReadFile(control, &received, 1, &bytes, nullptr);
         return OverlayServer_Stop().RestartSafe() ? ERROR_SUCCESS : ERROR_TIMEOUT;
+    }
+#endif
+#if defined(HALLJOY_RUST_MAPPING)
+    if (supportArgv && supportArgc==2 && wcscmp(supportArgv[1],L"--halljoy-cloud98-self-test")==0) {
+        LocalFree(supportArgv);
+        extern int Cloud98_Test();
+        return Cloud98_Test();
     }
 #endif
     if(supportArgv)LocalFree(supportArgv);

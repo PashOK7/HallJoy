@@ -37,6 +37,8 @@ uint8_t halljoy_madlions_apply_v1(uint16_t product, HallJoyMadlionsPollV1* state
     uint8_t offset, const uint8_t* reply, uint32_t size, uint16_t milli[HALLJOY_MADLIONS_PER_CHUNK]);
 uint8_t halljoy_madlions_apply_depth_v2(uint16_t product, HallJoyMadlionsPollV1* state,
     uint8_t offset, const uint8_t* reply, uint32_t size, float output[HALLJOY_MADLIONS_PER_CHUNK]);
+uint8_t halljoy_mad68pr_edge_matches(uint8_t down, uint16_t threshold, uint16_t before, uint16_t current);
+uint8_t halljoy_mad68pr_post_sweep(uint16_t before, uint16_t current, uint16_t threshold);
 uint8_t halljoy_mad68pr_depth(const uint8_t payload[20], uint16_t output[5]);
 uint8_t halljoy_mad68_dual_fragment(const uint8_t* bytes, size_t size, uint64_t now,
     uint8_t* pending, uint8_t* key, uint8_t* low, uint64_t* timestamp, uint8_t* outputKey, uint16_t* raw);

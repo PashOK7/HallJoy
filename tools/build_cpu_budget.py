@@ -13,6 +13,31 @@ _applied_pid = None
 _retained_handle = None
 _COMPILER_MUTEX_NAME = "Local\\HallJoy.CompilerTree90.v2"
 
+class _JobLimits(ctypes.Structure):
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION. Use pointer-sized SIZE_Ts."""
+    _fields_ = [
+        ("time_limits", ctypes.c_int64 * 2), ("flags", ctypes.c_uint32),
+        ("working_sets", ctypes.c_size_t * 2), ("active", ctypes.c_uint32),
+        ("affinity", ctypes.c_size_t), ("priority", ctypes.c_uint32),
+        ("scheduling", ctypes.c_uint32), ("io", ctypes.c_uint64 * 6),
+        ("process_limit", ctypes.c_size_t), ("job_limit", ctypes.c_size_t),
+        ("peak_process", ctypes.c_size_t), ("peak_job", ctypes.c_size_t),
+    ]
+
+
+def _report_peak(kernel, handle):
+    # The kernel retains the high-water mark after short-lived children exit.
+    info = _JobLimits()
+    query = kernel.QueryInformationJobObject
+    query.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+                      ctypes.c_uint32, ctypes.c_void_p]
+    if query(handle, 9, ctypes.byref(info), ctypes.sizeof(info), None):
+        print(f"BUILD_MEMORY peak_commit_mib={info.peak_job / 2**20:.1f} "
+              f"limit_mib={info.job_limit // 2**20} pid={os.getpid()}", flush=True)
+    else:
+        print(f"BUILD_MEMORY query_error={ctypes.get_last_error()}", flush=True)
+
+
 def apply_current() -> None:
     global _applied_pid, _retained_handle
     if os.name != "nt" or _applied_pid == os.getpid():
@@ -53,10 +78,20 @@ def apply_current() -> None:
             os.environ.pop("HALLJOY_BUILD_CPU_JOB", None)
         raise
     def release():
-        kernel.CloseHandle(_retained_handle)
-        if guard:
-            kernel.ReleaseMutex(guard); kernel.CloseHandle(guard)
+        try:
+            if guard:
+                _report_peak(kernel, _retained_handle)
+        finally:
+            kernel.CloseHandle(_retained_handle)
+            if guard:
+                kernel.ReleaseMutex(guard)
+                kernel.CloseHandle(guard)
     atexit.register(release)
+    # Affect only this wrapper and its descendants. Use two workers even
+    # when tooling derives its parallelism from the full machine topology.
+    for name in ("CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "RAYON_NUM_THREADS"):
+        if os.environ.get(name) != "1":
+            os.environ[name] = "2"
     _applied_pid = os.getpid()
     print(result.stdout.strip().split(" handle=")[0], flush=True)
 

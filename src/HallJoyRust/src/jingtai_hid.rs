@@ -7,6 +7,7 @@ use std::{io, time::Duration};
 const SLOTS: usize = 126;
 
 pub struct Profile {
+    product: &'static str,
     pub name: &'static str,
     actions: &'static [u16; SLOTS],
     range: u16,
@@ -14,7 +15,20 @@ pub struct Profile {
     lenient: bool,
 }
 
-include!(concat!(env!("OUT_DIR"), "/jingtai_catalog.rs"));
+impl Profile {
+    pub fn slice75(&self) -> bool { self.product == "SLICE75-1CA3-0701" }
+}
+
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/jingtai_catalog.rs"));
+
+static CLOUD98: Profile = Profile {
+    product: "CLOUD98-1C4F-EE88",
+    name: crate::cloud98::NAME,
+    actions: &[0; SLOTS], // Live DEFKEY table only.
+    range: crate::cloud98::RANGE,
+    factory_proof: true,
+    lenient: false,
+};
 
 const SPECIAL: &[(u16, u16, &Profile)] = &[
     (0x1ca5, 0x0807, &MG75),
@@ -28,6 +42,9 @@ pub fn candidate(id: (u16, u16)) -> bool {
 }
 
 pub fn profile(id: (u16, u16), name: &str) -> Option<&'static Profile> {
+    if crate::cloud98::matches(id, name) {
+        return Some(&CLOUD98);
+    }
     let name = name.trim_end();
     SPECIAL
         .iter()
@@ -193,6 +210,9 @@ pub fn drive(
     profile: &Profile,
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
+    if std::ptr::eq(profile, &CLOUD98) {
+        return cloud98_drive(io, submit);
+    }
     if profile.factory_proof {
         let mut mac = *profile.actions;
         mac.swap(106, 107);
@@ -213,6 +233,14 @@ pub fn drive(
     }
     let mut keys = profile.actions.map(decode);
     assignments(io, profile, &mut keys)?;
+    let family = if profile.slice75() { "chilkey-slice75" } else { "irok-mg75-pro" };
+    if let Some(preset) = crate::verified_layout::find(family, profile.product) {
+        let factory = profile.actions.map(decode);
+        let map: Vec<_> = factory.into_iter().zip(keys).filter(|&(key, _)| key != 0).collect();
+        if io.stage_layout(preset, &map) {
+            keys = factory;
+        }
+    }
     let mut publisher = Publisher::new(submit);
     let mut depths = [0.0; SLOTS];
     let active = (|| {
@@ -226,10 +254,68 @@ pub fn drive(
                 let start = usize::from(half - 1) * 63;
                 depths[start..start + 63].copy_from_slice(&values);
             }
+            crate::report_rates::received(crate::report_rates::Kind::MatrixScan);
             publisher.update(depth_frame(keys.into_iter().zip(depths)))?;
             io.wait(Duration::from_millis(1).saturating_sub(io.now().saturating_sub(started)));
         }
         Ok(())
     })();
     active.and(publisher.clear())
+}
+
+fn cloud98_drive(
+    io: &mut impl Transport,
+    submit: impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut map = crate::cloud98::Map::default();
+    let mut transfer = |tx, rx: &mut [u8; 256]| match exchange(io, tx, false) {
+        Ok(frame) => {
+            *rx = frame.data;
+            frame.size
+        }
+        Err(_) => 0,
+    };
+    crate::cloud98::setup(&mut transfer, &mut map)
+        .map_err(|code| io::Error::other(format!("Cloud98 setup {code:#x}")))?;
+    let mut publisher = Publisher::new(submit);
+    let factory = map.factory.map(decode);
+    let pairs: Vec<_> = factory.into_iter().zip(map.assigned).filter(|&(key, _)| key != 0).collect();
+    let keys = if crate::verified_layout::find("irok-mg75-pro", CLOUD98.product)
+        .is_some_and(|preset| io.stage_layout(preset, &pairs)) {
+        factory
+    } else {
+        map.assigned
+    };
+    let mut raw = [0; SLOTS];
+    let result = (|| {
+        while !io.cancelled() {
+            let mut failed = None;
+            let sample = crate::cloud98::sample(
+                &mut |tx, rx| match exchange(io, tx, false) {
+                    Ok(frame) => {
+                        *rx = frame.data;
+                        frame.size
+                    }
+                    Err(err) => {
+                        failed = Some(err);
+                        0
+                    }
+                },
+                &mut raw,
+            );
+            if let Some(err) = failed {
+                return Err(err);
+            }
+            sample.map_err(|code| io::Error::other(format!("Cloud98 sample {code:#x}")))?;
+            if io.cancelled() {
+                break;
+            }
+            crate::report_rates::received(crate::report_rates::Kind::MatrixScan);
+            publisher.update(depth_frame(keys.iter().copied().zip(raw.map(
+                |v| crate::halljoy_depth_ratio(v.into(), crate::cloud98::RANGE.into()),
+            ))))?;
+        }
+        Ok(())
+    })();
+    result.and(publisher.clear())
 }

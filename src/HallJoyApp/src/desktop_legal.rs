@@ -1,0 +1,269 @@
+//! Read-only, selectable license text. Same viewer for every window host.
+use super::{egui, tr};
+use std::io;
+
+#[derive(Default)]
+pub(super) struct Viewer {
+    pages: Vec<(String, String)>,
+    page: usize,
+}
+
+fn document(notices: bool) -> io::Result<&'static str> {
+    #[cfg(windows)]
+    return crate::os::resources::legal(notices);
+    #[cfg(not(windows))]
+    Ok(if notices {
+        include_str!("../../../THIRD_PARTY_NOTICES.md")
+    } else {
+        include_str!("../../../LICENSE")
+    })
+}
+// Portable packages and the application bundle keep the same appendix
+// next to their notices. A bare development binary still has the two
+// built-in documents, even when it runs outside its package.
+#[cfg(not(windows))]
+fn dependency_notices() -> io::Result<String> {
+    use std::io::Read;
+    #[cfg(target_os = "android")]
+    let file = crate::host::app()?
+        .asset_manager()
+        .open(c"THIRD_PARTY_NOTICES.md")
+        .ok_or(io::ErrorKind::NotFound)?;
+    #[cfg(not(target_os = "android"))]
+    let file = {
+        let exe = std::env::current_exe()?;
+        let root = exe.parent().ok_or(io::ErrorKind::NotFound)?;
+        #[cfg(target_os = "macos")]
+        let path = root.join("../Resources/THIRD_PARTY_NOTICES.md");
+        #[cfg(not(target_os = "macos"))]
+        let path = if root == std::path::Path::new("/usr/bin") {
+            std::path::PathBuf::from("/usr/share/doc/halljoy/THIRD_PARTY_NOTICES.md")
+        } else {
+            root.join("THIRD_PARTY_NOTICES.md")
+        };
+        if !path.is_file() || path.is_symlink() {
+            return Ok(String::new());
+        }
+        std::fs::File::open(path)?
+    };
+    let mut s = String::new();
+    file.take(4 * 1024 * 1024 + 1).read_to_string(&mut s)?;
+    if s.len() > 4 * 1024 * 1024 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let Some(offset) = s.find("# HallJoy Rust dependencies on ") else {
+        return Ok(String::new());
+    };
+    Ok(s.split_off(offset))
+}
+
+#[cfg(windows)]
+use crate::os::resources::dependency_notices;
+
+impl Viewer {
+    // License files repeat across groups. Only layout the currently open
+    // document. An index and numbered headings link each crate to its text.
+    fn append(&mut self, extra: &str) {
+        let mut start = 0;
+        for end in extra
+            .match_indices("\n## ")
+            .map(|(i, _)| i + 1)
+            .chain([extra.len()])
+        {
+            let body = &extra[start..end];
+            let title = body
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches('#')
+                .trim();
+            if !title.is_empty() {
+                self.pages.push((title.to_owned(), body.to_owned()));
+            }
+            start = end;
+        }
+    }
+
+    pub(super) fn open(&mut self) -> io::Result<()> {
+        let notices = document(true)?;
+        let license = document(false)?;
+        if notices.trim().is_empty() || license.trim().is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let extra = dependency_notices()?;
+        #[cfg(windows)]
+        if !extra.starts_with("# HallJoy Rust dependencies on Windows\n")
+            || !extra.contains("\n## 1. ")
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.pages.clear();
+        self.page = 0;
+        self.pages.push((
+            "HallJoy".into(),
+            format!(
+                "{}\n\n{}\n\n{}",
+                notices.replace("\r\n", "\n"),
+                tr("HallJoy license"),
+                license.replace("\r\n", "\n")
+            ),
+        ));
+        self.append(&extra);
+        Ok(())
+    }
+    pub(super) fn visible(&self) -> bool {
+        !self.pages.is_empty()
+    }
+
+    pub(super) fn draw(&mut self, ctx: &egui::Context) -> Option<(f32, f32)> {
+        self.pages.get(self.page)?;
+        let bounds = ctx.content_rect().size() - egui::vec2(36., 36.);
+        let width = bounds.x.clamp(100., 780.);
+        let height = (bounds.y - if self.pages.len() > 1 { 108. } else { 74. }).clamp(60., 530.);
+        let response = egui::Modal::new("halljoy-licenses".into()).show(ctx, |ui| {
+            ui.set_width(width);
+            ui.heading(tr("HallJoy licenses"));
+            ui.add_space(6.);
+            if self.pages.len() > 1 {
+                egui::ComboBox::from_id_salt("legal-sections")
+                    .width(width)
+                    .truncate()
+                    .selected_text(&self.pages[self.page].0)
+                    .show_ui(ui, |ui| {
+                        ui.set_width((width - 18.).max(40.));
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        for (i, (title, _)) in self.pages.iter().enumerate() {
+                            ui.selectable_value(&mut self.page, i, title)
+                                .on_hover_text(title);
+                        }
+                    });
+                ui.add_space(6.);
+            }
+            let mut contents = self.pages[self.page].1.as_str();
+            // TextEdit implements ReadOnly for &str. Keep selection and Ctrl+C.
+            let scroll = egui::ScrollArea::vertical()
+                .id_salt(("licenses-scroll", self.page))
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut contents)
+                            .id(egui::Id::new(("license-document", self.page)))
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+            ui.add_space(6.);
+            let close = ui
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_sized([width.min(98.), 26.], egui::Button::new(tr("Close")))
+                        .clicked()
+                })
+                .inner;
+            (close, scroll.content_size.y, scroll.inner_rect.height())
+        });
+        if response.inner.0 || response.should_close() {
+            self.pages.clear();
+        }
+        Some((response.inner.1, response.inner.2))
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn verify() -> io::Result<()> {
+    let mut view = Viewer::default();
+    view.open()?;
+    let ctx = egui::Context::default();
+    let mut pages = vec![0];
+    if view.pages.len() > 1 {
+        if view.pages.len() < 3
+            || !view.pages[1].1.contains("egui v")
+            || !view.pages[2].1.starts_with("## 1. ")
+        {
+            return Err(io::Error::other("Incomplete dependency index"));
+        }
+        pages.push(1);
+    }
+    for page in pages {
+        view.page = page;
+        for size in [egui::vec2(1024., 768.), egui::vec2(340., 520.)] {
+            let mut result = None;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let first = ctx.run(raw.clone(), |ctx| {
+                result = view.draw(ctx);
+            });
+            let output = ctx.run(raw, |ctx| {
+                result = view.draw(ctx);
+            });
+            if first.shapes.is_empty()
+                || output.shapes.is_empty()
+                || !view.visible()
+                || !result.is_some_and(|(content, viewport)| {
+                    viewport > 0. && viewport < size.y && content > viewport
+                })
+            {
+                return Err(io::Error::other(
+                    "License viewer does not expose a scrollable document",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, not(windows)))]
+#[test]
+fn license_viewer_scales_to_window() {
+    verify().unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn license_pages_preserve_text_and_group_duplicate_terms() {
+    let source = "# HallJoy Rust dependencies on Windows\n\n* example\n\n## 1. A, B\n\nMIT\n\n## 2. C\n\nTerms\n";
+    let mut v = Viewer::default();
+    v.append(source);
+    assert_eq!(v.pages.len(), 3);
+    assert_eq!(v.pages[1].0, "1. A, B");
+    assert_eq!(
+        v.pages
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<String>(),
+        source
+    );
+}
+
+#[test]
+fn license_selection_is_copyable_but_never_editable() {
+    use egui::{Context, Event, Key, Modifiers, OutputCommand, RawInput};
+    let mut viewer = Viewer::default();
+    let contents = "Пример ©\nExample terms and conditions\n".repeat(75);
+    viewer.pages.push(("Document".to_owned(), contents.clone()));
+    let ctx = Context::default();
+    let draw = |v: &mut Viewer, events| ctx.run(RawInput {
+        events,
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(460., 440.))),
+        ..Default::default()
+    }, |ctx| { v.draw(ctx); });
+    for _ in 0..3 {
+        draw(&mut viewer, vec![]);
+    }
+    let id = egui::Id::new(("license-document", 0usize));
+    ctx.memory_mut(|m| m.request_focus(id));
+    let out = draw(&mut viewer, vec![Event::Key {
+        key: Key::A, physical_key: None, pressed: true, repeat: false,
+        modifiers: Modifiers { ctrl: true, command: true, ..Default::default() },
+    }, Event::Copy]);
+    assert!(out.platform_output.commands.iter().any(|c| matches!(c, OutputCommand::CopyText(t) if t == &contents)));
+    draw(&mut viewer, vec![Event::Paste("must not change".into()), Event::Cut]);
+    assert_eq!(viewer.pages[0].1, contents);
+    assert!(viewer.visible());
+    draw(&mut viewer, vec![Event::Key {
+        key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+    }]);
+    assert!(!viewer.visible());
+}

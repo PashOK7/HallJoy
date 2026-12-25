@@ -171,6 +171,9 @@ def update_notices(data, key, confirmed, trials, reviewed):
 
 
 def update_readme(text, brand, name):
+    # The Sheet groups IPI and QBZ under the public README label IPI.
+    if brand == "IPI / QBZ":
+        brand = "IPI"
     lines = text.splitlines(keepends=True)
     supported = lines.index("## Supported\n")
     experimental = lines.index("### Experimental support\n")

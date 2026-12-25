@@ -22,7 +22,8 @@ uap_native_sun = '\n'.join((uap_root / name).read_text(encoding='utf-8') for nam
     'abiv0-mad68native.sun', 'abiv1-pluswooting-mad68native.sun'])
 uap_build = (uap_root / 'tools/build_fixed_plugin.ps1').read_text(encoding='utf-8-sig')
 uap_apply = (uap_root / 'tools/Apply-Soup-Madlions-Fix.ps1').read_text(encoding='utf-8-sig')
-native_build = (ROOT.parent.parent / 'tools' / 'build.ps1').read_text(encoding='utf-8-sig')
+from windows_build_contract import desktop_pipeline
+native_build = desktop_pipeline()
 uap_soup_patch = (uap_root / 'tools/Apply-Soup-Madlions-Fix.ps1').read_text(encoding='utf-8-sig')
 project_path = ROOT / 'HallJoy/HallJoy.vcxproj'
 ET.parse(project_path)

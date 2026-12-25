@@ -5,6 +5,14 @@ use std::{io, time::Duration};
 
 use crate::{Depths, KEY_COUNT, driveall, hex80, sayo};
 
+#[path = "exact_usb.rs"]
+pub mod exact;
+#[path = "sonix_evidence.rs"]
+pub mod sonix;
+#[path = "alumix104_hid.rs"]
+pub mod alumix104;
+#[path = "boom68_hid.rs"]
+pub mod boom68;
 #[path = "addressed_hid.rs"]
 pub mod addressed;
 #[path = "mad68pr_hid.rs"]
@@ -54,6 +62,17 @@ pub enum Output {
 }
 
 pub trait Transport {
+    fn revision(&self)->u16 {0}
+    fn sonix(&mut self,_:&sonix::Summary,_connected:bool){}
+    /// Stage a verified preset until publication. True means the host accepted
+    /// the complete factory-to-live map and expects physical depth channels.
+    /// Without a desktop keep the protocol's normal standalone mapping.
+    fn stage_layout(&mut self, _preset: &'static str, _map: &[(u16, u16)]) -> bool {
+        false
+    }
+    /// Mark the short window in which the verified firmware can suppress
+    /// typing. Only a confirmed restore may dismiss an emergency write.
+    fn restore_pending(&mut self, _pending: bool) -> io::Result<()> { Ok(()) }
     fn now(&self) -> Duration;
     fn cancelled(&self) -> bool;
     fn write(&mut self, payload: &[u8], output: Output) -> io::Result<()>;
@@ -65,6 +84,11 @@ pub trait Transport {
         self.read(buffer, deadline)
     }
     fn keyboard_released(&self) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Read only the associated physical keyboard. The array starts empty.
+    /// No access, incomplete state or a lost device must return an error.
+    fn keyboard_state(&mut self, _down: &mut [bool; KEY_COUNT]) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
     fn wait(&self, duration: Duration);
@@ -314,7 +338,7 @@ fn sonix_stream<const N: usize>(
 pub const SAYO_VID: u16 = 0x8089;
 pub const SAYO_O3C: u16 = 9;
 pub const SAYO_REPORT: u8 = 0x22;
-const SAYO_FACTORY: [u16; 3] = [0x1d, 0x1b, 0x06];
+use crate::verified_layout::{O3C_FACTORY as SAYO_FACTORY, O3C_SWITCHES};
 
 fn sayo_reply<T>(
     io: &mut impl Transport,
@@ -371,6 +395,8 @@ pub fn drive_sayo(
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut bindings = SAYO_FACTORY;
+    let mut labels = O3C_SWITCHES;
+    let mut staged = false;
     let mut o3c = pid == SAYO_O3C;
     if o3c {
         let identity = sayo_config(io, 0, 0, |data| data.get(..4).map(|p| p[..2] == [9, 0]));
@@ -387,6 +413,7 @@ pub fn drive_sayo(
                         .then_some(key)
                 }) {
                     *binding = key;
+                    labels[index] = key;
                 }
             }
         }
@@ -411,9 +438,22 @@ pub fn drive_sayo(
                 last = io.now();
                 sample_seen = true;
                 let depths = raw.map(|sample| sayo::halljoy_sayo_depth_ratio(sample));
-                let assigned = bindings.into_iter().zip(depths);
-                let physical = (0x470..0x473).zip(depths).filter(|_| o3c);
-                publisher.update(depth_frame(assigned.chain(physical)))?;
+                if !staged && o3c && publisher.previous.is_none()
+                    && let Some(layout) = crate::verified_layout::find("sayo-o3c", "O3C-8089-0009")
+                {
+                    let pairs: [_; 3] = std::array::from_fn(|i| (O3C_SWITCHES[i], labels[i]));
+                    staged = io.stage_layout(layout, &pairs);
+                    if io.cancelled() { break; }
+                }
+                // Hosts with automatic layout support can revert to factory
+                // positions immediately while keys are held, without reopening.
+                if staged {
+                    publisher.update(depth_frame(SAYO_FACTORY.into_iter().zip(depths)))?;
+                } else {
+                    let assigned = bindings.into_iter().zip(depths);
+                    let physical = O3C_SWITCHES.into_iter().zip(depths).filter(|_| o3c);
+                    publisher.update(depth_frame(assigned.chain(physical)))?;
+                }
             } else if !sample_seen || io.now().saturating_sub(last) >= Duration::from_millis(1800) {
                 return Err(error(
                     io::ErrorKind::TimedOut,
@@ -429,6 +469,14 @@ pub fn drive_sayo(
     result.and(publisher.clear())
 }
 
+/// Wire report sizes exclude the OS prefix of an unnumbered collection.
+pub const HEX_USAGE:u32=0xff60_0061;
+pub fn hex_report(id:u8,size:usize)->bool{id==0&&(32..=4096).contains(&size)}
+/// A second possible writer makes the entire USB candidate ambiguous.
+pub fn unique_candidate<K:Ord,T>(devices:&mut std::collections::BTreeMap<K,Option<T>>,key:K,device:T) {
+    devices.entry(key).and_modify(|value|*value=None).or_insert(Some(device));
+}
+
 pub struct HexModel {
     keys: &'static [u16],
     maximum: u16,
@@ -438,7 +486,7 @@ pub struct HexModel {
     layout: &'static str,
 }
 
-include!(concat!(env!("OUT_DIR"), "/hex80_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/hex80_catalog.rs"));
 
 pub fn hex_model((vid, pid): (u16, u16)) -> Option<&'static HexModel> {
     if vid != 0x373b {
@@ -657,74 +705,7 @@ mod tests {
     use super::*;
     use std::{cell::Cell, collections::VecDeque};
 
-    struct Replay {
-        clock: Cell<Duration>,
-        stop: bool,
-        // Optional scripted silence or transport loss before the next reply.
-        read_steps: VecDeque<io::Result<usize>>,
-        writes: Vec<(Vec<u8>, Output)>,
-        replies: VecDeque<Vec<u8>>,
-        on_write: std::rc::Rc<dyn Fn(&mut Replay, &[u8], Output) -> io::Result<()>>,
-    }
-
-    impl Replay {
-        fn new(on_write: impl Fn(&mut Replay, &[u8], Output) -> io::Result<()> + 'static) -> Self {
-            Self {
-                clock: Cell::new(Duration::ZERO),
-                stop: false,
-                read_steps: VecDeque::new(),
-                writes: vec![],
-                replies: VecDeque::new(),
-                on_write: std::rc::Rc::new(on_write),
-            }
-        }
-
-    }
-
-    impl Transport for Replay {
-        fn now(&self) -> Duration {
-            self.clock.get()
-        }
-        fn cancelled(&self) -> bool {
-            self.stop
-        }
-        fn write(&mut self, payload: &[u8], output: Output) -> io::Result<()> {
-            self.writes.push((payload.to_vec(), output));
-            let on_write = std::rc::Rc::clone(&self.on_write);
-            on_write(self, payload, output)
-        }
-        fn read(&mut self, buffer: &mut [u8], deadline: Duration) -> io::Result<Option<usize>> {
-            if let Some(step) = self.read_steps.pop_front() {
-                let waits = step?;
-                if waits != 0 {
-                    self.clock.set(deadline);
-                    self.read_steps.push_front(Ok(waits - 1));
-                    return Ok(None);
-                }
-            }
-            let Some(reply) = self.replies.pop_front() else {
-                self.clock.set(deadline);
-                return Ok(None);
-            };
-            if reply.is_empty() {
-                self.stop = true;
-                return Ok(None);
-            }
-            buffer[..reply.len()].copy_from_slice(&reply);
-            self.wait(Duration::from_millis(1));
-            Ok(Some(reply.len()))
-        }
-        fn wait(&self, duration: Duration) {
-            self.clock.set(self.now() + duration);
-        }
-        fn discard_pending(&mut self) -> io::Result<()> {
-            self.require_idle()
-        }
-        fn require_idle(&mut self) -> io::Result<()> {
-            assert!(self.replies.is_empty());
-            Ok(())
-        }
-    }
+    use crate::qualification::replay::Replay;
 
     #[test]
     fn magcore87_reports_independent_channels_and_clears_on_lost_reply() {
@@ -811,7 +792,7 @@ mod tests {
                 Ok(())
             });
             let mut frames = Vec::new();
-            let result = fury_m30::drive(&mut io, |frame| {
+            let result = fury_m30::drive(&mut io, &mut mhub::Activation::default(), |frame| {
                 frames.push(frame[4]);
                 Ok(())
             });
@@ -953,6 +934,96 @@ mod tests {
         assert!(sparklink::drive(&mut foreign, (0x1038, 0x1610), |_| Ok(())).is_err());
     }
 
+    #[test]
+    fn sparklink_limit_retires_held_rows_and_reopening_waits_for_a_new_report() {
+        use crate::sparklink::Polling;
+        let counts = std::sync::Arc::<crate::report_rates::Session>::default();
+        let _scope = counts.enter();
+        let settings = std::rc::Rc::new(Cell::new(Polling::new(0, 0)));
+        let live = settings.clone();
+        let cleared = std::rc::Rc::new(Cell::new(false));
+        let released = cleared.clone();
+        let mut session = Replay::new(move |io, request, _| {
+            let mut answer = request.to_vec();
+            match request[0] {
+                1 => {
+                    answer[2] = 1;
+                    answer[4..8].copy_from_slice(&0x0030_0002u32.to_be_bytes());
+                }
+                3 if request[3] == 3 => answer[10..12].copy_from_slice(&7u16.to_le_bytes()),
+                3 => {}
+                4 => {
+                    let step = io.writes.len() - 8;
+                    assert_eq!(request[3], [0, 1, 2, 3, 0, 0, 1, 2, 3, 4][step]);
+                    match step {
+                        3 => answer[10..12].copy_from_slice(&1750u16.to_le_bytes()),
+                        4 => {
+                            assert!(released.get(), "release must precede the next request");
+                            assert_eq!(live.get().limit(), 1);
+                        }
+                        5 => live.set(Polling::new(2, 0)),
+                        8 => answer[10..12].copy_from_slice(&3500u16.to_le_bytes()),
+                        9 => {
+                            io.replies.push_back(vec![]);
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
+                }
+                _ => panic!(),
+            }
+            io.replies.push_back(answer);
+            Ok(())
+        });
+        let mut values = Vec::new();
+        sparklink::drive_with_settings(&mut session, (0x1ca6, 0x3002), || settings.get(), |frame| {
+            values.push(frame[7]);
+            if frame[7] == 0.5 {
+                settings.set(Polling::new(0, 1));
+            } else if values.len() == 3 {
+                cleared.set(true);
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(values, [0.0, 0.5, 0.0, 1.0, 0.0]);
+        // Seven proof/map replies, nine live replies, five safe-mode pauses.
+        assert_eq!(session.now(), Duration::from_millis(21));
+        // One single-row scan. The two interrupted full sweeps do not count.
+        assert_eq!(counts.read(crate::report_rates::Kind::MatrixRow).count, 9);
+        assert_eq!(counts.read(crate::report_rates::Kind::MatrixScan).count, 1);
+    }
+
+    #[test]
+    fn sparklink_sparse_prefix_stays_neutral_and_six_misses_end_the_session() {
+        use crate::sparklink::Polling;
+        let mut session = Replay::new(|io, request, _| {
+            let mut answer = request.to_vec();
+            match request[0] {
+                1 => answer[2] = 1,
+                3 if request[3] == 2 => answer[4..6].copy_from_slice(&7u16.to_le_bytes()),
+                3 => {}
+                4 => {
+                    assert_eq!(request[3], 2);
+                    if io.writes.len() > 7 { return Ok(()); }
+                    answer[4..6].copy_from_slice(&2800u16.to_le_bytes());
+                }
+                _ => panic!(),
+            }
+            io.replies.push_back(answer);
+            Ok(())
+        });
+        let mut values = Vec::new();
+        let err = sparklink::drive_with_settings(&mut session, (0x38a6, 0x28de),
+            || Polling::new(2, 1), |frame| {
+                values.push(frame[7]);
+                Ok(())
+            }).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(session.writes.len(), 13);
+        assert_eq!(values, [0.0]);
+        assert_eq!(session.now(), Duration::from_millis(7 + 15 + 6 * 250 + 5 * 15));
+    }
+
     fn hidpp_depth(index: u8, more: bool, entries: &[(u8, u16)]) -> Vec<u8> {
         let mut frame = vec![0; 20];
         frame[..5].copy_from_slice(&[0x11, 0xff, index, 0, u8::from(more)]);
@@ -1001,6 +1072,94 @@ mod tests {
         assert_eq!(session.writes.last().unwrap().0[..4], [0xff, 7, 0x3b, 0]);
         let mut excluded = Replay::new(|_, _, _| panic!("excluded firmware must receive no commands"));
         assert!(logitech_rapid::drive(&mut excluded, 0xc35b, |_| Ok(())).is_err());
+    }
+
+    struct LocalKeys(VecDeque<Vec<u16>>);
+    impl logitech_rapid::KeySource for LocalKeys {
+        fn read_downs(&mut self, now: Duration, emit: &mut dyn FnMut(u16, Duration)) -> io::Result<()> {
+            for hid in self.0.pop_front().unwrap_or_default() { emit(hid, now); }
+            Ok(())
+        }
+    }
+
+    fn generic_logitech(version: u8, span: u16, frames: Vec<Vec<u8>>) -> Replay {
+        Replay::new(move |io, request, _| {
+            assert_eq!(request.len(), 19);
+            assert_eq!(request[0], 0xff);
+            match request[1..=3] {
+                [0, 0x0b, 0x1b] => {
+                    assert_eq!(request[4], 8);
+                    io.replies.push_back(vec![0x10, 0xff, 0, 0x0b, 7, 0, version]);
+                }
+                [7, 0x0b, 0] => {
+                    let mut answer = vec![0; 20];
+                    answer[..4].copy_from_slice(&[0x11, 0xff, 7, 0x0b]);
+                    if version == 0 { answer[7] = span as u8; }
+                    else { answer[7..=8].copy_from_slice(&span.to_be_bytes()); }
+                    io.replies.push_back(answer);
+                }
+                [7, 0x3b, 1] => {
+                    io.replies.push_back(vec![0x10, 0xff, 7, 0x3b, 0, 0, 0]);
+                    io.replies.extend(frames.iter().cloned());
+                    io.replies.push_back(vec![]);
+                }
+                [7, 0x3b, 0] => (),
+                _ => panic!("unexpected HID++ write"),
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn generic_rapid_v2_rejects_chord_guess_and_learns_individual_positions() {
+        let frame = |items: &[(u8, u16)]| hidpp_depth(7, false, items);
+        let mut io = generic_logitech(2, 400, vec![
+            frame(&[(0x19, 100), (0x1b, 100)]), frame(&[]), frame(&[]),
+            frame(&[(0x19, 200)]), frame(&[(0x19, 400), (0x1b, 50)]),
+            frame(&[(0x1b, 400)]), frame(&[(0x1b, 400)]),
+        ]);
+        let mut out = vec![];
+        // Intentionally reverse the two usages from the static X2 table.
+        logitech_rapid::drive_with_keys(&mut io, 0xfdee,
+            || Ok(LocalKeys(VecDeque::from([vec![4,7], vec![], vec![], vec![7], vec![4]]))),
+            |f| { out.push((f[4], f[7])); Ok(()) }).unwrap();
+        assert_eq!(out, [(0.,0.5), (0.125,1.), (1.,1.), (1.,0.), (0.,0.)]);
+        assert_eq!(io.writes.last().unwrap().0[..4], [0xff, 7, 0x3b, 0]);
+    }
+
+    #[test]
+    fn generic_rapid_narrow_levels_never_inherit_positions_or_invent_digital_depth() {
+        let event = |depth| vec![0x10, 0xff, 7, 0, 0x19, depth, 0];
+        let mut io = generic_logitech(0, 40, vec![event(20), event(30), event(0), event(40), event(70)]);
+        let mut out = vec![];
+        let result = logitech_rapid::drive_with_keys(&mut io, 0xfdee,
+            || Ok(LocalKeys(VecDeque::from([vec![], vec![26]]))),
+            |f| { out.push((f[26], f[4])); Ok(()) });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(out, [(0.75,0.), (0.,0.), (1.,0.), (0.,0.)]);
+        assert_eq!(io.writes.last().unwrap().0[..4], [0xff, 7, 0x3b, 0]);
+        let mut fresh = generic_logitech(0, 40, vec![event(40)]);
+        logitech_rapid::drive_with_keys(&mut fresh, 0xfdee, || Ok(LocalKeys(VecDeque::new())),
+            |_| panic!("learned position leaked to a different connection")).unwrap();
+    }
+
+    #[test]
+    fn generic_rapid_requires_self_description_and_a_local_keyboard_before_arm() {
+        let mut mouse = Replay::new(|io, _, _| {
+            io.replies.push_back(vec![0x10,0xff,0,0x0b,0,0,0]);
+            Ok(())
+        });
+        let result = logitech_rapid::drive_with_keys::<()>(&mut mouse, 0xabcd, || panic!(), |_| panic!());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(mouse.writes.len(), 1);
+        for (version, span) in [(0, 9), (0, 81), (1, 400), (2, 100), (2, 601), (3, 400)] {
+            let mut io = generic_logitech(version, span, vec![]);
+            assert!(logitech_rapid::drive_with_keys::<()>(&mut io, 0xfdee, || panic!(), |_| panic!()).is_err());
+            assert!(io.writes.len() <= 2);
+        }
+        let mut no_keyboard = generic_logitech(2, 400, vec![]);
+        assert!(logitech_rapid::drive(&mut no_keyboard, 0xfdee, |_| panic!()).is_err());
+        assert_eq!(no_keyboard.writes.len(), 2);
     }
 
     #[test]
@@ -1140,7 +1299,7 @@ mod tests {
             };
             let mut session = Replay::new(handler);
             let mut frames = Vec::new();
-            let result = mhub::drive(&mut session, mhub::model(id).unwrap(), |frame| {
+            let result = mhub::drive(&mut session, &mut mhub::Activation::default(), mhub::model(id).unwrap(), |frame| {
                 frames.push((frame[4], frame[7]));
                 Ok(())
             });
@@ -1172,7 +1331,7 @@ mod tests {
         let mut shared = Replay::new(|_, _, _| panic!("shared Nano68 must never write"));
         shared.replies.extend([travel(175), vec![]]);
         let mut shared_depths = Vec::new();
-        mhub::drive_nano68(&mut shared, false, |frame| { shared_depths.push(frame[4]); Ok(()) }).unwrap();
+        mhub::drive_nano68(&mut shared, &mut mhub::Activation::default(), false, |frame| { shared_depths.push(frame[4]); Ok(()) }).unwrap();
         assert_eq!(shared_depths, [0.5, 0.0]);
 
         for (version, stamp, accepted) in [
@@ -1208,7 +1367,7 @@ mod tests {
                 Ok(())
             });
             let mut frames = Vec::new();
-            let result = mhub::drive_nano68(&mut io, true, |frame| { frames.push(frame[4]); Ok(()) });
+            let result = mhub::drive_nano68(&mut io, &mut mhub::Activation::default(), true, |frame| { frames.push(frame[4]); Ok(()) });
             let flags: Vec<_> = io.writes.iter().filter(|(packet, _)| packet[1] == 6)
                 .map(|(packet, _)| packet[8]).collect();
             if accepted {
@@ -1236,7 +1395,7 @@ mod tests {
                     let keys: Vec<u8> = (4..72).flat_map(|key| [0x10, 0, key]).collect();
                     answer[8..8 + size].copy_from_slice(&keys[position..position + size]);
                 }
-                0x36 => (),
+                0x36 => assert!(io.protected),
                 _ => panic!("unexpected MAD68 Dual request"),
             }
             io.replies.push_back(answer);
@@ -1253,6 +1412,8 @@ mod tests {
         mad68_dual::drive(&mut io, |frame| { values.push((frame[4], frame[7])); Ok(()) }).unwrap();
         assert_eq!(values, [(0.5, 0.0), (0.5, 1.0), (0.0, 1.0), (0.0, 0.0)]);
         assert_eq!(io.writes.last().unwrap().0[..8], [0x36, 0, 0, 1, 0x37, 0, 0, 0]);
+        assert_eq!(io.writes.last().unwrap().0[..], mad68_dual::restore_report()[1..]);
+        assert!(!io.protected);
     }
 
     #[cfg(feature = "portable-hid-catalog")]
@@ -1309,7 +1470,7 @@ mod tests {
                 Ok(())
             });
             let mut frames = Vec::new();
-            mhub::drive_extended(&mut io, true, id, |frame| { frames.push(frame[4]); Ok(()) }).unwrap();
+            mhub::drive_extended(&mut io, &mut mhub::Activation::default(), true, id, |frame| { frames.push(frame[4]); Ok(()) }).unwrap();
             assert_eq!(frames, [0.5, 0.0]);
             let flags: Vec<_> = io.writes.iter().filter(|(packet, _)| packet[1] == 6).map(|(packet, _)| packet[8]).collect();
             if writable { assert_eq!(flags, [8, 0]); } else { assert!(flags.is_empty()); }
@@ -1704,15 +1865,7 @@ mod tests {
         assert_eq!(frames, [(0.5, 1.0), (0.0, 1.0), (0.0, 0.0)]);
     }
 
-    fn rm6x21_response(op: u8, payload: &[u8]) -> Vec<Vec<u8>> {
-        let mut response = vec![0; (payload.len() + 4).div_ceil(64) * 64];
-        let size = payload.len() as u8;
-        let command = op | 0x80;
-        response[..4].copy_from_slice(&[0x5c, size, command,
-            crate::aula::halljoy_win_max_checksum(size, command, *payload.last().unwrap())]);
-        response[4..4 + payload.len()].copy_from_slice(payload);
-        response.chunks_exact(64).map(<[u8]>::to_vec).collect()
-    }
+    use crate::qualification::matrix::rm6x21_response;
 
     fn rm_wire(refresh: bool) -> Replay {
         Replay::new(move |wire, request, _| {
@@ -2013,6 +2166,7 @@ mod tests {
         }).unwrap();
         assert_eq!(frames, [(1.0, 1.0), (0.0, 1.0), (0.0, 0.0)]);
         assert_eq!(wire.writes.last().unwrap().0[3..5], [27, 2]);
+        assert!(wire.staged.as_ref().is_some_and(|(preset, _)| preset.starts_with("Corsair VANGUARD PRO 96 ")));
         let opened = wire.writes.iter().filter(|(p, _)| p[3..5] == [27, 1]).count();
         let closed = wire.writes.iter().filter(|(p, _)| p[3..5] == [27, 2]).count();
         assert_eq!((opened, closed), (2, 2));
@@ -2231,78 +2385,7 @@ mod tests {
 
     #[test]
     fn hero_matches_requested_positions_and_releases_the_key_on_exit() {
-        let mut wire = Replay::new(|wire, request, output| {
-            assert!(output == Output::Interrupt);
-            let mut answer = vec![0; 64];
-            answer[..6].copy_from_slice(&[9, request[0], request[1], 0, 1, 0]);
-            let count = usize::from(request[5]) / 2;
-            let checksum = |packet: &mut [u8]| {
-                packet[63] =
-                    255u8.wrapping_sub(packet[..63].iter().copied().fold(0, u8::wrapping_add));
-            };
-            match request[0] {
-                0x82 => {
-                    answer[6] = 6;
-                    answer[7..13].copy_from_slice(&[0x11, 0, 0, 0, 0, 5]);
-                }
-                0x83 | 0x94 => {
-                    answer[6] = (count * 6) as u8;
-                    let polls = wire.writes.iter().filter(|(r, _)| r[..2] == [0x94, 2]).count();
-                    for i in 0..count {
-                        let record = 7 + 6 * i;
-                        let pos = request[7 + 2 * i];
-                        answer[record + 1] = pos;
-                        match (request[0], request[1]) {
-                            (0x83, 0) => {
-                                answer[record + 5] = match pos { 43 => 4, 30 => 26, _ => 0 };
-                            }
-                            (0x94, 5) if pos == 30 => {
-                                // A missing range on one key must not affect its neighbour.
-                            }
-                            (0x94, 5) => {
-                                answer[record + 2..record + 4].copy_from_slice(&10000u16.to_be_bytes());
-                                answer[record + 4..record + 6].copy_from_slice(&5000u16.to_be_bytes());
-                            }
-                            (0x94, 2) => {
-                                let depth = match (pos, polls) {
-                                    (43, 1) => 9967u16,
-                                    (43, 2) => 8750,
-                                    (43, 3) => 5000,
-                                    (30, _) => 5100,
-                                    _ => 10000,
-                                };
-                                answer[record + 2..record + 4].copy_from_slice(&depth.to_be_bytes());
-                            }
-                            _ => panic!("unexpected HERO subcommand"),
-                        }
-                    }
-                    if request[1] == 2 && polls == 1 {
-                        let mut stale = answer.clone();
-                        stale[8] = 99;
-                        checksum(&mut stale);
-                        wire.replies.push_back(stale);
-                    }
-                    if request[1] == 2 && polls == 4 {
-                        wire.replies.push_back(vec![]);
-                        return Ok(());
-                    }
-                }
-                _ => panic!("unexpected HERO command"),
-            }
-            checksum(&mut answer);
-            wire.replies.push_back(answer);
-            Ok(())
-        });
-        let mut states = vec![];
-        hero::drive(&mut wire, |d| {
-            states.push((d[4], d[26]));
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(states, [(0.0, 0.0), (0.25, 0.0), (1.0, 0.0), (0.0, 0.0)]);
-        assert_eq!(wire.writes.iter().filter(|(r, _)| r[..2] == [0x94, 5]).count(), 10);
-        assert!(wire.writes.iter().skip(21).all(|(r, _)| r[..2] == [0x94, 2]));
-        assert_eq!(wire.writes.iter().filter(|(r, _)| r[..2] == [0x94, 2]).count(), 4);
+        crate::qualification::check_hero().unwrap();
     }
 
     #[test]
@@ -2370,6 +2453,55 @@ mod tests {
         });
         packet[2..4].copy_from_slice(&checksum.to_le_bytes());
         packet
+    }
+
+    #[test]
+    fn sayo_identity_and_each_key_readback_are_independent_of_physical_travel() {
+        for model in [9, 8] {
+            let mut wire = Replay::new(move |wire, req, _| {
+                let packet = match (req[0], req[5]) {
+                    (0x13, 0) => sayo_packet(0x13, 0, 0, &[model, 0, 0, 0]),
+                    (0x13, 0x10) => {
+                        let i = req[6];
+                        let mut key = [0; 56];
+                        key[0] = 1;
+                        for (offset, value) in [(4, 1000 + u16::from(i)*2000), (6, 3000), (8, 1800), (10, 1800)] {
+                            key[offset..offset+2].copy_from_slice(&value.to_le_bytes());
+                        }
+                        key[21] = if i == 2 { 0 } else { 4 };
+                        sayo_packet(0x13, 0x10, i, &key)
+                    }
+                    (0x12, 0x15) => {
+                        if wire.writes.iter().filter(|(p,_)| p[0] == 0x12).count() > 1 {
+                            Vec::new()
+                        } else { sayo_packet(0x12, 0x15, 1, &[0xd0,7,0xa0,15,0xd0,7]) }
+                    }
+                    _ => panic!("unexpected query"),
+                };
+                wire.replies.push_back(packet);
+                Ok(())
+            });
+            wire.accept_map = true;
+            let mut frames = vec![];
+            drive_sayo(&mut wire, 9, |data| { frames.push(*data); Ok(()) }).unwrap();
+            assert_eq!(frames.len(), 2);
+            assert_eq!(frames[0][29], 0.5);
+            assert_eq!(frames[0][27], 1.0);
+            assert_eq!(frames[1], [0.0; KEY_COUNT]);
+            if model != 9 {
+                assert!(wire.staged.is_none());
+                assert_eq!(frames[0][0x470], 0.0);
+                continue;
+            }
+            let (name, map) = wire.staged.unwrap();
+            assert_eq!(name, "SayoDevice O3C ANSI");
+            assert_eq!(map, [(0x470, 4), (0x471, 4), (0x472, 0)]);
+            let active = crate::verified_layout::remap_depths(&frames[0], &map);
+            assert_eq!(&active[0x470..=0x472], &[0.5, 1.0, 0.5]);
+            assert_eq!(active[4], 1.0);
+            assert_eq!(active[29], 0.0);
+            assert_eq!(active[6], 0.0);
+        }
     }
 
     #[test]
@@ -2486,6 +2618,79 @@ mod tests {
         assert_eq!(wire.writes[2].0, [3, 0x96, 0x19]);
         assert_eq!(pressure.first(), Some(&1.0));
         assert_eq!(pressure.last(), Some(&0.0));
+    }
+
+    #[test]
+    fn jingtai_cloud98_live_rows_and_atomic_release() {
+        let id = (0x1c4f, 0xee88);
+        assert!(jingtai::profile(id, "CLOUD98 Keyboard Pro").is_none());
+        assert!(jingtai::profile((id.0, 0xee89), "CLOUD98 Keyboard").is_none());
+        let profile = jingtai::profile(id, "CLOUD98 Keyboard ").unwrap();
+        let mut wire = Replay::new(|wire, request, _| {
+            assert_eq!(request[0], 0x5c);
+            let mut response = [0; 132];
+            response[0] = 0x5c;
+            response[2] = request[2] | 0x80;
+            let size = match request[2] {
+                1 => {
+                    response[5..9].copy_from_slice(&0x17001234u32.to_le_bytes());
+                    36
+                }
+                0x2b => {
+                    let row = request[5];
+                    assert_eq!(request[6], row + 1);
+                    response[5] = row;
+                    response[27] = row + 1;
+                    match row {
+                        0 => response[6] = 4,
+                        2 => (),
+                        4 => response[6] = 7,
+                        _ => panic!("unexpected row"),
+                    }
+                    49
+                }
+                0x23 => {
+                    assert_eq!((request[5], request[9]), (4, 7));
+                    response[5..13].copy_from_slice(&[4, 0, 7, 0, 7, 0, 4, 0]);
+                    61
+                }
+                0x12 => {
+                    let poll = wire.writes.iter().filter(|(r, _)| r[2] == 0x12).count();
+                    assert_eq!(request[5], if poll % 2 == 1 { 1 } else { 2 });
+                    response[5] = 2;
+                    match poll {
+                        1 | 2 | 5 => (),
+                        3 | 7 => response[6..8].copy_from_slice(&1750u16.to_le_bytes()),
+                        4 | 6 => response[48..50].copy_from_slice(&3500u16.to_le_bytes()),
+                        8 => {
+                            wire.replies.push_back(vec![]);
+                            return Ok(());
+                        }
+                        _ => panic!("poll after timeout"),
+                    }
+                    132
+                }
+                _ => panic!("unexpected Cloud98 command"),
+            };
+            response[1] = (size - 4) as u8;
+            response[3] =
+                crate::aula::halljoy_win_max_checksum(response[1], response[2], response[size - 1]);
+            for block in response[..size].chunks(64) {
+                let mut packet = vec![0; 64];
+                packet[..block.len()].copy_from_slice(block);
+                wire.replies.push_back(packet);
+            }
+            Ok(())
+        });
+        wire.accept_map = true;
+        let mut frames = vec![];
+        let result = jingtai::drive(&mut wire, profile, |depths| {
+            frames.push((depths[4], depths[7]));
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(wire.staged, Some(("IPI Cloud98 ANSI", vec![(4, 7), (7, 4)])));
+        assert_eq!(frames, [(0.5, 1.0), (0.0, 1.0), (0.0, 0.0)]);
     }
 
     #[test]

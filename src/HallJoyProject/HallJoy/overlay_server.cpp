@@ -544,6 +544,7 @@ const displayed=new Map();
 let latest=null,layoutKey='',visualStyleKey='',lastRefreshMs=1;
 let dpr=1,cw=0,ch=0,boardW=1,boardH=1,scale=1,ox=0,oy=0;
 let polling=false,nextPollAt=0;
+let liveCursor='',dirty=true;
 let perfFrames=0,perfFetches=0,perfFetch=0,perfRender=0,perfLayout=0,lastPerfReport=performance.now();
 let perfSpriteHits=0,perfSpriteMisses=0,perfLabelMisses=0,lastRenderTime=performance.now();
 let perfSpriteBuild=0,perfLabelBuild=0;
@@ -951,13 +952,17 @@ function drawBloomAura(k,v,c,stg){
 }
 function render(){
   const start=performance.now();
-  if(start>=nextPollAt)poll(start);
+  // Legacy hosts lack revision headers. Only they poll on animation frames.
+  if(!liveCursor){
+    if(start>=nextPollAt)poll(start);
+  }
   let redraw=resize();
   const dt=Math.max(1,Math.min(100,start-lastRenderTime));lastRenderTime=start;
   if(syntheticMode&&latest)syntheticApply(latest,start);
   const s=latest;
   let live=[],lit=[],fx={},stg={},settings={},c={r:73,g:196,b:255};
-  if(s&&s.keys){
+  if(s&&s.keys&&(dirty||redraw||!layoutKey||syntheticMode)){
+    dirty=false;
     const lk=s.keys.map(k=>k.hid+','+(k.y??k.row*46)+','+k.x+','+k.w+','+(k.h||40)+','+(k.notchW||0)+','+(k.notchY||0)+','+(k.label||'')).join('|');
     let layoutMs=0;if(lk!==layoutKey){const ls=performance.now();layoutKey=lk;recalcLayout(s.keys);layoutMs=performance.now()-ls;perfLayout+=layoutMs*1000;redraw=true;}
     fx=s.effects||{};stg=s.strengths||{};settings=s.settings||{};c=accent(s);
@@ -975,7 +980,8 @@ function render(){
       let v=fx.smoothing?last+(target-last)*response:target;
       if(Math.abs(target-v)<.0005)v=target;
       if(!existed||Math.abs(v-last)>=.0005)redraw=true;
-      if(Math.abs(v)<.001)v=0;
+      if(Math.abs(v)<.001&&target===0)v=0;
+      if(v!==target)dirty=true;
       displayed.set(id,v);live.push([k,v]);if(v>.002)lit.push([k,v]);
     }
   }
@@ -997,20 +1003,48 @@ async function poll(fetchStart){
   if(polling||(syntheticMode&&latest))return;
   polling=true;
   try{
-    const response=await fetch('/state',{cache:'no-store'});
+    const response=await fetch(liveCursor||'/state',{cache:'no-store'});
     if(response.status===401){await fetch('/',{cache:'no-store'});throw new Error('session refreshed');}
     if(!response.ok)throw new Error('state fetch failed');
-    latest=await response.json();
+    const revision=response.headers.get('X-HallJoy-Revision');
+    const scene=response.headers.get('X-HallJoy-Scene');
+    // Keep both u64 identifiers as strings, including on 32-bit browsers.
+    const cursor=!syntheticMode&&/^\d{1,20}$/.test(revision)&&/^\d{1,20}$/.test(scene)
+      ?'/live?after='+revision+'&scene='+scene:'';
+    if(response.headers.get('Content-Type')==='application/octet-stream'){
+      const data=new DataView(await response.arrayBuffer());
+      if(!latest||!cursor||!liveCursor.endsWith('&scene='+scene)||data.byteLength!==4*latest.keys.length)
+        throw new Error('overlay layout changed');
+      for(let i=0;i<latest.keys.length;i++){
+        const key=latest.keys[i],raw=data.getUint16(4*i,true),out=data.getUint16(4*i+2,true);
+        if(key.raw!==raw||key.out!==out)dirty=true;
+        key.raw=raw;key.out=out;
+      }
+    }else{
+      const full=await response.json();
+      if(!Array.isArray(full.keys))throw new Error('invalid overlay state');
+      latest=full;dirty=true;
+    }
+    liveCursor=cursor;
     if(syntheticMode&&latest&&latest.settings)latest.settings.refreshMs=1;
     lastRefreshMs=Math.max(1,Math.min(250,((latest.settings||{}).refreshMs||1)));
     perfFetch+=(performance.now()-fetchStart)*1000;perfFetches++;
     nextPollAt=fetchStart+lastRefreshMs;
   }catch(e){
+    liveCursor='';
     nextPollAt=performance.now()+Math.max(250,lastRefreshMs);
   }finally{polling=false;}
+  // Keep exactly one receive open, independently of paint. An idle receive
+  // has already satisfied the refresh interval when a new press arrives.
+  if(liveCursor)armReceive();
+}
+function armReceive(){
+  const now=performance.now(),remaining=nextPollAt-now;
+  if(remaining>0)setTimeout(armReceive,Math.ceil(remaining));
+  else poll(now);
 }
 addEventListener('resize',()=>{resize();layoutKey='';});
-resize();requestAnimationFrame(render);
+resize();poll(performance.now());requestAnimationFrame(render);
 </script>
 </body>
 </html>)HTML";

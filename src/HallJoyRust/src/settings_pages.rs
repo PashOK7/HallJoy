@@ -381,7 +381,38 @@ pub extern "C" fn halljoy_section_v1(dpi: u32, full: i32, open: f32) -> Section 
     }
 }
 
-#[derive(Default)]
+/// Page animations advance only for frames the host actually sampled. The
+/// underlying timeline remains available for absolute-time measurements.
+#[derive(Clone, Copy, Default)]
+pub struct PresentedReveal {
+    timeline: Reveal,
+    last: Option<u64>,
+    elapsed: u64,
+}
+
+impl PresentedReveal {
+    fn tick(&mut self, now: u64, next: bool) -> u64 {
+        let delta = self.last.replace(now).map_or(0, |t| now.saturating_sub(t));
+        if next == self.timeline.target {
+            self.elapsed = self.elapsed.saturating_add(delta.min(
+                u64::from(crate::mouse_preview::Visibility::MAX_STEP_MS),
+            ));
+        }
+        self.elapsed
+    }
+
+    pub fn sample(&mut self, now: u64, next: bool) -> f32 {
+        let t = self.tick(now, next);
+        self.timeline.sample(t, next)
+    }
+
+    pub fn sample_block(&mut self, now: u64, next: bool) -> f32 {
+        let t = self.tick(now, next);
+        self.timeline.sample_block(t, next)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 pub struct Reveal {
     start: Option<u64>,
     target: bool,
@@ -389,17 +420,29 @@ pub struct Reveal {
 }
 impl Reveal {
     pub fn sample(&mut self, now: u64, next: bool) -> f32 {
+        self.sample_with_duration(now, next, 210)
+    }
+
+    /// The nested Keyboard and Mouse blocking controls share the shorter
+    /// Win32 reveal. Reversing mid-animation starts at the displayed value.
+    pub fn sample_block(&mut self, now: u64, next: bool) -> f32 {
+        self.sample_with_duration(now, next, 170)
+    }
+
+    fn sample_with_duration(&mut self, now: u64, next: bool, duration: u32) -> f32 {
         let Some(start) = self.start else {
             self.start = Some(now);
             self.target = next;
             self.from = u8::from(next) as f32;
             return self.from;
         };
-        let value = halljoy_settings_reveal_v1(
-            self.from,
-            self.target,
-            now.saturating_sub(start).min(210) as u32,
-        );
+        let elapsed = now.saturating_sub(start).min(u64::from(duration)) as u32;
+        let goal = u8::from(self.target) as f32;
+        let value = if elapsed == duration {
+            goal
+        } else {
+            self.from + (goal - self.from) * ease(elapsed, duration)
+        };
         if self.target != next {
             self.target = next;
             self.from = value;
@@ -523,6 +566,28 @@ mod tests {
         assert!(!halljoy_capture_allowed_v1(false, false, false, true));
         assert!(!halljoy_capture_allowed_v1(true, false, false, false));
     }
+    #[test]
+    fn presented_sections_match_preview_and_keep_progress_through_stalls() {
+        let mut section = PresentedReveal::default();
+        let mut nested = PresentedReveal::default();
+        let mut shell = crate::mouse_preview::Visibility::new(false);
+        for (now, target) in [(0,false), (55,true), (900,true), (912,true), (4600,false), (4610,false)] {
+            let outer = section.sample(now, target);
+            let block = nested.sample_block(now, target);
+            assert_eq!(outer, shell.sample(now as u32, target).0);
+            if now >= 900 { assert!(outer > 0. && outer < 0.25 && block > 0. && block < 0.25); }
+            assert_eq!(outer, section.sample(now, target));
+        }
+        let mut last = (1.0, 1.0);
+        for now in (4620..4880).step_by(10) {
+            let current = (section.sample(now, false), nested.sample_block(now, false));
+            assert!(current.0 <= last.0 && current.1 <= last.1);
+            last = current;
+        }
+        assert_eq!(last, (0.0, 0.0));
+        assert_eq!(PresentedReveal::default().sample(1500, true), 1.);
+    }
+
     #[test]
     fn reveal_reverses_no_jump_and_plot_matches_windows() {
         let mut reveal = Reveal::default();
@@ -840,6 +905,76 @@ pub extern "C" fn halljoy_mouse_shortcut_layout_v1(
         inline: inline as i32,
     }
 }
+/// The MIDI card reserves its caption on a separate line and stacks Clear
+/// below the capture field only when both controls cannot fit. Coordinates
+/// are relative to the bottom of Block Bound Keys inside the card padding.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_midi_shortcut_layout_v1(
+    dpi: u32, width: i32, keep: i32, label: i32, set: i32, clear: i32, error: i32,
+) -> MouseShortcutLayout {
+    let px = |n| scale(dpi, n);
+    let width = width.max(1);
+    let x = px(16).min(width - 1);
+    let gap = px(8);
+    let h = px(30).max(keep + px(6));
+    let y = px(3);
+    let top = y + (h - keep) / 2;
+    let caption_y = y + h + gap;
+    let set_y = caption_y + label + px(4);
+    let clear_w = (clear + 2 * gap).max(px(62)).min(width - x);
+    let field_w = (set + 2 * gap).max(px(116));
+    let stack = field_w + gap + clear_w > width - x;
+    let right = if stack { width } else { width - gap - clear_w };
+    let clear_y = if stack { set_y + px(28) + gap } else { set_y };
+    let after = clear_y + px(28);
+    MouseShortcutLayout {
+        keep: Rect::new(x, y, width, y + h),
+        text: Rect::new((x + px(28)).min(width), top, width, top + keep),
+        label: Rect::new(x, caption_y, width, caption_y + label),
+        set: Rect::new(x, set_y, right, set_y + px(28)),
+        clear: Rect::new(width - clear_w, clear_y, width, after),
+        error: Rect::new(x, after + gap, width, after + gap + error),
+        next: after + if error > 0 { gap + error } else { 0 },
+        inline: 0,
+    }
+}
+
+#[test]
+fn block_controls_retarget_and_fit_wrapped_midi_labels() {
+    let mut reveal = Reveal::default();
+    assert_eq!(reveal.sample_block(0, false), 0.);
+    assert_eq!(reveal.sample_block(10, true), 0.);
+    assert_eq!(reveal.sample_block(95, true), 0.5);
+    assert_eq!(reveal.sample_block(95, false), 0.5);
+    assert_eq!(reveal.sample_block(180, false), 0.25);
+    assert_eq!(reveal.sample_block(265, false), 0.);
+    assert_eq!(reveal.sample_block(266, true), 0.);
+    assert_eq!(reveal.sample_block(436, true), 1.);
+    for dpi in [96, 120, 144, 168, 192, 240, 288] {
+        let px = |n| scale(dpi, n);
+        for width in [140, 212, 412, 660] {
+            for error in [0, px(37)] {
+                let plan = halljoy_midi_shortcut_layout_v1(
+                    dpi, px(width), px(33), px(22), px(161), px(72), error);
+                assert_eq!(plan.keep.left, px(16));
+                assert!(plan.text.top >= plan.keep.top && plan.text.bottom <= plan.keep.bottom);
+                assert_eq!(plan.keep.bottom + px(8), plan.label.top);
+                assert_eq!(plan.label.bottom + px(4), plan.set.top);
+                if width <= 212 {
+                    assert_eq!(plan.set.bottom + px(8), plan.clear.top);
+                } else {
+                    assert_eq!(plan.set.right + px(8), plan.clear.left);
+                    assert_eq!(plan.clear.top, plan.set.top);
+                }
+                assert_eq!(plan.next, if error == 0 { plan.clear.bottom } else { plan.error.bottom });
+                for rect in [plan.keep, plan.text, plan.set, plan.clear, plan.label, plan.error] {
+                    assert!(rect.left >= 0 && rect.right <= px(width) && rect.width() > 0);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn actions_wrap_and_preserve_scope() {
     let binding = halljoy_mouse_action_v1(7805, true);

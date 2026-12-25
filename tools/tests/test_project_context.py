@@ -15,7 +15,7 @@ class ContextTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "workspace"
-        files = set(subject.CORE + subject.ARCHIVES + (subject.VERSION,))
+        files = set(subject.CORE + subject.ARCHIVES + (subject.VERSION, subject.APP_VERSION))
         files.update(p for group in subject.TOPICS.values() for p in group)
         for relative in files:
             path = self.root / relative
@@ -23,6 +23,13 @@ class ContextTests(unittest.TestCase):
             path.write_text("# Fixture\n", encoding="utf8")
         (self.root / subject.VERSION).write_text(
             '#define HALLJOY_VERSION_STRING_FULL "1.6.13.0"\n', encoding="utf8")
+
+        (self.root / subject.APP_VERSION).write_text("1.6.13.0\n", encoding="utf8")
+
+    def test_rust_version_drift_is_detected(self):
+        (self.root / subject.APP_VERSION).write_text("1.6.13.1\n", encoding="utf8")
+        self.assertIn("Shared Rust application version differs from version.h",
+                      subject.context(self.root)["errors"])
 
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()

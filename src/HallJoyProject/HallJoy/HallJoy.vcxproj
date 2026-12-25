@@ -151,8 +151,9 @@
       <PreprocessorDefinitions>HALLJOY_DEBUG_BUILD;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <!-- Compile translation units in parallel (cl /MP); output is unchanged. -->
+      <!-- Limit simultaneous compiler working sets, including simulator builds. -->
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ProcessorNumber>2</ProcessorNumber>
       <AdditionalIncludeDirectories>$(ProjectDir)..\third_party\WootingAnalogSDK091\include;$(ProjectDir)..\third_party\ViGEmClient\include;$(ProjectDir)..\..\..\third_party\UniversalAnalogPluginFixed;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
@@ -178,8 +179,9 @@
       <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <!-- Compile translation units in parallel (cl /MP); output is unchanged. -->
+      <!-- Limit simultaneous compiler working sets, including simulator builds. -->
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ProcessorNumber>2</ProcessorNumber>
       <AdditionalIncludeDirectories>$(ProjectDir)..\third_party\WootingAnalogSDK091\include;$(ProjectDir)..\third_party\ViGEmClient\include;$(ProjectDir)..\..\..\third_party\UniversalAnalogPluginFixed;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
     </ClCompile>
@@ -275,7 +277,7 @@
   <ItemDefinitionGroup Condition="'$(HallJoyAulaMini60Diagnostic)'=='true'">
     <ClCompile>
       <PreprocessorDefinitions>HALLJOY_MAD68PR_NATIVE;HALLJOY_AULA_MINI60_NATIVE;HALLJOY_AULA_MINI60_DIAGNOSTIC;HALLJOY_DIAGNOSTIC;HALLJOY_SINGLE_LOG_DIAGNOSTIC;HALLJOY_STABILITY_TRACE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalOptions>/MP8 /FS %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(HallJoySingleLogDiagnostic)'=='true'">
@@ -299,7 +301,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(HallJoyIrokNa87Diagnostic)'=='true'">
     <ClCompile>
-      <AdditionalOptions>/MP8 /FS %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>HALLJOY_MAD68PR_NATIVE;HALLJOY_IROK_NA87_NATIVE;HALLJOY_DIAGNOSTIC;HALLJOY_SINGLE_LOG_DIAGNOSTIC;HALLJOY_STABILITY_TRACE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
@@ -798,7 +800,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="BuildRustMapping" BeforeTargets="PrepareForBuild" DependsOnTargets="CheckUiLocalization" Condition="'$(HallJoyRustMapping)'=='true'">
     <Error Condition="'$(Configuration)|$(Platform)'!='Release|x64'" Text="The Rust mapping build uses Release x64." />
-    <Exec Command="cargo rustc --manifest-path &quot;$(HallJoyRustRoot)\Cargo.toml&quot; --target-dir &quot;$(HallJoyRustTarget)&quot; --target x86_64-pc-windows-msvc --release --locked --offline --jobs 2 --lib -- -Ctarget-feature=+crt-static" />
+    <Exec Command="cargo rustc --manifest-path &quot;$(HallJoyRustRoot)\Cargo.toml&quot; --target-dir &quot;$(HallJoyRustTarget)&quot; --target x86_64-pc-windows-msvc --release --locked --offline --jobs 2 --features win32-reference --lib -- -Ctarget-feature=+crt-static" />
   </Target>
   <Target Name="CheckUiLocalization" BeforeTargets="ClCompile">
     <Exec Command="python &quot;$(ProjectDir)..\tests\ui_localization_coverage_static_audit.py&quot; --require-complete" />

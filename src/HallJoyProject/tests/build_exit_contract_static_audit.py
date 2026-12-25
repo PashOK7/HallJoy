@@ -17,7 +17,8 @@ def require(condition: bool, message: str) -> None:
 
 def main() -> int:
     batch = BATCH.read_text(encoding="utf-8-sig")
-    build = BUILD.read_text(encoding="utf-8-sig")
+    from windows_build_contract import desktop_pipeline
+    build = desktop_pipeline()
     require('set "EXITCODE=%ERRORLEVEL%"' in batch,
             "batch captures PowerShell exit code before any later command")
     require('exit /b %EXITCODE%' in batch,
@@ -26,8 +27,9 @@ def main() -> int:
             "successful batch completion explicitly returns zero after pause")
     require('$buildExitCode = $LASTEXITCODE' in build and
             'if ($buildExitCode -ne 0) { throw "HallJoy build failed: $buildExitCode" }' in build,
-            "MSBuild result is captured immediately and fails closed")
-    require('$vigemSelfTest.ExitCode -ne 0' in build and "exit 0" in build,
+            "Cargo result is captured immediately and fails closed")
+    require("'--halljoy-verify-embedded-vigem-installer' = 'EMBEDDED_VIGEM=PASS'" in build and
+            'if ($test.ExitCode -ne 0)' in build and "exit 0" in build,
             "post-build self-test is checked and only final success returns zero")
     print("BUILD_EXIT_CONTRACT_STATIC_AUDIT=PASS")
     return 0

@@ -161,6 +161,7 @@ pub fn drive(
                     publisher.update(depths)?;
                 }
             }
+            crate::report_rates::received(crate::report_rates::Kind::MatrixScan);
             publisher.update(depths)?;
             complete = true;
         }

@@ -25,16 +25,26 @@ namespace HallJoy {
             public UIntPtr Affinity;
             public uint Priority, SchedulingClass;
         }
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION includes six 64-bit I/O counters.
+        [StructLayout(LayoutKind.Sequential)]
+        struct ExtendedLimits {
+            public BasicLimits Basic;
+            public ulong Reads, Writes, Other, ReadBytes, WriteBytes, OtherBytes;
+            public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+        }
+        public const uint CpuPercent = 25;
+        public const uint MemoryGiB = 6;
+        const uint LimitFlags = 0x20 | 0x200; // PRIORITY_CLASS | JOB_MEMORY (commit)
         [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
         static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern bool SetInformationJobObject(IntPtr job, int type, ref CpuInfo info, uint size);
         [DllImport("kernel32.dll", SetLastError=true)]
-        static extern bool SetInformationJobObject(IntPtr job, int type, ref BasicLimits info, uint size);
+        static extern bool SetInformationJobObject(IntPtr job, int type, ref ExtendedLimits info, uint size);
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern bool QueryInformationJobObject(IntPtr job, int type, out CpuInfo info, uint size, IntPtr returned);
         [DllImport("kernel32.dll", SetLastError=true)]
-        static extern bool QueryInformationJobObject(IntPtr job, int type, out BasicLimits info, uint size, IntPtr returned);
+        static extern bool QueryInformationJobObject(IntPtr job, int type, out ExtendedLimits info, uint size, IntPtr returned);
         [DllImport("kernel32.dll", SetLastError=true)]
         static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll", SetLastError=true)]
@@ -50,16 +60,20 @@ namespace HallJoy {
             IntPtr job=CreateJobObjectW(IntPtr.Zero,name);
             Check(job!=IntPtr.Zero);
             try {
-                var cpu=new CpuInfo { Flags=5, Rate=9000 }; // ENABLE|HARD_CAP
+                var cpu=new CpuInfo { Flags=5, Rate=CpuPercent*100 }; // ENABLE|HARD_CAP
                 // Existing jobs already contain live compiler processes. Do not
                 // reconfigure their limits; Windows can refuse this while active.
-                CpuInfo configured; BasicLimits configuredLimits;
+                var limits=new ExtendedLimits {
+                    Basic=new BasicLimits { Flags=LimitFlags, Priority=0x4000 },
+                    JobMemory=new UIntPtr((ulong)MemoryGiB << 30)
+                };
+                uint size=(uint)Marshal.SizeOf(typeof(ExtendedLimits));
+                CpuInfo configured; ExtendedLimits configuredLimits;
                 Check(QueryInformationJobObject(job,15,out configured,(uint)Marshal.SizeOf(typeof(CpuInfo)),IntPtr.Zero));
-                Check(QueryInformationJobObject(job,2,out configuredLimits,(uint)Marshal.SizeOf(typeof(BasicLimits)),IntPtr.Zero));
-                if (configured.Flags==0 && configuredLimits.Flags==0) {
+                Check(QueryInformationJobObject(job,9,out configuredLimits,size,IntPtr.Zero));
+                if (configured.Flags==0 && configuredLimits.Basic.Flags==0) {
                     Check(SetInformationJobObject(job,15,ref cpu,(uint)Marshal.SizeOf(typeof(CpuInfo))));
-                    var limits=new BasicLimits { Flags=0x20, Priority=0x4000 }; // BELOW_NORMAL
-                    Check(SetInformationJobObject(job,2,ref limits,(uint)Marshal.SizeOf(typeof(BasicLimits))));
+                    Check(SetInformationJobObject(job,9,ref limits,size));
                 }
                 IntPtr process=OpenProcess(0x1341,false,pid); // query, set/quota, terminate
                 Check(process!=IntPtr.Zero);
@@ -69,10 +83,12 @@ namespace HallJoy {
                     if (!member && !AssignProcessToJobObject(job,process)) throw new Win32Exception(Marshal.GetLastWin32Error(), "AssignProcessToJobObject: incompatible parent job or process access");
                     Check(IsProcessInJob(process,job,out member));
                     if (!member) throw new InvalidOperationException("Build did not join CPU budget");
-                    CpuInfo actual; BasicLimits actualLimits;
+                    CpuInfo actual; ExtendedLimits actualLimits;
                     Check(QueryInformationJobObject(job,15,out actual,(uint)Marshal.SizeOf(typeof(CpuInfo)),IntPtr.Zero));
-                    Check(QueryInformationJobObject(job,2,out actualLimits,(uint)Marshal.SizeOf(typeof(BasicLimits)),IntPtr.Zero));
-                    if(actual.Flags!=5 || actual.Rate!=9000 || actualLimits.Flags!=0x20 || actualLimits.Priority!=0x4000)
+                    Check(QueryInformationJobObject(job,9,out actualLimits,size,IntPtr.Zero));
+                    if(actual.Flags!=5 || actual.Rate!=cpu.Rate ||
+                       actualLimits.Basic.Flags!=LimitFlags || actualLimits.Basic.Priority!=0x4000 ||
+                       actualLimits.JobMemory!=limits.JobMemory)
                         throw new InvalidOperationException("Build CPU budget readback differs");
                     IntPtr retained;
                     Check(DuplicateHandle(GetCurrentProcess(),job,process,out retained,0,false,2));
@@ -93,7 +109,7 @@ try {
     catch [System.Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw 'Build CPU budget initialization timed out.' }
     $retainedHandle = [HallJoy.BuildCpuBudget]::Attach($AttachProcessId, $JobName)
-    Write-Output "BUILD_CPU_BUDGET=90 priority=BelowNormal pid=$AttachProcessId readback=1 handle=$retainedHandle"
+    Write-Output "BUILD_CPU_BUDGET=$([HallJoy.BuildCpuBudget]::CpuPercent) memory_gib=$([HallJoy.BuildCpuBudget]::MemoryGiB) priority=BelowNormal pid=$AttachProcessId readback=1 handle=$retainedHandle"
 } finally {
     if ($locked) { $guard.ReleaseMutex() }
     $guard.Dispose()

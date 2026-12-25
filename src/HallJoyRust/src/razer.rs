@@ -148,7 +148,7 @@ fn tartarus_values(report: &[u8; 21]) -> Option<[u16; 20]> {
 }
 
 #[cfg(feature = "portable-hid-catalog")]
-include!(concat!(env!("OUT_DIR"), "/tartarus_factory.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/tartarus_factory.rs"));
 
 #[cfg(feature = "portable-hid-catalog")]
 pub fn tartarus_snapshot(report: &[u8]) -> Option<crate::Depths> {

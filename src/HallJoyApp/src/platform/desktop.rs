@@ -1,0 +1,1537 @@
+use super::*;
+#[cfg(not(any(windows, target_os = "android")))]
+use eframe::egui;
+use halljoy_mapping::physical_binding::{Capture, winner};
+
+type Assignments = Arc<[(u16, u16)]>;
+
+// A weak ticket prevents an edit that has been closed, undone or superseded
+// from receiving the next key. The HID worker latches the first qualifying
+// frame and never waits for the UI to sample it. Zero means link lost.
+struct Binding {
+    visible: Vec<u16>,
+    ticket: std::sync::Weak<Capture>,
+}
+
+pub(super) struct DesktopState {
+    pub(super) commands: Arc<commands::Commands>,
+    overlay: std::sync::Weak<OverlayUpdates>,
+    trace: Option<diagnostics::PadTrace>,
+    pending_table: Option<Arc<str>>,
+    pub(super) automatic: bool,
+    pub(super) assignments: BTreeMap<PathBuf, Assignments>,
+    pub(super) midi: Option<super::midi::Session>,
+    pub(super) pending: Option<(GamepadProfile, bool)>,
+    pub(super) mouse_motion: MouseMotion,
+    pub(super) mouse_generation: mouse::Generation,
+    pub(super) mouse_motion_visible: bool,
+    pub(super) mouse: Option<halljoy_mapping::gamepad_profile::MouseValues>,
+    pub(super) mouse_settings: MouseSettings,
+    pub(super) mouse_denied: bool,
+    wake: Option<std::sync::mpsc::SyncSender<()>>,
+    input_wake: Option<input_wake::Workers>,
+    pub(super) input_revision: u64,
+    wake_pending: bool,
+    pub(super) depths: Option<Depths>,
+    binding: Option<Binding>,
+    pub(super) inventory_advisory: u64,
+    pub(super) advisories: BTreeMap<PathBuf, u64>,
+    pub(super) spark: BTreeMap<PathBuf, Arc<AtomicU16>>,
+    pub(super) layouts: BTreeMap<PathBuf, &'static str>,
+    pub(super) frames: [Frame; 4],
+    pub(super) input_notice: Option<String>,
+    pub(super) link_warning: bool,
+    pub(super) lifecycle: lifecycle::Lifecycle,
+    pub(super) failure: Option<String>,
+    #[cfg(not(target_os = "android"))]
+    pub(super) filter: filter::Policy,
+    #[cfg(not(target_os = "android"))]
+    pub(super) filter_focus: bool,
+    pub(super) filter_error: bool,
+    #[cfg(not(target_os = "android"))]
+    pub(super) combined_input: bool,
+    pub(super) mouse_filter_error: bool,
+    #[cfg(not(target_os = "android"))]
+    retry_output: Instant,
+    pub(super) retired: Vec<PadOutput>,
+}
+
+impl DesktopState {
+    pub(super) fn service_settled(&mut self, epoch: u32, paused: bool, retiring: bool) {
+        // Discovery can finish after a pause or superseding generation.
+        if PAUSE.load(Relaxed) != paused || EPOCH.load(Relaxed) != epoch { return; }
+        if self.lifecycle.settled(paused, retiring) {
+            if paused && !retiring { self.commands.released(); }
+            self.failure = None;
+            self.invalidate();
+        }
+    }
+
+    pub(super) fn wake_overlay(&self) {
+        if let Some(active) = self.overlay.upgrade() {
+            active.publish(if PAUSE.load(Relaxed) || STOP.load(Relaxed) { None } else { self.depths });
+        }
+    }
+
+    pub(super) fn evidence(&self) -> Option<Arc<diagnostics::Evidence>> {
+        self.trace.as_ref().map(diagnostics::PadTrace::evidence)
+    }
+
+    pub(super) fn observe_pad(&mut self, profile: &GamepadProfile, onboard: bool, changed: bool, force: bool) {
+        if let Some(trace) = &mut self.trace {
+            if changed { trace.mark(); }
+            let mouse = if PAUSE.load(Relaxed) { None } else { self.mouse.as_ref() };
+            trace.publish(profile, &self.frames, self.depths.as_ref(), mouse, onboard, force);
+        }
+    }
+
+    fn arm_binding(&mut self, visible: Vec<u16>) -> Arc<Capture> {
+        let ticket = Arc::new(Capture::default());
+        let held = self.depths.as_ref().is_some_and(|d| winner(d, &visible) != 0);
+        ticket.reset(true, held);
+        self.binding = Some(Binding { visible, ticket: Arc::downgrade(&ticket) });
+        ticket
+    }
+
+    pub(super) fn observe_binding(&mut self, snapshot: Option<&Depths>) {
+        let Some(binding) = &self.binding else { return; };
+        let Some(ticket) = binding.ticket.upgrade() else {
+            self.binding = None;
+            return;
+        };
+        let token = ticket.token();
+        let sample = snapshot.map(|depths| {
+            let code = winner(depths, &binding.visible);
+            (code, depths[usize::from(code)])
+        });
+        if !ticket.observe(token, sample) { return; }
+        self.binding = None;
+        self.invalidate();
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn relay_state(&mut self, failed: bool, combined: bool) {
+        if self.filter_error != failed {
+            self.filter_error = failed;
+            self.invalidate();
+        }
+        if self.combined_input != combined {
+            self.combined_input = combined;
+            if let Some(wake) = &self.input_wake { wake.mouse.notify(); }
+        }
+    }
+
+    pub(super) fn topology_changed(&mut self) {
+        self.input_revision = self.input_revision.wrapping_add(1);
+        self.refresh_filters();
+    }
+
+    pub(super) fn refresh_filters(&self) {
+        if let Some(wake) = &self.input_wake { wake.notify(); }
+    }
+
+    // At most one wake per UI snapshot. Producers never acquire egui's lock.
+    pub(super) fn invalidate(&mut self) {
+        if !self.wake_pending && let Some(wake) = &self.wake {
+            self.wake_pending = true;
+            let _ = wake.try_send(());
+        }
+    }
+
+    fn new() -> Self {
+        Self {
+            commands: Arc::default(),
+            trace: None,
+            pending_table: None,
+            midi: None,
+            pending: None,
+            mouse: None,
+            mouse_motion: MouseMotion::default(),
+            mouse_generation: mouse::Generation::default(),
+            mouse_motion_visible: false,
+            mouse_settings: MouseSettings::default(),
+            mouse_denied: false,
+            #[cfg(not(target_os = "android"))]
+            filter: Default::default(),
+            #[cfg(not(target_os = "android"))]
+            filter_focus: true,
+            filter_error: false,
+            #[cfg(not(target_os = "android"))]
+            combined_input: false,
+            mouse_filter_error: false,
+            wake: None,
+            input_wake: None,
+            input_revision: 0,
+            wake_pending: false,
+            overlay: Default::default(),
+            depths: None,
+            binding: None,
+            automatic: true,
+            assignments: BTreeMap::new(),
+            advisories: BTreeMap::new(),
+            inventory_advisory:0,
+            spark: BTreeMap::new(),
+            layouts: BTreeMap::new(),
+            frames: std::array::from_fn(|_| Frame::default()),
+            input_notice: None,
+            link_warning: false,
+            lifecycle: lifecycle::Lifecycle::default(),
+            failure: None,
+            #[cfg(not(target_os = "android"))]
+            retry_output: Instant::now(),
+            retired: Vec::new(),
+        }
+    }
+}
+
+pub struct Snapshot {
+    #[cfg(windows)]
+    pub missing_bus:bool,
+    pub assignments: Option<Assignments>,
+    pub onboard: Option<onboard::Indicator>,
+    pub spark_active: bool,
+    pub onboard_requested: bool,
+    pub midi: (halljoy_mapping::midi_desktop::Meter, u8),
+    pub midi_ports: Arc<[super::midi::Endpoint]>,
+    pub depths: Option<Depths>,
+    pub advisory: u64,
+    pub layout: Option<&'static str>,
+    pub mouse_depths: [f32; 7],
+    pub mouse_denied: bool,
+    pub mouse_motion: MouseMotion,
+    pub frames: [Frame; 4],
+    pub paused: bool,
+    pub(crate) phase: Phase,
+    pub notice: Option<String>,
+    pub link_warning: bool,
+    pub stopping: bool,
+}
+
+impl Mixer {
+    pub(super) fn active_assignments(&self) -> Option<&Assignments> {
+        let state = self.desktop.as_ref()?;
+        if !state.automatic || state.assignments.is_empty() { return None; }
+        let mut active = self.inputs.iter().filter(|(_, depth)| depth.is_some());
+        let (device, _) = active.next()?;
+        if active.next().is_some() || !state.layouts.contains_key(device) { return None; }
+        state.assignments.get(device)
+    }
+
+    fn active_layout(&self) -> Option<&'static str> {
+        let mut active = self.inputs.iter().filter(|(_, depth)| depth.is_some());
+        let (device, _) = active.next()?;
+        if active.next().is_some() {
+            return None;
+        }
+        self.desktop.as_ref()?.layouts.get(device).copied()
+    }
+
+    pub(super) fn apply_desktop_profile(&mut self) -> io::Result<()> {
+        let state = self.desktop.as_mut().expect("desktop state");
+        let pending = state.pending.take();
+        let changed = pending.is_some();
+        if let Some((profile, activated)) = pending {
+            let previous = self.profile.mouse_stick().map(|settings| settings.route());
+            let next = profile.mouse_stick().map(|settings| settings.route());
+            let reset_motion = activated || previous != next;
+            let reset_wheel = activated || !self.profile.same_wheel_routes(&profile);
+            if reset_motion || reset_wheel {
+                state.mouse_generation.invalidate(reset_motion, reset_wheel);
+                if reset_motion { state.mouse_motion = MouseMotion::default(); }
+                // Clear the cached value before applying the new mappings. The
+                // worker will also discard its accumulator on the next wake.
+                if reset_wheel && let Some(mouse) = &mut state.mouse {
+                    mouse.wheel = Default::default();
+                }
+                state.invalidate();
+            }
+            for handle in state.spark.values() {
+                handle.store(profile.spark_polling.packed(), Relaxed);
+            }
+            if let Some(bindings) = state.pending_table.take() && let Some(trace) = &mut state.trace {
+                trace.replace(bindings);
+            }
+            self.profile = profile;
+            self.onboard.dirty = true;
+            state.refresh_filters();
+        }
+        if changed {
+            self.refresh()?;
+        }
+        Ok(())
+    }
+}
+
+// Only the supervisor changes pad count. uinput creation/destruction can block
+// on kernel listeners, so neither operation belongs under the HID/UI lock.
+#[cfg(not(target_os = "android"))]
+pub(super) fn service_profiles(
+    output: &Output,
+    mut create: impl FnMut(usize) -> io::Result<uinput::Pad>,
+) -> io::Result<bool> {
+    let (requested, missing, retired) = with_mixer(output, |m| {
+        if m.desktop.is_none() {
+            if let Some(error) = m.output_error.take() { return Err(error); }
+            return Ok((m.onboard.requested, 0, Vec::new()));
+        }
+        m.apply_desktop_profile()?;
+        let state = m.desktop.as_mut().unwrap();
+        let wanted = if m.onboard.reserved { 0 } else { m.profile.pad_count() };
+        if wanted != m.pads.len() {
+            state.retry_output = Instant::now();
+            while m.pads.len() > wanted {
+                if let Some(Some(pad)) = m.pads.pop() { state.retired.push(pad); }
+            }
+            m.pads.resize_with(wanted, || None);
+            state.refresh_filters();
+        }
+        #[cfg(windows)]
+        for slot in &mut m.pads {
+            if slot.as_ref().is_some_and(|pad| !pad.device.healthy()) {
+                state.retired.push(slot.take().unwrap());
+                m.output_error = Some(io::Error::other("Lost the ViGEmBus connection."));
+                state.refresh_filters();
+            }
+        }
+        let missing = m.pads.iter().enumerate().fold(0u8, |mask, (i, slot)| {
+            if slot.is_none() { mask | (1 << i) } else { mask }
+        });
+        if missing == 0 { m.output_error = None; }
+        let due = !PAUSE.load(Relaxed) && Instant::now() >= state.retry_output;
+        Ok((m.onboard.requested, if due { missing } else { 0 }, std::mem::take(&mut state.retired)))
+    })?;
+    drop(retired);
+    for index in 0..4 {
+        if missing & (1 << index) == 0 { continue; }
+        let mut opened = Some(create(index));
+        let proceed = with_mixer(output, |m| {
+            let state = m.desktop.as_mut().unwrap();
+            let wanted = state.pending.as_ref().map_or_else(
+                || m.profile.pad_count(), |(profile, _)| profile.pad_count(),
+            );
+            if STOP.load(Relaxed) || PAUSE.load(Relaxed) || m.onboard.reserved || index >= wanted {
+                return Ok(false);
+            }
+            let device = match opened.take().unwrap() {
+                Ok(device) => device,
+                Err(error) => {
+                    m.output_error = Some(io::Error::new(error.kind(),
+                        format!("Gamepad {} unavailable ({}): {error}", index + 1, super::PAD_BACKEND)));
+                    state.retry_output = Instant::now() + Duration::from_secs(2);
+                    state.refresh_filters();
+                    return Ok(false);
+                }
+            };
+            m.pads[index] = Some(PadOutput { device, last: Frame::default() });
+            if m.pads.iter().all(Option::is_some) {
+                m.output_error = None;
+                state.refresh_filters();
+            }
+            // Pick up the latest state including releases during creation.
+            m.refresh()?;
+            Ok(true)
+        })?;
+        if !proceed { break; }
+    }
+    Ok(requested)
+}
+
+// run_service owns the reader set, cancellation and neutral output. A failed
+// run must finish all three before this thread may start a fresh generation.
+fn supervise_desktop(output: Output, mut run: impl FnMut(Output) -> io::Result<()>) {
+    while !STOP.load(Relaxed) {
+        let Err(error) = run(Arc::clone(&output)) else { return };
+        if STOP.load(Relaxed) { return; }
+        let failure = with_mixer(&output, |m| {
+            let state = m.desktop.as_mut().unwrap();
+            let manual_pause = PAUSE.swap(true, Relaxed);
+            EPOCH.fetch_add(1, Relaxed);
+            state.commands.transition();
+            state.commands.released();
+            state.failure = Some(error.to_string());
+            let delay = if manual_pause {
+                state.lifecycle.settled(true, false);
+                None
+            } else {
+                state.lifecycle.failed(Instant::now())
+            };
+            state.refresh_filters();
+            state.invalidate();
+            Ok((delay, manual_pause))
+        });
+        let Ok((delay, manual_pause)) = failure else { return };
+        diagnostics::resume_failed(error.kind(), delay);
+        if manual_pause { continue; }
+        loop {
+            if STOP.load(Relaxed) { return; }
+            let wait = with_mixer(&output, |m| {
+                let state = m.desktop.as_mut().unwrap();
+                let now = Instant::now();
+                if state.lifecycle.poll(now, PAUSE.load(Relaxed)) {
+                    // A UI request may have preempted the delay. Respect the
+                    // latest requested direction, even on the deadline.
+                    if state.lifecycle.phase == Phase::Resuming {
+                        PAUSE.store(false, Relaxed);
+                        state.failure = None;
+                        state.invalidate();
+                        state.refresh_filters();
+                    }
+                    Ok(None)
+                } else {
+                    Ok(Some(state.lifecycle.wait(now)))
+                }
+            });
+            match wait {
+                Err(_) => return,
+                Ok(None) => break,
+                Ok(Some(wait)) => thread::park_timeout(wait),
+            }
+        }
+    }
+}
+
+pub struct Engine {
+    commands: Arc<commands::Commands>,
+    pub(crate) evidence: Arc<super::diagnostics::Evidence>,
+    output: Output,
+    inputs: input_wake::Workers,
+    midi_output: super::midi::Runner,
+    #[cfg(target_os = "android")]
+    pointer: Arc<Mutex<crate::events::Pointers>>,
+    worker: Option<JoinHandle<()>>,
+    mouse_worker: Option<JoinHandle<()>>,
+    #[cfg(not(target_os = "android"))]
+    filter_worker: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    fn prepare(source: Source, profile: GamepadProfile) -> io::Result<Self> {
+        let inputs = input_wake::Workers::new()?;
+        let mut state = DesktopState::new();
+        let commands = state.commands.clone();
+        state.input_wake = Some(inputs.clone());
+        let evidence = Arc::new(diagnostics::Evidence::default());
+        state.trace = Some(diagnostics::PadTrace::new(evidence.clone(), profile.trace_bindings().into()));
+        let output = Arc::new(Mutex::new(Mixer {
+            onboard: onboard::Mode::new(source.onboard()),
+            inputs: BTreeMap::new(),
+            pads: Vec::new(),
+            profile,
+            output_error: None,
+            desktop: Some(state),
+        }));
+        Ok(Self {
+            commands,
+            evidence,
+            inputs,
+            midi_output: super::midi::Runner::default(),
+            #[cfg(target_os = "android")]
+            pointer: Arc::default(),
+            output,
+            worker: None,
+            mouse_worker: None,
+            #[cfg(not(target_os = "android"))]
+            filter_worker: None,
+        })
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn isolated(source:Source, profile: GamepadProfile)->io::Result<Self>{
+        // Nobody can open a real source, grab, MIDI port or output target
+        // without the service worker. Profile changes still reach the mixer.
+        Self::prepare(source, profile)
+    }
+
+    pub fn start(source: Source, profile: GamepadProfile) -> io::Result<Self> {
+        register_control_signals()?;
+        let mut engine = Self::prepare(source,profile)?;
+        let shared = Arc::clone(&engine.output);
+        with_mixer(&shared, |m| {
+            m.desktop.as_mut().unwrap().lifecycle.phase =
+                if PAUSE.load(Relaxed) { Phase::Pausing } else { Phase::Starting };
+            Ok(())
+        })?;
+        let worker = thread::Builder::new()
+            .name("halljoy-engine".into())
+            .spawn(move || supervise_desktop(shared, |output| run_service(source, output)))?;
+        engine.worker=Some(worker);
+        let shared = Arc::clone(&engine.output);
+        let wake = engine.inputs.mouse.clone();
+        #[cfg(target_os = "android")]
+        let pointer = Arc::clone(&engine.pointer);
+        engine.mouse_worker = Some(
+            thread::Builder::new()
+                .name("halljoy-mouse".into())
+                .spawn(move || mouse::run(shared, wake,
+                    #[cfg(target_os = "android")]
+                    pointer,
+                ))?,
+        );
+        Ok(engine)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn start_keyboard_filter(&mut self) -> io::Result<()> {
+        if self.worker.is_some() && self.filter_worker.is_none() {
+            let shared = Arc::clone(&self.output);
+            let wake = self.inputs.keyboard.clone();
+            self.filter_worker = Some(thread::Builder::new()
+                .name("halljoy-bindings".into())
+                .spawn(move || filter::run(shared, wake))?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_commands(&mut self, plan: halljoy_mapping::input_shortcuts::Plan) -> io::Result<()> {
+        with_mixer(&self.output, |m| {
+            let state = m.desktop.as_ref().unwrap();
+            self.commands.configure(plan, state.depths.as_ref().filter(|_| !PAUSE.load(Relaxed)));
+            Ok(())
+        })?;
+        #[cfg(windows)]
+        {
+            if plan.enabled() { self.start_keyboard_filter()?; }
+            self.inputs.keyboard.notify();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pop_command(&self) -> Option<halljoy_mapping::input_shortcuts::Command> {
+        self.commands.pop()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn global_commands(&self) -> bool {
+        self.commands.installed.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn set_filter(&mut self, policy: filter::Policy, focus: bool) -> io::Result<()> {
+        if policy.keyboard_enabled() { self.start_keyboard_filter()?; }
+        with_mixer(&self.output, |mixer| {
+            let state = mixer.desktop.as_mut().unwrap();
+            state.filter = policy;
+            state.filter_focus = focus;
+            Ok(())
+        })?;
+        self.inputs.notify();
+        Ok(())
+    }
+
+    pub fn replace_profile(&self, profile: GamepadProfile, activated: bool) -> io::Result<()> {
+        let bindings = profile.trace_bindings().into();
+        with_mixer(&self.output, |mixer| {
+            let state = mixer.desktop.as_mut().unwrap();
+            let activated = activated || state.pending.as_ref().is_some_and(|(_, reset)| *reset);
+            if activated && let Some(midi) = &mut state.midi {
+                midi.reset_profile(state.depths.as_ref().filter(|_| !PAUSE.load(Relaxed)), &mixer.inputs);
+            }
+            state.pending_table = Some(bindings);
+            state.pending = Some((profile, activated));
+            if self.worker.is_none(){mixer.apply_desktop_profile()?;}
+            Ok(())
+        })?;
+        if let Some(worker) = &self.worker { worker.thread().unpark(); }
+        self.inputs.notify();
+        Ok(())
+    }
+
+    pub fn set_midi(&mut self, settings: Option<halljoy_mapping::midi_desktop::Settings>,
+        target: super::midi::Destination, refresh: bool) -> io::Result<()> {
+        if self.worker.is_none() {
+            return with_mixer(&self.output, |mixer|{
+                mixer.desktop.as_mut().unwrap().midi=settings.map(super::midi::Session::monitor_fixture);
+                Ok(())
+            });
+        }
+        #[cfg(windows)]
+        if settings.as_ref().is_some_and(|s| s.digital_controls().next().is_some()) {
+            self.start_keyboard_filter()?;
+        }
+        // Port enumeration, opening and cleanup run outside the mixer lock.
+        let mut settings = settings;
+        if let Some(config) = &mut settings {
+            let reuse = with_mixer(&self.output, |mixer| {
+                let state = mixer.desktop.as_mut().unwrap();
+                if let Some(midi) = &mut state.midi && midi.reusable(&target) {
+                    if refresh { midi.refresh(); }
+                    return Ok(Some(refresh || midi.retain(config)));
+                }
+                Ok(None)
+            })?;
+            if reuse == Some(true) { return Ok(()); }
+            if reuse == Some(false) {
+                // Both allocating and retiring the voice table happen outside
+                // the critical section. Velocity edits never rebuild this table.
+                #[cfg(any(windows, test))]
+                let mut digital = super::midi::controls::Digital::new(config);
+                let mut player = halljoy_mapping::midi_desktop::Player::new(config.clone());
+                player.enable_diagnostics();
+                if with_mixer(&self.output, |mixer| {
+                    let state = mixer.desktop.as_mut().unwrap();
+                    if let Some(midi) = &mut state.midi && midi.reusable(&target) {
+                        midi.replace(&mut player,
+                            #[cfg(any(windows, test))]
+                            &mut digital,
+                        );
+                        self.inputs.notify();
+                        midi.inputs(state.depths.as_ref().filter(|_| !PAUSE.load(Relaxed)), &mixer.inputs, None);
+                        return Ok(true);
+                    }
+                    Ok(false)
+                })? { return Ok(()); }
+            }
+        }
+        let mut next = settings.map(|config| super::midi::Session::open(config, target, &self.evidence, &mut self.midi_output, self.inputs.clone())).transpose()?;
+        with_mixer(&self.output, |mixer| {
+            let state = mixer.desktop.as_mut().unwrap();
+            if let Some(midi) = &mut next {
+                midi.inputs(state.depths.as_ref().filter(|_| !PAUSE.load(Relaxed)), &mixer.inputs, None);
+            }
+            std::mem::swap(&mut state.midi, &mut next);
+            self.inputs.notify();
+            Ok(())
+        })
+    }
+
+    pub fn bind_physical(&self, visible: Vec<u16>) -> io::Result<Arc<Capture>> {
+        with_mixer(&self.output, |mixer| Ok(mixer.desktop.as_mut().unwrap().arm_binding(visible)))
+    }
+
+    pub fn set_mouse_settings(&self, settings: MouseSettings) -> io::Result<()> {
+        with_mixer(&self.output, |mixer| {
+            mixer.desktop.as_mut().unwrap().mouse_settings = settings;
+            Ok(())
+        })?;
+        self.inputs.mouse.notify();
+        Ok(())
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn pointer(&self, update: impl FnOnce(&mut crate::events::Pointers) -> bool) {
+        let changed = update(&mut self.pointer.lock().unwrap_or_else(|e| e.into_inner()));
+        if changed { self.inputs.mouse.notify(); }
+    }
+
+    pub fn set_repaint(&self, context: egui::Context) -> io::Result<()> {
+        let (wake, updates) = std::sync::mpsc::sync_channel(1);
+        // Closing the only sender stops this thread. Never join it in an egui
+        // callback, since the renderer may hold the lock needed to wake it.
+        thread::Builder::new().name("halljoy-repaint".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                while updates.recv().is_ok() { context.request_repaint(); }
+            })?;
+        with_mixer(&self.output, |mixer| {
+            let state = mixer.desktop.as_mut().unwrap();
+            let _ = self.commands.wake.set(wake.clone());
+            state.wake = Some(wake);
+            state.wake_pending = false;
+            state.invalidate();
+            Ok(())
+        })
+    }
+
+    pub fn show_mouse_motion(&self, visible: bool) -> io::Result<()> {
+        with_mixer(&self.output, |mixer| {
+            mixer.desktop.as_mut().unwrap().mouse_motion_visible = visible;
+            Ok(())
+        })
+    }
+
+    pub fn set_onboard(&self, enabled: bool, keep_alt_tab: bool) -> io::Result<()> {
+        self.apply_onboard(Some(enabled), Some(keep_alt_tab), false)
+    }
+
+    pub(crate) fn change_onboard(&self, enabled: bool) -> io::Result<()> {
+        self.apply_onboard(Some(enabled), None, true)
+    }
+
+    pub(crate) fn keep_alt_tab(&self, keep: bool) -> io::Result<()> {
+        // Updating the block exception must not restore a stale mode from a UI snapshot.
+        self.apply_onboard(None, Some(keep), false)
+    }
+
+    fn apply_onboard(&self, requested: Option<bool>, keep: Option<bool>, from_toggle: bool) -> io::Result<()> {
+        with_mixer(&self.output, |mixer| {
+            let state = mixer.desktop.as_mut().unwrap();
+            let mode = &mut mixer.onboard;
+            if from_toggle && (STOP.load(Relaxed)
+                || self.worker.as_ref().is_some_and(|t| t.is_finished())
+                || !matches!(state.lifecycle.phase, Phase::Active | Phase::Paused)
+                || mode.indicator().is_none())
+            {
+                return Err(io::Error::other("K4 status unavailable"));
+            }
+            let enabled = requested.unwrap_or(mode.requested);
+            // Do not tear down working software readers merely because an
+            // incompatible profile had the onboard preference selected.
+            if !enabled && mode.requested && mode.reserved {
+                EPOCH.fetch_add(1, Relaxed);
+            }
+            mode.select(enabled, keep.unwrap_or(mode.keep_alt_tab));
+            state.invalidate();
+            Ok(())
+        })?;
+        if let Some(worker) = &self.worker { worker.thread().unpark(); }
+        Ok(())
+    }
+
+    pub fn set_automatic_layout(&self, automatic: bool) -> io::Result<()> {
+        with_mixer(&self.output, |mixer| {
+            let state = mixer.desktop.as_mut().unwrap();
+            if state.automatic == automatic { return Ok(()); }
+            state.automatic = automatic;
+            state.refresh_filters();
+            mixer.refresh()
+        })
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn is_paused(&self) -> bool { PAUSE.load(Relaxed) }
+
+    pub fn set_paused(&self, paused: bool) {
+        let Some(worker) = &self.worker else { return };
+        if worker.is_finished() || STOP.load(Relaxed) { return; }
+        let changed = with_mixer(&self.output, |m| {
+            let state = m.desktop.as_mut().unwrap();
+            if PAUSE.swap(paused, Relaxed) == paused
+                && !(paused && matches!(state.lifecycle.phase, Phase::Retrying | Phase::Manual))
+            { return Ok(false); }
+            state.lifecycle.request(paused);
+            state.failure = None;
+            if paused { EPOCH.fetch_add(1, Relaxed); }
+            state.commands.transition();
+            state.wake_overlay();
+            state.invalidate();
+            Ok(true)
+        });
+        if matches!(changed, Ok(true)) {
+            worker.thread().unpark();
+            self.inputs.notify();
+        }
+    }
+
+    pub(crate) fn overlay_source(&self) -> io::Result<Arc<OverlayUpdates>> {
+        if let Some(active) = with_mixer(&self.output, |m| {
+            Ok(m.desktop.as_ref().unwrap().overlay.upgrade())
+        })? { return Ok(active); }
+        // Heap allocation and the sixteen waiter channels are prepared
+        // before taking the input lock, even on a busy first activation.
+        let updates = Arc::new(OverlayUpdates::default());
+        with_mixer(&self.output, |m| {
+            let state = m.desktop.as_mut().unwrap();
+            if let Some(active) = state.overlay.upgrade() { return Ok(active); }
+            updates.attach(if PAUSE.load(Relaxed) || STOP.load(Relaxed) { None } else { state.depths });
+            state.overlay = Arc::downgrade(&updates);
+            Ok(updates)
+        })
+    }
+
+    pub fn snapshot(&self) -> io::Result<Snapshot> {
+        self.snapshot_for_ui(true, None)
+    }
+
+    pub(crate) fn flush_pad_trace(&self) {
+        let _ = with_mixer(&self.output, |mixer| {
+            mixer.desktop.as_mut().unwrap().observe_pad(&mixer.profile, mixer.onboard.reserved, false, true);
+            Ok(())
+        });
+    }
+
+    pub(crate) fn snapshot_for_ui(&self, visible: bool, mut tester: Option<&mut diagnostics::Tester>) -> io::Result<Snapshot> {
+        if let Some(tester) = &mut tester { tester.prepare(); }
+        with_mixer(&self.output, |mixer| {
+            if let Some(tester) = tester { tester.capture(mixer); }
+            let state = mixer.desktop.as_mut().unwrap();
+            state.wake_pending = !visible;
+            // Publish a final change from a device that goes quiet after release.
+            state.observe_pad(&mixer.profile, mixer.onboard.reserved, false, false);
+            let state = mixer.desktop.as_ref().unwrap();
+            let phase = if !STOP.load(Relaxed) && self.worker.as_ref().is_some_and(|t| t.is_finished()) {
+                Phase::Restart
+            } else { state.lifecycle.phase };
+            Ok(Snapshot {
+                #[cfg(windows)]
+                missing_bus:mixer.output_error.as_ref().is_some_and(|e|e.kind()==io::ErrorKind::NotFound),
+                onboard: mixer.onboard.indicator(),
+                onboard_requested: mixer.onboard.requested,
+                midi: state.midi.as_ref().map(|m| m.snapshot()).unwrap_or_default(),
+                midi_ports: state.midi.as_ref().map(|m| m.ports()).unwrap_or_default(),
+                depths: state.depths,
+                assignments: mixer.active_assignments().cloned(),
+                spark_active: !state.spark.is_empty(),
+                advisory: if state.depths.is_none() && state.advisories.is_empty() { state.inventory_advisory }
+                    else { state.advisories.values().fold(0, |all, &item| all | item) },
+                layout: mixer.active_layout(),
+                mouse_depths: state
+                    .mouse
+                    .filter(|_| !PAUSE.load(Relaxed))
+                    .map_or([0.0; 7], |mouse| mixer.profile.mouse_preview(&mouse)),
+                mouse_denied: state.mouse_denied,
+                mouse_motion: if PAUSE.load(Relaxed) {
+                    MouseMotion::default()
+                } else {
+                    state.mouse_motion
+                },
+                frames: state.frames.clone(),
+                paused: PAUSE.load(Relaxed) || phase == Phase::Restart,
+                phase,
+                link_warning: state.link_warning && state.failure.is_none()
+                    && mixer.onboard.failed.is_none() && mixer.output_error.is_none()
+                    && !matches!(state.input_notice.as_deref(), Some(super::waiting::GAMEPAD | super::waiting::DRIVER)),
+                notice: state
+                    .failure
+                    .clone()
+                    .or_else(|| mixer.onboard.failed.clone())
+                    .or_else(|| mixer.output_error.as_ref().map(|error| {
+                        #[cfg(target_os = "linux")]
+                        match error.kind() {
+                            io::ErrorKind::PermissionDenied => return super::access::UINPUT_DENIED.to_owned(),
+                            io::ErrorKind::NotFound => return super::access::UINPUT_MISSING.to_owned(),
+                            _ => {}
+                        }
+                        #[cfg(target_os = "macos")]
+                        if error.kind() == io::ErrorKind::PermissionDenied {
+                            return "macOS could not create the virtual gamepad. Check the app signature and virtual HID entitlement.".to_owned();
+                        }
+                        error.to_string()
+                    }))
+                    .or_else(|| state.input_notice.clone())
+                    .or_else(|| (state.filter_error || state.mouse_filter_error).then(||
+                        if cfg!(target_os = "macos") {
+                            "Block Bound Keys unavailable. Check Accessibility and Input Monitoring in System Settings.".into()
+                        } else if cfg!(target_os = "android") {
+                            "Android does not allow background input blocking.".into()
+                        } else if cfg!(windows) {
+                            "Block Bound Keys is unavailable. Windows could not register the input filter.".into()
+                        } else {
+                            "Block Bound Keys unavailable for a device. Check evdev and uinput access.".into()
+                        })),
+                stopping: STOP.load(Relaxed),
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halljoy_mapping::{KEY_COUNT, gamepad_profile::ProfileDocument};
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn onboard_request_rechecks_proof_and_lifecycle_when_committing() {
+        let engine = Engine::isolated(Source::Auto,
+            GamepadProfile::from_ini(b"[Main]\nVirtualGamepads=1", None).unwrap()).unwrap();
+        let port = PathBuf::from("isolated");
+        let fw = onboard::Firmware { flags: 2, capacity: 5100 };
+        assert!(engine.change_onboard(true).is_err());
+        assert!(!engine.snapshot().unwrap().onboard_requested);
+        {
+            let mut mixer = engine.output.lock().unwrap();
+            mixer.onboard.proof(&port, Some(fw));
+        }
+        let phase = |p| engine.output.lock().unwrap().desktop.as_mut().unwrap().lifecycle.phase = p;
+        for busy in [Phase::Starting, Phase::Resuming, Phase::Pausing, Phase::Retrying, Phase::Manual, Phase::Restart] {
+            phase(busy);
+            assert!(engine.change_onboard(true).is_err());
+            assert!(!engine.snapshot().unwrap().onboard_requested);
+        }
+        phase(Phase::Paused);
+        engine.change_onboard(true).unwrap();
+        engine.keep_alt_tab(false).unwrap();
+        assert!(engine.snapshot().unwrap().onboard_requested);
+        assert!(!engine.output.lock().unwrap().onboard.keep_alt_tab);
+        phase(Phase::Active);
+        engine.change_onboard(false).unwrap();
+        engine.output.lock().unwrap().onboard.proof(&port, None);
+        assert!(engine.change_onboard(true).is_err());
+        assert!(!engine.snapshot().unwrap().onboard_requested);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires read access to mouse event nodes and write access to /dev/uinput"]
+    fn mouse_input_survives_preview_toggle_and_releases_when_unplugged() {
+        use evdev::{
+            AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode as Rel,
+            uinput::VirtualDevice,
+        };
+        use halljoy_mapping::mouse_preview::{FIRST_HID, WHEEL_DOWN, WHEEL_UP};
+
+        let mut document = ProfileDocument::default();
+        for (action, hid) in [(0, WHEEL_DOWN), (1, WHEEL_UP), (10, FIRST_HID)] {
+            document
+                .drop_binding(0, action, 0, hid, false, false)
+                .unwrap();
+        }
+        let profile = GamepadProfile::from_ini(&document.bundle().unwrap(), None).unwrap();
+        let engine = Engine::start(Source::Auto, profile).unwrap();
+        let mut settings = MouseSettings {
+            visible: true,
+            decay: 0,
+            step: 90,
+            ..Default::default()
+        };
+        engine.set_mouse_settings(settings).unwrap();
+        let keys: AttributeSet<_> = [KeyCode::BTN_LEFT].into_iter().collect();
+        let axes: AttributeSet<_> = [
+            Rel::REL_X,
+            Rel::REL_Y,
+            Rel::REL_WHEEL,
+            Rel::REL_WHEEL_HI_RES,
+        ]
+        .into_iter()
+        .collect();
+        let mut device = VirtualDevice::builder()
+            .unwrap()
+            .name("HallJoy mouse fixture")
+            .with_keys(&keys)
+            .unwrap()
+            .with_relative_axes(&axes)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let wait = |check: &dyn Fn(&Snapshot) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let snapshot = engine.snapshot().unwrap();
+                if check(&snapshot) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "mouse {:?}, frames {:?}, notice {:?}",
+                    snapshot.mouse_depths,
+                    snapshot.frames,
+                    snapshot.notice
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // Held state is read even if the click precedes evdev discovery.
+        device
+            .emit(&[InputEvent::new(EventType::KEY.0, KeyCode::BTN_LEFT.0, 1)])
+            .unwrap();
+        wait(&|snapshot| snapshot.frames[0].buttons & 1 != 0 && snapshot.mouse_depths[0] == 1.0);
+        let turn = |direction| {
+            [
+                InputEvent::new(EventType::RELATIVE.0, Rel::REL_WHEEL.0, direction),
+                InputEvent::new(
+                    EventType::RELATIVE.0,
+                    Rel::REL_WHEEL_HI_RES.0,
+                    direction * 120,
+                ),
+            ]
+        };
+        device.emit(&turn(1)).unwrap();
+        wait(&|snapshot| {
+            snapshot.frames[0].axes[0] > 28_000 && (snapshot.mouse_depths[5] - 0.9).abs() < 0.001
+        });
+        device
+            .emit(&[InputEvent::new(
+                EventType::RELATIVE.0,
+                Rel::REL_WHEEL_HI_RES.0,
+                -40,
+            )])
+            .unwrap();
+        wait(&|snapshot| {
+            snapshot.frames[0].axes[0] > 19_000 && (snapshot.mouse_depths[5] - 0.6).abs() < 0.001
+        });
+        settings.visible = false;
+        engine.set_mouse_settings(settings).unwrap();
+        device.emit(&turn(-1)).unwrap();
+        wait(&|snapshot| {
+            snapshot.frames[0].axes[0] < -9_000 && (snapshot.mouse_depths[6] - 0.3).abs() < 0.001
+        });
+
+        // A live remap must clear both the published wheel and the worker's
+        // accumulated 30%. Otherwise one more detent saturates the new trigger.
+        let compile = |doc: &ProfileDocument| {
+            GamepadProfile::from_ini(&doc.bundle().unwrap(), None).unwrap()
+        };
+        document.unbind(0, WHEEL_DOWN).unwrap();
+        document.drop_binding(0, 8, 0, WHEEL_DOWN, false, false).unwrap();
+        engine.replace_profile(compile(&document), false).unwrap();
+        let cleared = |snapshot: &Snapshot| {
+            snapshot.frames[0].axes[0] == 0 && snapshot.frames[0].triggers[0] == 0
+                && snapshot.mouse_depths[5..] == [0.0; 2] && snapshot.frames[0].buttons & 1 != 0
+        };
+        wait(&cleared);
+        device.emit(&turn(-1)).unwrap();
+        wait(&|snapshot| {
+            (229..=230).contains(&snapshot.frames[0].triggers[0])
+                && (snapshot.mouse_depths[6] - 0.9).abs() < 0.001
+        });
+        engine.replace_profile(compile(&document), true).unwrap();
+        wait(&cleared);
+        engine.set_paused(true);
+        wait(&|snapshot| {
+            snapshot.frames[0] == Frame::default() && snapshot.mouse_depths == [0.0; 7]
+        });
+        engine.set_paused(false);
+        wait(&|snapshot| snapshot.frames[0].buttons & 1 != 0);
+        drop(device);
+        wait(&|snapshot| {
+            snapshot.frames[0] == Frame::default() && snapshot.mouse_depths == [0.0; 7]
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires read access to mouse event nodes and write access to /dev/uinput"]
+    fn mouse_stick_routes_evdev_motion_and_clears_held_output() {
+        use evdev::{
+            AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode as Rel,
+            uinput::VirtualDevice,
+        };
+
+        let mut document = ProfileDocument::default();
+        document.set("Main", "VirtualGamepads", 2);
+        // Keep the preview hidden and start with no mouse bindings.
+        let compile =
+            |doc: &ProfileDocument| GamepadProfile::from_ini(&doc.bundle().unwrap(), None).unwrap();
+        let engine = Engine::start(Source::Auto, compile(&document)).unwrap();
+        let keys: AttributeSet<_> = [KeyCode::BTN_LEFT].into_iter().collect();
+        let axes: AttributeSet<_> = [Rel::REL_X, Rel::REL_Y].into_iter().collect();
+        let mut device = VirtualDevice::builder()
+            .unwrap()
+            .name("HallJoy relative mouse fixture")
+            .with_keys(&keys)
+            .unwrap()
+            .with_relative_axes(&axes)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let send = |device: &mut VirtualDevice| {
+            device
+                .emit(&[
+                    InputEvent::new(EventType::RELATIVE.0, Rel::REL_X.0, 100),
+                    InputEvent::new(EventType::RELATIVE.0, Rel::REL_Y.0, -50),
+                ])
+                .unwrap();
+        };
+        let wait = |phase: &str, check: &dyn Fn(&Snapshot) -> bool, drive: &mut dyn FnMut()| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                drive();
+                let snapshot = engine.snapshot().unwrap();
+                if check(&snapshot) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{phase}: {:?}, {:?}",
+                    snapshot.frames,
+                    snapshot.mouse_motion.axes
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let neutral =
+            |snapshot: &Snapshot| snapshot.frames.iter().all(|pad| *pad == Frame::default());
+        send(&mut device);
+        thread::sleep(Duration::from_millis(30));
+        assert!(neutral(&engine.snapshot().unwrap()));
+
+        document.set("Main", "MouseToStickEnabled", 1);
+        engine.replace_profile(compile(&document), false).unwrap();
+        wait(
+            "right stick while moving",
+            &|snapshot| {
+                let [lx, ly, rx, ry] = snapshot.frames[0].axes;
+                lx == 0
+                    && ly == 0
+                    && rx > 0
+                    && ry > 0
+                    && snapshot.frames[1] == Frame::default()
+                    && snapshot.mouse_motion.graph[0] > 0.0
+            },
+            &mut || send(&mut device),
+        );
+        wait("idle speed mode returns to center", &neutral, &mut || {});
+
+        document.set("Main", "MouseStickHold", 1);
+        document.set("Main", "MouseToStickTarget", 0);
+        engine.replace_profile(compile(&document), false).unwrap();
+        wait(
+            "left stick while moving",
+            &|snapshot| {
+                let [lx, ly, rx, ry] = snapshot.frames[0].axes;
+                lx > 0 && ly > 0 && rx == 0 && ry == 0
+            },
+            &mut || send(&mut device),
+        );
+        thread::sleep(Duration::from_millis(120));
+        let held = engine.snapshot().unwrap().frames[0].axes;
+        assert!(held[0] > 0 && held[1] > 0);
+        assert_eq!(engine.snapshot().unwrap().mouse_motion.graph, [0.0; 3]);
+        engine.replace_profile(compile(&document), true).unwrap();
+        wait(
+            "profile selection clears displacement",
+            &neutral,
+            &mut || {},
+        );
+        wait(
+            "movement after profile switch",
+            &|snapshot| snapshot.frames[0].axes[0] > 0,
+            &mut || send(&mut device),
+        );
+
+        engine.set_paused(true);
+        wait("pause clears displacement", &neutral, &mut || {});
+        engine.set_paused(false);
+        wait(
+            "movement after resume",
+            &|snapshot| snapshot.frames[0].axes[0] > 0,
+            &mut || send(&mut device),
+        );
+        let (_, reader) = evdev::enumerate()
+            .find(|(_, d)| d.name() == Some("HallJoy Virtual Gamepad"))
+            .expect("virtual pad");
+        assert!(reader.get_abs_state().unwrap()[0].value > 0);
+        // Inspect the kernel device between the final clear and destruction.
+        // Neither the UI nor the pointer worker can submit a corrective frame here.
+        with_mixer(&engine.output, |m| {
+            m.clear()?;
+            assert_eq!(reader.get_abs_state()?[0].value, 0);
+            Ok(())
+        }).unwrap();
+        wait(
+            "movement after mixer reset",
+            &|snapshot| snapshot.frames[0].axes[0] > 0,
+            &mut || send(&mut device),
+        );
+        engine.set_paused(true);
+        engine.set_paused(false);
+        wait("quick pause clears displacement", &neutral, &mut || {});
+        wait(
+            "movement after quick pause",
+            &|snapshot| snapshot.frames[0].axes[0] > 0,
+            &mut || send(&mut device),
+        );
+        drop(device);
+        wait("unplug clears displacement", &neutral, &mut || {});
+    }
+
+    fn service_fixture() -> Output {
+        let profile = GamepadProfile::from_ini(
+            b"[Main]\nVirtualGamepads=2\n[Pad1_Buttons]\nA=4\n[Pad2_Buttons]\nB=4", None,
+        ).unwrap();
+        assert_eq!(profile.pad_count(), 2);
+        Arc::new(Mutex::new(Mixer {
+            onboard: Default::default(),
+            inputs: BTreeMap::new(),
+            pads: Vec::new(),
+            profile,
+            output_error: None,
+            desktop: Some(DesktopState::new()),
+        }))
+    }
+
+    #[test]
+    fn overlay_wakes_on_unbound_space_and_release_without_a_ui_frame() {
+        let output = service_fixture();
+        let mut mixer = output.lock().unwrap();
+        let changes = Arc::new(OverlayUpdates::default());
+        changes.attach(None);
+        mixer.desktop.as_mut().unwrap().overlay = Arc::downgrade(&changes);
+        let keyboard = PathBuf::from("overlay-input");
+        mixer.inputs.insert(keyboard.clone(), None);
+        let mut depths = [0.; KEY_COUNT];
+        mixer.update(&keyboard, &depths).unwrap();
+        let first = changes.current();
+        depths[44] = 0.41;
+        mixer.update(&keyboard, &depths).unwrap();
+        assert_eq!(changes.current(), first + 1);
+        mixer.update(&keyboard, &depths).unwrap();
+        assert_eq!(changes.current(), first + 1);
+        depths[44] = 0.;
+        mixer.update(&keyboard, &depths).unwrap();
+        assert_eq!(changes.current(), first + 2);
+        // The mixer lock is still held here. An HTTP client must be able
+        // to get the release and the missed measured sample independently.
+        let mut missed = Vec::with_capacity(OVERLAY_WINDOW);
+        let (seq, raw, _) = changes.receive(Some(first), &STOP, Some(&mut missed));
+        assert_eq!(seq, first + 2);
+        assert_eq!(raw.unwrap()[44], 0.);
+        assert_eq!(missed.len(), 2);
+        assert_eq!(missed[1][44], 0.41);
+        depths[44] = 1.;
+        mixer.update(&keyboard, &depths).unwrap();
+        mixer.remove(&keyboard).unwrap();
+        assert_eq!(changes.current(), first + 4);
+    }
+
+    #[test]
+    fn full_reset_neutralizes_held_stick_wheel_and_mouse_button_together() {
+        use halljoy_mapping::mouse_preview::{FIRST_HID, WHEEL_UP};
+        let output = service_fixture();
+        let mut m = output.lock().unwrap();
+        let mut document = ProfileDocument::default();
+        document.set("Main", "MouseToStickEnabled", 1);
+        document.set("Main", "MouseStickHold", 1);
+        document.drop_binding(0, 10, 0, FIRST_HID, false, false).unwrap();
+        document.drop_binding(0, 8, 0, WHEEL_UP, false, false).unwrap();
+        m.profile = GamepadProfile::from_ini(&document.bundle().unwrap(), None).unwrap();
+
+        let mut held = halljoy_mapping::gamepad_profile::MouseValues::default();
+        held.buttons[0] = true;
+        held.wheel.analog[0] = 0.75;
+        let state = m.desktop.as_mut().unwrap();
+        let generation = state.mouse_generation;
+        state.mouse = Some(held);
+        state.mouse_motion.axes = [0.75, -0.5];
+        state.mouse_motion.graph = [0.7, 0.8, 1.0];
+        let keyboard = PathBuf::from("other-input");
+        m.inputs.insert(keyboard.clone(), None);
+        m.update(&keyboard, &[0.0; KEY_COUNT]).unwrap();
+
+        // Unplugging one keyboard must not release a live independent pointer.
+        m.remove(&keyboard).unwrap();
+        let frame = &m.desktop.as_ref().unwrap().frames[0];
+        assert!(frame.axes[2] > 0 && frame.axes[3] < 0);
+        assert!(frame.triggers[0] > 0 && frame.buttons & 1 != 0);
+
+        m.clear().unwrap();
+        let state = m.desktop.as_ref().unwrap();
+        assert_eq!(state.frames[0], Frame::default());
+        assert_eq!(state.mouse_motion.axes, [0.0; 2]);
+        assert_eq!(state.mouse_motion.graph, [0.0; 3]);
+        assert!(state.mouse.is_none());
+        assert_ne!(state.mouse_generation, generation);
+    }
+
+    #[test]
+    fn profile_change_discards_scroll_only_on_rebind_or_activation() {
+        use halljoy_mapping::mouse_preview::{FIRST_HID, WHEEL_UP};
+        let output = service_fixture();
+        let mut m = output.lock().unwrap();
+        let mut document = ProfileDocument::default();
+        document.set("Main", "MouseToStickEnabled", 1);
+        document.set("Main", "MouseStickHold", 1);
+        document.drop_binding(0, 10, 0, FIRST_HID, false, false).unwrap();
+        document.drop_binding(0, 8, 0, WHEEL_UP, false, false).unwrap();
+        let compile = |doc: &ProfileDocument| {
+            GamepadProfile::from_ini(&doc.bundle().unwrap(), None).unwrap()
+        };
+        m.profile = compile(&document);
+        let mut held = halljoy_mapping::gamepad_profile::MouseValues::default();
+        held.buttons[0] = true;
+        held.wheel.analog[0] = 0.75;
+        let state = m.desktop.as_mut().unwrap();
+        let generation = state.mouse_generation;
+        state.mouse = Some(held);
+        state.mouse_motion.axes = [0.75, -0.5];
+
+        document.drop_binding(0, 11, 0, 7, false, false).unwrap();
+        m.desktop.as_mut().unwrap().pending = Some((compile(&document), false));
+        m.apply_desktop_profile().unwrap();
+        let state = m.desktop.as_ref().unwrap();
+        assert_eq!(state.mouse_generation, generation);
+        assert_eq!(state.frames[0].triggers, [191, 0]);
+        assert_eq!(state.frames[0].buttons & 1, 1);
+
+        document.unbind(0, WHEEL_UP).unwrap();
+        document.drop_binding(0, 9, 0, WHEEL_UP, false, false).unwrap();
+        m.desktop.as_mut().unwrap().pending = Some((compile(&document), false));
+        m.apply_desktop_profile().unwrap();
+        let state = m.desktop.as_mut().unwrap();
+        assert_ne!(state.mouse_generation, generation);
+        assert_eq!(state.frames[0].triggers, [0; 2]);
+        assert_eq!(state.mouse_motion.axes, [0.75, -0.5]);
+        assert_eq!(state.frames[0].buttons & 1, 1);
+
+        state.mouse = Some(held);
+        state.pending = Some((compile(&document), true));
+        m.apply_desktop_profile().unwrap();
+        let state = m.desktop.as_ref().unwrap();
+        assert_eq!(state.frames[0].triggers, [0; 2]);
+        assert_eq!(state.frames[0].axes, [0; 4]);
+        assert_eq!(state.frames[0].buttons & 1, 1);
+    }
+
+    #[test]
+    fn physical_binding_latches_even_if_the_key_returns_to_zero_before_redraw() {
+        let output = service_fixture();
+        let mut m = output.lock().unwrap();
+        let path = PathBuf::from("editor-fixture");
+        let mut depths = [0.; KEY_COUNT];
+        m.inputs.insert(path.clone(), None);
+        m.update(&path, &depths).unwrap();
+        let ticket = m.desktop.as_mut().unwrap().arm_binding(vec![0x409]);
+        assert!(ticket.get().is_none());
+        depths[4] = 0.1;
+        m.update(&path, &depths).unwrap();
+        assert!(ticket.get().is_none());
+        depths[4] = 0.16;
+        depths[0x409] = 0.16;
+        m.update(&path, &depths).unwrap();
+        depths.fill(0.);
+        m.update(&path, &depths).unwrap();
+        assert_eq!(ticket.get(), Some(0x409));
+        let closed = m.desktop.as_mut().unwrap().arm_binding(vec![]);
+        drop(closed);
+        depths[4] = 0.2;
+        m.update(&path, &depths).unwrap();
+        assert!(m.desktop.as_ref().unwrap().binding.is_none());
+        let held = m.desktop.as_mut().unwrap().arm_binding(vec![]);
+        assert!(held.get().is_none());
+        depths[6] = 0.9;
+        m.update(&path, &depths).unwrap();
+        assert!(held.get().is_none());
+        depths.fill(0.);
+        m.update(&path, &depths).unwrap();
+        depths[7] = 0.12;
+        m.update(&path, &depths).unwrap();
+        depths[9] = 1.;
+        m.update(&path, &depths).unwrap();
+        assert_eq!(held.get(), Some(7));
+        let waiting = m.desktop.as_mut().unwrap().arm_binding(vec![]);
+        m.remove(&path).unwrap();
+        assert_eq!(waiting.get(), Some(0));
+    }
+
+    #[test]
+    fn midi_polling_preserves_bound_slots_and_only_rs6_uses_even_sweeps() {
+        use super::vendor::PollPolicy::{BoundKeys, Rs6};
+        let output = service_fixture();
+        let mut m = output.lock().unwrap();
+        m.profile = GamepadProfile::from_ini(
+            b"[Main]\nVirtualGamepads=1\n[Pad1_Axes]\nLX_Minus=4\n[Pad1_Buttons]\nB=6", None,
+        ).unwrap();
+        let mut doc = ProfileDocument::default();
+        for (k, v) in [("Enabled", 1), ("K4", 61), ("K5", 63),
+            ("ControlBindings", 1), ("ControlK225", 2049)] {
+            doc.set("Midi", k, v);
+        }
+        let settings = halljoy_mapping::midi_desktop::Settings::from_profile(&doc).unwrap();
+        let plan = |m: &Mixer, policy| {
+            let mut classes = [9; 8];
+            m.polling_priorities(policy, &[0, 4, 5, 6, 225, 7, 5, u16::MAX], &mut classes);
+            classes
+        };
+        let pads = [0, 2, 0, 1, 0, 0, 0, 0];
+        assert_eq!(plan(&m, Rs6), pads);
+        assert_eq!(plan(&m, BoundKeys), pads);
+        m.desktop.as_mut().unwrap().midi = Some(midi::Session::monitor_fixture(settings));
+        assert_eq!(plan(&m, BoundKeys), [0, 2, 1, 1, 1, 0, 1, 0]);
+        assert_eq!(plan(&m, Rs6), [0; 8]);
+        m.desktop.as_mut().unwrap().midi = None;
+        assert_eq!(plan(&m, BoundKeys), pads);
+        assert_eq!(plan(&m, Rs6), pads);
+    }
+
+    #[test]
+    fn midi_preserves_distinct_owners_under_identical_merged_depths() {
+        let output = service_fixture();
+        let mut m = output.lock().unwrap();
+        let mut doc = ProfileDocument::default();
+        for (k,v) in [
+            ("Enabled", 1), ("K4", 61), ("QwertyLayers", 1), ("ShiftK4", 62),
+            ("ControlBindings", 1), ("ControlK225", 2049), ("DepthPressure", 0),
+        ] { doc.set("Midi", k, v); }
+        let settings = halljoy_mapping::midi_desktop::Settings::from_profile(&doc).unwrap();
+        m.desktop.as_mut().unwrap().midi = Some(midi::Session::monitor_fixture(settings));
+        let meter = |m: &Mixer| m.desktop.as_ref().unwrap().midi.as_ref().unwrap().snapshot().0;
+        let a = PathBuf::from("first");
+        let b = PathBuf::from("other");
+        let mut first = [0.; KEY_COUNT];
+        let mut other = first;
+        m.inputs.insert(a.clone(), None);
+        m.inputs.insert(b.clone(), None);
+        m.update(&a, &first).unwrap();
+        m.update(&b, &other).unwrap();
+        first[4] = 1.;
+        m.update(&a, &first).unwrap();
+        other[225] = 1.;
+        m.update(&b, &other).unwrap();
+        let merged = m.desktop.as_ref().unwrap().depths;
+        other[4] = 1.;
+        m.update(&b, &other).unwrap();
+        assert_eq!(m.desktop.as_ref().unwrap().depths, merged);
+        assert_eq!(meter(&m).active, 2);
+        m.remove(&a).unwrap();
+        assert_eq!(m.desktop.as_ref().unwrap().depths, merged);
+        assert_eq!(meter(&m).active, 1);
+        assert_eq!(meter(&m).notes.rows[0].address, 61);
+        m.remove(&b).unwrap();
+        assert_eq!(meter(&m).active, 0);
+        assert_eq!(meter(&m).samples, 5);
+    }
+
+    #[test]
+    fn repaint_is_coalesced_until_the_visible_window_consumes_a_snapshot() {
+        let output = service_fixture();
+        let mut mixer = output.lock().unwrap();
+        let (wake, updates) = std::sync::mpsc::sync_channel(1);
+        mixer.desktop.as_mut().unwrap().wake = Some(wake);
+        let source = PathBuf::from("fixture");
+        mixer.inputs.insert(source.clone(), None);
+        let mut depths = [0.0; KEY_COUNT];
+        mixer.update(&source, &depths).unwrap();
+        updates.try_recv().unwrap();
+        for n in 1..=1000 {
+            depths[4] = n as f32 / 1000.0;
+            mixer.update(&source, &depths).unwrap();
+        }
+        assert!(updates.try_recv().is_err());
+        assert_eq!(mixer.desktop.as_ref().unwrap().frames[0].buttons, 1);
+        mixer.desktop.as_mut().unwrap().wake_pending = false;
+        mixer.update(&source, &depths).unwrap();
+        assert!(updates.try_recv().is_err());
+        mixer.remove(&source).unwrap();
+        updates.try_recv().unwrap();
+        assert_eq!(mixer.desktop.as_ref().unwrap().frames[0], Frame::default());
+    }
+
+    #[test]
+    fn kernel_creation_does_not_lock_inputs_and_edits_do_not_bypass_backoff() {
+        let output = service_fixture();
+        service_profiles(&output, |i| {
+            assert_eq!(i, 0);
+            let mut mixer = output.try_lock().expect("HID and UI should be free");
+            let profile = GamepadProfile::from_ini(b"[Main]\nVirtualGamepads=2", None).unwrap();
+            mixer.desktop.as_mut().unwrap().pending = Some((profile, false));
+            Err(io::ErrorKind::PermissionDenied.into())
+        }).unwrap();
+        service_profiles(&output, |_| panic!("unexpected uinput retry")).unwrap();
+        {
+            let mut mixer = output.lock().unwrap();
+            assert!(mixer.desktop.as_ref().unwrap().pending.is_none());
+            assert_eq!(mixer.output_error.as_ref().unwrap().kind(), io::ErrorKind::PermissionDenied);
+            mixer.onboard.reserved = true;
+        }
+        service_profiles(&output, |_| panic!("uinput during onboard")).unwrap();
+        let mixer = output.lock().unwrap();
+        assert!(mixer.pads.is_empty());
+        assert!(mixer.output_error.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires write access to /dev/uinput"]
+    fn kernel_retry_preserves_other_slot_and_applies_latest_held_input() {
+        let output = service_fixture();
+        let source = PathBuf::from("fixture");
+        let mut held = [0.0; KEY_COUNT];
+        held[4] = 1.0;
+        service_profiles(&output, |index| {
+            if index == 1 { return Err(io::ErrorKind::PermissionDenied.into()); }
+            let mut mixer = output.try_lock().unwrap();
+            mixer.inputs.insert(source.clone(), Some(InputFrame::new(held)));
+            drop(mixer);
+            uinput::Pad::new(index)
+        }).unwrap();
+        {
+            let mut mixer = output.lock().unwrap();
+            assert_eq!(mixer.pads[0].as_ref().unwrap().last.buttons, 1);
+            assert!(mixer.pads[1].is_none());
+            mixer.desktop.as_mut().unwrap().retry_output = Instant::now();
+        }
+        service_profiles(&output, |index| {
+            assert_eq!(index, 1);
+            let mut mixer = output.try_lock().unwrap();
+            mixer.remove(&source).unwrap();
+            drop(mixer);
+            uinput::Pad::new(index)
+        }).unwrap();
+        let mut mixer = output.lock().unwrap();
+        assert!(mixer.output_error.is_none());
+        assert!(mixer.pads.iter().all(|slot| slot.as_ref().unwrap().last == Frame::default()));
+        mixer.inputs.insert(source.clone(), None);
+        mixer.update(&source, &held).unwrap();
+        assert_eq!(mixer.pads[0].as_ref().unwrap().last.buttons, 1);
+        assert_eq!(mixer.pads[1].as_ref().unwrap().last.buttons, 2);
+    }
+
+    #[test]
+    fn editing_changes_the_output_while_the_same_source_is_held() {
+        let mut document = ProfileDocument::default();
+        document.set("Main", "VirtualGamepadsEnabled", 1);
+        document.drop_binding(0, 0, 0, 4, false, false).unwrap();
+        let profile = |document: &ProfileDocument| {
+            GamepadProfile::from_ini(&document.bundle().unwrap(), None).unwrap()
+        };
+        let mut mixer = Mixer {
+            onboard: Default::default(),
+            inputs: BTreeMap::new(),
+            pads: Vec::new(),
+            profile: profile(&document),
+            output_error: None,
+            desktop: Some(DesktopState::new()),
+        };
+        let mut raw = [0.0; KEY_COUNT];
+        raw[4] = 1.0;
+        let device = PathBuf::from("synthetic-keyboard");
+        mixer.inputs.insert(device.clone(), None);
+        mixer.desktop.as_mut().unwrap().layouts.insert(device.clone(), "Keychron K4 HE ANSI - Imported");
+        assert_eq!(mixer.active_layout(), None);
+        mixer.update(&device, &raw).unwrap();
+        assert_eq!(mixer.active_layout(), Some("Keychron K4 HE ANSI - Imported"));
+        assert_eq!(mixer.desktop.as_ref().unwrap().frames[0].axes[0], i16::MIN);
+
+        let state = mixer.desktop.as_mut().unwrap();
+        state.assignments.insert(device.clone(), Arc::from([(4, 7), (7, 4), (8, 7), (9, 0)]));
+        raw[7] = 0.125;
+        raw[8] = 0.25;
+        raw[9] = 0.75;
+        mixer.update(&device, &raw).unwrap();
+        let mapped = mixer.desktop.as_ref().unwrap().depths.unwrap();
+        assert_eq!((mapped[4], mapped[7], mapped[8], mapped[9]), (0.125, 1.0, 0.0, 0.0));
+        mixer.desktop.as_mut().unwrap().automatic = false;
+        mixer.refresh().unwrap();
+        assert_eq!(mixer.desktop.as_ref().unwrap().depths.unwrap(), raw);
+        mixer.desktop.as_mut().unwrap().automatic = true;
+        let other = PathBuf::from("unknown-layout-keyboard");
+        mixer.inputs.insert(other.clone(), None);
+        assert!(mixer.active_layout().is_some());
+        mixer.update(&other, &[0.0; KEY_COUNT]).unwrap();
+        assert_eq!(mixer.active_layout(), None);
+        assert_eq!(mixer.desktop.as_ref().unwrap().depths.unwrap(), raw);
+        mixer.remove(&other).unwrap();
+        assert_eq!(mixer.desktop.as_ref().unwrap().depths.unwrap(), mapped);
+        mixer.desktop.as_mut().unwrap().automatic = false;
+        raw[7..10].fill(0.0);
+        mixer.update(&device, &raw).unwrap();
+        assert!(mixer.active_layout().is_some());
+
+        document.drop_binding(0, 1, 0, 4, false, false).unwrap();
+        mixer.desktop.as_mut().unwrap().pending = Some((profile(&document), false));
+        mixer.apply_desktop_profile().unwrap();
+        let state = mixer.desktop.as_ref().unwrap();
+        assert_eq!(state.frames[0].axes[0], i16::MAX);
+        assert_eq!(state.depths.unwrap()[4], 1.0);
+        mixer.remove(&device).unwrap();
+        assert_eq!(mixer.active_layout(), None);
+        assert!(mixer.desktop.as_ref().unwrap().assignments.is_empty());
+        assert!(mixer.desktop.as_ref().unwrap().layouts.is_empty());
+        assert_eq!(mixer.desktop.as_ref().unwrap().frames[0], Frame::default());
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if self.worker.is_none(){return;}
+
+        STOP.store(true, Relaxed);
+        self.inputs.notify();
+        #[cfg(not(target_os = "android"))]
+        if let Some(worker) = self.filter_worker.take() { let _ = worker.join(); }
+        if let Some(worker) = self.mouse_worker.take() { let _ = worker.join(); }
+        if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
+        self.flush_pad_trace();
+        // Close the queue before waiting for the last driver's releases.
+        // No driver calls or joins run inside the input lock.
+        let midi = self.output.lock().unwrap_or_else(|e| e.into_inner())
+            .desktop.as_mut().and_then(|state| state.midi.take());
+        drop(midi);
+        self.midi_output.join();
+    }
+}

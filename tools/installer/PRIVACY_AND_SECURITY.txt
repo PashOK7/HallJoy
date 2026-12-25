@@ -8,17 +8,17 @@ Setup does not start HallJoy, install drivers, add services or startup tasks,
 send telemetry, or contact the network.
 
 Input and permissions
-HallJoy reads supported keyboard HID reports, including key travel, to produce
-virtual Xbox controller input. Configured bindings can block normal key output.
+HallJoy reads key travel from supported keyboards to produce virtual Xbox
+controller input and optional MIDI notes. Mouse buttons, the wheel and motion
+can also control the gamepad. Input blocking depends on your settings.
 ViGEmBus driver installation is a separate action inside HallJoy and requires
 its own Windows administrator approval. Setup does not grant that approval.
 
 Local data
 Settings, profiles, layouts and curves are stored in %LOCALAPPDATA%\HallJoy,
 separately from program files. A HallJoy.portable marker beside an EXE selects
-portable storage instead; this installer does not create that marker.
-The embedded analog runtime is extracted on demand to
-%LOCALAPPDATA%\HallJoy\Runtime\v<version>; it is a per-user runtime cache.
+portable storage instead. The installer does not create that marker.
+The keyboard protocols are part of HallJoy.exe.
 Diagnostics and crash dumps may contain technical device/process information.
 Review reports before sharing them. This notice is not a complete audit of
 application memory or network behavior.

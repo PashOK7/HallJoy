@@ -9,7 +9,43 @@ is Windows-only. Pre-1.7 working EXE SHA-256
 has offline tester receipts for Akko V3 wired, CritHit and both Apex Mini
 transports. Receipts do not prove physical tests or public availability.
 
-## Open
+## Post-release review, 2026-12-17
+
+The [1.7.0 release](https://github.com/PashOK7/HallJoy/releases/tag/v1.7.0)
+is public. The earlier review below records pre-release decisions. PRs
+[#15](https://github.com/PashOK7/HallJoy/pull/15#issuecomment-7785300518),
+[#17](https://github.com/PashOK7/HallJoy/pull/17#issuecomment-7785303675)
+and [#18](https://github.com/PashOK7/HallJoy/pull/18#issuecomment-7785306554)
+were closed with explanations after publication.
+
+- #16 remains open. Version 1.7.0 includes experimental USB support for
+  3151:502F board 2807. Request a wired retest of partial travel and
+  independent releases with the configurator closed. A separate 2.4 GHz
+  log could clarify the earlier receiver open failure.
+- #20 remains open. The [Brazilian product page](https://novo.redragon.com.br/produto/fizz-magnetic60)
+  links the V2.06.04 configurator already mentioned in the report. No
+  verified W669 exit or official recovery image for the 63-key BR variant
+  was found. Refer the user to [Redragon Brazil](https://suporte.redragon.com.br/)
+  with the exact bootloader string. The layout hash identifies a map only.
+  [Recovery investigation](REDRAGON_K617_BR_RECOVERY_2026-12-17.md) covers
+  the five related W669 images and the limits of the bootloader ID.
+
+No issue comments posted or issue states changed in this review.
+
+## Follow-up replies, 2026-12-17
+
+- [Redragon #20](https://github.com/PashOK7/HallJoy/issues/20#issuecomment-7786583530)
+  explains the five related W669 samples, the limits of the emulation
+  and the missing YBY351 image. Includes a Portuguese request for the
+  reporter to send to Redragon Brasil.
+- [Akko #16](https://github.com/PashOK7/HallJoy/issues/16#issuecomment-7786586194)
+  links the 1.7.0 release and requests wired partial travel, independent
+  releases and layout feedback, plus a separate optional receiver log.
+
+Both comments were signed by ChatGPT and verified against GitHub.
+Both issues remained open. No hardware status changed.
+
+## Open at initial review
 
 - [20](https://github.com/PashOK7/HallJoy/issues/20) K617RGB-MP-PT.
   Bootloader recovery request following a vendor SDK operation. No evidence

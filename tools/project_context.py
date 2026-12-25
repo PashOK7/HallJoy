@@ -49,6 +49,7 @@ TOPICS = {
                 "tools/check_publication_inputs.py"],
 }
 VERSION = CODE + "version.h"
+APP_VERSION = "src/HallJoyApp/VERSION"
 EXE = "build/bin/Release/x64/HallJoy.exe"
 BUDGETS = {"docs/current/OWNER_CONTEXT.md": 20 * 1024, "docs/README.md": 8 * 1024}
 LINK = re.compile(r"!?\[[^\]\n]*\]\(([^)\n]+)\)")
@@ -88,7 +89,7 @@ def search(root: Path, term: str, limit: int = 20):
 def context(root: Path, topic: str | None = None, hash_exe: bool = False):
     root = root.resolve()
     errors = []
-    paths = list(dict.fromkeys((*CORE, *ARCHIVES, VERSION,
+    paths = list(dict.fromkeys((*CORE, *ARCHIVES, VERSION, APP_VERSION,
                               *(p for group in TOPICS.values() for p in group))))
     for relative in paths:
         if not (root / relative).is_file():
@@ -114,6 +115,11 @@ def context(root: Path, topic: str | None = None, hash_exe: bool = False):
         version = match.group(1) if match else None
         if version is None:
             errors.append("Source version is not readable")
+    app_version_file = root / APP_VERSION
+    if app_version_file.is_file():
+        app_version = app_version_file.read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", app_version) or app_version != version:
+            errors.append("Shared Rust application version differs from version.h")
     state_file = root / ".local/release-state.json"
     state = None
     if state_file.is_file():

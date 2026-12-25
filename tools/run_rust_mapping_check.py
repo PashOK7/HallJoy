@@ -29,7 +29,7 @@ def main() -> None:
     parser.add_argument("--vigem-only", action="store_true", help="verify ViGEm output scheduling, lease and SDK transport parity")
     parser.add_argument("--support-only", action="store_true", help="run the Windows support writer with both implementations")
     parser.add_argument("--hid-rounds-only", action="store_true",
-                        help="compare Windows RM 6x21 and K4 onboard transports against both cores")
+                        help="compare Windows RM 6x21, K4 onboard, RAPID and MAD68 Pro R fixtures with both cores")
     args = parser.parse_args()
     if args.hid_rounds_only and os.name != "nt":
         raise SystemExit("The Windows HID bridge fixtures require Windows.")
@@ -92,8 +92,10 @@ def main() -> None:
         check_dual(cxx, compile_flags + [f"-I{headers}"], rust_lib, link_flags,
                    ("aula_win60he_protocol", "aula_win60he_oracle", "aula_win60he_end_to_end"),
                    extra_sources=(sources / "aula_win60he_protocol.cpp", sources / "aula_win60he_client.cpp"))
+        check_dual(cxx, compile_flags, rust_lib, link_flags, ("mad68pr_protocol",),
+                   extra_sources=(sources / "mad68pr_protocol.cpp",))
         check_dual(cxx, compile_flags, rust_lib, link_flags,
-                   ("keychron_onboard_client", "keychron_onboard_stray_report"))
+                   ("keychron_onboard_client", "keychron_onboard_stray_report", "logitech_rapid_protocol"))
         return
     if args.support_only:
         headers = ROOT / "third_party" / "UniversalAnalogPluginFixed"

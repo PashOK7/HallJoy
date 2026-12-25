@@ -67,6 +67,8 @@ inline NoticeMask ClassifyFrozen(unsigned vid, unsigned pid, std::wstring_view n
     // Mix87 III and Jet 75 II are supported; admission remains enforced by their backends.
     if (vid == 0x3837 && pid == 0x300d) return 0;
     // WLMOUSE Ying75 (36A7:F887) is Supported; admission remains enforced by its backend.
+    // Cloud98 falls through to FamilyCandidate on shared EE88. After
+    // connection, only the verified layout token clears the native notice.
     if (halljoy::jingtai_v1::Find(vid,pid,name)) return Mg75Pro;
     if (vid == 0x19f5 && (pid == 0x6130 || pid == 0x6132 || pid == 0x6112 || pid == 0xa011)) return NuPhy;
     if (vid == 0x0416 && pid == 0x7372) {

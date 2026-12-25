@@ -275,6 +275,13 @@ pub fn best_match<'a>(
     if path.is_empty() {
         return None;
     }
+    // Keep the ASCII path allocation free. Fold Unicode before converting to
+    // bytes, including length-changing case mappings in titles and folders.
+    fn lower(s: &str) -> std::borrow::Cow<'_, str> {
+        if s.is_ascii() { s.into() } else { s.to_lowercase().into() }
+    }
+    let path = lower(path);
+    let title = lower(title);
     let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
     let mut best = None;
     let mut priority = -1;
@@ -283,8 +290,8 @@ pub fn best_match<'a>(
             path.as_bytes(),
             file.as_bytes(),
             title.as_bytes(),
-            exe.as_bytes(),
-            contains.as_bytes(),
+            lower(exe).as_bytes(),
+            lower(contains).as_bytes(),
             |u| (u as u8).to_ascii_lowercase().into(),
         ) {
             if rank > priority {
@@ -377,6 +384,23 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_filename_rules_follow_other_installations_but_precise_rules_keep_priority() {
+        let rules = [
+            ("Игра.exe", ""),
+            ("Игра.exe", "ГОНКИ"),
+            (r"C:\Игры\Игра.EXE", "Гонки"),
+        ];
+        for (path, title, expected) in [
+            (r"C:\ИГРЫ\игра.exe", "мои гонки", Some(2)),
+            (r"D:\Games\ИГРА.EXE", "Мои Гонки", Some(1)),
+            ("/tmp/игра.exe", "другой", Some(0)),
+            ("/tmp/игра1.exe", "Гонки", None),
+        ] {
+            assert_eq!(best_match(path, title, rules.into_iter()), expected);
+        }
+    }
 
     #[test]
     fn desktop_focus_retains_manual_edits_until_a_game_and_tracks_exit() {

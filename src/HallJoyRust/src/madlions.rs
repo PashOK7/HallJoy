@@ -301,6 +301,30 @@ unsafe extern "C" fn halljoy_madlions_apply_depth_v2(
     }
 }
 
+/// A physical edge may lead or follow the sensor report. These bounds only
+/// associate the two observations, never turn a digital value into depth.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_mad68pr_edge_matches(
+    down: u8, threshold: u16, before: u16, current: u16,
+) -> u8 {
+    u8::from(if down != 0 {
+        current >= 16.max(threshold / 4) || current >= 1600.min(before.saturating_add(8))
+    } else {
+        current <= 32.max(threshold / 2) || current.saturating_add(8) <= before
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_mad68pr_post_sweep(before: u16, current: u16, threshold: u16) -> u8 {
+    u8::from(
+        (1..=1600).contains(&threshold)
+            && before <= 1600
+            && current <= 1600
+            && before.abs_diff(current) >= 64
+            && (before < threshold) != (current < threshold),
+    )
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn halljoy_mad68pr_depth(report: &[u8; 20], output: &mut [u16; 5]) -> u8 {
     let raw = u16::from_be_bytes([report[4], report[5]]);

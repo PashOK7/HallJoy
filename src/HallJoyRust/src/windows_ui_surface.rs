@@ -177,10 +177,26 @@ unsafe extern "system" {
 }
 
 thread_local! {
-    static GRAPH_TINT_SURFACE: std::cell::RefCell<Surface> =
-        std::cell::RefCell::new(Surface::create(null_mut()));
-    static ICON_SURFACE: std::cell::RefCell<Surface> =
-        std::cell::RefCell::new(Surface::create(null_mut()));
+    static GRAPH_TINT_SURFACE: std::cell::RefCell<Option<Surface>> = const { std::cell::RefCell::new(None) };
+    static ICON_SURFACE: std::cell::RefCell<Option<Surface>> = const { std::cell::RefCell::new(None) };
+}
+
+// Empty slots keep shutdown idempotent and avoid creating DCs in non-UI modes.
+pub(super) fn release_scratch() {
+    drop(GRAPH_TINT_SURFACE.take());
+    drop(ICON_SURFACE.take());
+}
+
+pub(super) fn verify_scratch(allocate: bool) -> bool {
+    let check = |slot: &mut Option<Surface>| {
+        if allocate {
+            slot.get_or_insert_with(|| Surface::create(null_mut()))
+                .ensure([16, 16])
+        } else {
+            slot.is_none()
+        }
+    };
+    GRAPH_TINT_SURFACE.with_borrow_mut(check) && ICON_SURFACE.with_borrow_mut(check)
 }
 
 #[unsafe(no_mangle)]
@@ -484,8 +500,8 @@ unsafe fn draw_image(
     tint: Option<[u8; 3]>,
 ) -> bool {
     let (width, height) = (bounds.width(), bounds.height());
-    ICON_SURFACE.with(|state| {
-        let mut surface = state.borrow_mut();
+    ICON_SURFACE.with_borrow_mut(|state| {
+        let surface = state.get_or_insert_with(|| Surface::create(null_mut()));
         if !surface.ensure([width, height]) {
             return false;
         }
@@ -621,8 +637,8 @@ pub unsafe extern "C" fn halljoy_curve_graph_paint_tint_v1(
         return;
     }
 
-    GRAPH_TINT_SURFACE.with(|scratch| {
-        let mut scratch = scratch.borrow_mut();
+    GRAPH_TINT_SURFACE.with_borrow_mut(|state| {
+        let scratch = state.get_or_insert_with(|| Surface::create(null_mut()));
         if !scratch.ensure(needed) {
             return;
         }

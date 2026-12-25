@@ -329,6 +329,57 @@ unsafe extern "C" fn halljoy_startup_set_v1(
     }
 }
 
+/// Keep the per-user instance guard compatible with previous Windows releases.
+/// No handle or C calling convention escapes into the shared application.
+pub struct Instance(Handle);
+
+impl Instance {
+    pub fn user_name() -> std::io::Result<String> {
+        let mut name = [0; 256];
+        let rc = halljoy_instance_name_v1(&mut name);
+        if rc != SUCCESS { return Err(std::io::Error::from_raw_os_error(rc as _)); }
+        let end = name.iter().position(|&ch| ch == 0).ok_or(std::io::ErrorKind::InvalidData)?;
+        String::from_utf16(&name[..end]).map_err(|_| std::io::ErrorKind::InvalidData.into())
+    }
+    pub fn acquire() -> std::io::Result<Option<Self>> {
+        let name: Vec<_> = Self::user_name()?.encode_utf16().chain([0]).collect();
+        let mut handle = ptr::null_mut();
+        let mut error = 0;
+        // SAFETY: NUL-terminated name and caller-owned outputs, returned handle owned by Self.
+        match unsafe { halljoy_instance_acquire_v1(name.as_ptr(), &mut handle, &mut error) } {
+            0 => Ok(Some(Self(handle))),
+            1 => Ok(None),
+            _ => Err(std::io::Error::from_raw_os_error(error as _)),
+        }
+    }
+}
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // SAFETY: the private handle is released exactly once.
+        unsafe { halljoy_instance_release_v1(self.0) }
+    }
+}
+
+/// With no request, inspect the current user's Run entry without modifying it.
+pub fn login_setting(image: &std::path::Path, request: Option<bool>) -> std::io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    let image: Vec<_> = image.as_os_str().encode_wide().collect();
+    let mut command = [0; 261];
+    let len = startup_command(&image, &mut command);
+    if len == 0 || image.contains(&0) {
+        return Err(std::io::Error::from_raw_os_error(FILENAME_EXCED_RANGE));
+    }
+    let user = 0x8000_0001u32 as i32 as isize as Handle;
+    // SAFETY: predefined HKCU and command including the terminating NUL.
+    unsafe {
+        if let Some(enable) = request {
+            let rc = halljoy_startup_set_v1(user, command.as_ptr(), len, enable);
+            if rc != 0 { return Err(std::io::Error::from_raw_os_error(rc)); }
+        }
+        Ok(halljoy_startup_registered_v1(user, command.as_ptr()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

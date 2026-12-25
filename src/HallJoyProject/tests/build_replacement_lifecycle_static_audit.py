@@ -9,7 +9,13 @@ guard = (root / 'src/HallJoyProject/HallJoy/instance_guard.cpp').read_text(encod
 assert 'close_project_halljoy' not in project and 'close_project_halljoy' not in runner
 assert 'ReleaseCandidate' in build
 assert build.index('build_cpu_budget.py') < build.index('test_rust_image.ps1') < build.index('publish_halljoy_build.ps1')
-assert '--run $msbuild $project' in build
+from windows_build_contract import desktop_pipeline
+pipeline = desktop_pipeline()
+assert 'python $budget --run cargo build --locked --release' in build
+assert r"src\HallJoyWindows\Cargo.toml" in build
+assert '--run $msbuild' not in build and '& cargo' not in build
+assert install.index('$ExpectedCandidateHash -and') < install.index('-InspectOnly')
+assert install.index('$ExpectedTargetHash -and') < install.index('-InspectOnly')
 assert '& $msbuild' not in build # Compilation cannot bypass the shared CPU budget.
 assert install.index('Candidate matches installed EXE') < install.index('-InspectOnly')
 assert '[IO.File]::Replace($pending, $target, $backup)' in install
@@ -21,7 +27,7 @@ assert 'replacement stopped' in close and '$restored.WaitForExit' in install
 full = (root / 'tools/build.ps1').read_text(encoding='utf-8-sig')
 assert full.index('if ($CheckOnly)') < full.index('build_cpu_budget.py')
 image = (root / 'tools/test_rust_image.ps1').read_text(encoding='utf-8-sig')
-assert '--halljoy-require-no-uap' in full and '--halljoy-require-no-uap' in image
+assert 'build_release.ps1' in full and '--halljoy-require-no-uap' in image and 'NATIVE_IMAGE=PASS' in image
 assert '--halljoy-test-midi-rust' in image and 'foreach ($argument in $imageChecks)' in image
 assert 'Invoke-HallJoyUapIsolation' not in full and 'build_fixed_plugin.ps1' not in full
 assert '#if defined(HALLJOY_ANALOG_SIMULATOR)' in guard

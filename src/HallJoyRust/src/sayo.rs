@@ -4,7 +4,7 @@ fn word(bytes: &[u8]) -> u16 {
     u16::from_le_bytes([bytes[0], bytes[1]])
 }
 
-fn payload_size(report: &[u8]) -> Option<usize> {
+pub(crate) fn payload_size(report: &[u8]) -> Option<usize> {
     if report.len() < 8 || report[0] != 0x22 {
         return None;
     }

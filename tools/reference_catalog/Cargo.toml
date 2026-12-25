@@ -1,0 +1,9 @@
+[package]
+name = "halljoy-reference-catalog"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json = "=1.0.157"
+regex = "1"

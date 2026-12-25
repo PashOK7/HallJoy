@@ -1,0 +1,271 @@
+{
+  "schema": 1,
+  "baseline": "753f88f8b764c473a428102492383f0e0447c295",
+  "moves": [
+    {
+      "old": "src/HallJoyLinux/build.rs",
+      "new": "src/HallJoyApp/build.rs",
+      "sha256": "3f163a4d613bc59010cd8054af63e8b41fcec38d34966cc4e3779b319565ad52"
+    },
+    {
+      "old": "src/HallJoyLinux/build_layouts.rs",
+      "new": "tools/reference_catalog/src/app_data/build_layouts.rs",
+      "sha256": "9007468430f84506af3695c6241a4d780a76c539774ac69a38c6dcc631b7a003"
+    },
+    {
+      "old": "src/HallJoyLinux/src/descriptor.rs",
+      "new": "src/HallJoyRust/src/descriptor.rs",
+      "sha256": "f6cf46c91ee89ecd016ec4dddd1dc8f6daac7bf0fc6366a5b13aefe0d529c8e6"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop.rs",
+      "new": "src/HallJoyApp/src/desktop.rs",
+      "sha256": "1e7f87537d08ba99d0f590345819e3e670b429e3e85924f8a7baba158e128f2d"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_editor.rs",
+      "new": "src/HallJoyApp/src/desktop_editor.rs",
+      "sha256": "20f6427c4997c58106dd5b174c66dad12cfecab5aee02c2bde5410770667dd83"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_fields.rs",
+      "new": "src/HallJoyApp/src/desktop_fields.rs",
+      "sha256": "93c1cee0480aa34daf8566203b9cffaae446415e1f5929045f1a1adf8a3c6893"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_language.rs",
+      "new": "src/HallJoyApp/src/desktop_language.rs",
+      "sha256": "28f50e9f91a520f5bf909253140c665c9439419c92b8c039ed41af46099bcd66"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_layout_picker.rs",
+      "new": "src/HallJoyApp/src/desktop_layout_picker.rs",
+      "sha256": "b2a5989c279ff7d907d3aee274d26a5c4898acd06dc7d06132f82e6d2482a328"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_midi.rs",
+      "new": "src/HallJoyApp/src/desktop_midi.rs",
+      "sha256": "d0ca33c7a0f0eb0af7d7d145e57ee6be0dc4c659747e87d940368a5f06819c6e"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_overlay.rs",
+      "new": "src/HallJoyApp/src/desktop_overlay.rs",
+      "sha256": "e7df0a8489715605a5b09fb8bd04fdc501bdccfbae853cb7b9cb460ec166afe4"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_panels.rs",
+      "new": "src/HallJoyApp/src/desktop_panels.rs",
+      "sha256": "5df3bd19badb972a4b2ec5dc38513918f4eb52a9834bea2a7948882fabb8dade"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_placement.rs",
+      "new": "src/HallJoyApp/src/desktop_placement.rs",
+      "sha256": "89fdc434e3bc04c8224c5e71e4d80a35ac81db114b2ef7890d3a40d95a5c6699"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_plot.rs",
+      "new": "src/HallJoyApp/src/desktop_plot.rs",
+      "sha256": "33ccd518dba036e7a985b7d5471e89d73a06213eb023a0a06dc4c394a11012d5"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_presets.rs",
+      "new": "src/HallJoyApp/src/desktop_presets.rs",
+      "sha256": "0b81444ab8eaa55e67184837f3023ad43f6283731017a8ce0978bb9a3bf681da"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_profiles.rs",
+      "new": "src/HallJoyApp/src/desktop_profiles.rs",
+      "sha256": "c2f257c27a8642e0deb2c29ecdb59212d6209a1de30ee3f37f9d1b7886785afd"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_shell.rs",
+      "new": "src/HallJoyApp/src/desktop_shell.rs",
+      "sha256": "942a38173aad77746583fbdee87eb6ca819c5f58f106c1915ec3682639c63469"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_shortcuts.rs",
+      "new": "src/HallJoyApp/src/desktop_shortcuts.rs",
+      "sha256": "9b5a7f19081f3a3063754ac38788e70fb72b6dee5394672e517ddb44ab82d6bb"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_viewport.rs",
+      "new": "src/HallJoyApp/src/desktop_viewport.rs",
+      "sha256": "977da6d73fb69dd20b9a62210f0f7ec20cf87c58bf820019bb0c1672e6baa997"
+    },
+    {
+      "old": "src/HallJoyLinux/src/desktop_widgets.rs",
+      "new": "src/HallJoyApp/src/desktop_widgets.rs",
+      "sha256": "a3a9a6f851d2da0364a9998a368495cfb9a594d5a0ab39cb05bf3b4d9fd2cad3"
+    },
+    {
+      "old": "src/HallJoyLinux/src/layouts.rs",
+      "new": "src/HallJoyApp/src/layouts.rs",
+      "sha256": "2d2d3cee454081bf9ee65b1e8e13cbca437253e5aabcf16bc42d16f915c5bf7c"
+    },
+    {
+      "old": "src/HallJoyLinux/src/main.rs",
+      "new": "src/HallJoyApp/src/main.rs",
+      "sha256": "953948cce935213cee6156005808382addb236aa998f83f00d2643dbfc392918"
+    },
+    {
+      "old": "src/HallJoyLinux/src/overlay.rs",
+      "new": "src/HallJoyApp/src/overlay.rs",
+      "sha256": "ebbf8d6336e003b75b0212869a7ca72b084eb9d28dbeb110a0197419b43cf1ac"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/desktop.rs",
+      "new": "src/HallJoyApp/src/platform/desktop.rs",
+      "sha256": "aac1471b02095798cefa2c4eb24429f97d010e71047423e1a5f7aa14e74d777e"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/diagnostics.rs",
+      "new": "src/HallJoyApp/src/platform/diagnostics.rs",
+      "sha256": "9c43daa577226de3510332c8a0bd42c5bccf1e26bc0b05600e25d603e63957ac"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/hidraw.rs",
+      "new": "src/HallJoyApp/src/platform/hidraw.rs",
+      "sha256": "85e972a48dfadc10104a9b0f910280cbf4aee0cc76744cc1cf3bc93c35c2978e"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/madlions.rs",
+      "new": "src/HallJoyApp/src/platform/madlions.rs",
+      "sha256": "3655eab5f6def3c8fdcb182ed7eefb19ef5d68f1c8eb64a87e4246f9dfa54724"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/midi.rs",
+      "new": "src/HallJoyApp/src/platform/midi.rs",
+      "sha256": "0e9bf23fd77e93f278a2e30cb95c5a369c4964738432f28795bbfd56bd71c8df"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/mod.rs",
+      "new": "src/HallJoyApp/src/platform/mod.rs",
+      "sha256": "d24547ca1a27d0c293895e110cbab05556e34bddc7215d0c08600866ff32c312"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/onboard.rs",
+      "new": "src/HallJoyApp/src/platform/onboard.rs",
+      "sha256": "310fbf9f2e61b056c7aafff996a5516e453abecbcab0ebbedcbd6645a393692f"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/rongyuan_poll.rs",
+      "new": "src/HallJoyApp/src/platform/rongyuan_poll.rs",
+      "sha256": "b45c14e39603f063b4bbd20fbaf167aff73eb4347bf6aeb03bb13a091bbba4ad"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/vendor.rs",
+      "new": "src/HallJoyApp/src/platform/vendor.rs",
+      "sha256": "e1d77827b105d51245b2de26a988a46911ae6ee333dedfee9d918b4120594cd4"
+    },
+    {
+      "old": "src/HallJoyLinux/src/platform/w669.rs",
+      "new": "src/HallJoyApp/src/platform/w669.rs",
+      "sha256": "cd524c5963445fb3bd0a86a1e454c3967cb3e02337d01d9731f6e5e2318530bb"
+    },
+    {
+      "old": "src/HallJoyLinux/src/profile_recovery.rs",
+      "new": "src/HallJoyApp/src/profile_recovery.rs",
+      "sha256": "bdc20e6d48ffb0ac96192620ccd5004c8b493130d1080db59dd2e0c35994ec72"
+    },
+    {
+      "old": "src/HallJoyLinux/src/profiles.rs",
+      "new": "src/HallJoyApp/src/profiles.rs",
+      "sha256": "a0f487cdb3a79c2eba97927e25f1a0b69aa30e7077ce85508730b79c0f0174be"
+    },
+    {
+      "old": "src/HallJoyLinux/src/rongyuan.rs",
+      "new": "src/HallJoyRust/src/rongyuan.rs",
+      "sha256": "5af43cdaa5d57fdbf8da01800f6608fc06bb9f84026fdc6deee99462f080b99e"
+    },
+    {
+      "old": "src/HallJoyLinux/src/rongyuan_receiver.rs",
+      "new": "src/HallJoyRust/src/rongyuan_receiver.rs",
+      "sha256": "84f07026e391ebbe81ed51b4863e1ecc5064890c0fd51221969f8bae3385c0ed"
+    },
+    {
+      "old": "src/HallJoyLinux/src/route.rs",
+      "new": "src/HallJoyRust/src/route.rs",
+      "sha256": "912c9a5570265c11a6a5179f42cc7d8ea3b131700cd56f6065b6977768c90d45"
+    },
+    {
+      "old": "src/HallJoyLinux/src/store.rs",
+      "new": "src/HallJoyApp/src/store.rs",
+      "sha256": "70c0b9022505aca151e83035e25e22b9c5e30f60e06fa0ad1e22405cbe68f027"
+    },
+    {
+      "old": "src/HallJoyRust/build_drunkdeer.rs",
+      "new": "tools/reference_catalog/src/core_data/build_drunkdeer.rs",
+      "sha256": "7eee0ddaf38a5ffc568335e766d43888488cb8d35992522eb9368f52199c1a05"
+    },
+    {
+      "old": "src/HallJoyRust/build_hero.rs",
+      "new": "tools/reference_catalog/src/core_data/build_hero.rs",
+      "sha256": "35450cb02f0549b8c790ace461c7dc25ef305ef9cb988b6893a1c62a0366e073"
+    },
+    {
+      "old": "src/HallJoyRust/build_hex80.rs",
+      "new": "tools/reference_catalog/src/core_data/build_hex80.rs",
+      "sha256": "1dad6fbc37c254c19195a46b4bbd594b7fcfddf813acf0561e1c3cebf36221ed"
+    },
+    {
+      "old": "src/HallJoyRust/build_ipi.rs",
+      "new": "tools/reference_catalog/src/core_data/build_ipi.rs",
+      "sha256": "7597a6b4f55c6581159351cb7ea04fcd4af59a42e26cbe63e9474a0589b0b9cf"
+    },
+    {
+      "old": "src/HallJoyRust/build_jingtai.rs",
+      "new": "tools/reference_catalog/src/core_data/build_jingtai.rs",
+      "sha256": "6e045cbfd8681ad8195d0162e5eed6e1f0f1ab1bf887813b0b1025bcfcc09c7d"
+    },
+    {
+      "old": "src/HallJoyRust/build_k70.rs",
+      "new": "tools/reference_catalog/src/core_data/build_k70.rs",
+      "sha256": "c881544f38a5281c11c20906a179790d317b73a498706f786d550ecf4f9929a2"
+    },
+    {
+      "old": "src/HallJoyRust/build_keychron.rs",
+      "new": "tools/reference_catalog/src/core_data/build_keychron.rs",
+      "sha256": "4930dec2065caac42b8c2d48c661c210211291c06ea9fbe06e3deadfe5b46d17"
+    },
+    {
+      "old": "src/HallJoyRust/build_mhub.rs",
+      "new": "tools/reference_catalog/src/core_data/build_mhub.rs",
+      "sha256": "86a1748b5b95757d0afbc4330d98a883b238fb87cb594eb9f1790b05b6e70620"
+    },
+    {
+      "old": "src/HallJoyRust/build_neo65.rs",
+      "new": "tools/reference_catalog/src/core_data/build_neo65.rs",
+      "sha256": "c9d0935c945f12fbc921db25386c006bb3ebd7cfb0b8e57743bbae0725ad81ca"
+    },
+    {
+      "old": "src/HallJoyRust/build_rongyuan_snapshot.rs",
+      "new": "tools/reference_catalog/src/core_data/build_rongyuan_snapshot.rs",
+      "sha256": "6dad6fe056ed962e5bf842f2da62a07d75b050b7863a867fd97df7c77bb28931"
+    },
+    {
+      "old": "src/HallJoyRust/build_shark.rs",
+      "new": "tools/reference_catalog/src/core_data/build_shark.rs",
+      "sha256": "91fb2f01f7cbc47a5a99c289cb83c61a54901aac83bf8895ad58d0d37f823646"
+    },
+    {
+      "old": "src/HallJoyRust/build_sparklink.rs",
+      "new": "tools/reference_catalog/src/core_data/build_sparklink.rs",
+      "sha256": "392e90434a879b53ddfc531e10f7b436d05760267962bc379b4367b881ae7a02"
+    },
+    {
+      "old": "src/HallJoyRust/build_vanguard.rs",
+      "new": "tools/reference_catalog/src/core_data/build_vanguard.rs",
+      "sha256": "631e02addd5203e6de5e2a782153de9bd04d463b437225c81b94abbcc8f4953c"
+    },
+    {
+      "old": "src/HallJoyRust/build_w669.rs",
+      "new": "tools/reference_catalog/src/core_data/build_w669.rs",
+      "sha256": "dd4fd04f7f0ce1e520d3a22ef626ba387f0531b300b2e76d72ee68f5d56e80dd"
+    },
+    {
+      "old": "src/HallJoyRust/build_witmod.rs",
+      "new": "tools/reference_catalog/src/core_data/build_witmod.rs",
+      "sha256": "db25eae4ad759fb0f1dd337b15096337a4fb95ec558e08d8cc57846cd88bb28b"
+    }
+  ]
+}

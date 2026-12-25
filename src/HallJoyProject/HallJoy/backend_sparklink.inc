@@ -1664,6 +1664,12 @@ static DWORD SparkPollThreadProcImpl()
         }
 
         UINT mode = Settings_GetSparkPollMode();
+#if defined(HALLJOY_RUST_MAPPING)
+        const auto pause = halljoy_spark_pause_v1(mode,
+            static_cast<std::uint32_t>(g_sparkRouteQuerySeq.load(std::memory_order_relaxed)));
+        if (pause == 2) Sleep(std::max<UINT>(kSparkMinRoutePollIntervalMs, Settings_GetPollingMs()));
+        else if (pause == 1) SwitchToThread();
+#else
         if (mode == SettingsSparkPollMode_Safe)
         {
             // Avoid bursting several vendor request/response transactions back-to-back:
@@ -1680,6 +1686,7 @@ static DWORD SparkPollThreadProcImpl()
             if ((g_sparkRouteQuerySeq.load(std::memory_order_relaxed) & 0x0Fu) == 0)
                 SwitchToThread();
         }
+#endif
     }
 
     if (g_sparkSessionGeneric.load(std::memory_order_acquire))

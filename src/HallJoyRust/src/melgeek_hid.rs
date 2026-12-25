@@ -7,7 +7,7 @@ use crate::{
 };
 
 pub const USB: (u16, u16) = (0x0416, 0x0114);
-const KEYS: [u16; 68] = include!(concat!(env!("OUT_DIR"), "/melgeek_map.rs"));
+const KEYS: [u16; 68] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/melgeek_map.rs"));
 const WATCHDOG: Duration = Duration::from_secs(3);
 const FRESH: Duration = Duration::from_secs(1);
 type Packet = [u8; 64];

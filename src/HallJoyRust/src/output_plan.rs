@@ -1,5 +1,8 @@
 //! One logical frame per enabled pad. Drivers only acknowledge accepted reports.
 use crate::vigem_transport::Report;
+
+pub mod hid;
+
 pub const CAPACITY: usize = 4;
 #[unsafe(no_mangle)]
 pub extern "C" fn halljoy_output_count_v1(requested: u32, enabled: u32) -> u32 {

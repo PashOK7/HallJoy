@@ -18,7 +18,7 @@ PROBE=r'''
 import ctypes,json,sys,subprocess,os
 from ctypes import wintypes as w
 from build_cpu_budget import apply_current
-apply_current() # Rejoining must not create a second90% quota.
+apply_current() # Rejoining must not create a second quota.
 k=ctypes.WinDLL('kernel32',use_last_error=True)
 k.GetCurrentProcess.restype=w.HANDLE
 k.GetPriorityClass.argtypes=[w.HANDLE];k.GetPriorityClass.restype=w.DWORD
@@ -30,7 +30,17 @@ job=k.OpenJobObjectW(4,False,os.environ['HALLJOY_BUILD_CPU_JOB'])
 assert job,ctypes.get_last_error()
 cpu=Cpu();assert k.QueryInformationJobObject(job,15,ctypes.byref(cpu),ctypes.sizeof(cpu),None)
 member=w.BOOL();assert k.IsProcessInJob(k.GetCurrentProcess(),job,ctypes.byref(member))
-assert member.value and cpu.flags==5 and cpu.rate==9000
+assert member.value and cpu.flags==5 and cpu.rate==2500
+class Extended(ctypes.Structure):
+    _fields_=[('times',ctypes.c_int64*2),('flags',w.DWORD),('minimum',ctypes.c_size_t),
+              ('maximum',ctypes.c_size_t),('active',w.DWORD),('affinity',ctypes.c_size_t),
+              ('priority',w.DWORD),('scheduling',w.DWORD),('io',ctypes.c_uint64*6),
+              ('process_memory',ctypes.c_size_t),('job_memory',ctypes.c_size_t),
+              ('peaks',ctypes.c_size_t*2)]
+limits=Extended()
+assert k.QueryInformationJobObject(job,9,ctypes.byref(limits),ctypes.sizeof(limits),None)
+assert limits.flags & 0x200 and limits.job_memory == 6 * 1024**3
+assert all(os.environ[name] in ('1','2') for name in ('CARGO_BUILD_JOBS','RUST_TEST_THREADS','RAYON_NUM_THREADS'))
 assert k.GetPriorityClass(k.GetCurrentProcess())==0x4000
 if sys.argv[1]=='parent':
     child=subprocess.run([sys.executable,'-c',sys.argv[2],'child',*sys.argv[3:]],capture_output=True,text=True,check=True)
@@ -51,8 +61,14 @@ class BuildCpuBudgetTests(unittest.TestCase):
         result=subprocess.run([sys.executable,str(TOOLS/'build_cpu_budget.py'),'--run',
             sys.executable,'-c',PROBE,'parent',PROBE,*args],capture_output=True,text=True,env=env,timeout=30)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        payload=json.loads(result.stdout.splitlines()[-1])
-        self.assertEqual(payload,dict(flags=5,rate=9000,priority=0x4000,arguments=args))
+        lines = result.stdout.splitlines()
+        payload = json.loads(next(line for line in lines if line.startswith('{')))
+        if not env.get('HALLJOY_BUILD_CPU_JOB'):
+            peaks = [line for line in lines if line.startswith('BUILD_MEMORY ')]
+            self.assertEqual(len(peaks), 1)
+            self.assertIn('limit_mib=6144 ', peaks[0])
+            self.assertGreater(float(peaks[0].split('peak_commit_mib=')[1].split()[0]), 0)
+        self.assertEqual(payload,dict(flags=5,rate=2500,priority=0x4000,arguments=args))
         self.assertEqual(k.GetPriorityClass(k.GetCurrentProcess()),original)
         result=subprocess.run([sys.executable,str(TOOLS/'build_cpu_budget.py'),'--run',
             sys.executable,'-c','raise SystemExit(17)'],capture_output=True,text=True,timeout=20)

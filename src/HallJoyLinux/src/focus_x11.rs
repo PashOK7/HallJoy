@@ -1,4 +1,10 @@
-//! X11/EWMH focus source. No keyboard events, captures or polling on the UI thread.
+//! Desktop focus sources. No input events, captures or blocking display I/O on the UI thread.
+#[path = "focus_wayland.rs"]
+mod wayland;
+fn use_wayland() -> bool {
+    crate::native_wayland() || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+}
+
 use std::{
     io,
     os::{
@@ -12,40 +18,62 @@ use x11rb::{
     protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask},
 };
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Window {
-    pub pid: u32,
-    pub path: String,
-    pub title: String,
-}
+use super::focus_events;
+pub(super) use super::focus_events::Window;
 
 pub(super) struct Watch {
-    pub events: mpsc::Receiver<Window>,
+    pub events: focus_events::Events,
     _lifetime: UnixStream,
+    windows: Option<wayland::Live>,
 }
 
 impl Watch {
-    pub fn start(ctx: eframe::egui::Context) -> io::Result<Self> {
-        let (sender, events) = mpsc::channel();
+    pub(super) fn gone(&self, id: u32) -> bool {
+        if let Some(windows) = &self.windows
+            && wayland::is_window_id(id)
+        {
+            !windows
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&id)
+        } else {
+            !std::path::Path::new(&format!("/proc/{id}")).exists()
+        }
+    }
+
+    pub fn start(ctx: eframe::egui::Context, titles: bool) -> io::Result<Self> {
+        let windows = use_wayland().then(wayland::Live::default);
+        let live = windows.clone();
+        let (sender, events) = focus_events::channel(ctx);
         let (end, stop) = UnixStream::pair()?;
         std::thread::Builder::new()
             .name("halljoy-focus".into())
             .spawn(move || {
-                let _ = observe(&ctx, sender, stop);
-                ctx.request_repaint();
+                if let Some(live) = live {
+                    let _ = wayland::observe(sender, stop, live, titles);
+                } else {
+                    let _ = observe(sender, stop, titles);
+                }
             })?;
         Ok(Self {
             events,
             _lifetime: end,
+            windows,
         })
     }
 }
 
 /// Query top-level applications on explicit request, without blocking a frame.
-pub(super) fn running(ctx: eframe::egui::Context) -> mpsc::Receiver<Vec<String>> {
+pub(super) fn running(ctx: eframe::egui::Context) -> mpsc::Receiver<Vec<Window>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(list_apps().unwrap_or_default());
+        let apps = if use_wayland() {
+            wayland::running()
+        } else {
+            list_apps()
+        };
+        let _ = tx.send(apps.unwrap_or_default().into_iter()
+            .map(|path| Window { path, ..Default::default() }).collect());
         ctx.request_repaint();
     });
     rx
@@ -75,16 +103,10 @@ fn list_apps() -> Result<Vec<String>, Box<dyn std::error::Error>> {
 }
 
 fn observe(
-    ctx: &eframe::egui::Context,
-    sender: mpsc::Sender<Window>,
+    mut sender: focus_events::Sender,
     stop: UnixStream,
+    titles: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // An XWayland root only sees a subset of the desktop.
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
-    {
-        return Ok(());
-    }
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
     let active = conn
@@ -105,14 +127,17 @@ fn observe(
     }
     let mask = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
     conn.change_window_attributes(root, &mask)?.check()?;
-    let mut previous = None;
     let mut current = 0;
     let mut dirty = true;
     loop {
         while let Some(event) = conn.poll_for_event()? {
             if let x11rb::protocol::Event::PropertyNotify(change) = event {
                 dirty |= (change.window == root && change.atom == active)
-                    || (change.window == current && change.atom == title_key);
+                    || (change.window == current
+                        && (change.atom == pid_key
+                            || (titles
+                                && (change.atom == title_key
+                                    || change.atom == u32::from(AtomEnum::WM_NAME)))));
             }
         }
         if dirty {
@@ -149,19 +174,33 @@ fn observe(
                 {
                     view.pid = pid;
                     view.path = path.to_string_lossy().into_owned();
-                    if let Ok(title) = conn
-                        .get_property(false, id, title_key, AtomEnum::ANY, 0, 1024)?
-                        .reply()
-                    {
-                        view.title = String::from_utf8_lossy(&title.value).into_owned();
+                    if titles {
+                        let title = conn
+                            .get_property(false, id, title_key, AtomEnum::ANY, 0, 1024)?
+                            .reply()
+                            .ok()
+                            .filter(|v| v.format == 8);
+                        if let Some(title) = title {
+                            // An explicitly empty EWMH title also overrides WM_NAME.
+                            view.title = String::from_utf8_lossy(&title.value).into_owned();
+                        } else if let Ok(legacy) = conn
+                            .get_property(false, id, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 1024)?
+                            .reply()
+                            && legacy.format == 8
+                        {
+                            // ICCCM STRING is Latin-1. Do not interpret COMPOUND_TEXT
+                            // or a list of NUL-delimited strings as a game title.
+                            view.title = legacy
+                                .value
+                                .into_iter()
+                                .take_while(|&b| b != 0)
+                                .map(char::from)
+                                .collect();
+                        }
                     }
                 }
             }
-            if previous.as_ref() != Some(&view) {
-                sender.send(view.clone())?;
-                previous = Some(view);
-                ctx.request_repaint();
-            }
+            sender.observe(&view)?;
             // Replies can already have queued new events in x11rb.
             continue;
         }

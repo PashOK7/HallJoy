@@ -375,6 +375,12 @@
         {
           "token": "E6D996D6FD1177EC",
           "pid": 63623
+        },
+        {
+          "token": "B275614ED8C2F2E3",
+          "pid": 61064,
+          "brand": "IPI / QBZ",
+          "model": "Cloud98"
         }
       ]
     },
@@ -383,9 +389,11 @@
       "flag": 2048,
       "protocol": 7,
       "tokens": [
+        "4B35353600000001",
         "F3B7ECFB2D628746",
         "4B36313700000001",
-        "4B36313700000002"
+        "4B36313700000002",
+        "4B36313700000003"
       ],
       "models": [
         {
@@ -397,11 +405,6 @@
           "brand": "Redragon",
           "model": "K617 HE",
           "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "Redragon",
-          "model": "Otiim Magnetic K729RGB-M",
-          "status": "Implemented; awaiting hardware testing"
         }
       ],
       "additional_routes": [
@@ -410,7 +413,29 @@
           "tokens": [
             "C2A26E67751B29E6",
             "100C191BF397B97E"
+          ],
+          "confirmed_devices": [
+            {
+              "token": "C2A26E67751B29E6",
+              "pid": 64314,
+              "brand": "Redragon",
+              "model": "Otiim Magnetic K729RGB-M"
+            },
+            {
+              "token": "100C191BF397B97E",
+              "pid": 64338,
+              "brand": "Redragon",
+              "model": "Otiim Magnetic K729RGB-M"
+            }
           ]
+        }
+      ],
+      "confirmed_devices": [
+        {
+          "token": "4B35353600000001",
+          "pid": 50021,
+          "brand": "Redragon",
+          "model": "K556RGB-M"
         }
       ]
     },
@@ -503,6 +528,14 @@
           "brand": "MonsGeek",
           "model": "FUN60 Ultra",
           "board": 2381
+        },
+        {
+          "token": "E4AE52138C23D2DE",
+          "pid": 20536,
+          "brand": "Akko",
+          "model": "5075 V3 HE",
+          "board": 2807,
+          "vid": 12625
         }
       ],
       "additional_routes": [
@@ -522,11 +555,6 @@
         }
       ],
       "models": [
-        {
-          "brand": "Akko",
-          "model": "5075 V3 HE",
-          "status": "Implemented; awaiting hardware testing"
-        },
         {
           "brand": "Akko",
           "model": "5075 V5 HE",
@@ -1556,6 +1584,14 @@
           "model": "Skyfall 80 MAG Ultra 8K",
           "board": 2856,
           "vid": 14234
+        },
+        {
+          "token": "E4AE52138C23D2DE",
+          "pid": 20527,
+          "brand": "Akko",
+          "model": "5075 V3 HE",
+          "board": 2807,
+          "vid": 12625
         }
       ]
     },

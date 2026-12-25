@@ -35,7 +35,17 @@ jobs:
         run: python src/HallJoyProject/tests/ui_localization_coverage_static_audit.py --require-complete
 
   linux-native:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            deb_arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            deb_arch: arm64
+    runs-on: ${{ matrix.runner }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/build/obj/HallJoyLinux
     steps:
@@ -45,20 +55,51 @@ jobs:
       - name: Build and test Linux adapters
         run: |
           cargo build --locked --release --manifest-path src/HallJoyLinux/Cargo.toml
+          python3 -m unittest discover -s tools/tests -p test_shared_app.py
+          python3 tools/check_shared_app.py --linux "$CARGO_TARGET_DIR/release/halljoy-linux.d"
           cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml
+      - name: Check profiles and shortcuts on private X11 and Wayland displays
+        run: |
+          if ! command -v xdotool >/dev/null || ! command -v Xvfb >/dev/null || ! command -v sway >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xdotool sway
+          fi
+          timeout 90 cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml -- --ignored private_x11_desktop --test-threads=1
+          timeout 90 sh tools/run_linux_wayland_focus.sh cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml -- --ignored private_wayland_compositor --test-threads=1
       - name: Package and verify the Linux release binary
         run: |
-          python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux"
+          python3 -m unittest discover -s tools/tests -p test_package_linux.py
+          deb=build/packages/HallJoy-Linux-${{ matrix.deb_arch }}.deb
+          python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux" --deb "$deb"
           extracted="$(mktemp -d)"
-          tar -xzf build/packages/HallJoy-Linux-x86_64.tar.gz -C "$extracted"
+          tar -xzf build/packages/HallJoy-Linux-${{ matrix.arch }}.tar.gz -C "$extracted"
           cmp "$CARGO_TARGET_DIR/release/halljoy-linux" "$extracted/halljoy-linux"
           "$extracted/halljoy-linux" --help
+          "$extracted/halljoy-linux" --version
+          "$extracted/halljoy-linux" --diagnose
+          "$extracted/halljoy-linux" --halljoy-require-full-catalog > "$extracted/scenes.log"
+          "$extracted/halljoy-linux" --halljoy-test-midi-rust >> "$extracted/scenes.log"
+          "$extracted/halljoy-linux" --halljoy-test-typing-guard >> "$extracted/scenes.log"
+          "$extracted/halljoy-linux" --halljoy-test-rust-ui >> "$extracted/scenes.log"
+          grep -Fx HALLJOY_CATALOG=PASS "$extracted/scenes.log"
+          grep -Fx HALLJOY_MIDI=PASS "$extracted/scenes.log"
+          grep -Fx "TYPING_GUARD=PASS cases=8 hardware_opened=0" "$extracted/scenes.log"
+          grep -Fx HALLJOY_UI=PASS "$extracted/scenes.log"
+          grep -Fx "HALLJOY_PAGE_TRANSITION=PASS hz=60,240" "$extracted/scenes.log"
+          dpkg-deb --info "$deb"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
+          dpkg-deb --extract "$deb" "$extracted/debian"
+          cmp "$extracted/halljoy-linux" "$extracted/debian/usr/bin/halljoy-linux"
+          test -r "$extracted/debian/usr/share/doc/halljoy/THIRD_PARTY_NOTICES.md"
+          test ! -e "$extracted/debian/etc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: HallJoy-Linux-x86_64
+          name: HallJoy-Linux-${{ matrix.arch }}
           retention-days: 3
-          path: build/packages/HallJoy-Linux-x86_64.tar.gz
+          path: |
+            build/packages/HallJoy-Linux-${{ matrix.arch }}.tar.gz
+            build/packages/HallJoy-Linux-${{ matrix.deb_arch }}.deb
           if-no-files-found: error
 
   windows-release:

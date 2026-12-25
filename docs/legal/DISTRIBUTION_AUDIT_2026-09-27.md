@@ -218,3 +218,15 @@ exact shipped Soup/ViGEm closure evidence; historical cleanup and release assets
 ## Local dependency provenance follow-up
 
 See [DEPENDENCY_PROVENANCE_2026-09-27.md](DEPENDENCY_PROVENANCE_2026-09-27.md) for the newly built exact ABI1 closure, pinned ViGEmClient source build, verified Wooting v0.9.1 header, retired binary publication policy and passing Release/package checks. Local only; old shipped binary provenance is not retroactively established.
+
+## Local UI assets added 2026-12-20
+
+The Rust desktop includes two unmodified fonts from
+[Microsoft Selawik 1.01](https://github.com/microsoft/Selawik/releases/tag/1.01).
+The [asset record](../../src/HallJoyApp/fonts/README.md) identifies both
+files, the upstream archive and hashes. The application's
+[notices](../../THIRD_PARTY_NOTICES.md#microsoft-selawik) include the upstream
+copyright, Reserved Font Name and SIL Open Font License 1.1. The source
+test in `tools/tests/test_shared_app.py` checks the fonts and license text.
+An installed Segoe UI face is used locally and excluded from the packages.
+This entry applies only to the local Rust builds.

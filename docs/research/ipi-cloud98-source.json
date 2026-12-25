@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "model": "IPI Cloud98 ANSI",
+  "sources": [
+    {
+      "url": "https://i1.hdslb.com/bfs/archive/e9aef61cf819e582865d355bbcf9607ba545d25a.jpg",
+      "sha256": "463849a37f132f70dcc60afa0f33e29a95fc7c0724d77b5c0b9f1c1f32c693bf"
+    },
+    {
+      "url": "https://before-images-item.croketglobal.net/item/thumbnail/1ef929ca1b1fa4fa70b92940565d4015.webp",
+      "sha256": "5011f9c1ada08f3990d0d842830c8f1a74133cf5c036dd57e0a39e3eeddfc7c6"
+    },
+    {
+      "url": "https://hub.sparklinkplayjoy.com/assets/index-BZZg2LPX.js",
+      "sha256": "e0a9322d32b3d88a38967d712e62fddd81ef2c30e94fc4ec31fe9af62d46845e"
+    },
+    {
+      "url": "https://hub.sparklinkplayjoy.com/assets/DeviceSettingPage-fPWuN1pe.js",
+      "sha256": "f34a199b232bc18368e7f0bf6b213e7017a6ea43fc3c4a4915b8717671707685"
+    }
+  ],
+  "physical_rows": [
+    18,
+    18,
+    18,
+    16,
+    17,
+    11
+  ],
+  "navigation": [
+    "Del",
+    "Home",
+    "Ins",
+    "PgUp",
+    "PgDn"
+  ],
+  "num0_width": 1,
+  "stock_travel_um": 3500
+}

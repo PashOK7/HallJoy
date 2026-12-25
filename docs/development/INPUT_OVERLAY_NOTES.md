@@ -1,5 +1,64 @@
 # Input Overlay Notes
 
+## OBS input delivery, 2026-12-21
+
+At 60 fps the old page could spend a whole extra 16.7 ms frame on a key
+transition. Its paint callback started a fetch and drew the previous sample.
+A 3 ms setting still left the receive tied to the 60 Hz paint clock.
+
+Windows and Linux share the Rust server and the same page. The mixer advances
+a revision on depth changes, including unbound keys and releases. Pause,
+scene replacement and shutdown also wake waiting clients. Each browser
+keeps one receive open independently of canvas painting. A slow client
+gets the latest state. An entire tap between two samples can still disappear.
+
+- Bootstrap with the usual session and `/state` JSON. Read
+  `X-HallJoy-Revision` and `X-HallJoy-Scene` as decimal strings.
+- Send `/live?after=<revision>&scene=<scene>` with the same host, origin
+  and session checks. The server waits up to one second if the revision
+  matches. The wait holds no mixer or scene lock. Read the revision before
+  sampling so concurrent changes can cause a repeat but cannot hide a release.
+- For unchanged geometry and settings, read two little-endian u16 depths
+  (raw, output) per key in layout order. For a new scene, replace the
+  full layout and settings from JSON. A restart renews the session and
+  recovers via `/state`. Hosts without revision headers use frame polling.
+- Refresh the Browser Source cache once after replacing a pre-update EXE.
+  The page already loaded in OBS otherwise continues to run the old code.
+  OBS capture, browser compositing, smoothing and keyboard report timing
+  can all affect the final recording independently.
+
+Check the actual page script with `node tools/tests/overlay_latency.cjs`.
+The optional argument is the old HTML file for a paired comparison.
+The release check in `tools/check_overlay_rust.py` drives 24 alternating
+Space transitions through the isolated executable's inherited pipe.
+It uses no physical input and leaves user profiles and OBS scenes alone.
+
+Local verification on Windows, 2026-12-21 (EXE SHA-256 prefix
+`12692333151C5AEE`). The 24 pipe-to-HTTP transitions had a median of
+0.137 ms and a maximum of 0.174 ms. The local 100-key scene returned
+400 bytes for a live update and about 8.2 KB for JSON. The saved 3 ms
+interval, output mode and disabled smoothing were retained.
+
+Headless Chrome ran both pages against the same candidate, with a loopback
+proxy, the isolated 103-key scene, a 3 ms interval, output depth, smoothing
+off and a 60 Hz frame gate on the browser refresh clock. Across 32
+alternating Space transitions per page, the time from initiating the test
+signal to drawing Space at or across 50% was about 27 ms median / 36.2 ms
+p95 before and 14 ms median / 20.0 ms p95 after. The ungated cold run with
+default settings had large timing spikes on both pages (up to 819 ms).
+These are measurements of the browser test harness. They exclude physical
+USB input and final OBS frame composition. Do not infer a maximum latency
+from the warmed run. The deterministic 60 Hz case in the Node test removes
+one frame at the chosen event phase (29.17 ms to 12.50 ms).
+
+Local evidence and rollback archive are under
+`.local/backups/obs-lag-20261220/` (see `overlay-build1.log`,
+`overlay-chrome4.log`, `measure.cjs` and `before.zip`). The build's
+candidate checks passed. The unelevated publisher stopped on a running
+elevated Rust window with an unrecognized window class. After a verified
+close the same checked candidate was installed with the standard publisher,
+restarted and checked against the live session on loopback.
+
 ## Shared editor and server state, 2026-12-14
 
 The Windows overlay text editor and Linux panel use the Rust module
@@ -36,16 +95,15 @@ Current state:
 - color picker rendering keeps separate cached DIB palettes for indicator and label color, so dragging inside the HSV square reuses prebuilt pixels instead of regenerating the gradient on every repaint.
 - color picker drags are locked to the control part where the mouse press started: saturation/value square drags cannot accidentally become hue-strip drags, and hue-strip drags cannot jump into the square.
 - color picker UI keeps its own hue/saturation/value cursor state, so dragging into black or grayscale does not reset the hue strip or teleport the selector to the generic black corner.
-- the overlay defaults to green `#00FF72`, top-to-bottom raw depth, and tuned effect strengths. In the Rust build the default 1 ms minimum lets the browser request each display frame. An existing saved interval stays in effect.
-- the browser keeps one snapshot request in flight. It measures the selected interval from the start of the request and waits for a new frame before requesting the next snapshot.
+- the overlay defaults to green `#00FF72`, top-to-bottom raw depth, and tuned effect strengths. The default 1 ms minimum limits how quickly the browser can start another receive. An existing saved interval stays in effect.
+- the browser measures the selected interval from the start of the last request. An idle receive usually satisfies the interval before input arrives.
 - the `Input Overlay` tab uses a custom styled scrollbar when its controls do not fit vertically.
 - overlay settings are saved as global app settings: port, fill direction, depth display mode, visual effects, effect strengths, refresh interval, and indicator color.
 - if the overlay server was running when HallJoy closed, it starts automatically on the next launch.
-- overlay transport uses HTTP keep-alive for OBS polling instead of reopening a socket on every state update.
-- overlay render path caches DOM nodes/styles and skips unchanged key style writes to reduce browser-side cost without changing the visual.
+- overlay transport uses HTTP keep-alive for live updates. Live request durations include time waiting for the next input.
 - OBS-side drawing is paced through `requestAnimationFrame`, so a 1 ms overlay interval no longer forces hundreds of browser repaints per second.
 - OBS overlay rendering now uses a single canvas instead of many dynamic DOM nodes, avoiding mass CSS `box-shadow`/layout work when many keys are pressed at the same time.
-- the canvas is retained after smoothing converges and is redrawn only for resize, layout/style changes, or a visible key-depth change; polling `/state` no longer implies a full repaint.
+- the canvas is retained after smoothing converges and is redrawn only for resize, layout/style changes, or a visible key-depth change. An unchanged heartbeat keeps the existing canvas.
 - key visuals are sprite-cached by size, color, effect settings, fill direction, and press depth bucket so expensive glow/blur work is reused across frames.
 - key label text is cached separately as bitmap sprites, avoiding per-frame text shadow rendering.
 - sprite and label caches are bounded at 512 and 256 entries and use constant-time insertion-order LRU eviction, preventing an animated or long-running page from growing them without limit.
@@ -70,5 +128,4 @@ Current state:
 - The `Input Overlay` settings tab is moving to a custom single-HWND renderer. The page uses the shared `CustomPageSurface` retained-scroll module: content is cached as one offscreen bitmap and scrolling copies the visible slice, which removes child-control scroll artifacts. During manual scroll tests HallJoy logs `[ui.overlay.scroll]` with paint count, approximate paint FPS, paint cost, and cache rebuild cost in Debug builds so perceived smoothness can be compared with measured repaint timing.
 
 Next implementation steps:
-- add visual style controls for stream layouts;
-- consider WebSocket streaming after the JSON schema settles.
+- add visual style controls for stream layouts.

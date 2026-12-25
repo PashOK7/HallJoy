@@ -116,6 +116,35 @@ extern "C" fn halljoy_winmm_close_v1(port: usize) {
     unsafe { midiOutClose(port as Handle) };
 }
 
+/// Open only an unambiguous, explicitly chosen output. WinMM numeric indices
+/// can change whenever a USB device leaves, so never persist an index.
+pub fn devices() -> Vec<String> {
+    (0..halljoy_winmm_count_v1()).filter_map(|id| {
+        let units = name(id)?;
+        let n = units.iter().position(|&v| v == 0)?;
+        String::from_utf16(&units[..n]).ok().filter(|s| !s.is_empty() && !s.contains(char::is_control))
+    }).collect()
+}
+
+pub struct Output(usize);
+impl Output {
+    pub fn connect(selected: &str) -> Result<Self, u32> {
+        let units: Vec<_> = selected.encode_utf16().collect();
+        if units.is_empty() || units.len() >= NAME_CAPACITY || units.contains(&0) {
+            return Err(BAD_DEVICE_ID);
+        }
+        open(&units).map(Self)
+    }
+    pub fn send(&mut self, message: u32) -> bool {
+        halljoy_winmm_send_v1(self.0, message) == 0
+    }
+}
+impl Drop for Output {
+    fn drop(&mut self) {
+        halljoy_winmm_close_v1(self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

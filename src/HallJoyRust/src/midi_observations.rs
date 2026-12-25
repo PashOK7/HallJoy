@@ -12,6 +12,12 @@ use std::{
     ptr,
 };
 
+#[cfg(feature = "portable-hid-catalog")]
+#[path = "midi_observed_frames.rs"]
+mod frames;
+#[cfg(feature = "portable-hid-catalog")]
+pub(super) use frames::SnapshotVoices;
+
 const VOICES: usize = 2048;
 const EMPTY: u16 = VOICES as u16;
 const DELETED: u16 = EMPTY + 1;
@@ -113,7 +119,15 @@ struct Sinks {
     >,
 }
 
-impl Sinks {
+trait Events {
+    fn emit(&self, message: u32);
+    fn attack(&self, state: &AttackState, trace: &MotionTrace, event: &Event, code: u16);
+    // Timestamped events render immediately. An atomic matrix snapshot
+    // consolidates the affected addresses after updating all of its keys.
+    fn defer(&self, _address: usize) -> bool { false }
+}
+
+impl Events for Sinks {
     fn emit(&self, message: u32) {
         if let Some(emit) = self.emit {
             // Callback and context are borrowed for this call and do not unwind.
@@ -220,7 +234,7 @@ impl Engine {
         }
     }
 
-    fn reset(&mut self, sinks: &Sinks) {
+    fn reset(&mut self, sinks: &impl Events) {
         for (address, note) in self.notes.iter_mut().enumerate() {
             if note.velocity != 0 {
                 sinks.emit(message(0x80, address as u32, 0));
@@ -244,7 +258,7 @@ impl Engine {
         self.snapshot_routing_deferred = false;
     }
 
-    fn end_frame(&mut self, config: &Config, sinks: &Sinks) {
+    fn end_frame(&mut self, config: &Config, sinks: &impl Events) {
         for index in 0..self.used {
             let voice = &mut self.voices[index];
             if voice.seen != self.frame {
@@ -261,7 +275,7 @@ impl Engine {
         }
     }
 
-    fn route(&mut self, event: &Event, config: &Config, sinks: &Sinks) -> Option<usize> {
+    fn route(&mut self, event: &Event, config: &Config, sinks: &impl Events) -> Option<usize> {
         if event.kind == RETAIN_SNAPSHOT {
             self.snapshot_routing_deferred = true;
             for voice in &mut self.voices[..self.used] {
@@ -332,7 +346,7 @@ impl Engine {
         Some(index)
     }
 
-    fn replay(&mut self, event: &Event, config: &Config, modifiers: u8, sinks: &Sinks) {
+    fn replay(&mut self, event: &Event, config: &Config, modifiers: u8, sinks: &impl Events) {
         if event.kind == DISCONNECT {
             for index in 0..self.used {
                 let voice = &self.voices[index];
@@ -414,7 +428,7 @@ impl Engine {
         }
     }
 
-    fn release(&mut self, index: usize, config: &Config, sinks: &Sinks) {
+    fn release(&mut self, index: usize, config: &Config, sinks: &impl Events) {
         let voice = &mut self.voices[index];
         voice.attack = AttackState::default();
         voice.seeded = false;
@@ -424,11 +438,12 @@ impl Engine {
         self.reset_trace(index);
     }
 
-    fn render(&mut self, code: u16, depth_pressure: bool, sinks: &Sinks) {
+    fn render(&mut self, code: u16, depth_pressure: bool, sinks: &impl Events) {
         if code == 0 {
             return;
         }
         let address = usize::from(code - 1);
+        if sinks.defer(address) { return; }
         let mut desired = Note::default();
         let mut index = self.heads[address];
         while index != EMPTY {

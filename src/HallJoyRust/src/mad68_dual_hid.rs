@@ -7,6 +7,23 @@ pub const USB: (u16, u16) = (0x28e9, 0x3265);
 const TIMEOUT: Duration = Duration::from_millis(750);
 type Packet = [u8; 64];
 
+fn payload(op: u8, order: [u8; 2], length: u8, mode: Option<bool>) -> [u8; 63] {
+    let mut request = [0; 63];
+    request[..4].copy_from_slice(&[op, order[0], order[1], length]);
+    request[7] = u8::from(mode == Some(true));
+    let checksum: u16 = request.iter().map(|&byte| u16::from(byte)).sum();
+    request[4..6].copy_from_slice(&checksum.to_le_bytes());
+    request
+}
+
+/// Complete numbered control report for exiting analog mode.
+pub fn restore_report() -> Packet {
+    let mut report = [0; 64];
+    report[0] = 6;
+    report[1..].copy_from_slice(&payload(0x36, [0, 0], 1, Some(false)));
+    report
+}
+
 fn exchange(
     io: &mut impl Transport,
     op: u8,
@@ -16,11 +33,7 @@ fn exchange(
     cleanup: bool,
 ) -> io::Result<Packet> {
     let order = offset.to_le_bytes();
-    let mut request = [0; 63];
-    request[..4].copy_from_slice(&[op, order[0], order[1], length]);
-    request[7] = u8::from(mode == Some(true));
-    let checksum: u16 = request.iter().map(|&byte| u16::from(byte)).sum();
-    request[4..6].copy_from_slice(&checksum.to_le_bytes());
+    let request = payload(op, order, length, mode);
     io.write(&request, Output::Interrupt)?;
     let deadline = io.now() + TIMEOUT;
     let mut packet = [0; 64];
@@ -102,6 +115,7 @@ pub fn drive(
         return Ok(());
     }
     let mut publisher = Publisher::new(submit);
+    io.restore_pending(true)?;
     let active = (|| {
         exchange(io, 0x36, 0, 1, Some(true), false)?;
         let mut pending = 0;
@@ -144,7 +158,8 @@ pub fn drive(
         Ok(())
     })();
     let neutral = publisher.clear();
-    let restore = exchange(io, 0x36, 0, 1, Some(false), true).map(|_| ());
+    let restore = exchange(io, 0x36, 0, 1, Some(false), true)
+        .and_then(|_| io.restore_pending(false));
     if io.cancelled() {
         neutral.and(restore)
     } else {

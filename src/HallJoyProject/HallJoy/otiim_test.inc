@@ -72,8 +72,8 @@ int Otiim_Test() {
             native.productId = a.ProductID;
             native.protocol = static_cast<std::uint16_t>(A0Stream::protocol);
             native.verifiedLayoutToken = info.verifiedLayoutToken;
-            if (!(keyboard_support::NativeNotice(native.protocol, info.verifiedLayoutToken,
-                true, a.ProductID) & keyboard_support::Redragon)) return 15;
+            if (keyboard_support::NativeNotice(native.protocol, info.verifiedLayoutToken,
+                true, a.ProductID) & keyboard_support::Redragon) return 15;
             KeyboardLayout_UpdateAutomatic(true, input);
             if (!KeyboardLayout_IsAutomaticLocked() || unsigned(KeyboardLayout_Count()) != session.size ||
                 wcscmp(KeyboardLayout_GetPresetName(KeyboardLayout_GetCurrentPresetIndex()),

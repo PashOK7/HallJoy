@@ -11,7 +11,7 @@ use crate::{
     keychron_depth::{Packet as HidPacket, Transport},
 };
 
-include!(concat!(env!("OUT_DIR"), "/neo65_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/neo65_catalog.rs"));
 
 pub fn factory(id: (u16, u16)) -> Option<&'static [u16; SLOTS]> {
     match id {

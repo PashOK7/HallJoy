@@ -8,9 +8,9 @@ use crate::{
 };
 
 const MAX_KEYS: usize = 9;
-const MODELS: &[(u64, &[u8])] = include!(concat!(env!("OUT_DIR"), "/ipi_catalog.rs"));
-const FACTORY: [u16; 256] = include!(concat!(env!("OUT_DIR"), "/ipi_factory.rs"));
-const LEGACY: ([u8; 82], [u16; 256]) = include!(concat!(env!("OUT_DIR"), "/ipi_legacy.rs"));
+const MODELS: &[(u64, &[u8])] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/ipi_catalog.rs"));
+const FACTORY: [u16; 256] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/ipi_factory.rs"));
+const LEGACY: ([u8; 82], [u16; 256]) = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/ipi_legacy.rs"));
 const TAC75: (u16, u16) = (0x38ee, 0x0016);
 const TAC75_IDS: [u8; 83] = {
     let mut ids = [0; 83];
@@ -162,6 +162,18 @@ impl Profile {
     }
 }
 
+fn read_map(link:&mut Session<'_,impl Transport>,ids:&[u8],profile:&mut Profile)->io::Result<bool>{
+    link.records(0x83, 0, ids, |packet| {
+                let rows = records(packet, 0x83, 0, ids, false)?;
+                for (id, payload) in rows {
+                    profile.mapping[usize::from(id)] =
+                        map_hid(u32::from_be_bytes(payload.try_into().unwrap()));
+                }
+                Some(())
+    }).map(|r|r.is_some())
+}
+pub fn report_shape(id:u8,bytes:usize)->bool{bytes==64&&matches!(id,0|9)}
+
 fn configure(
     link: &mut Session<'_, impl Transport>,
     uuid: u64,
@@ -179,14 +191,7 @@ fn configure(
     let mut profile = Profile::new(true);
     if let Some(known) = exact {
         for ids in known.chunks(MAX_KEYS) {
-            let mapped = link.records(0x83, 0, ids, |packet| {
-                let rows = records(packet, 0x83, 0, ids, false)?;
-                for (id, payload) in rows {
-                    profile.mapping[usize::from(id)] =
-                        map_hid(u32::from_be_bytes(payload.try_into().unwrap()));
-                }
-                Some(())
-            })?;
+            if !tac75 && !read_map(link,ids,&mut profile)?{return Ok(None);}
             let calibrated = link.records(0x94, 5, ids, |packet| {
                 let rows: Vec<_> = records(packet, 0x94, 5, ids, tac75)?
                     .map(|(id, payload)| (id, (word(payload), word(&payload[2..]))))
@@ -203,12 +208,21 @@ fn configure(
                 }
                 Some(())
             })?;
-            if tac75 && mapped.is_none() {
-                for &id in ids {
-                    profile.mapping[usize::from(id)] = FACTORY[usize::from(id)];
+            if !tac75 && calibrated.is_none(){return Ok(None);}
+        }
+        if tac75{
+            // Calibration batches can arrive out of order and lack records.
+            // Keep physical ordering and verify a real poll before any 0x83.
+            profile.keys.sort_unstable();
+            let proof=if profile.keys.is_empty(){
+                &known[..1]
+            }else{&profile.keys[..profile.keys.len().min(4)]};
+            if sample(link,proof,true,Duration::from_millis(120))?.is_none()
+                || profile.keys.is_empty() || link.io.cancelled(){return Ok(None);}
+            for ids in known.chunks(MAX_KEYS){
+                if !read_map(link,ids,&mut profile)?{
+                    for &id in ids{profile.mapping[id as usize]=FACTORY[id as usize];}
                 }
-            } else if mapped.is_none() || (!tac75 && calibrated.is_none()) {
-                return Ok(None);
             }
         }
     } else if !tac75 {
@@ -325,7 +339,7 @@ pub fn drive_with_priorities(
         output: Output::Interrupt,
     };
     let mut uuid = None;
-    for _ in 0..2 {
+    for _ in 0..if id==TAC75 {1}else{2} {
         uuid = link.request(make(0x82, 1, 6, &[]), Duration::from_millis(40), |packet| {
             if !halljoy_addressed_header(packet, 0x82, 1, 6) {
                 return None;
@@ -355,8 +369,24 @@ pub fn drive_with_priorities(
             "BY addressed layout or calibration proof was incomplete",
         )
     })?;
+    if let Some(uuid) = uuid
+        && let Some(ids) = if id == TAC75 {
+            Some(TAC75_IDS.as_slice())
+        } else {
+            MODELS.iter().find(|row| row.0 == uuid).map(|row| row.1)
+        }
+        && let Some(name) = crate::verified_layout::find("ipi-addressed", &format!("{uuid:012X}"))
+    {
+        let map: Vec<_> = ids.iter().map(|&id| {
+            let i = usize::from(id);
+            (FACTORY[i], profile.mapping[i])
+        }).filter(|&(key, _)| key != 0).collect();
+        if link.io.stage_layout(name, &map) {
+            profile.mapping = FACTORY;
+        }
+    }
     let probe = &profile.keys[..profile.keys.len().min(4)];
-    if sample(&mut link, probe, profile.strict, Duration::from_millis(120))?.is_none() {
+    if id != TAC75 && sample(&mut link, probe, profile.strict, Duration::from_millis(120))?.is_none() {
         return if link.io.cancelled() {
             Ok(())
         } else {
@@ -428,3 +458,7 @@ pub fn drive_with_priorities(
     })();
     result.and(publisher.clear())
 }
+
+
+#[path="qualification/tac75.rs"]
+pub(crate) mod fixture;

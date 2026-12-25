@@ -1,13 +1,15 @@
 use std::{io, time::Duration};
 
 use super::{Output, Publisher, Transport, depth_frame, error};
-use crate::{Depths, logitech::halljoy_logitech_frame};
+use crate::{Depths, logitech::{
+    Press, halljoy_logitech_event, halljoy_logitech_frame, halljoy_logitech_resolve_v1,
+}};
 
 pub const VENDOR: u16 = 0x046d;
-const PRO_X2: u16 = 0xc364;
+pub const PRO_X2: u16 = 0xc364;
 const POLL: Duration = Duration::from_millis(50);
 const REARM: Duration = Duration::from_secs(2);
-const KEYS: [u16; 256] = include!(concat!(env!("OUT_DIR"), "/logitech_rapid_map.rs"));
+const KEYS: [u16; 256] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/logitech_rapid_map.rs"));
 
 type Packet = [u8; 20];
 
@@ -23,7 +25,7 @@ fn transact(
     index: u8,
     function: u8,
     params: &[u8],
-    mut stream: impl FnMut(&Packet, usize) -> io::Result<()>,
+    mut stream: impl FnMut(&Packet, usize, Duration) -> io::Result<()>,
 ) -> io::Result<Option<[u8; 16]>> {
     send(io, index, function, params)?;
     let address = function << 4 | 0x0b;
@@ -41,14 +43,80 @@ fn transact(
             answer[..size - 4].copy_from_slice(&packet[4..size]);
             return Ok(Some(answer));
         }
-        stream(&packet, size)?;
+        stream(&packet, size, io.now())?;
     }
     Ok(None)
+}
+
+/// Supplies only HID key-downs from the matching physical USB keyboard.
+/// Timestamps share the transport clock. Repeats and releases are excluded.
+pub trait KeySource {
+    fn read_downs(&mut self, now: Duration, emit: &mut dyn FnMut(u16, Duration)) -> io::Result<()>;
+}
+
+impl KeySource for () {
+    fn read_downs(&mut self, _: Duration, _: &mut dyn FnMut(u16, Duration)) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Mapping {
+    factory: &'static [u16; 256],
+    learned: [u16; 256],
+    started: [u64; 256],
+    pending: [Press; 32],
+    count: usize,
+}
+
+fn millis(time: Duration) -> u64 {
+    // Zero denotes a position that has never moved.
+    time.as_millis().min(u128::from(u64::MAX - 1)) as u64 + 1
+}
+
+impl Mapping {
+    fn new(exact: bool) -> Self {
+        Self {
+            factory: if exact { &KEYS } else { &[0; 256] },
+            learned: [0; 256], started: [0; 256], pending: [Press::default(); 32], count: 0,
+        }
+    }
+
+    fn key(&self, id: usize) -> u16 {
+        let known = self.factory[id];
+        if known == 0 { self.learned[id] } else { known }
+    }
+
+    fn resolve(
+        &mut self,
+        source: &mut impl KeySource,
+        depths: &[u16; 256],
+        now: Duration,
+    ) -> io::Result<bool> {
+        source.read_downs(now, &mut |hid, time| {
+            if (4..=0xe7).contains(&hid) && time <= now && self.count < self.pending.len() {
+                self.pending[self.count] = Press { hid, time: millis(time) };
+                self.count += 1;
+            }
+        })?;
+        if self.count == 0 { return Ok(false); }
+        let mut pairs = [0; 64];
+        Ok(halljoy_logitech_resolve_v1(self.factory, &self.started, depths, millis(now),
+            &mut self.learned, &mut self.pending, &mut self.count, &mut pairs) != 0)
+    }
 }
 
 pub fn drive(
     io: &mut impl Transport,
     product: u16,
+    submit: impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
+    drive_with_keys(io, product, || Err::<(), _>(io::ErrorKind::Unsupported.into()), submit)
+}
+
+pub fn drive_with_keys<K: KeySource>(
+    io: &mut impl Transport,
+    product: u16,
+    open_keys: impl FnOnce() -> io::Result<K>,
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     if product == 0xc35b {
@@ -57,13 +125,15 @@ pub fn drive(
             "PRO X TKL RAPID v0 is disabled following a firmware release defect",
         ));
     }
-    let ignore = |_: &Packet, _| Ok(());
+    let ignore = |_: &Packet, _, _| Ok(());
+    let exact = product == PRO_X2;
+    let absent = if exact { io::ErrorKind::InvalidData } else { io::ErrorKind::NotFound };
     let Some(feature) = transact(io, 0, 0, &[0x1b, 8], ignore)? else {
         return if io.cancelled() {
             Ok(())
         } else {
             Err(error(
-                io::ErrorKind::InvalidData,
+                absent,
                 "HID++ analog feature 1B08 was unavailable",
             ))
         };
@@ -74,33 +144,35 @@ pub fn drive(
     }
     if index == 0 {
         return Err(error(
-            io::ErrorKind::InvalidData,
+            absent,
             "HID++ device does not advertise analog key travel",
         ));
     }
-    // A generic HID++ responder has no verified key map. The root probe
-    // remains read-only until per-device digital correlation is available.
-    if product != PRO_X2 || feature[2] != 2 {
-        return Err(error(
-            io::ErrorKind::InvalidData,
-            "HID++ analog feature has no verified key map for this model or version",
-        ));
-    }
+    let wide = match feature[2] {
+        2 => true,
+        0 if !exact => false,
+        _ => return Err(error(io::ErrorKind::InvalidData, "Unknown HID++ 1B08 event version")),
+    };
     let info = transact(io, index, 0, &[], ignore)?;
-    let travel = info.map_or(0, |answer| u16::from_be_bytes([answer[3], answer[4]]));
-    if !(300..=600).contains(&travel) {
-        return if io.cancelled() {
-            Ok(())
-        } else {
-            Err(error(
-                io::ErrorKind::InvalidData,
-                "HID++ RAPID travel format did not match version 2",
-            ))
-        };
+    if io.cancelled() { return Ok(()); }
+    let travel = info.map_or(0, |answer| {
+        if wide { u16::from_be_bytes([answer[3], answer[4]]) } else { u16::from(answer[3]) }
+    });
+    let span = if wide { 300..=600 } else { 10..=80 };
+    if !span.contains(&travel) {
+        return Err(error(io::ErrorKind::InvalidData, "HID++ RAPID travel format mismatch"));
     }
-    if io.cancelled() {
-        return Ok(());
-    }
+
+    // Only the exact version 2 model has a complete factory table. For a
+    // generic device, require a local keyboard before enabling the stream.
+    let mut keys = match open_keys() {
+        Ok(source) => Some(source),
+        Err(_) if exact => None,
+        Err(failure) => return Err(failure),
+    };
+    if io.cancelled() { return Ok(()); }
+    let mut map = Mapping::new(exact);
+    let mut mapped = exact;
     let mut publisher = Publisher::new(submit);
     let mut count = 0;
     let mut ids = [0; 128];
@@ -109,56 +181,77 @@ pub fn drive(
     let mut missing = [false; 256];
     let mut valid = 0usize;
     let mut invalid = 0usize;
-    let mut on_report = |packet: &Packet, size| {
-        // The FFI decoder only consumes packet bytes that fit the input buffer.
-        let result = unsafe {
-            halljoy_logitech_frame(
-                index,
-                travel,
-                packet.as_ptr(),
-                size,
-                &mut ids,
-                &mut depths,
-                &mut count,
-            )
-        };
-        match result {
-            0 => return Ok(()),
-            1 => valid += 1,
-            _ => {
-                count = 0;
-                invalid += 1;
-                return if invalid > 16 && invalid > valid {
-                    Err(error(
-                        io::ErrorKind::InvalidData,
-                        "HID++ RAPID stream repeatedly violated its frame format",
-                    ))
-                } else {
-                    Ok(())
-                };
-            }
-        }
-        let mut seen = [false; 256];
-        for (&id, &depth) in ids[..count].iter().zip(&depths) {
-            let id = usize::from(id);
-            seen[id] = true;
-            missing[id] = false;
-            state[id] = depth;
-        }
-        count = 0;
-        for (id, value) in state.iter_mut().enumerate() {
-            if !seen[id] && *value != 0 {
-                if missing[id] {
-                    *value = 0;
+    let mut on_report = |packet: &Packet, size, now| {
+        let mut changed = false;
+        if size != 0 && wide {
+            // SAFETY: packet is an owned 20-byte buffer. The decoder only
+            // accepts a complete long report and bounds its output count.
+            let result = unsafe {
+                halljoy_logitech_frame(index, travel, packet.as_ptr(), size, &mut ids, &mut depths, &mut count)
+            };
+            match result {
+                0 => return Ok(()),
+                1 => valid += 1,
+                _ => {
+                    count = 0;
+                    invalid += 1;
+                    return if invalid > 16 && invalid > valid {
+                        Err(error(io::ErrorKind::InvalidData,
+                            "HID++ RAPID stream repeatedly violated its frame format"))
+                    } else { Ok(()) };
                 }
-                missing[id] = true;
+            }
+            let mut seen = [false; 256];
+            for (&id, &depth) in ids[..count].iter().zip(&depths) {
+                let id = usize::from(id);
+                seen[id] = true;
+                missing[id] = false;
+                if state[id] == 0 { map.started[id] = millis(now); }
+                changed |= state[id] != depth;
+                state[id] = depth;
+            }
+            count = 0;
+            for (id, value) in state.iter_mut().enumerate() {
+                if !seen[id] && *value != 0 {
+                    if missing[id] {
+                        *value = 0;
+                        changed = true;
+                    }
+                    missing[id] = true;
+                }
+            }
+        } else if size != 0 {
+            let mut event = [0; 3];
+            // SAFETY: both supported packet lengths fit the owned buffer.
+            if !unsafe { halljoy_logitech_event(index, false, packet.as_ptr(), size, &mut event) } {
+                return Ok(());
+            }
+            let [id, depth, _] = event;
+            if u32::from(depth) * 10 > u32::from(travel) * 11 {
+                return Err(error(io::ErrorKind::InvalidData, "HID++ depth exceeds total travel"));
+            }
+            let id = usize::from(id);
+            if state[id] == 0 && depth != 0 { map.started[id] = millis(now); }
+            changed = state[id] != depth;
+            state[id] = depth;
+            valid += 1;
+        }
+        // Digital actuation may arrive after the final depth change. It
+        // selects an existing value, never changes the reported travel.
+        if let Some(source) = &mut keys {
+            match map.resolve(source, &state, now) {
+                Ok(true) => { changed = true; mapped = true; }
+                Ok(false) => {}
+                Err(_) if exact => keys = None,
+                Err(failure) => return Err(failure),
             }
         }
-        publisher.update(depth_frame(KEYS.into_iter().zip(state.iter().map(
-            |&raw| {
-                crate::halljoy_depth_ratio(raw.into(), travel.into())
-            },
-        ))))
+        if !mapped || valid == 0 || (!changed && publisher.previous.is_some()) {
+            return Ok(());
+        }
+        publisher.update(depth_frame(state.iter().enumerate().filter_map(|(id, &raw)| {
+            (raw != 0).then(|| (map.key(id), crate::halljoy_depth_ratio(raw.into(), travel.into())))
+        })))
     };
     let result = (|| {
         if transact(io, index, 3, &[1], &mut on_report)?.is_none() {
@@ -174,9 +267,9 @@ pub fn drive(
         let mut next_rearm = io.now() + REARM;
         let mut packet = [0; 20];
         while !io.cancelled() {
-            if let Some(size) = io.read(&mut packet, io.now() + POLL)? {
-                on_report(&packet, size)?;
-            }
+            let size = io.read(&mut packet, io.now() + POLL)?;
+            if io.cancelled() { break; }
+            on_report(&packet, size.unwrap_or(0), io.now())?;
             if io.now() >= next_rearm && !io.cancelled() {
                 send(io, index, 3, &[1])?;
                 next_rearm = io.now() + REARM;

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$PythonPath, [switch]$CheckOnly)
+param([string]$PythonPath, [switch]$CheckOnly, [switch]$TestCandidateOnly)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -21,8 +21,12 @@ $project = Join-Path $hallJoyRoot 'HallJoy\HallJoy.vcxproj'
 $outDir = Join-Path $root 'build\obj\ReleaseCandidate\x64'
 $targetName = 'HallJoy'
 $exe = Join-Path $outDir ($targetName + '.exe')
-$pdb = Join-Path $outDir ($targetName + '.pdb')
-$map = Join-Path $outDir ($targetName + '.map')
+if ($TestCandidateOnly) {
+    & (Join-Path $PSScriptRoot 'test_rust_image.ps1') -Candidate $exe
+    return
+}
+# The following assets are kept as the independent reference suite. Nothing
+# in HallJoy.vcxproj or the reference simulator is linked to the desktop bin.
 $releaseDir = Join-Path $root 'build\bin\Release\x64'
 $dependencyLockPath = Join-Path $root 'tools\dependency-lock.json'
 $thirdPartyNoticesPath = Join-Path $root 'THIRD_PARTY_NOTICES.md'
@@ -37,10 +41,15 @@ $vigemExpectedSha256 = [string]$vigemSpec.sha256
 $vigemInstallerSpec = $dependencyLock.runtimeDependencies.vigemBus
 $vigemInstaller = Join-Path $root ([string]$vigemInstallerSpec.installerPath).Replace('/', '\')
 $vigemInstallerLicense = Join-Path (Split-Path -Parent $vigemInstaller) 'LICENSE'
-$vigemInstallerExpectedSize = [long]$vigemInstallerSpec.installerSize
-$vigemInstallerExpectedSha256 = [string]$vigemInstallerSpec.installerSha256
 
 $required = @(
+    (Join-Path $root 'src\HallJoyWindows\Cargo.toml'),
+    (Join-Path $root 'src\HallJoyWindows\Cargo.lock'),
+    (Join-Path $root 'src\HallJoyApp\src\main.rs'),
+    (Join-Path $root 'src\HallJoyRust\src\lib.rs'),
+    (Join-Path $PSScriptRoot 'build_release.ps1'),
+    (Join-Path $PSScriptRoot 'test_rust_image.ps1'),
+    (Join-Path $PSScriptRoot 'build_cpu_budget.py'),
     (Join-Path $PSScriptRoot 'close_project_halljoy.ps1'),
     (Join-Path $PSScriptRoot 'halljoy_process_identity.ps1'),
     $dependencyLockPath,
@@ -443,11 +452,6 @@ if ($madProtocolText -notmatch 'kArmOpcode = 0xA8' -or
     throw 'MAD68 protocol opcode allow-list constants are missing.'
 }
 
-$nativeCheckRunner = Join-Path $root 'tools\run_native_backend_checks.py'
-Write-Host 'Running native backend static checks...' -ForegroundColor Cyan
-& python $nativeCheckRunner --require-compiler
-if ($LASTEXITCODE -ne 0) { throw "Native backend static checks failed: $LASTEXITCODE" }
-
 $uiAudit = Join-Path $hallJoyRoot 'tests\pre_release_ui_static_audit.py'
 Write-Host 'Running pre-release UI static audit...' -ForegroundColor Cyan
 & python $uiAudit
@@ -462,123 +466,8 @@ $vigemHash = (Get-FileHash -LiteralPath $vigemLib -Algorithm SHA256).Hash
 if ($vigemInfo.Length -ne $vigemExpectedSize -or $vigemHash -ne $vigemExpectedSha256) {
     throw "ViGEmClient.lib preflight failed. Size=$($vigemInfo.Length), SHA-256=$vigemHash"
 }
-$vigemInstallerInfo = Get-Item -LiteralPath $vigemInstaller
-$vigemInstallerHash = (Get-FileHash -LiteralPath $vigemInstaller -Algorithm SHA256).Hash
-if ($vigemInstallerInfo.Length -ne $vigemInstallerExpectedSize -or
-    $vigemInstallerHash -ne $vigemInstallerExpectedSha256) {
-    throw "Embedded ViGEmBus installer preflight failed. Size=$($vigemInstallerInfo.Length), SHA-256=$vigemInstallerHash"
-}
-$vigemInstallerSignature = Get-AuthenticodeSignature -LiteralPath $vigemInstaller
-if ($vigemInstallerSignature.Status -ne 'Valid' -or
-    -not $vigemInstallerSignature.SignerCertificate -or
-    $vigemInstallerSignature.SignerCertificate.Subject -notmatch 'CN=Nefarius Software Solutions e\.U\.') {
-    throw "Embedded ViGEmBus installer signature is not the pinned publisher signature. Status=$($vigemInstallerSignature.Status)"
-}
-Write-Host "Embedded ViGEmBus installer: exact hash and Nefarius signature verified." -ForegroundColor DarkGray
-
-Write-Host 'Running production-linked settings/profile roundtrip tests...' -ForegroundColor Cyan
-& (Join-Path $root 'tools\run_profile_transaction_tests.ps1')
-
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$msbuild = $null
-if (Test-Path -LiteralPath $vswhere) {
-    $msbuild = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
-}
-if (-not $msbuild) {
-    $candidates = @(
-        'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe',
-        'C:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\amd64\MSBuild.exe',
-        'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\amd64\MSBuild.exe',
-        'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe'
-    )
-    $msbuild = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-}
-if (-not $msbuild) {
-    throw 'MSBuild x64 was not found. Install Visual Studio 2022 with Desktop development with C++.'
-}
-
-# Rebuild owns compiler intermediates; never recursively erase adjacent runtime data.
-Write-Host "Building $targetName.exe with native Rust input..." -ForegroundColor Cyan
-$buildOutput = @(& python (Join-Path $root 'tools/build_cpu_budget.py') --run $msbuild $project `
-    '/t:Build' `
-    '/p:HallJoyRustMapping=true' `
-    '/p:HallJoyRustUiDefault=true' `
-    '/p:HallJoyMidi=true' `
-    "/p:OutDir=$outDir\" `
-    '/p:Configuration=Release' `
-    '/p:Platform=x64' `
-    '/p:HallJoyMad68ProRNative=true' `
-    '/p:HallJoyKeychronOnboardExperimental=true' `
-    '/p:HallJoyAttackSharkR85Diagnostic=false' `
-    '/p:HallJoyAttackSharkProDiagnostic=false' `
-    '/p:HallJoyAjazzDiagnostic=false' `
-    '/p:HallJoyInputPathDiagnostic=false' `
-    '/p:HallJoyStabilityTrace=false' `
-    '/m' 2>&1)
-$buildExitCode = $LASTEXITCODE
-$buildOutput | Out-Host
-if ($buildExitCode -ne 0) { throw "HallJoy build failed: $buildExitCode" }
-$productionWarnings = @($buildOutput | Where-Object { [string]$_ -match ': warning (?:C|LNK)\d+:' })
-if ($productionWarnings.Count -ne 0) {
-    $productionWarnings | ForEach-Object { Write-Host $_ -ForegroundColor Red }
-    throw 'Unexpected production compiler/linker warnings were emitted.'
-}
-Write-Host 'Production warnings: 0.' -ForegroundColor DarkGray
-if (-not (Test-Path -LiteralPath $exe)) { throw "Executable not produced: $exe" }
-
-foreach ($check in @('--halljoy-require-no-uap', '--halljoy-require-full-catalog',
-    '--halljoy-test-midi-rust', '--halljoy-test-rust-ui', '--halljoy-rust-mapping-self-test', '--halljoy-test-keychron-far', '--halljoy-test-wooting-rust',
-    '--halljoy-test-razer-rust', '--halljoy-test-drunkdeer-rust', '--halljoy-test-nuphy-rust', '--halljoy-test-madlions-rust', '--halljoy-require-k4-onboard', '--halljoy-support-self-test', '--halljoy-shark-self-test', '--halljoy-mini60-self-test', '--halljoy-na87-native-self-test')) {
-    $checkProcess = Start-Process -FilePath $exe -ArgumentList $check -WindowStyle Hidden -PassThru
-    if (-not $checkProcess.WaitForExit(30000)) { Stop-Process -InputObject $checkProcess -Force; throw "Release check timed out: $check" }
-    if ($checkProcess.ExitCode -ne 0) { throw "Release check failed: $check ($($checkProcess.ExitCode))" }
-}
-
-$vigemSelfTest = Start-Process -FilePath $exe `
-    -ArgumentList '--halljoy-verify-embedded-vigem-installer' `
-    -WindowStyle Hidden -Wait -PassThru
-if ($vigemSelfTest.ExitCode -ne 0) {
-    throw "Linked embedded ViGEmBus resource verification failed: $($vigemSelfTest.ExitCode)"
-}
-Write-Host 'Linked embedded ViGEmBus resource/extraction/signature self-test: PASS.' -ForegroundColor DarkGray
-
-# All continuous telemetry must remain isolated to explicit tester builds.
-# Check the linked image, not only preprocessor settings, so an accidental
-# configuration leak fails the official release before packaging.
-$productionWideStrings = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($exe))
-foreach ($forbiddenDiagnosticMarker in @(
-    'HallJoyStabilityTrace.log',
-    'HallJoyStabilityTrace.previous.log',
-    'HallJoyDiagnostic.log',
-    'matrix.health',
-    'matrix.activity',
-    'matrix.session_summary',
-    'matrix.coverage',
-    'ten_key_gate=1',
-    'HallJoyProviderV2Qualification.txt'
-)) {
-    if ($productionWideStrings.Contains($forbiddenDiagnosticMarker)) {
-        throw "Production image contains isolated Aula diagnostic telemetry: $forbiddenDiagnosticMarker"
-    }
-}
-if (-not $productionWideStrings.Contains('HallJoyCrash.txt')) {
-    throw 'Production image is missing its crash-only report marker.'
-}
-foreach ($requiredVigemMarker in @(
-    'ViGEmBus_1.22.0_x64_x86_arm64.exe',
-    'Install ViGEmBus 1.22.0 (recommended)',
-    'No installer is downloaded at runtime.'
-)) {
-    if (-not $productionWideStrings.Contains($requiredVigemMarker)) {
-        throw "Production image is missing embedded ViGEm installer marker: $requiredVigemMarker"
-    }
-}
-# The SHA-256 is stored as 32 binary bytes in production, not as a diagnostic
-# string. The immediately preceding self-test hashes the exact linked RCDATA
-# resource and verifies Authenticode, so a textual hash marker is neither
-# expected nor used as an integrity oracle.
-$productionWideStrings = $null
-Write-Host 'Production continuous telemetry markers: absent; crash-only report retained.' -ForegroundColor DarkGray
+# One build entry for BUILD.cmd, local development and release packaging.
+& (Join-Path $PSScriptRoot 'build_release.ps1') -PythonPath $buildEnvironment.PythonPath -RunNativeChecks
 
 # One distribution directory. Preserve local runtime files if someone launches
 # HallJoy here; packaging must never erase user profiles or unknown files.
@@ -587,17 +476,15 @@ $preservedRuntimeNames = @(
     'GlobalProfiles', 'Layouts', 'CurvePresets', 'HallJoy.portable'
 )
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
-& python (Join-Path $root 'tools/verify_embedded_licenses.py') $exe --without-uap
-if ($LASTEXITCODE -ne 0) { throw 'Embedded legal resources verification failed.' }
-& python (Join-Path $root 'tools/check_tester_delivery.py') --exe $exe
-if ($LASTEXITCODE -ne 0) { throw 'Tester admission end-to-end gate failed; running HallJoy was not touched.' }
-& (Join-Path $PSScriptRoot 'publish_halljoy_build.ps1') -CandidatePath $exe -TargetPath (Join-Path $releaseDir 'HallJoy.exe')
+$releaseExe = Join-Path $releaseDir 'HallJoy.exe'
+if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $releaseExe).Hash) {
+    throw 'The verified desktop image was not installed.'
+}
 Copy-Item -LiteralPath $dependencyLockPath -Destination $releaseDir -Force
 Copy-Item -LiteralPath $thirdPartyNoticesPath -Destination $releaseDir -Force
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $releaseDir -Force
 $releaseHash = Get-FileHash -LiteralPath (Join-Path $releaseDir 'HallJoy.exe') -Algorithm SHA256
 "$($releaseHash.Hash)  HallJoy.exe" | Set-Content -LiteralPath (Join-Path $releaseDir 'SHA256SUMS.txt') -Encoding ASCII
-# PDB/MAP stay beside their matching compiler output; no second symbol copy.
 Write-Host ''
 Write-Host 'Build completed:' -ForegroundColor Green
 Write-Host "  $(Join-Path $releaseDir ($targetName + '.exe'))" -ForegroundColor Green

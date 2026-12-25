@@ -20,7 +20,7 @@ struct Model {
     keys: &'static [(u8, u16)],
 }
 
-include!(concat!(env!("OUT_DIR"), "/hero_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/hero_catalog.rs"));
 
 fn command(opcode: u8, sub: u8, positions: &[u8]) -> Packet {
     let length = if opcode == 0x82 {
@@ -107,6 +107,41 @@ impl Position {
     }
 }
 
+/// One validated sample from the fixed-range HERO84 scanner. Position
+/// identifies a sensor, independent of the current logical assignment.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Reading {
+    pub position: u8,
+    pub adc: u16,
+    pub released: u16,
+    pub bottom: u16,
+    pub depth: f32,
+    pub scanner_lock: bool,
+}
+
+impl Reading {
+    pub fn changed_since(self, previous: Self, elapsed_ms: u64) -> bool {
+        crate::aula::halljoy_hero84_trace_due(
+            elapsed_ms, previous.adc, previous.depth, previous.scanner_lock,
+            self.adc, self.depth, self.scanner_lock,
+        )
+    }
+
+    fn from_record(position: u8, travel: HeroTravel, record: [u16; 3]) -> Self {
+        let (released, bottom) = travel.saved_range();
+        Self {
+            position,
+            adc: record[0],
+            released,
+            bottom,
+            // A zero ADC is ignored. Do not attribute the previous valid
+            // depth to this sample or clear the live key in the mapper.
+            depth: if record[0] == 0 { 0. } else { travel.depth() },
+            scanner_lock: record[2] != 0,
+        }
+    }
+}
+
 pub fn drive(
     io: &mut impl Transport,
     submit: impl FnMut(&Depths) -> io::Result<()>,
@@ -117,6 +152,15 @@ pub fn drive(
 pub fn drive_with_priorities(
     io: &mut impl Transport,
     priority: impl FnMut(&[u16], &mut [u8]),
+    submit: impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
+    drive_observed(io, priority, |_| {}, submit)
+}
+
+pub fn drive_observed(
+    io: &mut impl Transport,
+    priority: impl FnMut(&[u16], &mut [u8]),
+    observe: impl FnMut(&[Reading]),
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     let Some(packet) = read_with_retry(io, 0x82, 1, &[], "AULA HERO identity timed out")? else {
@@ -144,6 +188,12 @@ pub fn drive_with_priorities(
         }
     }
 
+    let map: Vec<_> = model.keys.iter().map(|&(slot, key)| (key, keys[slot as usize])).collect();
+    if io.stage_layout(model.name, &map) {
+        for &(slot, key) in model.keys {
+            keys[slot as usize] = key;
+        }
+    }
     let fixed = uuid == HERO84_UUID;
     let mut samples = [Position::default(); 256];
     if fixed {
@@ -164,7 +214,7 @@ pub fn drive_with_priorities(
     }
 
     let mut publisher = Publisher::new(submit);
-    let active = poll(io, model, &positions, &keys, samples, priority, &mut publisher);
+    let active = poll(io, model, &positions, &keys, samples, priority, observe, &mut publisher);
     let neutral = publisher.clear();
     active.and(neutral)
 }
@@ -176,6 +226,7 @@ fn poll(
     keys: &[u16; 256],
     mut samples: [Position; 256],
     mut priority: impl FnMut(&[u16], &mut [u8]),
+    mut observe: impl FnMut(&[Reading]),
     publisher: &mut Publisher<impl FnMut(&Depths) -> io::Result<()>>,
 ) -> io::Result<()> {
     let fixed = model.uuid == HERO84_UUID;
@@ -203,9 +254,9 @@ fn poll(
             break;
         }
         let now = io.now();
+        let mut decoded = [[0; 3]; MAX_BATCH];
         if let Some(packet) = packet {
             failures = 0;
-            let mut decoded = [[0; 3]; MAX_BATCH];
             halljoy_hero84_depth(&packet, count, &mut decoded);
             for (slot, report) in batch.into_iter().take(count).zip(decoded) {
                 samples[usize::from(slot)].sample(report[0], now, fixed);
@@ -231,7 +282,32 @@ fn poll(
                 },
             )
         })))?;
+        if fixed && packet.is_some() {
+            let mut readings = [Reading::default(); MAX_BATCH];
+            for i in 0..count {
+                let position = batch[i];
+                let travel = samples[usize::from(position)].travel;
+                readings[i] = Reading::from_record(position, travel, decoded[i]);
+            }
+            observe(&readings[..count]);
+        }
         io.wait(Duration::from_millis(1).saturating_sub(io.now().saturating_sub(started)));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn hero84_invalid_scanner_sample_has_no_credited_depth_and_does_not_clear_a_held_key() {
+    let mut position = Position::default();
+    assert!(position.travel.set_range(10_000, 5_000));
+    position.sample(7_500, Duration::ZERO, true);
+    let expiry = position.expiry;
+    position.sample(0, Duration::from_millis(1), true);
+    let rejected = Reading::from_record(75, position.travel, [0, 0, 1]);
+    assert!(rejected.scanner_lock);
+    assert_eq!((rejected.adc, rejected.released, rejected.bottom), (0, 10_000, 5_000));
+    assert_eq!(rejected.depth, 0.);
+    assert_eq!(position.travel.depth(), 0.5);
+    assert_eq!(position.expiry, expiry);
 }

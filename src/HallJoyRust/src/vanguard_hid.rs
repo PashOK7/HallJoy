@@ -86,6 +86,9 @@ pub fn drive(
     let mut publisher = Publisher::new(submit);
     let active = (|| {
         let profile = session.prepare(token())?;
+        if let Some(name) = crate::verified_layout::corsair(USB, profile.region().into()) {
+            session.io.0.stage_layout(name, &[]);
+        }
         while !session.io.0.cancelled() {
             let (values, _) = session.sample(&profile)?;
             if !session.io.0.cancelled() {

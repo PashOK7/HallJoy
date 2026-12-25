@@ -1,0 +1,107 @@
+//! Independent image contract for the full desktop application.
+//! Keep this list explicit. Do not derive it from routes! or the USB tables.
+use std::io;
+use super::{diagnostics::GROUPS,vendor};
+use halljoy_mapping::{support_advisory as advisory,vendor_hid};
+
+const REQUIRED:&[&str]=&[
+    "A0","Ace60","Ace68Gt","Addressed","ApexLegacy","ApexMiniRadio","ApexMiniUsb","ApexTklGen3",
+    "BkX68","Boom68","CorsairK70","CorsairVanguard","DrunkDeer","FuryM30","Gt75","He80",
+    "Hero","Hex","JingTai","KeychronDepth","KeychronOnboard","KeychronTravel","LogitechRapid",
+    "MHub","Mad68Dual","Mad68ProR","Madlions","Magcore87","MelGeek","Mini60","Nano68",
+    "Neo65","OpenAir75","Razer","Rm6x21","RongYuanCombined","RongYuanPoll","RongYuanRadio",
+    "RongYuanStream","Sayo","SparkLink","Tartarus","W669","Witmod","Wooting","Yotei104",
+];
+
+fn require(ok:bool,reason:&str)->io::Result<()>{
+    if ok{Ok(())}else{Err(io::Error::other(format!("Incomplete HallJoy image: {reason}")))}
+}
+/// Exercise the desktop owner itself before a transport or output starts.
+/// The same executable must preserve passive input until the firmware has
+/// proved that the requested binding representation fits.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn onboard()->io::Result<()>{
+    use super::{Source, GamepadProfile, onboard::{Firmware,Mode}};
+    let mut mode=Mode::new(false);
+    require(Source::K4Onboard.onboard() && mode.indicator().is_none(),"onboard without proof")?;
+    let path=std::path::Path::new("offline-k4");
+    let v1=Firmware{flags:2,capacity:5044};
+    let v3=Firmware{flags:2,capacity:5328};
+    mode.proof(path,Some(v1));
+    require(mode.indicator().is_some() && !mode.requested,"K4 switch without takeover")?;
+    mode.select(true,true);
+    let button=GamepadProfile::from_ini(b"[Input]
+ButtonPressThreshold=900
+[Pad1_Buttons]
+A=4",None)
+        .map_err(|e|io::Error::other(e.to_string()))?;
+    require(mode.preflight(&button).is_err() && !mode.reserved,"K4 early lease")?;
+    mode.proof(path,Some(v3));
+    require(mode.preflight(&button).is_ok() && mode.indicator().is_some_and(|s|s.firmware==Some(v3)),"K4 compatible profile")?;
+    mode.select(false,true);
+    mode.proof(path,None);
+    require(!mode.requested && mode.indicator().is_none(),"K4 stale switch")
+}
+
+pub(crate) fn full()->io::Result<()>{
+    #[cfg(any(windows, target_os = "linux"))]
+    onboard()?;
+    require(GROUPS.len()==REQUIRED.len(),"route count")?;
+    for &name in REQUIRED{
+        require(GROUPS.iter().filter(|n|**n==name).count()==1,name)?;
+    }
+    // Product gates, collection ownership and sample proof are tested by
+    // the per-family replay. Exercise the actual runtime dispatcher here.
+    for (vid,pid,label) in [
+        (0x38f0,0x0000,""), // unrelated device
+        (0x19f5,0x6120,"OpenAir75"),(0x0c45,0x8092,"He80"),
+        (0x0c45,0x80cc,"BkX68"),(0x369b,0x00b0,"Magcore87"),
+        (0x0c45,0x80ac,"Yotei104"),(0x0c45,0x80b5,"Boom68"),
+        (0x0416,0x7372,"Witmod"),(0x0c45,0x80a2,"Mini60"),
+        (0x0c45,0x8032,"Mini60"),(0x0c45,0x80a1,"Mini60"),
+        (0x28e9,0x3265,"Mad68Dual"),(0x373b,0x1109,"Mad68ProR"),
+        (0x373b,0x1330,"Hex"),(0x352d,0x2387,"DrunkDeer"),
+        (0x046d,0xc364,"LogitechRapid"),(0x0416,0x0114,"MelGeek"),
+        (0x3837,0x300d,"MHub"),(0x3837,0x3003,"MHub"),(0x373b,0x106d,"Nano68"),
+        (0x3837,0x302d,"Gt75"),(0x3837,0x3007,"Ace68Gt"),(0x41e4,0x2101,"Ace60"),
+        (0x19f5,0xfb28,"FuryM30"),(0x1b1c,0x2b14,"CorsairK70"),
+        (0x1b1c,0x2b0e,"CorsairVanguard"),(0x372e,0x103e,"Hero"),
+        (0x1ca4,0x0101,"Rm6x21"),(0x1ca2,0x1901,"Rm6x21"),
+        (0x1c4f,0xee88,"JingTai"),(0x8089,0x0009,"Sayo"),
+        (0x1038,0x1610,"ApexLegacy"),(0x1038,0x1642,"ApexTklGen3"),
+        (0x1038,0x1624,"ApexMiniRadio"),(0x1038,0x1626,"ApexMiniUsb"),
+        // Disabled F75 research must never be probed.
+        (0x38a6,0x2729,""),(0x38a6,0x2742,""),(0x0c45,0xfefe,""),
+    ]{
+        let selected=vendor::catalog_route((vid,pid),if vid==0x1c4f{"CLOUD98 KEYBOARD "}else{""});
+        if selected.unwrap_or_default()!=label{
+            return Err(io::Error::other(format!("USB {vid:04X}:{pid:04X} expected {label}, got {selected:?}")));
+        }
+    }
+    require(vendor_hid::sparklink::candidate((0x1ca6,0x3002))
+        &&!vendor_hid::sparklink::candidate((0x3151,0x3002))
+        &&vendor_hid::addressed::candidate((0x38ee,0x0016))
+        &&!vendor_hid::addressed::candidate((0x372e,0x103e)), "shared interface ownership")?;
+    require(!vendor_hid::mini60::pro_name("Red Square Alumix 68 Yotei")
+        &&vendor_hid::mini60::pro_name("AULA MINI60 HE PRO"),"Alumix 68 ownership")?;
+    let limited=advisory::flags(26,(0x28e9,0x3265),None,advisory::Proof::Standard);
+    require(limited==advisory::Mad68DualLimited&&advisory::notice(limited)
+        .is_some_and(|n|n.severity==advisory::Severity::Limited),"MAD68 V2 Dual limited warning")?;
+    require(advisory::notice(advisory::YOTEI_SELECTED_ONLY).is_some(),"Alumix 104 advisory")?;
+    require(crate::rongyuan::receiver::candidate((0x3151, 0x5026))
+        && !crate::rongyuan::receiver::candidate((0x3150, 0x5026)), "FUN60 Pro receiver")?;
+    // Resolve the identity returned by the RF route through the actual preset aliases.
+    let stock = crate::layouts::Catalog {
+        items: crate::layouts::Catalog::stock().collect(), warnings: Vec::new(),
+    };
+    require(stock.index("MonsGeek FUN60 Pro ANSI").is_some_and(|i| {
+        let layout = &stock.items[i];
+        layout.name == "MonsGeek FUN60 Pro + FUN60 Ultra TMR ANSI" && layout.keys.len() == 61
+    }), "FUN60 Pro RF auto-layout")?;
+    require(crate::layouts::has_preset(crate::layouts::DEFAULT)
+        &&crate::layouts::has_preset("Keychron K4 HE ANSI - Imported")
+        &&crate::layouts::has_preset("Dark Project ALU87B Gamma ANSI")
+        &&crate::layouts::has_preset("IPI Cloud98 ANSI"),"required presets")?;
+    Ok(())
+}
+#[test]fn desktop_catalog_is_complete(){full().unwrap();}

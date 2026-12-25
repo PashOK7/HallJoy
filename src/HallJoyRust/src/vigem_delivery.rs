@@ -6,6 +6,16 @@ pub(crate) const XUSB_BUTTONS: [u16; 15] = [
     0x0040, 0x0080, 0x0001, 0x0002, 0x0004, 0x0008, // sticks, D-pad
 ];
 
+pub fn xusb_buttons(buttons: u64) -> u16 {
+    let mut encoded = 0;
+    for (index, mask) in XUSB_BUTTONS.into_iter().enumerate() {
+        if buttons & (1 << index) != 0 {
+            encoded |= mask;
+        }
+    }
+    encoded
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn halljoy_xusb_encode_v1(
     buttons: u64,
@@ -17,14 +27,8 @@ extern "C" fn halljoy_xusb_encode_v1(
     ry: i16,
     output: &mut Report,
 ) {
-    let mut encoded = 0;
-    for (index, mask) in XUSB_BUTTONS.into_iter().enumerate() {
-        if buttons & (1 << index) != 0 {
-            encoded |= mask;
-        }
-    }
     *output = Report {
-        buttons: encoded,
+        buttons: xusb_buttons(buttons),
         left_trigger,
         right_trigger,
         lx,

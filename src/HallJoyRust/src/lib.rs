@@ -3,12 +3,27 @@
 mod addressed;
 mod addressed_schedule;
 mod aula;
+pub mod cloud98;
 #[cfg(feature = "portable-hid-catalog")]
 pub mod w669;
 #[cfg(feature = "portable-hid-catalog")]
 pub mod vendor_hid;
-#[cfg(any(windows, test))]
-mod button_threshold_ui;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod descriptor;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod route;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod rongyuan_stream;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod qualification;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod report_rates;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod verified_layout;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod support_advisory;
+#[cfg(any(windows, test, feature = "portable-hid-catalog"))]
+pub mod button_threshold_ui;
 mod corsair;
 mod k70_session;
 mod vanguard_session;
@@ -30,15 +45,15 @@ pub mod game_profiles;
 mod hex80;
 #[cfg(any(windows, test, feature = "portable-hid-catalog"))]
 mod rs6;
-#[cfg(any(windows, test))]
+#[cfg(any(test, all(windows, feature = "win32-reference")))]
 mod backend_lifecycle;
-#[cfg(any(windows, test))]
+#[cfg(any(test, all(windows, feature = "win32-reference")))]
 mod hid_discovery;
 mod hid_claims;
 mod hid_session;
 pub mod hid_registry;
-mod input_shortcuts;
-#[cfg(windows)]
+pub mod input_shortcuts;
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod keyboard_hook;
 pub mod keyboard_window_layout;
 pub mod window_placement;
@@ -63,9 +78,10 @@ pub mod output_plan;
 #[cfg(feature = "portable-hid-catalog")]
 pub use midi::desktop as midi_desktop;
 mod midi_performance;
+pub mod midi_palette;
 mod midi_delivery;
 #[cfg(windows)]
-mod winmm_midi;
+pub mod winmm_midi;
 mod neo65;
 #[cfg(feature = "portable-hid-catalog")]
 pub use neo65::session as neo65_hid;
@@ -77,6 +93,8 @@ pub mod open_air75;
 pub mod overlay_http;
 pub mod overlay_palette;
 pub mod editor_canvas;
+pub mod editor_geometry;
+pub mod layout_spacing;
 pub mod overlay_state;
 pub mod page_controls;
 pub mod page_scroll;
@@ -89,6 +107,8 @@ pub mod profile_storage;
 pub mod profile_catalog;
 pub mod profiles_page;
 pub mod profile_files;
+#[cfg(any(test, feature = "portable-hid-catalog"))]
+pub mod profile_autosave;
 pub mod razer;
 #[cfg(any(windows, test, feature = "portable-hid-catalog"))]
 pub mod remap_drop;
@@ -105,40 +125,44 @@ pub mod remap_icons;
 pub mod rongyuan;
 pub mod runtime_command;
 mod sayo;
-mod sparklink;
+pub mod sparklink;
 mod steelseries;
 pub mod support_report;
+pub mod physical_binding;
 pub mod support_banner_layout;
-mod system_input;
+pub mod system_input;
 pub mod tab_transition;
 pub mod tester_view;
 pub mod tray;
 mod vigem_delivery;
+pub use vigem_delivery::xusb_buttons;
 mod vigem_transport;
 pub mod wooting;
 #[cfg(windows)]
-mod windows_host;
+pub mod windows_host;
 #[cfg(windows)]
-mod windows_hid_io;
+pub mod windows_hid_io;
 pub mod ui_scene;
 pub mod ui_palette;
 mod ui_raster;
 pub mod ui_text;
-#[cfg(windows)]
+// The previous Win32 window is still a reference for the comparison suite.
+// None of its surfaces or frame schedulers belong to the shared desktop.
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_ui_preview;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_ui_surface;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_page_cache;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_ui_compositor;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_tab_strip;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_messages;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_frame_pacer;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod windows_display_pacer;
 
 pub const KEY_COUNT: usize = 0x484;

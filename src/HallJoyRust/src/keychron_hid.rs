@@ -11,6 +11,8 @@ use crate::{
     keychron_depth::Transport,
 };
 
+#[path="qualification/keychron.rs"]
+pub(crate) mod fixture;
 pub const COLLECTION: u32 = 0xff60_0061;
 use crate::keychron_round::{self as round, MAX_SLOTS};
 #[cfg(test)]
@@ -27,12 +29,16 @@ pub struct Model {
 }
 
 impl Model {
+    pub fn matrix(self) -> &'static [u16] {
+        self.hids
+    }
+
     pub fn layout(self) -> &'static str {
         self.layout
     }
 }
 
-include!(concat!(env!("OUT_DIR"), "/keychron_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/keychron_catalog.rs"));
 
 pub fn model(id: (u16, u16)) -> Option<Model> {
     let index = MODELS.binary_search_by_key(&id, |model| model.id).ok()?;
@@ -60,6 +66,17 @@ fn legacy(
 pub fn drive(
     transport: &mut impl Transport,
     model: Model,
+    publish: impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
+    drive_observed(transport, model, |_| {}, publish)
+}
+
+/// The USB identifier alone does not distinguish custom FAR from stock travel.
+/// Announce the route only after the first complete, validated round.
+pub fn drive_observed(
+    transport: &mut impl Transport,
+    model: Model,
+    mut on_stock: impl FnMut(bool),
     mut publish: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     let matrix =
@@ -105,6 +122,7 @@ pub fn drive(
                 }
             }
             if !published || output != previous {
+                if !published { on_stock(stock.is_some()); }
                 published = true;
                 publish(&output)?;
                 previous = output;
@@ -234,12 +252,14 @@ mod tests {
         let mut wire = wire(true);
         wire.frames = vec![sample(235, 0), sample(0, 235), sample(0, 0)[..1].to_vec()];
         let mut frames = vec![];
-        let err = drive(&mut wire, model, |d| {
+        let mut proof = Vec::new();
+        let err = drive_observed(&mut wire, model, |stock| proof.push(stock), |d| {
             frames.push((d[4], d[7]));
             Ok(())
         })
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(proof, [false]);
         assert_eq!(frames, [(1.0, 0.0), (0.0, 1.0), (0.0, 0.0)]);
     }
 
@@ -263,11 +283,13 @@ mod tests {
     fn legacy_tracks_releases_and_is_refused_for_far_only_models() {
         let mut legacy = wire(false);
         let mut frames = vec![];
-        drive(&mut legacy, model((0x3434, 0x0e40)).unwrap(), |d| {
+        let mut proof = Vec::new();
+        drive_observed(&mut legacy, model((0x3434, 0x0e40)).unwrap(), |stock| proof.push(stock), |d| {
             frames.push(d[0x29]);
             Ok(())
         })
         .unwrap();
+        assert_eq!(proof, [true]);
         assert_eq!(frames, [1.0, 0.0, 0.0]);
         let mut wrong = wire(false);
         let err = drive(&mut wrong, model((0x3434, 0x0e41)).unwrap(), |_| {

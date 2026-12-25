@@ -10,6 +10,10 @@
 build/
 /src/HallJoyRust/target/
 /src/HallJoyLinux/target/
+/src/HallJoyWindows/target/
+/src/HallJoyMac/target/
+/src/HallJoyAndroid/target/
+/src/HallJoyApp/target/
 dist/
 runtime/
 captures/

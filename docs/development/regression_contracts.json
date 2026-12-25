@@ -133,6 +133,66 @@
       }
     },
     {
+      "id": "shared-rust-desktop",
+      "reason": "The release entry must run the shared scene and validate moving frames and safety checks in the verified image.",
+      "files": [
+        "src/HallJoyApp/VERSION",
+        "src/HallJoyProject/tests/windows_build_contract.py",
+        "src/HallJoyWindows/src/blur.rs",
+        "src/HallJoyApp/src/desktop_blur_gl.rs"
+      ],
+      "markers": {
+        "src/HallJoyWindows/Cargo.toml": [
+          "../HallJoyApp/src/main.rs"
+        ],
+        "src/HallJoyLinux/Cargo.toml": [
+          "../HallJoyApp/src/main.rs"
+        ],
+        "src/HallJoyMac/Cargo.toml": [
+          "../HallJoyApp/src/main.rs"
+        ],
+        "src/HallJoyAndroid/src/lib.rs": [
+          "../../HallJoyApp/src/desktop.rs"
+        ],
+        "src/HallJoyApp/src/desktop_viewport.rs": [
+          "super::blur::paint",
+          "frame.blur_sigma()"
+        ],
+        "src/HallJoyApp/src/desktop_blur.rs": [
+          "preserves_brightness_and_shutter_width_at_all_speeds"
+        ],
+        "src/HallJoyApp/src/desktop_isolated.rs": [
+          "transition_in_the_desktop_frame",
+          "HALLJOY_PAGE_TRANSITION=PASS hz=60,240"
+        ],
+        "src/HallJoyWindows/src/window_pixels.rs": [
+          "check_shutter",
+          "software_pixels",
+          "hardware_pixels"
+        ],
+        "src/HallJoyApp/src/desktop_blur_pixels.rs": [
+          "private_egl_tab_shutter",
+          "private_egl_legacy_shutter"
+        ],
+        "tools/build_release.ps1": [
+          "cargo build --locked --release",
+          "--bin HallJoy",
+          "test_rust_image.ps1",
+          "ExpectedTargetHash",
+          "ExpectedCandidateHash"
+        ],
+        "tools/test_rust_image.ps1": [
+          "--halljoy-test-keychron-far",
+          "--halljoy-test-rust-ui",
+          "HALLJOY_PAGE_TRANSITION=PASS hz=60,240",
+          "--halljoy-test-typing-guard",
+          "TYPING_GUARD=PASS cases=8 hardware_opened=0",
+          "PROFILE_ATOMIC=PASS failure_stages=5",
+          "CRASH_REPORT=PASS isolated=1"
+        ]
+      }
+    },
+    {
       "id": "optional-installer-portable-exe",
       "reason": "PR11 alternate runtime/paired-output/wizard tools were intentionally not integrated.",
       "files": [

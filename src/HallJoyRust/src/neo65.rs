@@ -8,8 +8,8 @@ type Packet = [u8; 33];
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Range {
-    low: u16,
-    high: u16,
+    pub(crate) low: u16,
+    pub(crate) high: u16,
 }
 
 fn bounds(packet: &Packet, op: u8, start: u32, count: u32, maximum: u32) -> bool {

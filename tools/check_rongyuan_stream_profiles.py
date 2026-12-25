@@ -334,13 +334,20 @@ for device in confirmed + retained_trials:
     if alias:
         board,pid=alias.get('canonical_board',board),alias['canonical_pid']
         vid=alias['canonical_vid']
-    if device.get('transport')=='receiver':
+    if (vid,pid,board)==(0x3151,0x5038,2807):
+        # The paired V3 uses a 502F factory matrix, not the usual 5030.
+        assert device in retained_trials and (device['brand'],device['model'])==('Akko','5075 V3 HE')
+        assert any((c.get('vid'),c['pid'],c['board'],c['token'])==(vid,0x502f,board,device['token']) for c in confirmed)
+        receiver=(ROOT/'src/HallJoyRust/src/rongyuan_receiver.rs').read_text(encoding='utf-8')
+        assert '((0x3151, 0x5038), 2807) => wired_profile(board, 0x3151, 0x502f)' in receiver
+        pid=0x502f
+    elif device.get('transport')=='receiver':
         # Receiver5038 is shared: this exception follows exact remote3365 proof,
         # never a USB-only alias. Production-image tests execute the Model gate.
         assert (device['board'],device['pid'],device['brand'],device['model'])==(3365,0x5038,'EPOMAKER','HE108')
         receiver=(ROOT/'src/HallJoyProject/HallJoy/rongyuan_receiver_client.h').read_text(encoding='utf-8')
         policy=(ROOT/'src/HallJoyRust/src/rongyuan.rs').read_text(encoding='utf-8')
-        assert '(0x3151, 0x5038, 3365 | 4226)' in policy
+        assert '(0x3151, 0x5038, 2807 | 3365 | 4226)' in policy
         assert 'return halljoy_ry_stream_first_rf(vid,pid,board);' in receiver
         assert 'vid==0x3151 && pid==0x5038 && (board==3365 || board==4226)' in receiver
         assert '(keydous || StreamFirstTrial(vid,pid,board)) ? ry_stream::Find(board,0x3151,0x5030)' in receiver

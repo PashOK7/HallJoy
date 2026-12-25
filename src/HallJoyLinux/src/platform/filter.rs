@@ -5,63 +5,12 @@ use evdev::{
     Device, EventSummary, EventType, InputEvent, KeyCode as Key, MiscCode, RelativeAxisCode as Rel,
     SynchronizationCode, uinput::VirtualDevice,
 };
-use halljoy_mapping::{
-    gamepad_profile::ProfileDocument, midi_desktop::Settings, remap_index::ActionIndex,
-};
 use std::os::fd::AsRawFd;
 
 const MOUSE: &str = "HallJoy unbound pointer";
 const KEYBOARD: &str = "HallJoy unbound keyboard";
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct Policy {
-    keys: [u64; 4],
-    midi: [u64; 4],
-    pub(super) mouse: u8,
-}
-impl Policy {
-    pub fn from_profile(
-        doc: &ProfileDocument,
-        configs: &[ActionIndex],
-        midi: Option<&Settings>,
-        keep: [bool; 3],
-    ) -> Self {
-        let mut policy = Self::default();
-        let pads = doc.get("Main", "VirtualGamepadsEnabled") != Some("0");
-        let gamepad = pads && doc.get("Input", "BlockBoundKeys") == Some("1");
-        let music = doc.get("Midi", "BlockBoundKeys") == Some("1");
-        let pointer = pads && doc.get("Input", "BlockBoundMouseButtons") == Some("1");
-        if !(gamepad || music || pointer) {
-            return policy;
-        }
-        let bound = |hid| configs.iter().any(|pad| pad.mask(hid) != 0);
-        for hid in 4u16..=231 {
-            let i = hid as usize / 64;
-            let mask = 1u64 << (hid % 64);
-            let alt_tab = matches!(hid, 43 | 226 | 230);
-            if gamepad && !(alt_tab && keep[0]) && bound(hid) {
-                policy.keys[i] |= mask;
-            }
-            if music && !(alt_tab && keep[1]) && midi.is_some_and(|s| s.binding(hid) != 0) {
-                policy.midi[i] |= mask;
-            }
-        }
-        if pointer {
-            for i in u16::from(keep[2])..7 {
-                if bound(halljoy_mapping::mouse_preview::FIRST_HID + i) {
-                    policy.mouse |= 1 << i;
-                }
-            }
-        }
-        policy
-    }
-    pub(super) fn keyboard_enabled(&self) -> bool {
-        self.keys != [0; 4] || self.midi != [0; 4]
-    }
-    fn blocked(self, hid: usize) -> bool {
-        hid < 232 && self.keys[hid / 64] & (1u64 << (hid % 64)) != 0
-    }
-}
+include!("../../../HallJoyApp/src/platform/filter_policy.rs");
 
 // One down/up pair follows the decision at press time, even across a
 // profile switch. No input text or event data is written to diagnostics.
@@ -86,7 +35,7 @@ impl Gate {
                 let cell = &mut self.muted[index / 64];
                 let bit = 1u64 << (index % 64);
                 if value == 1 {
-                    let blocked = if pointer {
+                    let blocked = if pointer && (Key::BTN_LEFT.0..=Key::BTN_EXTRA.0).contains(&code.0) {
                         let slot = match code {
                             Key::BTN_LEFT => 0,
                             Key::BTN_RIGHT => 1,
@@ -114,7 +63,7 @@ impl Gate {
             EventSummary::RelativeAxis(_, Rel::REL_WHEEL | Rel::REL_WHEEL_HI_RES, n) if pointer => {
                 policy.mouse & if n > 0 { 32 } else { 64 } == 0
             }
-            EventSummary::RelativeAxis(..) => pointer,
+            EventSummary::RelativeAxis(..) => true, // e.g. a keyboard volume dial
             EventSummary::Synchronization(..) => {
                 self.scan = None;
                 false
@@ -124,7 +73,14 @@ impl Gate {
     }
 }
 
+pub(super) fn pointer_node(device: &Device) -> bool {
+    device.supported_keys().is_some_and(|keys| keys.contains(Key::BTN_LEFT))
+        && device.supported_relative_axes().is_some_and(|axes|
+            axes.contains(Rel::REL_X) && axes.contains(Rel::REL_Y))
+}
+
 pub(super) struct Relay {
+    held: Option<Box<Held>>,
     sink: VirtualDevice,
     gate: Gate,
     pending: Vec<InputEvent>,
@@ -137,25 +93,27 @@ impl Relay {
     pub(super) fn create(device: &Device, pointer: bool) -> io::Result<Self> {
         let name = if pointer { MOUSE } else { KEYBOARD };
         let keys = device.supported_keys().ok_or(io::ErrorKind::Unsupported)?;
-        if device.supported_absolute_axes().is_some() || keys.contains(Key::KEY_A) == pointer {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        let mut builder = VirtualDevice::builder()?.name(name).with_keys(keys)?;
-        if pointer {
-            builder = builder.with_relative_axes(
-                device
-                    .supported_relative_axes()
-                    .ok_or(io::ErrorKind::Unsupported)?,
-            )?;
-        } else if device.supported_relative_axes().is_some()
-            || !device.supported_events().contains(EventType::MISC)
+        let keyboard = keys.contains(Key::KEY_A);
+        // Absolute coordinates, touch slots and switches need their own
+        // stateful pass-through. Never grab a node we cannot reproduce.
+        if device.supported_absolute_axes().is_some()
+            || device.supported_events().contains(EventType::SWITCH)
+            || pointer_node(device) != pointer
+            || (!pointer && !keyboard)
+            || (keyboard && !device.supported_events().contains(EventType::MISC))
         {
             return Err(io::ErrorKind::Unsupported.into());
+        }
+        let held = keyboard.then(|| Held::open(device)).transpose()?;
+        let mut builder = VirtualDevice::builder()?.name(name).with_keys(keys)?;
+        if let Some(axes) = device.supported_relative_axes() {
+            builder = builder.with_relative_axes(axes)?;
         }
         let sink = builder.build()?;
         Ok(Self {
             sink,
             pointer,
+            held,
             gate: Default::default(),
             pending: Vec::with_capacity(16),
             forwarded: [0; 12],
@@ -181,6 +139,7 @@ impl Relay {
 
             device.grab()?;
             self.grabbed = true;
+            if let Some(held) = &self.held { held.physical.publish(Some(held.bits)); }
         }
         Ok(())
     }
@@ -192,6 +151,7 @@ impl Relay {
         }
         device.ungrab()?;
         self.grabbed = false;
+        if let Some(held) = &mut self.held { held.reset(); }
         self.gate = Gate::default();
         self.pending.clear();
         for (i, bits) in self.forwarded.iter_mut().enumerate() {
@@ -215,6 +175,12 @@ impl Relay {
     pub(super) fn feed(&mut self, event: InputEvent, policy: Policy) -> io::Result<()> {
         if !self.grabbed {
             return Ok(());
+        }
+        let mut policy = policy;
+        if let Some(held) = &mut self.held {
+            held.observe(event, self.gate.scan);
+        } else {
+            policy.keys = [0; 4];
         }
         if self.gate.forward(event, policy, self.pointer) {
             self.pending.push(event);
@@ -261,8 +227,12 @@ pub(super) struct Physical {
 impl Physical {
     pub(super) fn for_device(device: &Device) -> io::Result<Arc<Self>> {
         use std::{os::unix::fs::MetadataExt, sync::Weak};
-        static SLOTS: Mutex<BTreeMap<u64, Weak<Physical>>> = Mutex::new(BTreeMap::new());
-        let id = std::fs::metadata(format!("/proc/self/fd/{}", device.as_raw_fd()))?.rdev();
+        // An event number may already belong to a replacement device while
+        // the old fd is being closed. Keep their pressed states independent.
+        type Node = (u64, u64, u64);
+        static SLOTS: Mutex<BTreeMap<Node, Weak<Physical>>> = Mutex::new(BTreeMap::new());
+        let meta = std::fs::metadata(format!("/proc/self/fd/{}", device.as_raw_fd()))?;
+        let id = (meta.dev(), meta.ino(), meta.rdev());
         let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
         slots.retain(|_, slot| slot.strong_count() > 0);
         if let Some(slot) = slots.get(&id).and_then(Weak::upgrade) {
@@ -275,8 +245,11 @@ impl Physical {
     fn publish(&self, held: Option<[u64; 4]>) {
         *self.held.lock().unwrap_or_else(|e| e.into_inner()) = held;
     }
+    pub(super) fn snapshot(&self) -> Option<[u64; 4]> {
+        *self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
     pub(super) fn merge(&self, down: &mut [bool]) -> bool {
-        let Some(bits) = *self.held.lock().unwrap_or_else(|e| e.into_inner()) else {
+        let Some(bits) = self.snapshot() else {
             return false;
         };
         for (i, &word) in bits.iter().enumerate() {
@@ -291,68 +264,72 @@ impl Physical {
         true
     }
 }
+// A blocked device still has to publish physical state to the stock
+// Keychron and HID++ readers, including when a pointer owns the grab.
+struct Held {
+    physical: Arc<Physical>,
+    bits: [u64; 4],
+    usage: [u8; 768],
+}
+
+impl Held {
+    fn open(device: &Device) -> io::Result<Box<Self>> {
+        Ok(Box::new(Self {
+            physical: Physical::for_device(device)?,
+            bits: [0; 4],
+            usage: [0; 768],
+        }))
+    }
+    fn reset(&mut self) {
+        self.physical.publish(None);
+        self.bits.fill(0);
+        self.usage.fill(0);
+    }
+    fn observe(&mut self, event: InputEvent, scan: Option<usize>) {
+        let EventSummary::Key(_, code, value) = event.destructure() else { return };
+        let Some(slot) = self.usage.get_mut(code.0 as usize) else { return };
+        if value == 1 {
+            *slot = scan.filter(|&s| s < 232).unwrap_or(0) as u8;
+        }
+        if *slot == 0 || value == 2 { return; }
+        let bit = 1u64 << (*slot % 64);
+        let mask = &mut self.bits[*slot as usize / 64];
+        if value == 0 {
+            *mask &= !bit;
+            *slot = 0;
+        } else {
+            *mask |= bit;
+        }
+        self.physical.publish(Some(self.bits));
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        if self.grabbed && let Some(held) = &self.held {
+            held.physical.publish(None);
+        }
+    }
+}
+
 struct Keyboard {
     device: Device,
     relay: Relay,
-    physical: Arc<Physical>,
-    held: [u64; 4],
-    usage: [u8; 768],
-}
-impl Drop for Keyboard {
-    fn drop(&mut self) {
-        self.physical.publish(None);
-    }
 }
 impl Keyboard {
     fn new(device: Device) -> io::Result<Self> {
         device.set_nonblocking(true)?;
         let relay = Relay::create(&device, false)?;
-        let physical = Physical::for_device(&device)?;
-        Ok(Self {
-            device,
-            relay,
-            physical,
-            held: [0; 4],
-            usage: [0; 768],
-        })
+        Ok(Self { device, relay })
     }
     fn standby(&mut self) -> io::Result<()> {
-        if self.relay.grabbed {
-            self.physical.publish(None);
-            self.held.fill(0);
-            self.usage.fill(0);
-            self.relay.standby(&mut self.device)?;
-        }
-        Ok(())
+        self.relay.standby(&mut self.device)
     }
     fn process(&mut self, policy: Policy) -> io::Result<()> {
-        let before = self.relay.grabbed;
         self.relay.arm(&mut self.device)?;
-        if !before && self.relay.grabbed {
-            self.physical.publish(Some(self.held));
-        }
         match self.device.fetch_events() {
             Ok(events) => {
                 for event in events {
-                    if self.relay.grabbed
-                        && let EventSummary::Key(_, code, value) = event.destructure()
-                        && let Some(slot) = self.usage.get_mut(code.0 as usize)
-                    {
-                        if value == 1 {
-                            *slot = self.relay.gate.scan.filter(|&s| s < 232).unwrap_or(0) as u8;
-                        }
-                        if *slot != 0 && value != 2 {
-                            let bit = 1u64 << (*slot % 64);
-                            let mask = &mut self.held[*slot as usize / 64];
-                            if value == 0 {
-                                *mask &= !bit;
-                                *slot = 0;
-                            } else {
-                                *mask |= bit;
-                            }
-                            self.physical.publish(Some(self.held));
-                        }
-                    }
                     self.relay.feed(event, policy)?;
                 }
             }
@@ -363,28 +340,18 @@ impl Keyboard {
     }
 }
 
-pub(super) fn run(output: Output) {
-    let mut devices = BTreeMap::<PathBuf, Vec<Keyboard>>::new();
+pub(super) fn run(output: Output, wake: input_wake::Wake) {
+    let mut devices = BTreeMap::<PathBuf, (bool, Vec<Keyboard>)>::new();
     let mut descriptors = Vec::new();
     let mut next = Instant::now();
+    let mut revision = 0;
     while !STOP.load(Relaxed) {
-        let paused = PAUSE.load(Relaxed);
-        let scan = Instant::now() >= next;
+        let mut scan = Instant::now() >= next;
         let Ok((policy, roots, focused)) = with_mixer(&output, |mixer| {
             let state = mixer.desktop.as_ref().unwrap();
-            let mut policy = if paused || state.failure.is_some() || state.pending.is_some() {
-                Policy::default()
-            } else {
-                state.filter
-            };
-            if mixer.output_error.is_some() || mixer.pads.is_empty() {
-                policy.keys = [0; 4];
-            }
-            if state.midi.as_ref().is_some_and(|m| m.connected()) {
-                for i in 0..4 {
-                    policy.keys[i] |= policy.midi[i];
-                }
-            }
+            scan |= revision != state.input_revision;
+            revision = state.input_revision;
+            let policy = Policy::active(mixer);
             let roots = if policy.keys == [0; 4] {
                 None
             } else if scan {
@@ -399,7 +366,7 @@ pub(super) fn run(output: Output) {
             } else {
                 Some(BTreeSet::new())
             };
-            Ok((policy, roots, state.filter_focus))
+            Ok((policy, roots, state.filter_focus || state.pending.is_some()))
         }) else {
             break;
         };
@@ -407,10 +374,11 @@ pub(super) fn run(output: Output) {
             devices.clear();
             next = Instant::now();
             let _ = with_mixer(&output, |m| {
-                m.desktop.as_mut().unwrap().filter_error = false;
+                m.desktop.as_mut().unwrap().relay_state(false, false);
                 Ok(())
             });
-            thread::park_timeout(Duration::from_millis(250));
+            descriptors.clear();
+            wake.wait(&mut descriptors, 250);
             continue;
         };
         if scan {
@@ -421,25 +389,32 @@ pub(super) fn run(output: Output) {
                     continue;
                 }
                 let inputs = vendor::digital_keyboards(&root).and_then(|list| {
-                    list.into_iter()
+                    if list.is_empty() { return Err(io::ErrorKind::NotFound.into()); }
+                    let combined = list.iter().any(pointer_node);
+                    let keyboards = list.into_iter()
+                        // The pointer reader handles these while also forwarding
+                        // motion to mouse-to-stick. Two grabs would lose input.
+                        .filter(|device| !pointer_node(device))
                         .map(Keyboard::new)
-                        .collect::<io::Result<Vec<_>>>()
+                        .collect::<io::Result<Vec<_>>>()?;
+                    Ok((combined, keyboards))
                 });
                 match inputs {
-                    Ok(list) if !list.is_empty() => {
+                    Ok(list) => {
                         devices.insert(root, list);
                     }
                     _ => failed = true,
                 }
             }
+            let combined = devices.values().any(|(mixed, _)| *mixed);
             let _ = with_mixer(&output, |m| {
-                m.desktop.as_mut().unwrap().filter_error = failed;
+                m.desktop.as_mut().unwrap().relay_state(failed, combined);
                 Ok(())
             });
             next = Instant::now() + Duration::from_millis(250);
         }
         let mut failed = false;
-        devices.retain(|root, list| {
+        devices.retain(|root, (_, list)| {
             if !with_mixer(&output, |m| {
                 Ok(m.inputs.get(root).is_some_and(|frame| frame.is_some()))
             })
@@ -460,34 +435,23 @@ pub(super) fn run(output: Output) {
         });
         if failed {
             let _ = with_mixer(&output, |m| {
-                m.desktop.as_mut().unwrap().filter_error = true;
+                m.desktop.as_mut().unwrap().relay_state(true, devices.values().any(|(mixed, _)| *mixed));
                 Ok(())
             });
         }
         if focused {
-            // set_filter unparks immediately when the user returns to a game.
-            thread::park_timeout(Duration::from_millis(250));
+            descriptors.clear();
+            wake.wait(&mut descriptors, 250);
             continue;
         }
         descriptors.clear();
-        descriptors.extend(devices.values().flatten().map(|d| libc::pollfd {
+        descriptors.extend(devices.values().flat_map(|(_, list)| list).map(|d| libc::pollfd {
             fd: d.device.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         }));
-        if descriptors.is_empty() {
-            thread::park_timeout(Duration::from_millis(80));
-        }
-        // SAFETY: all descriptors are live for this bounded call.
-        else {
-            unsafe {
-                libc::poll(
-                    descriptors.as_mut_ptr(),
-                    descriptors.len() as libc::nfds_t,
-                    25,
-                );
-            }
-        }
+        let timeout = if descriptors.is_empty() { 80 } else { 25 };
+        wake.wait(&mut descriptors, timeout);
     }
 }
 
@@ -508,6 +472,7 @@ mod tests {
             keys: [16, 0, 0, 0],
             midi: [0; 4],
             mouse: 2 | 32,
+            ..Default::default()
         };
         assert!(!gate.forward(scan(4), on, false));
         assert!(!gate.forward(key(Key::KEY_A, 1), on, false));
@@ -637,15 +602,57 @@ mod tests {
         drop(k);
         assert!(!shared.merge(&mut [false; 256]));
         reader(&mut src)?.grab()?;
-        pointer_relay_in_vm()?;
+        pointer_relay_in_vm(false)?;
+        pointer_relay_in_vm(true)?;
+        keyboard_dial_in_vm()?;
         Ok(())
     }
 
-    fn pointer_relay_in_vm() -> io::Result<()> {
+    fn keyboard_dial_in_vm() -> io::Result<()> {
+        let keys: evdev::AttributeSet<_> = [Key::KEY_A].into_iter().collect();
+        let axes: evdev::AttributeSet<_> = [Rel::REL_DIAL].into_iter().collect();
+        let misc: evdev::AttributeSet<_> = [MiscCode::MSC_SCAN].into_iter().collect();
+        let mut source = VirtualDevice::builder()?
+            .name("HallJoy synthetic keyboard with volume dial")
+            .with_keys(&keys)?
+            .with_relative_axes(&axes)?
+            .with_msc(&misc)?
+            .build()?;
+        let mut keyboard = Keyboard::new(reader(&mut source)?)?;
+        let mut output = reader(&mut keyboard.relay.sink)?;
+        keyboard.relay.ready = Instant::now();
+        let policy = Policy { keys: [16, 0, 0, 0], mouse: 127, ..Default::default() };
+        keyboard.process(policy)?;
+        let dial = InputEvent::new(EventType::RELATIVE.0, Rel::REL_DIAL.0, 7);
+        source.emit(&[scan(4), key(Key::KEY_A, 1), dial, scan(4), key(Key::KEY_A, 0)])?;
+        let start = Instant::now();
+        loop {
+            keyboard.process(policy)?;
+            if let Ok(events) = output.fetch_events() {
+                let mut forwarded = false;
+                for event in events {
+                    assert_ne!(event.event_type(), EventType::KEY);
+                    forwarded |= event.event_type() == EventType::RELATIVE
+                        && event.code() == Rel::REL_DIAL.0 && event.value() == 7;
+                }
+                if forwarded { break; }
+            }
+            assert!(start.elapsed() < Duration::from_secs(2));
+            thread::sleep(Duration::from_millis(2));
+        }
+        keyboard.standby()?;
+        Ok(())
+    }
+
+    fn pointer_relay_in_vm(combined: bool) -> io::Result<()> {
         use evdev::AttributeSet;
         let mut keys = AttributeSet::<Key>::new();
         keys.insert(Key::BTN_LEFT);
         keys.insert(Key::BTN_RIGHT);
+        if combined {
+            keys.insert(Key::KEY_A);
+            keys.insert(Key::KEY_B);
+        }
         let mut axes = AttributeSet::<Rel>::new();
         for axis in [
             Rel::REL_X,
@@ -655,12 +662,17 @@ mod tests {
         ] {
             axes.insert(axis);
         }
-        let mut source = VirtualDevice::builder()?
+        let misc: AttributeSet<_> = [MiscCode::MSC_SCAN].into_iter().collect();
+        let mut builder = VirtualDevice::builder()?
             .name("HallJoy synthetic pointer")
             .with_keys(&keys)?
-            .with_relative_axes(&axes)?
-            .build()?;
+            .with_relative_axes(&axes)?;
+        if combined { builder = builder.with_msc(&misc)?; }
+        let mut source = builder.build()?;
         let mut input = reader(&mut source)?;
+        let shared = Physical::for_device(&input)?;
+        assert!(pointer_node(&input));
+        assert!(Relay::create(&input, false).is_err());
         let mut relay = Relay::create(&input, true)?;
         let mut output = reader(&mut relay.sink)?;
         assert!(own_pointer(&output));
@@ -668,19 +680,29 @@ mod tests {
         relay.arm(&mut input)?;
         assert!(relay.grabbed);
         let policy = Policy {
+            keys: [16, 0, 0, 0],
             mouse: 2 | 32,
             ..Default::default()
         };
         let rel = |axis: Rel, n| InputEvent::new(EventType::RELATIVE.0, axis.0, n);
         for n in [1, -1] {
             let press = i32::from(n > 0);
-            source.emit(&[
+            let mut packet = vec![
                 key(Key::BTN_LEFT, press),
                 key(Key::BTN_RIGHT, press),
                 rel(Rel::REL_X, 7),
                 rel(Rel::REL_WHEEL, n),
                 rel(Rel::REL_WHEEL_HI_RES, 120 * n),
-            ])?;
+            ];
+            if combined {
+                packet.extend([scan(4), key(Key::KEY_A, press), scan(5), key(Key::KEY_B, press)]);
+            }
+            source.emit(&packet)?;
+            // Change the bindings before release. Held controls retain the
+            // original forwarding decision, including opposite wheel signs.
+            let policy = if press == 1 { policy } else {
+                Policy { keys: [32, 0, 0, 0], mouse: 1 | 32, ..Default::default() }
+            };
             let start = Instant::now();
             let mut observed = Vec::new();
             while observed.last() != Some(&(EventType::SYNCHRONIZATION.0, 0, 0)) {
@@ -694,6 +716,11 @@ mod tests {
                 }
                 assert!(start.elapsed() < Duration::from_secs(2), "{observed:?}");
                 thread::sleep(Duration::from_millis(2));
+            }
+            if combined {
+                assert!(observed.contains(&(EventType::KEY.0, Key::KEY_B.0, press)));
+                assert!(!observed.iter().any(|e| e.0 == EventType::KEY.0 && e.1 == Key::KEY_A.0));
+                assert_eq!(shared.snapshot().unwrap()[0], if press == 1 { 48 } else { 0 });
             }
             assert!(observed.contains(&(EventType::KEY.0, Key::BTN_LEFT.0, press)));
             assert!(
@@ -712,6 +739,7 @@ mod tests {
             }
         }
         relay.remove(&mut input)?;
+        assert_eq!(shared.snapshot(), None);
         reader(&mut source)?.grab()?;
         Ok(())
     }

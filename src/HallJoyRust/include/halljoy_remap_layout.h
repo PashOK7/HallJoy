@@ -36,11 +36,11 @@ enum {
 typedef struct HallJoyRemapRect { int32_t left, top, right, bottom; } HallJoyRemapRect;
 typedef struct HallJoyRemapHeader {
     HallJoyRemapRect help, add_pad, add_midi, block_keys;
-    int32_t midi_title, midi_preset, midi_settings, midi_refresh, output_label, notes_label, range_label;
+    int32_t midi_title, midi_preset, midi_settings, midi_refresh, output_label, notes_label, range_label, pad_title;
 } HallJoyRemapHeader;
 typedef struct HallJoyRemapHeaderMeasurements {
     int32_t help_height, gamepad_button, midi_button, block_keys;
-    int32_t midi_title, midi_preset, midi_settings, midi_refresh, output_label, notes_label, range_label;
+    int32_t midi_title, midi_preset, midi_settings, midi_refresh, output_label, notes_label, range_label, pad_title;
 } HallJoyRemapHeaderMeasurements;
 typedef struct HallJoyRemapMidiRows {
     HallJoyRemapRect title, power, preset, settings, port_label, port, refresh, channel_label, channel, octave_label, octave;

@@ -31,7 +31,8 @@ resource_header = (HALL / "Resource.h").read_text(encoding="utf-8-sig")
 resource_script = (HALL / "HallJoy.rc").read_text(encoding="utf-16")
 project = (HALL / "HallJoy.vcxproj").read_text(encoding="utf-8-sig")
 runner = (ROOT / "tools" / "run_native_backend_checks.py").read_text(encoding="utf-8-sig")
-build = (ROOT / "tools" / "build.ps1").read_text(encoding="utf-8-sig")
+from windows_build_contract import desktop_pipeline
+build = desktop_pipeline()
 lock = json.loads((ROOT / "tools" / "dependency-lock.json").read_text(encoding="utf-8"))
 pinned_binary = ROOT / "src" / "HallJoyProject" / "third_party" / "ViGEmBus" / PINNED_NAME
 license_file = pinned_binary.parent / "LICENSE"

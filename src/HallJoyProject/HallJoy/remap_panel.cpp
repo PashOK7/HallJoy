@@ -98,7 +98,11 @@ static constexpr int REMAP_ID_MIDI_REFRESH = 1917;
 static constexpr int REMAP_ID_MIDI_SETTINGS = 1926;
 static constexpr int kMidiPaletteTop = 128;
 static constexpr int REMAP_MIDI_ICON_BASE = 4000;
+#if defined(HALLJOY_RUST_MAPPING)
+extern "C" uint16_t halljoy_midi_palette_code_v1(int32_t octave, uint32_t channel, uint32_t index);
+#else
 static constexpr int REMAP_MIDI_ICONS = 25;
+#endif
 static constexpr int kMidiPaletteRows = 3;
 #endif
 static constexpr int REMAP_ID_REMOVE_GAMEPAD_BASE = 3000;
@@ -145,7 +149,7 @@ static int S(HWND hwnd, int px) { return WinUtil_ScalePx(hwnd, px); }
 
 struct RemapTextRows {
     RECT help, addPad, addMidi, blockKeys;
-    int midiTitle, midiPreset, midiSettings, midiRefresh, outputLabel, notesLabel, rangeLabel;
+    int midiTitle, midiPreset, midiSettings, midiRefresh, outputLabel, notesLabel, rangeLabel, padTitle;
 };
 
 #if defined(HALLJOY_RUST_MAPPING)
@@ -171,6 +175,12 @@ static RemapTextRows Remap_TextRows(HWND window, int width = -1, bool reference 
     const CustomPageTextMetrics text(window);
     const int left = S(window, 12), right = std::max(left + 1, width - S(window, 24));
     const int available = right - left, gap = S(window, 10);
+    int padTitle = 0;
+    for (int pad = 1; pad <= REMAP_MAX_GAMEPADS; ++pad) {
+        wchar_t label[64]{};
+        swprintf_s(label, UiText(L"Gamepad %d"), pad);
+        padTitle = std::max(padTitle, text.Width(label));
+    }
     const int helpTop = S(window, 10);
     const int helpHeight = std::max(S(window, 66) - helpTop, text.WrappedHeight(RemapHelp(), available));
     const RECT help{left, helpTop, right, helpTop + helpHeight};
@@ -181,6 +191,7 @@ static RemapTextRows Remap_TextRows(HWND window, int width = -1, bool reference 
     if (!reference && g_rustRemapHeader) {
         HallJoyRemapHeaderMeasurements metrics{};
         metrics.help_height = helpHeight;
+        metrics.pad_title = padTitle;
         metrics.gamepad_button = std::max(text.Width(canAdd), text.Width(atCapacity));
         metrics.block_keys = text.Width(UiText(L"Block Bound Keys"));
 #ifndef HALLJOY_DISABLE_MIDI
@@ -200,7 +211,7 @@ static RemapTextRows Remap_TextRows(HWND window, int width = -1, bool reference 
         const auto rect = [](const HallJoyRemapRect& r) -> RECT { return {r.left, r.top, r.right, r.bottom}; };
         rows = {rect(header.help), rect(header.add_pad), rect(header.add_midi), rect(header.block_keys),
             header.midi_title, header.midi_preset, header.midi_settings, header.midi_refresh,
-            header.output_label, header.notes_label, header.range_label};
+            header.output_label, header.notes_label, header.range_label, header.pad_title};
         cachedWidth = width;
         cachedDpi = dpi;
         cachedLanguage = language;
@@ -209,6 +220,7 @@ static RemapTextRows Remap_TextRows(HWND window, int width = -1, bool reference 
 #endif
     RemapTextRows legacy{};
     legacy.help = help;
+    legacy.padTitle = padTitle;
     const int gamepadMin = std::max(text.Width(canAdd), text.Width(atCapacity)) + S(window, 20);
     int gamepadW = std::max(S(window, 210), gamepadMin);
     int midiW = 0;
@@ -1755,7 +1767,7 @@ static HallJoyRemapHeader Remap_RustHeader(HWND window, int width)
     const auto rect = [](const RECT& r) -> HallJoyRemapRect { return {r.left, r.top, r.right, r.bottom}; };
     return {rect(text.help), rect(text.addPad), rect(text.addMidi), rect(text.blockKeys),
         text.midiTitle, text.midiPreset, text.midiSettings, text.midiRefresh,
-        text.outputLabel, text.notesLabel, text.rangeLabel};
+        text.outputLabel, text.notesLabel, text.rangeLabel, text.padTitle};
 }
 
 static HallJoyRemapLayout Remap_Layout(HWND window, const RemapPanelState& st, int paintWidth = -1)
@@ -2123,6 +2135,13 @@ static void Remap_SyncMidi(HWND hWnd, RemapPanelState* st)
                 SetWindowSubclass(button, IconSubclassProc, 1, (DWORD_PTR)BindingAction_Midi(address));
                 st->midiIcons.push_back(button);
             };
+#if defined(HALLJOY_RUST_MAPPING)
+            for (uint32_t index = 0; ; ++index) {
+                const auto code = halljoy_midi_palette_code_v1(config->paletteOctave, config->paletteChannel, index);
+                if (!code) break;
+                appendIcon(code - 1);
+            }
+#else
             for (int local = 0; local < REMAP_MIDI_ICONS; ++local) {
                 const unsigned note = (config->paletteOctave + 1) * 12 + local;
                 if (note >= kNoteCount) break;
@@ -2131,6 +2150,7 @@ static void Remap_SyncMidi(HWND hWnd, RemapPanelState* st)
             appendIcon(kShiftBinding - 1);
             appendIcon(kControlBinding - 1);
             appendIcon(SustainBinding(config->paletteChannel) - 1);
+#endif
         }
     }
     if (config->enabled && (!st->displayedMidi || !st->displayedMidi->enabled ||
@@ -3649,7 +3669,8 @@ bool RemapPanel_TestRustLayout()
         for (const int width : {260, 360, 540, 780}) {
             const auto actual = Remap_TextRows(page, width);
             const auto expected = Remap_TextRows(page, width, true);
-            headerMatches &= EqualRect(&actual.help, &expected.help) &&
+            headerMatches &= actual.padTitle == expected.padTitle && actual.padTitle > 0 &&
+                EqualRect(&actual.help, &expected.help) &&
                 EqualRect(&actual.addPad, &expected.addPad) && EqualRect(&actual.addMidi, &expected.addMidi) &&
                 EqualRect(&actual.blockKeys, &expected.blockKeys);
 #ifndef HALLJOY_DISABLE_MIDI

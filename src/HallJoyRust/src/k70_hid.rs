@@ -32,7 +32,15 @@ fn exchange(
             io::ErrorKind::TimedOut,
             "K70 property reply timed out",
         )),
-        Some(PAYLOAD) if response[..4] == [0, 0, 2, 0] => Ok(Some(response)),
+        Some(PAYLOAD) if response[..4] == [0, 0, 2, 0] => {
+            if property == 0x41 {
+                let region = u32::from_le_bytes(response[4..8].try_into().unwrap());
+                if let Some(name) = crate::verified_layout::corsair(USB, region) {
+                    io.stage_layout(name, &[]);
+                }
+            }
+            Ok(Some(response))
+        }
         Some(_) => Err(error(
             io::ErrorKind::InvalidData,
             "invalid K70 property reply",

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import socket
 import time
 
@@ -100,8 +101,8 @@ def bootstrap_session(address: tuple[str, int], port: int) -> str:
     if " 200 " not in status:
         raise RuntimeError(f"session bootstrap returned {status}")
     cookie = headers.get("set-cookie", "").split(";", 1)[0]
-    if not cookie.startswith("HallJoySession=") or len(cookie) != 47:
-        raise RuntimeError("session bootstrap did not return a 128-bit cookie")
+    if not re.fullmatch(r"HallJoySession=(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{48})", cookie):
+        raise RuntimeError("session bootstrap did not return a 128- or 192-bit cookie")
     return cookie
 
 

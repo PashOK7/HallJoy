@@ -12,8 +12,153 @@ fn bad() -> io::Error {
         "Profile data changed or could not be verified",
     )
 }
+// Android forbids hard links for untrusted apps, even inside their own files/
+// directory. Use the same-directory no-replace rename when bionic exports it.
+// API 28/29 use an ordinary rename inside the private, exclusively locked store.
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+fn private_move(from: &Path, to: &Path, native: bool) -> io::Result<()> {
+    use std::ffi::{CString, c_char, c_int, c_uint, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::{Mutex, OnceLock};
+    type Rename = unsafe extern "C" fn(c_int, *const c_char, c_int, *const c_char, c_uint) -> c_int;
+    static RENAME: OnceLock<Option<Rename>> = OnceLock::new();
+    #[link(name = "dl")]
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    let rename = RENAME.get_or_init(|| {
+        // RTLD_DEFAULT is null on bionic LP64 and glibc. 32-bit bionic uses -1.
+        let handle = if cfg!(all(target_os = "android", target_pointer_width = "32")) {
+            usize::MAX as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        };
+        // SAFETY: the name is NUL terminated, the signature matches <stdio.h>,
+        // and libc remains loaded for the entire lifetime of this process.
+        let ptr = unsafe { dlsym(handle, c"renameat2".as_ptr()) };
+        (!ptr.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, Rename>(ptr) })
+    });
+    if let Some(rename) = rename.filter(|_| native) {
+        const AT_FDCWD: c_int = -100;
+        const RENAME_NOREPLACE: c_uint = 1;
+        let old = CString::new(from.as_os_str().as_bytes())?;
+        let new = CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: both paths and their terminating NULs live through the call.
+        if unsafe {
+            rename(
+                AT_FDCWD,
+                old.as_ptr(),
+                AT_FDCWD,
+                new.as_ptr(),
+                RENAME_NOREPLACE,
+            )
+        } == 0
+        {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        // Filesystem or kernel lacks no-replace. Never mask a denial or collision.
+        if !matches!(err.raw_os_error(), Some(22 | 38 | 95)) {
+            return Err(err);
+        }
+    }
+    // Only the app owns this directory. Serialize autosave workers with the UI.
+    // The Storage Access Framework never passes external files through this path.
+    static WRITER: Mutex<()> = Mutex::new(());
+    let _guard = WRITER.lock().map_err(|_| bad())?;
+    match to.symlink_metadata() {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
+        Err(err) => Err(err),
+    }
+}
+
+/// Preserve the existing Windows data hierarchy across an in-place upgrade.
+pub const PROFILES_DIR: &str = if cfg!(windows) { "GlobalProfiles" } else { "profiles" };
+pub const LAYOUTS_DIR: &str = if cfg!(windows) { "Layouts" } else { "layouts" };
+
+#[cfg(windows)]
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    // No-replace publication on NTFS and exFAT including portable USB volumes.
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(from: *const u16, to: *const u16) -> i32;
+    }
+    let wide = |p: &Path| -> io::Result<Vec<u16>> {
+        let mut value: Vec<_> = p.as_os_str().encode_wide().collect();
+        if value.contains(&0) { return Err(bad()); }
+        value.push(0);
+        Ok(value)
+    };
+    let (from, to) = (wide(from)?, wide(to)?);
+    // SAFETY: two live, NUL-terminated UTF-16 buffers, never retained.
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "android")]
+    return private_move(from, to, true);
+    #[cfg(not(target_os = "android"))]
+    {
+        fs::hard_link(from, to)?;
+        if let Err(error) = fs::remove_file(from) {
+            let _ = fs::remove_file(to);
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn private_profile_publication_preserves_concurrent_creates_and_broken_symlinks() {
+    for native in [true, false] {
+        let root = std::env::temp_dir().join(format!("hj-private-{}", stamp().unwrap()));
+        fs::create_dir(&root).unwrap();
+        let dst = root.join("имя.ini");
+        let a = root.join("first");
+        let b = root.join("second");
+        fs::write(&a, b"A").unwrap();
+        fs::write(&b, b"B").unwrap();
+        let (first, second) = std::thread::scope(|s| {
+            let t = s.spawn(|| private_move(&a, &dst, native));
+            let u = s.spawn(|| private_move(&b, &dst, native));
+            (t.join().unwrap(), u.join().unwrap())
+        });
+        let (loser, src, winner, remaining) = match (first, second) {
+            (Ok(()), Err(e)) => (e, b, b"A", b"B"),
+            (Err(e), Ok(())) => (e, a, b"B", b"A"),
+            _ => panic!("expected exactly one new file"),
+        };
+        assert_eq!(loser.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&dst).unwrap(), winner);
+        assert_eq!(fs::read(&src).unwrap(), remaining);
+        fs::remove_file(&dst).unwrap();
+        std::os::unix::fs::symlink("missing", &dst).unwrap();
+        assert_eq!(
+            private_move(&src, &dst, native).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert!(dst.is_symlink() && src.is_file());
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 pub fn publish(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
+    publish_checked(path, bytes, replace, |_| Ok(()))
+}
+
+/// The recovery path can verify its snapshot at both ends of a save.
+/// The check runs before each action, never before cleanup on an error.
+pub fn publish_checked(
+    path: &Path, bytes: &[u8], replace: bool, mut check: impl FnMut(SaveStep) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -37,6 +182,9 @@ pub fn publish(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
     let mut file = None;
     let mut error = None;
     let mut run = |step| -> io::Result<()> {
+        if step != SaveStep::Cleanup {
+            check(step)?;
+        }
         match step {
             SaveStep::Prepare => loop {
                 let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -72,26 +220,9 @@ pub fn publish(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
                     }
                     fs::rename(&stage, path)?;
                 } else {
-                    #[cfg(windows)]
-                    {
-                        // Same-volume, no-replace publication also works on exFAT.
-                        use std::os::windows::ffi::OsStrExt;
-                        #[link(name = "kernel32")]
-                        unsafe extern "system" {
-                            fn MoveFileW(from: *const u16, to: *const u16) -> i32;
-                        }
-                        let wide =
-                            |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-                        let from = wide(&stage);
-                        let to = wide(path);
-                        if to[..to.len() - 1].contains(&0) {
-                            return Err(bad());
-                        }
-                        if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
-                            return Err(io::Error::last_os_error());
-                        }
-                    }
-                    #[cfg(not(windows))]
+                    #[cfg(any(windows, unix))]
+                    move_new(&stage, path)?;
+                    #[cfg(not(any(windows, unix)))]
                     {
                         fs::hard_link(&stage, path)?;
                         let _ = fs::remove_file(&stage);
@@ -164,8 +295,8 @@ pub extern "C" fn halljoy_reset_move_v1(folder: bool, src: u32, dst: u32) -> i32
 const TARGETS: [(&str, bool); 8] = [
     ("settings.ini", false),
     ("bindings.ini", false),
-    ("profiles", true),
-    ("layouts", true),
+    (PROFILES_DIR, true),
+    (LAYOUTS_DIR, true),
     ("CurvePresets", true),
     ("settings.ini.pre-bundle.bak", false),
     ("settings.ini.bak", false),
@@ -293,12 +424,12 @@ fn reset_rolls_back_restarts_and_keeps_unrelated_files() {
     assert!(publish(&p, b"second", false).is_err());
     publish(&p, b"active", true).unwrap();
     fs::write(root.join("bindings.ini"), b"map").unwrap();
-    fs::create_dir(root.join("profiles")).unwrap();
-    fs::write(root.join("profiles/test.ini"), b"user").unwrap();
+    fs::create_dir(root.join(PROFILES_DIR)).unwrap();
+    fs::write(root.join(PROFILES_DIR).join("test.ini"), b"user").unwrap();
     fs::write(root.join("other"), b"kept").unwrap();
     request_reset(&root).unwrap();
     assert!(reset(&root, 3).is_err());
-    assert!(root.join("profiles/test.ini").exists());
+    assert!(root.join(PROFILES_DIR).join("test.ini").exists());
     assert_eq!(fs::read(&p).unwrap(), b"active");
     request_reset(&root).unwrap();
     let id = fs::read_to_string(root.join(".factory-reset")).unwrap();
@@ -308,7 +439,7 @@ fn reset_rolls_back_restarts_and_keeps_unrelated_files() {
     assert_eq!(apply_reset(&root).unwrap(), Some(backup.clone()));
     assert!(apply_reset(&root).unwrap().is_none());
     assert!(
-        backup.join("profiles/test.ini").exists() && root.join("other").exists() && !p.exists()
+        backup.join(PROFILES_DIR).join("test.ini").exists() && root.join("other").exists() && !p.exists()
     );
     assert_eq!(halljoy_reset_move_v1(false, 1, 1), -1);
     assert_eq!(halljoy_reset_move_v1(true, 4, 0), -1);

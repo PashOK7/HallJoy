@@ -28,10 +28,89 @@ pub enum ThresholdFinish {
 
 #[repr(C)]
 pub struct ThresholdLayout {
-    label: Rect,
-    slider: Rect,
-    toggle_row: Rect,
-    hint: Rect,
+    pub label: Rect,
+    pub slider: Rect,
+    pub toggle_row: Rect,
+    pub hint: Rect,
+}
+
+impl ThresholdLayout {
+    /// Move the shared section to the start of the available content.
+    /// Hosts measure the translated captions with their own font metrics.
+    pub fn local(mut self, width: i32) -> Self {
+        let x = self.label.left;
+        let y = self.label.top;
+        for r in [&mut self.label, &mut self.slider, &mut self.toggle_row, &mut self.hint] {
+            r.left -= x;
+            r.right = width.max(1);
+            r.top -= y;
+            r.bottom -= y;
+        }
+        self
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_config_threshold_fit_v1(
+    layout: &mut ThresholdLayout, right: i32, label_height: i32, hint_height: i32,
+) -> i32 {
+    let extra = (label_height - layout.label.height()).max(0);
+    layout.label.right = right;
+    layout.label.bottom += extra;
+    for r in [&mut layout.slider, &mut layout.toggle_row, &mut layout.hint] {
+        r.right = right;
+        r.top += extra;
+        r.bottom += extra;
+    }
+    let hint = (hint_height - layout.hint.height()).max(0);
+    layout.hint.bottom += hint;
+    extra + hint
+}
+
+pub const MIN: i32 = 1;
+pub const MAX: i32 = 1000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Setting {
+    pub ticks: i32,
+    pub individual: bool,
+}
+
+impl Setting {
+    pub fn read(doc: &crate::gamepad_profile::ProfileDocument, key: Option<u16>) -> Self {
+        let number = |section, field: &str, default| {
+            doc.get(section, field).and_then(|v| v.parse::<i32>().ok()).unwrap_or(default)
+        };
+        let local = key.filter(|&k| k != 0 && number("KeyDeadzone", &format!("{k}_ButtonUse"), 0) != 0);
+        let ticks = match local {
+            Some(k) => number("KeyDeadzone", &format!("{k}_ButtonThreshold"), 100),
+            None => number("Input", "ButtonPressThreshold", 100),
+        };
+        Self { ticks: ticks.clamp(MIN, MAX), individual: local.is_some() }
+    }
+
+    /// The absolute per-key threshold has no dependency on the curve override.
+    pub fn assign(doc: &mut crate::gamepad_profile::ProfileDocument, key: Option<u16>, ticks: i32) {
+        let ticks = ticks.clamp(MIN, MAX);
+        if let Some(k) = key.filter(|&k| k != 0) {
+            doc.set("KeyDeadzone", &format!("{k}_ButtonThreshold"), ticks);
+            doc.set("KeyDeadzone", &format!("{k}_ButtonUse"), 1);
+        } else {
+            doc.set("Input", "ButtonPressThreshold", ticks);
+        }
+    }
+
+    pub fn toggle(doc: &mut crate::gamepad_profile::ProfileDocument, key: u16, enabled: bool) {
+        if key == 0 { return; }
+        if enabled {
+            // Mirror the Windows toggle. Re-enabling starts from the current
+            // global value instead of reviving an obsolete local threshold.
+            let global = Self::read(doc, None);
+            Self::assign(doc, Some(key), global.ticks);
+        } else {
+            doc.set("KeyDeadzone", &format!("{key}_ButtonUse"), 0);
+        }
+    }
 }
 
 #[repr(C)]
@@ -141,6 +220,46 @@ pub extern "C" fn halljoy_config_threshold_finish(
 
 #[cfg(test)]
 mod tests {
+    use super::Setting as Control;
+    #[test]
+    fn threshold_toggle_and_drag_do_not_touch_curves_or_other_keys() {
+        use crate::gamepad_profile::ProfileDocument;
+        let mut d = ProfileDocument::default();
+        d.set("KeyDeadzone", "4_Use", 1);
+        Control::assign(&mut d, None, 435);
+        Control::assign(&mut d, Some(4), 2);
+        Control::assign(&mut d, Some(7), 552);
+        Control::toggle(&mut d, 4, false);
+        assert_eq!(Control::read(&d, Some(4)), Control { ticks: 435, individual: false });
+        assert_eq!(d.get("KeyDeadzone", "4_ButtonThreshold"), Some("2"));
+        Control::toggle(&mut d, 4, true);
+        assert_eq!(Control::read(&d, Some(4)), Control { ticks: 435, individual: true });
+        Control::toggle(&mut d, 4, false);
+        Control::assign(&mut d, Some(4), 0);
+        let d = ProfileDocument::parse(&d.serialize()).unwrap();
+        assert_eq!(Control::read(&d, Some(4)).ticks, 1);
+        assert_eq!(Control::read(&d, Some(7)).ticks, 552);
+        assert_eq!(Control::read(&d, None).ticks, 435);
+        assert!(d.keyboard_override(4));
+        assert!(!d.keyboard_override(7));
+    }
+
+    #[test]
+    fn narrow_caption_and_hint_extend_the_shared_section() {
+        for dpi in [96,120,144,192] {
+            let mut l = super::halljoy_config_threshold_layout(dpi, -160, 1).local(160);
+            let before = l.hint.bottom;
+            let h = l.label.height();
+            let hint = l.hint.height();
+            let extra = super::halljoy_config_threshold_fit_v1(&mut l, 160, h + 15, hint + 19);
+            assert_eq!(extra, 34);
+            assert_eq!(l.hint.bottom, before+34);
+            assert_eq!(l.label.top, 0);
+            assert!(l.label.bottom < l.slider.top && l.slider.bottom < l.toggle_row.top);
+            assert_eq!(l.slider.left, 0);
+            assert_eq!(l.slider.right, 160);
+        }
+    }
     use super::*;
 
     #[test]

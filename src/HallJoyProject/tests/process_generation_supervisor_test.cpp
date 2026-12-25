@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <cwchar>
 #include <string>
-#include <thread>
 
 #include "process_generation_supervisor.h"
 
@@ -327,17 +326,18 @@ SupervisionResult RunScenario(ProcessGenerationSupervisor& supervisor,
     request.policy.gracefulStopTimeoutMs = 80u;
     request.policy.hardReapTimeoutMs = 3000u;
 
-    std::thread stopThread;
     if (requestStop && !preSignalStop)
     {
-        stopThread = std::thread([event = fixture.supervisorStop] {
-            Sleep(60u);
-            SetEvent(event);
-        });
+        // These scenarios require the supervisor to observe readiness first.
+        // A timer started before process creation can stop a cold launch too early.
+        request.probeContext = &fixture;
+        request.probe = [](void* context, ChildObservation& observation) noexcept {
+            auto& current = *static_cast<Fixture*>(context);
+            if (!Probe(current.shared, observation)) return false;
+            return !observation.ready || SetEvent(current.supervisorStop) != FALSE;
+        };
     }
     const SupervisionResult result = supervisor.RunOne(request);
-    if (stopThread.joinable())
-        stopThread.join();
     assert(result.restartSafe);
     assert(result.processHandleProtected && result.jobHandleProtected);
     assert(result.processIdentityMatched && result.ownershipError == ERROR_SUCCESS);

@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$CandidatePath,
-    [Parameter(Mandatory = $true)][string]$TargetPath
+    [Parameter(Mandatory = $true)][string]$TargetPath,
+    [string]$ExpectedCandidateHash,
+    [string]$ExpectedTargetHash
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -13,7 +15,14 @@ if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or 
     throw 'Use a distinct candidate and a target inside the checkout.'
 }
 $hash = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
-if ((Test-Path -LiteralPath $target) -and (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq $hash) {
+if ($ExpectedCandidateHash -and $hash -ne $ExpectedCandidateHash) { throw 'Unverified candidate replacement stopped.' }
+function Get-InstalledHallJoyDigest {
+    if (Test-Path -LiteralPath $target) { return (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash }
+    return 'absent'
+}
+$before = Get-InstalledHallJoyDigest
+if ($ExpectedTargetHash -and $before -ne $ExpectedTargetHash) { throw 'Installed EXE changed during the build.' }
+if ($before -eq $hash) {
     Write-Output 'Candidate matches installed EXE; running HallJoy left untouched.'
     return
 }
@@ -30,8 +39,12 @@ try {
     Copy-Item -LiteralPath $candidate -Destination $pending
     if ((Get-FileHash -LiteralPath $pending -Algorithm SHA256).Hash -ne $hash) { throw 'Candidate copy hash mismatch.' }
     $state = & (Join-Path $PSScriptRoot 'close_project_halljoy.ps1') -TargetPath $target -InspectOnly
+    if ((Get-InstalledHallJoyDigest) -ne $before) { throw 'Installed EXE changed before shutdown.' }
     $shutdownAttempted = $true
     $null = & (Join-Path $PSScriptRoot 'close_project_halljoy.ps1') -TargetPath $target
+    if ((Get-InstalledHallJoyDigest) -ne $before -or (Get-FileHash -LiteralPath $pending -Algorithm SHA256).Hash -ne $hash) {
+        throw 'Replacement inputs changed while closing the previous window.'
+    }
     if (Test-Path -LiteralPath $target) {
         [IO.File]::Replace($pending, $target, $backup)
     } else {

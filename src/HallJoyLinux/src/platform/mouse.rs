@@ -1,12 +1,6 @@
 use std::{fs, os::fd::AsRawFd, path::Path};
 
 use evdev::{Device, EventSummary, KeyCode, RelativeAxisCode, SynchronizationCode};
-use halljoy_mapping::{
-    gamepad_profile::MouseValues,
-    mouse_speed::MouseSpeed,
-    mouse_wheel::Wheel,
-};
-
 use super::*;
 
 const BUTTONS: [KeyCode; 5] = [
@@ -17,25 +11,11 @@ const BUTTONS: [KeyCode; 5] = [
     KeyCode::BTN_EXTRA,
 ];
 
-pub use halljoy_mapping::settings_pages::Wheel as MouseSettings;
-
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct MouseMotion {
-    pub axes: [f32; 2],
-    pub graph: [f32; 3],
-}
-
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Sample {
-    bindings: Option<MouseValues>,
-    motion: MouseMotion,
-    denied: bool,
-    epoch: u32,
-    generation: u64,
-}
+include!("../../../HallJoyApp/src/platform/mouse_pipeline.rs");
 
 struct Mouse {
-    physical: bool,
+    physical: Option<PathBuf>,
+    keyboard: bool,
     relay: Option<filter::Relay>,
     retry: Option<Instant>,
     device: Device,
@@ -46,14 +26,23 @@ struct Mouse {
 
 impl Mouse {
     fn open(path: &Path) -> io::Result<Self> {
-        let device = Device::from_fd(fs::File::open(path)?.into())?;
+        use std::os::unix::fs::MetadataExt;
+        // An event number may have been reused between sysfs enumeration
+        // and open. Check the actual fd before considering exclusive access.
+        let fd = fs::File::open(path)?;
+        let id = fd.metadata()?.rdev();
+        let sys = fs::canonicalize(format!("/sys/dev/char/{}:{}", libc::major(id), libc::minor(id)))?;
+        if path.file_name() != sys.file_name() { return Err(io::ErrorKind::NotConnected.into()); }
+        let device = Device::from_fd(fd.into())?;
         device.set_nonblocking(true)?;
-        if filter::own_pointer(&device) { return Err(io::ErrorKind::Unsupported.into()); }
+        if filter::own_pointer(&device) || !filter::pointer_node(&device) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         let keys = device.get_key_state()?;
         Ok(Self {
+            keyboard: device.supported_keys().is_some_and(|keys| keys.contains(KeyCode::KEY_A)),
             device,
-            physical: path.file_name().and_then(|name| Path::new("/sys/class/input").join(name)
-                .canonicalize().ok()).is_some_and(|p| !p.starts_with("/sys/devices/virtual")),
+            physical: (!sys.starts_with("/sys/devices/virtual")).then_some(sys),
             relay: None,
             retry: None,
             buttons: BUTTONS.map(|key| keys.contains(key)),
@@ -62,14 +51,21 @@ impl Mouse {
         })
     }
 
+    fn paired(&self, roots: &[PathBuf]) -> bool {
+        self.keyboard && self.physical.as_ref().is_some_and(|path|
+            roots.iter().any(|root| path.starts_with(root)))
+    }
+
     fn read(
         &mut self,
         policy: filter::Policy,
+        paired: bool,
         focused: bool,
         mut motion: Option<&mut [i32; 2]>,
         mut report: impl FnMut([bool; 5], i32),
     ) -> io::Result<()> {
-        if !self.physical || policy.mouse == 0 {
+        let wanted = policy.mouse != 0 || (paired && policy.keyboard_enabled());
+        if self.physical.is_none() || (self.keyboard && !paired) || !wanted {
             self.retry = None;
             if let Some(relay) = self.relay.take() { relay.remove(&mut self.device)?; }
         } else if self.relay.is_none() && self.retry.is_none_or(|next| Instant::now() >= next) {
@@ -145,7 +141,7 @@ fn capability(path: &Path, bit: usize) -> bool {
         .is_some_and(|word| word & (1 << (bit % width)) != 0)
 }
 
-fn scan(devices: &mut BTreeMap<PathBuf, Mouse>) -> bool {
+fn scan(devices: &mut BTreeMap<PathBuf, Mouse>, pointer: bool, roots: &[PathBuf]) -> bool {
     let mut denied = false;
     for entry in fs::read_dir("/sys/class/input")
         .into_iter()
@@ -156,17 +152,23 @@ fn scan(devices: &mut BTreeMap<PathBuf, Mouse>) -> bool {
         if !name.to_string_lossy().starts_with("event") {
             continue;
         }
+        if !pointer && !entry.path().canonicalize().is_ok_and(|p|
+            roots.iter().any(|root| p.starts_with(root))) {
+            continue;
+        }
         let path = Path::new("/dev/input").join(name);
         let caps = entry.path().join("device/capabilities");
         if !devices.contains_key(&path)
             && capability(&caps.join("rel"), 0)
             && capability(&caps.join("rel"), 1)
-            && capability(&caps.join("key"), 0x110)
+            && capability(&caps.join("key"), KeyCode::BTN_LEFT.0.into())
+            && (pointer || capability(&caps.join("key"), KeyCode::KEY_A.0.into()))
         {
             match Mouse::open(&path) {
-                Ok(mouse) => {
+                Ok(mouse) if pointer || mouse.paired(roots) => {
                     devices.insert(path, mouse);
                 }
+                Ok(_) => {}
                 Err(error) => denied |= error.kind() == io::ErrorKind::PermissionDenied,
             }
         }
@@ -174,42 +176,7 @@ fn scan(devices: &mut BTreeMap<PathBuf, Mouse>) -> bool {
     denied
 }
 
-fn publish(output: &Output, sample: Sample) {
-    let context = with_mixer(output, |mixer| {
-        let state = mixer.desktop.as_mut().unwrap();
-        if sample.epoch != EPOCH.load(Relaxed) || sample.generation != state.mouse_generation {
-            return Ok(None);
-        }
-        let (bindings, motion) = if PAUSE.load(Relaxed) {
-            (None, MouseMotion::default())
-        } else {
-            (sample.bindings, sample.motion)
-        };
-        let visual_change = state.mouse_denied != sample.denied
-            || (state.mouse_motion_visible && state.mouse_motion != motion)
-            || (state.mouse_settings.visible
-                && state.mouse.map(|value| mixer.profile.mouse_preview(&value))
-                    != bindings.map(|value| mixer.profile.mouse_preview(&value)));
-        let context = if visual_change {
-            state.mouse_repaint.clone()
-        } else {
-            None
-        };
-        state.mouse_denied = sample.denied;
-        let output_changed = state.mouse != bindings || state.mouse_motion.axes != motion.axes;
-        state.mouse = bindings;
-        state.mouse_motion = motion;
-        if output_changed {
-            mixer.refresh()?;
-        }
-        Ok(context)
-    });
-    if let Ok(Some(context)) = context {
-        context.request_repaint();
-    }
-}
-
-pub(super) fn run(output: Output) {
+pub(super) fn run(output: Output, wake: input_wake::Wake) {
     let origin = Instant::now();
     let time = || origin.elapsed().as_micros() as u64;
     let mut scan_at = Instant::now();
@@ -219,12 +186,13 @@ pub(super) fn run(output: Output) {
     let mut denied = false;
     let mut epoch = EPOCH.load(Relaxed);
     let mut descriptors = Vec::new();
-    let mut generation = 0;
-    let mut motion = MouseMotion::default();
-    let mut speed: Option<MouseSpeed> = None;
-    let mut last_motion_tick = 0;
-    let mut counts = [0i32; 2];
+    let mut generation = Generation::default();
+    let mut movement = Motion::default();
     let mut last_sent = Sample::default();
+    let mut reports = Vec::new();
+    let mut roots = Vec::new();
+    let mut revision = None;
+    let mut pointer_enabled = false;
     let mut send = |sample| {
         if last_sent != sample {
             publish(&output, sample);
@@ -233,8 +201,15 @@ pub(super) fn run(output: Output) {
     };
 
     while !STOP.load(Relaxed) {
-        let Ok((settings, bound, stick, next_generation, policy, focused, last_error)) = with_mixer(&output, |mixer| {
+        let Ok((settings, bound, stick, next_generation, policy, keyboard, focused, last_error)) = with_mixer(&output, |mixer| {
             let state = mixer.desktop.as_ref().unwrap();
+            if revision != Some(state.input_revision) {
+                revision = Some(state.input_revision);
+                roots.clear();
+                roots.extend(mixer.inputs.iter().filter(|(_, input)| input.is_some())
+                    .map(|(root, _)| root.clone()));
+                scan_at = Instant::now();
+            }
             let needs_mouse = |profile: &GamepadProfile| {
                 profile.has_mouse_bindings() || profile.mouse_stick().is_some()
             };
@@ -248,11 +223,9 @@ pub(super) fn run(output: Output) {
                 bound,
                 mixer.profile.mouse_stick(),
                 state.mouse_generation,
-                if state.failure.is_some() || mixer.output_error.is_some()
-                    || state.pending.is_some() || mixer.pads.is_empty() {
-                    filter::Policy::default()
-                } else { state.filter },
-                state.filter_focus,
+                filter::Policy::active(mixer),
+                state.combined_input,
+                state.filter_focus || state.pending.is_some(),
                 state.mouse_filter_error,
             ))
         }) else {
@@ -260,15 +233,21 @@ pub(super) fn run(output: Output) {
         };
         let current_epoch = EPOCH.load(Relaxed);
         let paused = PAUSE.load(Relaxed);
-        let inactive = !settings.visible && !bound && stick.is_none();
-        if paused || current_epoch != epoch || generation != next_generation || stick.is_none() {
-            speed = None;
-            motion = MouseMotion::default();
-            counts = [0; 2];
-            last_motion_tick = 0;
-            generation = next_generation;
+        let pointer = settings.visible || bound || stick.is_some();
+        let inactive = !pointer && (!keyboard || roots.is_empty());
+        if pointer_enabled != pointer {
+            pointer_enabled = pointer;
+            scan_at = Instant::now();
+            wheel = Wheel::default();
+            if !pointer {
+                devices.retain(|_, mouse| mouse.paired(&roots));
+                buttons.retain(|path, _| devices.contains_key(path));
+                send(Sample { epoch: current_epoch, generation: next_generation, ..Sample::default() });
+            }
         }
+        generation.synchronize(next_generation, &mut movement, &mut wheel);
         if paused || inactive || current_epoch != epoch {
+            movement = Motion::default();
             if last_error {
                 let _ = with_mixer(&output, |mixer| {
                     mixer.desktop.as_mut().unwrap().mouse_filter_error = false;
@@ -285,17 +264,14 @@ pub(super) fn run(output: Output) {
             });
             scan_at = Instant::now();
             epoch = current_epoch;
-            if inactive {
-                thread::park();
-                continue;
-            }
-            if paused {
-                thread::park_timeout(Duration::from_millis(80));
+            if inactive || paused {
+                descriptors.clear();
+                wake.wait(&mut descriptors, if inactive { -1 } else { 80 });
                 continue;
             }
         }
         if Instant::now() >= scan_at {
-            denied = scan(&mut devices);
+            denied = scan(&mut devices, pointer, &roots);
             for (path, device) in &devices {
                 buttons.entry(path.clone()).or_insert(device.buttons);
             }
@@ -307,17 +283,23 @@ pub(super) fn run(output: Output) {
         };
         let before = devices.len();
         devices.retain(|path, mouse| {
-            let mut reports = Vec::new();
+            let paired = mouse.paired(&roots);
+            if !pointer && !paired {
+                buttons.remove(path);
+                return false;
+            }
+            reports.clear();
             if mouse
-                .read(policy, focused, stick.is_some().then_some(&mut counts), |pressed, delta| {
-                    reports.push((pressed, delta))
+                .read(policy, paired, focused, stick.is_some().then_some(&mut movement.counts), |pressed, delta| {
+                    if pointer { reports.push((pressed, delta)); }
+                    else { *buttons.get_mut(path).expect("known mouse") = pressed; }
                 })
                 .is_err()
             {
                 buttons.remove(path);
                 return false;
             }
-            for (pressed, delta) in reports {
+            for &(pressed, delta) in &reports {
                 *buttons.get_mut(path).expect("known mouse") = pressed;
                 wheel.scroll(
                     delta,
@@ -328,7 +310,7 @@ pub(super) fn run(output: Output) {
                 );
                 send(Sample {
                     bindings: Some(sample(&buttons, &mut wheel)),
-                    motion,
+                    motion: movement.motion,
                     denied,
                     epoch,
                     generation,
@@ -338,41 +320,23 @@ pub(super) fn run(output: Output) {
         });
         if before != devices.len() {
             wheel = Wheel::default();
-            motion = MouseMotion::default();
-            speed = None;
-            counts = [0; 2];
+            movement = Motion::default();
         }
-        let mut motion_active = false;
-        if let Some(settings) = stick {
-            let now = time();
-            if counts != [0; 2] || speed.as_ref().is_some_and(MouseSpeed::is_settling) {
-                let speed = speed.get_or_insert_with(MouseSpeed::default);
-                if !speed.is_settling() && now.saturating_sub(last_motion_tick) > 1000 {
-                    // Establish the idle baseline before applying the first report of a burst.
-                    speed.sample(now.saturating_sub(1000), [0; 2], settings.speed);
-                }
-                if now.saturating_sub(last_motion_tick) >= 1000 {
-                    let stick = speed.sample(now, std::mem::take(&mut counts), settings.speed);
-                    motion = MouseMotion {
-                        axes: [stick.x, stick.y],
-                        graph: speed.motion(),
-                    };
-                    last_motion_tick = now;
-                }
-                motion_active = counts != [0; 2] || speed.is_settling();
-            }
-        }
-        let failed = devices.values().any(|d| d.retry.is_some());
+        let motion_active = movement.sample(stick,time);
+        let failed = devices.values().any(|d| d.retry.is_some()
+            || (d.keyboard && policy.mouse != 0 && !d.paired(&roots)));
         if failed != last_error {
             let _ = with_mixer(&output, |mixer| {
-                mixer.desktop.as_mut().unwrap().mouse_filter_error = failed;
+                let state = mixer.desktop.as_mut().unwrap();
+                state.mouse_filter_error = failed;
+                state.invalidate();
                 Ok(())
             });
         }
         let values = sample(&buttons, &mut wheel);
         send(Sample {
-            bindings: (!devices.is_empty()).then_some(values),
-            motion,
+            bindings: (pointer && !devices.is_empty()).then_some(values),
+            motion: movement.motion,
             denied,
             epoch,
             generation,
@@ -385,19 +349,7 @@ pub(super) fn run(output: Output) {
             events: libc::POLLIN,
             revents: 0,
         }));
-        // SAFETY: the slice and all device descriptors stay valid for the duration of poll.
-        unsafe {
-            libc::poll(
-                descriptors.as_mut_ptr(),
-                descriptors.len() as libc::nfds_t,
-                if motion_active {
-                    1
-                } else if settling {
-                    5
-                } else {
-                    80
-                },
-            );
-        }
+        let timeout = if motion_active { 1 } else if settling { 5 } else { 80 };
+        wake.wait(&mut descriptors, timeout);
     }
 }

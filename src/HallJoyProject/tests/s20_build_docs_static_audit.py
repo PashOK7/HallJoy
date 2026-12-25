@@ -29,7 +29,8 @@ def main() -> int:
     project_path = HALL / "HallJoy.vcxproj"
     project = read(project_path)
     solution = read(PROJECT_ROOT / "HallJoy.sln")
-    build = read(ROOT / "tools" / "build.ps1")
+    from windows_build_contract import desktop_pipeline
+    build = desktop_pipeline()
     runner = read(ROOT / "tools" / "run_native_backend_checks.py")
     testing = read(ROOT / "docs" / "development" / "TESTING.md")
     readme = read(PROJECT_ROOT / "README.md")

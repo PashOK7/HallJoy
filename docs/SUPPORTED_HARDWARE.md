@@ -118,7 +118,7 @@ to synthesize analogue depth.
 | EPOMAKER (experimental, wired USB) | **HE80** | Exact HE80 device name and Sonix collection on `0C45:8092`. Native 82-key analog stream and automatic ANSI layout. HallJoy binds factory key positions. See [the HE80 evidence](current/EPOMAKER_HE80_2026-12-04.md). |
 | EPOMAKER (supported, wired USB) | **Magcore 87** | USB at 369B:00B0 with an automatic 88-position ANSI layout. The tester confirmed gameplay on Windows. Windows and Linux read individual 8-bit travel values from stock firmware in normal keyboard mode. The transport queries one key at a time. Firmware 1.17 was replayed in emulation and the tester's firmware version and update rate remain unknown. See [the Magcore 87 evidence](current/EPOMAKER_MAGCORE_87_2026-12-09.md). |
 | EPOMAKER (experimental, wired USB) | **G84 HE** | Two exact board revisions; native read-only depth snapshots,84 keys including Fn, automatic ANSI layout and base assignments. Default3.5mm scale; hardware/switch validation pending. |
-| Akko (experimental, wired USB) | **5075 V3 HE, board 2807 / 3151:502F** | Native RongYuan depth stream, 82-key ANSI auto-layout, and stock 3.5 mm reference. Physical validation and 2.4 GHz remain open. [Issue investigation](current/AKKO_5075_V3_HE_2026-12-05.md). |
+| Akko | **5075 V3 HE, board 2807** | Supported over USB 3151:502F. The tester confirmed automatic 82-key ANSI selection, smooth partial travel and independent releases on 1.7.0. Experimental 2.4 GHz on receiver 3151:5038 in 1.7.1 requires remote board 2807. Radio depth is unconfirmed. [Issue investigation](current/AKKO_5075_V3_HE_2026-12-05.md). |
 | Akko (experimental, wired USB) | **5087 V3 HE, board3131 / 3151:5029** | Read-only full-matrix E5/FE depth;87 keyboard positions including Fn, built-in ANSI auto-selection. Stock3.5mm normalization; exact target firmware and physical range/release validation pending. The calculator action is display-only. [Investigation](current/AKKO_5087_V3_HE_2026-11-13.md). |
 | MonsGeek (experimental, wired USB) | **M1 V5 HE** | Exact HE board admission; native read-only depth snapshots,82 keys including Fn, automatic ANSI layout and base assignments. Default3.6mm scale; hardware/switch validation pending. TMR and wireless receivers are not included. |
 | Irok | **MG75 Max**, **MG75 Pro (experimental)**, **NA87** | NA87 support added in 1.5.3, with tester feedback and logs. **NA87 Pro is a different model; exact JingTai V1 USB revisions now have local experimental support (see below).** MG75 Pro uses native SparkLink V1 travel reads with automatic layout and base-layer remaps; hardware testing is pending and an amber Discord testing notice is shown. |
@@ -137,6 +137,7 @@ to synthesize analogue depth.
 | MADLIONS (wired USB) | **MAD68 HE V2 Flagship** | Supported after tester confirmation (2026-09-30): analog, gameplay and Pause/Resume. Exact `373B:1125` on the Hex80-family `02 96 1C` travel buffer (firmware V103, 5x15 matrix, 68 keys including Fn), read-only; fixed 3.30 mm scale from firmware; automatic MAD68HE ANSI layout; no testing notice. Not the MAD 68 V2 Dual (`28E9:3265`). [Details](current/MAD68_HE_V2_FLAGSHIP_2026-09-30.md). |
 | SayoDevice | **O3C** | O3C depth is tested. Automatic layout always has three independent keys, labelled from device bindings or Key 1/2/3 if unavailable. Manual layout uses Z/X/C. New binding reads await device validation. Other SayoDevice models are unconfirmed. |
 | Royal Kludge (wired USB) | **RK68 HE** (`372E:10BF`) and **RK68 HE UK** (`372E:10C0`, ISO) | Same BY (hubx) platform and read-only addressed protocol as the IPI boards: exact UUID, live key map and device calibration are read at start; automatic ANSI/ISO layouts. RK68 HE firmware is not published: its key IDs come from the official RK web driver and equal the firmware ID tables of three published BY 68-key images. Supported after tester confirmation (2026-10-02: connected, 68 keys, 17,982 updates, 0 failures); no testing notice. The UK (ISO) unit shares the protocol and ships its own built-in layout. [Details](current/RK68HE_HUBX_2026-10-02.md) |
+| IPI / QBZ | **Cloud98** (wired USB, ANSI) | Supported since 1.7.1. Reads both halves of the JingTai V1 matrix and the factory map. Automatic 98-key layout. Board 12020303 hex reported 8,586 updates with zero read failures and full travel on S. Close the web driver before connecting. [Protocol and scope](current/IPI_CLOUD98_2026-12-17.md) |
 | IPI / QBZ | **QBZ75**, **Aurora 75**, **Aurora75 PRO**, **QBZ65**, **AURORA65**, **AURORA65W**, **RAIN65**, **flash68** | QBZ75 and its Aurora 75 protocol/layout alias are supported; physical evidence belongs to the QBZ75-compatible route. Other listed profiles have complete implementations with yellow notices; this does not claim individual hardware tests. AURORA65W receiver support is unverified. Plus variants are not included. |
 | Razer | **Huntsman V2 Analog**, **Huntsman Mini Analog**, **Huntsman V3 Pro**, **Huntsman V3 Pro Mini**, **Huntsman V3 Pro Tenkeyless** | — |
 | Keychron (experimental stock USB) | **K3 HE**, **Q1 HE 8K**, **Q3 HE 8K** (ANSI/ISO/JIS), **Q5 HE 8K**, **Q6 HE 8K** (ANSI) | Stock analog has passed software tests and awaits hardware testing. Expect a limited analog update rate because the firmware reports one key per request, with potentially slower updates when several keys are held. Existing FAR support is available when the firmware advertises it. [Stock compatibility scope](current/KEYCHRON_COMPOUND_LAYOUTS.md#stock-usb-implementation-2026-12-08) |
@@ -164,7 +165,7 @@ are implemented. No physical testing of these models is claimed.
 | Akko (experimental) | TAC75 HE (RongYuan) | Board 2782 on 3151:502D retains hardware testing. [Research](current/AKKO_TAC75_HE_BY_2026-11-24.md). |
 | GamaKay | TK75 TMR | 3590 ANSI and 3591 ISO. See above for 4226. [Revision notes](current/GAMAKAY_2026-10-23.md#tk75-tmr-ansi-board-4226) |
 | Keydous | NJ80-CP V3 HE, NJ81-CP V3 HE, NJ98-CP V4 HE | 3466, 3459, 3496 respectively |
-| MonsGeek | FUN60 Pro | 2600/2785/2304 |
+| MonsGeek | FUN60 Pro | USB Supported on 2600, 2785 and 2304. The experimental 2.4 GHz mode in 1.7.1 requires receiver `3151:5026` and remote board 2785 (61-key ANSI, factory mapping). [Wireless test](current/FUN60_PRO_2304_2026-10-07.md#wireless-trial-2026-12-22). |
 | MonsGeek | FUN68 HE | Wired ANSI 3151:5029, board 3091. The tester verified analog travel and release through the read-only snapshot backend. Automatic FUN68 HE ANSI layout. [Hardware evidence](current/FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md). |
 | Womier | SK75 TMR | 2518, 3804 |
 
@@ -223,6 +224,7 @@ See [implementation record](current/TARTARUS_PRO_INTEGRATION_2026-09-24.md).
 | IROK MG75 Pro | Separate native SparkLink V1 route, independent travel for 81 keys including Fn, automatic layout/base assignments, vendor 3.5 mm scale. Enabled with orange notice. | No physical tester result yet; not the MG75 Max V2 protocol. |
 | AULA HERO / WIN experimental families | Exact identity, automatic ANSI layout, live/base maps, analog bindings and virtual gamepad enabled. HERO uses addressed travel; WIN PRO/MAX and HERO PRO use the existing RM6x21 full capability proof. | Yellow notices cover remaining range/firmware nuances. No tester prerequisite. See the [2026-09-22 integration](current/AULA_EXPERIMENTAL_SUPPORT_SYNC_2026-09-22.md). |
 | [Dark Project ALU87B Gamma](current/DARK_PROJECT_ALU87B_GAMMA_2026-12-14.md) | Supported over wired USB 1CA4:0101, GK8440 board 02040101, automatic 87-key ANSI layout. | The original Windows build recorded about 65 complete updates per second on firmware 1.0.7 with simultaneous analog input and independent releases. The tester confirmed the optimized build works. Its update rate remains unmeasured. Firmware 1.0.6 verified by replay only. Close WEB LAB and the desktop configurator. |
+| [Dark Project Frame 83 Grim / Fable](current/DARK_PROJECT_FRAME83_2026-12-22.md) | No usable analog found on wired USB 0C45:80F4 with stock 1.19 or 1.21. | Only calibration queued sensor data in replay. It bypassed ordinary key processing and requested persistent writes on exit. |
 | GravaStar Mercury V75 / Pro / Lite | Legacy identities 1CA5:2201, 1CA5:2202, 1CA2:2201 plus board proof; 79-key geometry and session remaps. Owner confirms a user reported working support (2026-09-20). | The new confirmation does not identify every tested revision; do not extend it to all Pro/Lite/newer revisions. Earlier source/firmware evidence is retained. |
 
 ATTACK SHARK X65 Pro ordinary support was approved on 2026-09-21. The isolated
@@ -322,17 +324,24 @@ is supported over wired USB 19F5:9054 with passive A0 travel, per-report
 scaling and automatic 81-key ANSI layout selection. The issue reporter
 confirmed simultaneous keyboard and gamepad input in a Windows game.
 
-Experimental [Redragon Otiim Magnetic K729RGB-M](current/REDRAGON_OTIIM_K729_2026-12-14.md)
-uses passive USB travel on Windows and Linux. The first valid motion report
-selects ANSI (19F5:FB3A) or ABNT2 (19F5:FB52). Hardware testing is pending.
+[Redragon Otiim Magnetic K729RGB-M](current/REDRAGON_OTIIM_K729_2026-12-14.md)
+is supported over wired USB on Windows and Linux. The first valid travel event
+selects ANSI (19F5:FB3A) or ABNT2 (19F5:FB52). A Windows tester confirmed
+ANSI input. ABNT2 coverage is based on firmware 103 and protocol replay.
 Connect directly over USB and press a key to start. Ordinary keyboard input
 and the firmware are left unchanged.
 
-Experimental Redragon K617 HE wired input now uses the existing W669 transport,
-with exact manufacturer ANSI (7153USHEXYXCPARGB) and Brazilian
-(7153BRHEXYXCPARGB) identities and 61/63-position factory maps. Normal keymap
-reads, live independent travel events, firmware-reported range, start/stop and
-HallJoy bindings/gamepad output are enabled; hardware validation is pending.
+[Redragon Dharma K556RGB-M](current/REDRAGON_K556RGB_M_2026-12-22.md)
+is Supported over USB (2E3C:C365) with the 106-key ABNT2 layout.
+The local build received W669 travel, release and simultaneous input.
+This fix is included in 1.7.1.
+
+Experimental Redragon K617 HE (Fizz Magnetic) uses USB W669. Version 1.7.1
+recognizes the M and MP variants and selects ANSI (61 keys), ISO (62)
+or ABNT2 (63) on the first live event. Travel follows physical positions
+even if digital assignments are missing, remapped or disabled. The original
+1.7.0 release can miss newer revisions. Hardware validation is pending.
+[Revision and test details](current/REDRAGON_K617_HE_2026-12-22.md)
 
 Experimental Logitech G PRO X2 RAPID (`046D:C364`): HID++ feature `0x1B08` v2
 reports simultaneous key depths. The tester log verifies all 84 key IDs. The

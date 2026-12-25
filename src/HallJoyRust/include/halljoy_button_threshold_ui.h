@@ -43,6 +43,8 @@ typedef struct HallJoyThresholdPointer {
 } HallJoyThresholdPointer;
 
 HallJoyThresholdLayout halljoy_config_threshold_layout(uint32_t dpi, int32_t vertical_offset, uint32_t selected);
+int32_t halljoy_config_threshold_fit_v1(HallJoyThresholdLayout* layout, int32_t right,
+    int32_t label_height, int32_t hint_height);
 int32_t halljoy_config_threshold_section_height(uint32_t dpi, uint32_t selected);
 uint32_t halljoy_config_threshold_pointer(const HallJoyThresholdLayout* layout, const HallJoyThresholdRect* toggle,
     const HallJoyThresholdDrag* drag, const HallJoyThresholdPointer* input);

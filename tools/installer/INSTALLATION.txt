@@ -8,12 +8,12 @@ If ViGEmBus is missing, choose Install ViGEmBus inside HallJoy and approve its
 separate Windows administrator prompt. Setup does not install or remove drivers,
 start HallJoy, add startup tasks or contact the network.
 
-HallJoy uses supported keyboard key travel to emulate an Xbox controller.
+HallJoy uses key travel to emulate an Xbox controller. You can also enable
+MIDI and bind your mouse in the application.
 HallJoy may write local diagnostics and crash dumps. Review these before sharing.
 See PRIVACY_AND_SECURITY.txt for input access, local storage and permissions.
 
 User settings, profiles, layouts and curves stay in %LOCALAPPDATA%\HallJoy.
-The analog runtime cache is %LOCALAPPDATA%\HallJoy\Runtime\v<version>.
 The installer does not import portable profiles or create HallJoy.portable.
 Close HallJoy before upgrading, then run the newer installer in the same folder.
 An unrelated nonempty folder, including a portable copy, is not overwritten.

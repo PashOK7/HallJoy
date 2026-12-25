@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import re
 from pathlib import Path
 import select
 import socket
@@ -94,8 +95,8 @@ def bootstrap(address: tuple[str, int], port: int) -> str:
     if "access-control-allow-origin" in headers:
         raise RuntimeError("origin-less bootstrap unexpectedly emitted CORS access")
     cookie = headers.get("set-cookie", "").split(";", 1)[0]
-    if not cookie.startswith("HallJoySession=") or len(cookie) != 47:
-        raise RuntimeError("bootstrap did not issue a 128-bit session cookie")
+    if not re.fullmatch(r"HallJoySession=(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{48})", cookie):
+        raise RuntimeError("bootstrap did not issue a 128- or 192-bit session cookie")
     cookie_attributes = headers["set-cookie"].lower()
     if "httponly" not in cookie_attributes or "samesite=strict" not in cookie_attributes:
         raise RuntimeError("session cookie is missing HttpOnly or SameSite=Strict")
@@ -160,7 +161,7 @@ def run_origin_and_concurrency(address: tuple[str, int], port: int, deadline_ms:
     if "access-control-allow-origin" in headers:
         raise RuntimeError("unauthenticated origin-less state response emitted CORS access")
 
-    stale_cookie = "HallJoySession=" + "0" * 32
+    stale_cookie = cookie[:-1] + ("1" if cookie[-1] == "0" else "0")
     status, headers, _, _ = transact(
         address, request(port, "/state", stale_cookie, own_origin)
     )

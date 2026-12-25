@@ -4699,6 +4699,12 @@ static void Layout_UpdateHintText(LayoutPageState* st)
     }
 }
 
+static bool Layout_PositionsEditable(const LayoutPageState* st, const std::vector<int>& positions)
+{
+    return positions.size() == st->draftKeys.size() &&
+        std::all_of(positions.begin(), positions.end(), [](int x) { return x >= 0 && x <= 4000; });
+}
+
 static bool Layout_BakeUniformSpacingIntoDraft(LayoutPageState* st)
 {
     if (!st || !st->uniformSpacingEnabled) return false;
@@ -4706,12 +4712,14 @@ static bool Layout_BakeUniformSpacingIntoDraft(LayoutPageState* st)
 
     std::vector<int> displayX;
     Layout_BuildDisplayXMap(st, displayX);
-    if (displayX.size() < st->draftKeys.size()) return false;
+    // Keep all original manual positions if the auto layout cannot be
+    // represented. Clamping individual keys would stack them at the edge.
+    if (!Layout_PositionsEditable(st, displayX)) return false;
 
     bool changed = false;
     for (size_t i = 0; i < st->draftKeys.size(); ++i)
     {
-        int nx = std::clamp(displayX[i], 0, 4000);
+        const int nx = displayX[i];
         if (st->draftKeys[i].x != nx)
         {
             st->draftKeys[i].x = nx;
@@ -5070,7 +5078,7 @@ static void Layout_ApplyGeometryFromEdits(HWND hWnd, LayoutPageState* st, bool a
         {
             std::vector<int> displayX;
             Layout_BuildDisplayXMap(st, displayX);
-            if (displayX[st->selectedIdx] != v)
+            if (Layout_PositionsEditable(st, displayX) && displayX[st->selectedIdx] != v)
             {
                 if (st->uniformSpacingEnabled)
                 {
@@ -5328,6 +5336,9 @@ static void Layout_BuildDisplayXMap(const LayoutPageState* st, std::vector<int>&
 
     if (!st->uniformSpacingEnabled || n <= 0) return;
 
+#if defined(HALLJOY_RUST_MAPPING)
+    KeyboardLayout_DisplayX(st->draftKeys, st->uniformSpacingGap, outDisplayX);
+#else
     int kUniformGap = std::clamp(st->uniformSpacingGap, 0, 120);
     for (int row = 0; row <= 20; ++row)
     {
@@ -5355,6 +5366,7 @@ static void Layout_BuildDisplayXMap(const LayoutPageState* st, std::vector<int>&
             x += st->draftKeys[(size_t)id].w + kUniformGap;
         }
     }
+#endif
 }
 
 static void Layout_ComputeTransform(LayoutPageState* st, const RECT& canvas, const std::vector<int>* pDisplayX, float& scale, float& ox, float& oy)
@@ -5754,18 +5766,64 @@ static void Layout_DrawRulersAndGuides(HWND hWnd, HDC hdc, LayoutPageState* st)
 
 static void Layout_ApplyDrag(HWND hWnd, LayoutPageState* st, POINT point)
 {
-    if (!st || st->selectedIdx < 0) return;
+    if (!st || st->selectedIdx < 0 || static_cast<size_t>(st->selectedIdx) >= st->draftKeys.size()) return;
+#if defined(HALLJOY_RUST_MAPPING)
+    int displayedX = st->draftKeys[st->selectedIdx].x;
+#endif
     if (st->uniformSpacingEnabled) {
         std::vector<int> positions; Layout_BuildDisplayXMap(st, positions);
-        if (std::any_of(positions.begin(), positions.end(), [](int x) { return x < 0 || x > 4000; })) {
+        if (!Layout_PositionsEditable(st, positions)) {
             Layout_SetWindowTextIfChanged(st->lblHint,
                 UiText(L"Automatic spacing exceeds the editable range.\nReduce spacing before dragging keys."));
             return;
         }
+#if defined(HALLJOY_RUST_MAPPING)
+        displayedX = positions[st->selectedIdx];
+#endif
     }
     float scale, ox, oy;
     Layout_ComputeTransform(st, st->canvasRc, nullptr, scale, ox, oy);
     auto& key = st->draftKeys[st->selectedIdx];
+#if defined(HALLJOY_RUST_MAPPING)
+    using namespace halljoy::layout_editor;
+    HallJoyEditorGuide guides[64]{};
+    const auto count = std::min<size_t>(64, st->guides.size());
+    for (size_t i = 0; i < count; ++i)
+        guides[i] = {st->guides[i].vertical ? 0u : 1u, st->guides[i].coordinate};
+    const uint32_t flags = (st->preciseY ? HallJoyEditorExact : 0) |
+        (st->snap ? HallJoyEditorSnap : 0) |
+        ((GetKeyState(VK_MENU) & 0x8000) ? HallJoyEditorBypass : 0);
+    const auto origin = st->resizing ? st->resizeOrigin :
+        Geometry{displayedX, KeyboardLayout_KeyY(key), key.w, key.h};
+    const HallJoyEditorGeometry base{{origin.x, origin.y, origin.w, origin.h},
+        key.row, {key.notchW, key.notchY}};
+    const int edges = st->resizing ? st->resizeEdges : 0;
+    int x, y;
+    if (st->resizing) {
+        const int dx = (edges & (Left | Right)) ? (int)std::lround((point.x - st->resizeStart.x) / scale) : 0;
+        const int dy = (edges & (Top | Bottom)) ? (int)std::lround((point.y - st->resizeStart.y) / scale) : 0;
+        if (!dx && !dy && !st->dirty) return;
+        x = origin.x + ((edges & Right) ? origin.w : 0) + dx;
+        y = origin.y + ((edges & Bottom) ? origin.h : 0) + dy;
+    } else {
+        x = (int)std::lround((point.x - st->dragOffsetX - ox) / scale) - KEYBOARD_MARGIN_X;
+        y = (int)std::lround((point.y - st->dragOffsetY - oy) / scale) - KEYBOARD_MARGIN_Y;
+    }
+    const auto next = halljoy_editor_drag_v1(base, x, y, edges, flags, scale, guides, count);
+    if (displayedX == next.rect[0] && KeyboardLayout_KeyY(key) == next.rect[1] &&
+        key.w == next.rect[2] && key.h == next.rect[3] && key.row == next.row) return;
+    if (st->uniformSpacingEnabled) {
+        Layout_BakeUniformSpacingIntoDraft(st);
+        st->uniformSpacingEnabled = false;
+        Layout_UpdateUniformSpacingButton(st);
+    }
+    key.x = next.rect[0];
+    if (!st->resizing || (edges & Top)) key.y = st->preciseY || key.y >= 0 ? next.rect[1] : -1;
+    key.w = next.rect[2]; key.h = next.rect[3]; key.row = next.row;
+    st->dirty = true;
+    Layout_UpdateMetaControls(st);
+    InvalidateRect(hWnd, &st->canvasRc, FALSE);
+#else
     if (st->resizing)
     {
         using namespace halljoy::layout_editor;
@@ -5839,6 +5897,7 @@ static void Layout_ApplyDrag(HWND hWnd, LayoutPageState* st, POINT point)
     st->dirty = true;
     Layout_UpdateMetaControls(st);
     InvalidateRect(hWnd, &st->canvasRc, FALSE);
+#endif
 }
 
 static void Layout_Arrange(HWND hWnd, LayoutPageState* st)
@@ -6355,12 +6414,9 @@ LRESULT CALLBACK KeyboardSubpages_LayoutPageProc(HWND hWnd, UINT msg, WPARAM wPa
         }
         if (LOWORD(wParam) == ID_LAYOUT_UNIFORM_SPACING && HIWORD(wParam) == BN_CLICKED)
         {
-            if (st->uniformSpacingEnabled)
-            {
-                if (Layout_BakeUniformSpacingIntoDraft(st))
-                    Layout_RefreshSelection(hWnd, st);
-            }
+            if (st->uniformSpacingEnabled) Layout_BakeUniformSpacingIntoDraft(st);
             st->uniformSpacingEnabled = !st->uniformSpacingEnabled;
+            Layout_RefreshSelection(hWnd, st);
             Layout_UpdateUniformSpacingButton(st);
             Layout_UpdateHintText(st);
             Layout_UpdateMetaControls(st);
@@ -8463,17 +8519,33 @@ static bool Layout_NudgeSelectedKey(HWND hWnd, LayoutPageState* st, int dRow, in
     if (st->selectedIdx >= (int)st->draftKeys.size()) return false;
 
     KeyDef& k = st->draftKeys[st->selectedIdx];
+    int startX = k.x;
     if (dX && st->uniformSpacingEnabled)
     {
-        Layout_BakeUniformSpacingIntoDraft(st); st->uniformSpacingEnabled = false;
-        Layout_UpdateUniformSpacingButton(st);
+        std::vector<int> positions;
+        Layout_BuildDisplayXMap(st, positions);
+        if (!Layout_PositionsEditable(st, positions)) return false;
+        startX = positions[st->selectedIdx];
     }
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto next = halljoy_editor_nudge_v1(
+        {{startX, KeyboardLayout_KeyY(k), k.w, k.h}, k.row, {k.notchW, k.notchY}},
+        dRow, dX, dW, st->preciseY ? 1 : 0);
+    const int nextX = next.rect[0], nextY = next.rect[1], nextW = next.rect[2], nextRow = next.row;
+#else
     int nextRow = std::clamp(k.row + dRow, 0, 20);
     int nextY = dRow ? (st->preciseY ? std::clamp(KeyboardLayout_KeyY(k) + dRow, 0, 4000) : halljoy::layout_editor::RowY(k, nextRow)) : KeyboardLayout_KeyY(k);
-    int nextX = std::clamp(k.x + dX, 0, 4000);
+    int nextX = std::clamp(startX + dX, 0, 4000);
     int nextW = std::clamp(k.w + dW, KEYBOARD_KEY_MIN_DIM, KEYBOARD_KEY_MAX_DIM);
-    if (nextY == KeyboardLayout_KeyY(k) && nextX == k.x && nextW == k.w)
+#endif
+    if (nextY == KeyboardLayout_KeyY(k) && nextX == startX && nextW == k.w && nextRow == k.row)
         return false;
+    if (dX && st->uniformSpacingEnabled)
+    {
+        Layout_BakeUniformSpacingIntoDraft(st);
+        st->uniformSpacingEnabled = false;
+        Layout_UpdateUniformSpacingButton(st);
+    }
     if (dRow) { k.y = st->preciseY || k.y >= 0 ? nextY : -1; if (!st->preciseY) k.row = nextRow; }
     k.x = nextX;
     k.w = nextW;
@@ -12566,8 +12638,7 @@ static int Config_MeasurePrivilegeWarning(HWND window, int width)
 
 static void Config_FitLowerLabels(HWND window, int width, HallJoyConfigLowerLayout& layout)
 {
-    struct Widths { int snap, block, allow, priority, sensitivity, shortcut, clear, sparkMode, sparkRows; };
-    static Widths textWidths{};
+    static HallJoyConfigLabelWidths textWidths{};
     static auto cachedLanguage = halljoy::ui_language::Language::Count;
     static UINT cachedDpi{};
     const auto dpi = WinUtil_GetDpiForWindowCompat(window);
@@ -12579,80 +12650,14 @@ static void Config_FitLowerLabels(HWND window, int width, HallJoyConfigLowerLayo
             text.Width(UiText(L"Block Bound Keys")) + px(34),
             text.Width(UiText(L"Keep Alt and Tab unblocked")) + px(34),
             text.Width(UiText(L"Last Key Priority")) + px(34),
-            text.Width(UiText(L"Sensivity")), text.Width(UiText(L"Toggle shortcut")),
+            text.Width(UiText(L"Sensitivity")), text.Width(UiText(L"Toggle shortcut")),
             text.Width(UiText(L"Clear")) + px(18), text.Width(UiText(L"HE poll mode")),
             text.Width(UiText(L"Rows"))};
         cachedDpi = dpi;
         cachedLanguage = language;
     }
 
-    const int left = layout.snap.left;
-    const int right = std::max(left + 1, width - px(21));
-    const auto shift = [](HallJoyConfigLayoutRect& rect, int rise) { rect.top += rise; rect.bottom += rise; };
-    const auto placeX = [right](HallJoyConfigLayoutRect& rect, int x, int w) {
-        rect.left = std::min(x, right);
-        rect.right = std::min(x + w, right);
-    };
-    const int sliderW = px(96), chipW = px(68), gap = px(8);
-    const int labelW = std::max(px(72), textWidths.sensitivity + px(4));
-    const int fullSensitivity = labelW + sliderW + chipW + 2 * gap;
-    layout.priority.right = std::min(right, left + std::max(px(180), textWidths.priority));
-    int sensitivityLeft = layout.priority.right + px(14);
-    const bool sensitivityWrap = sensitivityLeft + fullSensitivity > right;
-    const int sensitivityRise = sensitivityWrap ? px(36) : 0;
-    if (sensitivityWrap) sensitivityLeft = left;
-    placeX(layout.sensitivity_label, sensitivityLeft, labelW);
-    placeX(layout.sensitivity_slider, layout.sensitivity_label.right + gap,
-        std::min(sliderW, std::max(0, right - layout.sensitivity_label.right - chipW - 2 * gap)));
-    placeX(layout.sensitivity_chip, layout.sensitivity_slider.right + gap, chipW);
-    for (auto* rect : {&layout.sensitivity_label, &layout.sensitivity_slider, &layout.sensitivity_chip})
-        shift(*rect, sensitivityRise);
-    for (auto* rect : {&layout.block, &layout.block_allow, &layout.shortcut_label, &layout.shortcut,
-            &layout.shortcut_clear, &layout.shortcut_error, &layout.block_rail, &layout.privilege,
-            &layout.spark_mode_label, &layout.spark_mode, &layout.spark_rows_label, &layout.spark_rows, &layout.status})
-        shift(*rect, sensitivityRise);
-    layout.snap.right = std::min(right, std::max(layout.snap.right, layout.snap.left + textWidths.snap));
-    layout.block.right = std::min(right, std::max(layout.block.right, layout.block.left + textWidths.block));
-    layout.block_allow.right = std::min(right, std::max(layout.block_allow.right, layout.block_allow.left + textWidths.allow));
-    layout.shortcut_error.right = layout.status.right = right;
-
-    if (layout.flags & HallJoyConfigBlockEnabled) {
-        const int groupLeft = layout.shortcut_label.left;
-        const int clearW = std::max(px(70), textWidths.clear);
-        const int shortcutLabelW = std::max(px(110), textWidths.shortcut + px(4));
-        const bool stacked = groupLeft + shortcutLabelW + gap + px(128) + gap + clearW > right;
-        const int rise = stacked ? px(34) : 0;
-        placeX(layout.shortcut_label, groupLeft, shortcutLabelW);
-        const int shortcutX = stacked ? groupLeft : layout.shortcut_label.right + gap;
-        const int clearX = std::min(shortcutX + px(210) + gap, right - clearW);
-        placeX(layout.shortcut, shortcutX, std::max(0, clearX - gap - shortcutX));
-        placeX(layout.shortcut_clear, std::max(shortcutX, clearX), clearW);
-        shift(layout.shortcut, rise);
-        shift(layout.shortcut_clear, rise);
-        layout.block_rail.bottom += rise;
-        layout.block_extent += rise;
-        for (auto* rect : {&layout.shortcut_error, &layout.privilege, &layout.spark_mode_label, &layout.spark_mode,
-                &layout.spark_rows_label, &layout.spark_rows, &layout.status})
-            shift(*rect, rise);
-    }
-
-    if (layout.flags & HallJoyConfigSparkVisible) {
-        const int modeLabelW = std::max(px(112), textWidths.sparkMode + px(4));
-        const int rowLabelW = std::max(px(72), textWidths.sparkRows + px(4));
-        const int modeW = px(188), rowsW = px(116);
-        const bool stacked = left + modeLabelW + modeW + rowLabelW + rowsW + 4 * gap > right;
-        placeX(layout.spark_mode_label, left, modeLabelW);
-        placeX(layout.spark_mode, layout.spark_mode_label.right + gap, modeW);
-        const int rowsX = stacked ? left : layout.spark_mode.right + 2 * gap;
-        placeX(layout.spark_rows_label, rowsX, rowLabelW);
-        placeX(layout.spark_rows, layout.spark_rows_label.right + gap, rowsW);
-        if (stacked) {
-            const int rise = px(38);
-            shift(layout.spark_rows_label, rise);
-            shift(layout.spark_rows, rise);
-            shift(layout.status, rise);
-        }
-    }
+    halljoy_config_fit_lower_v1(&layout, dpi, width, &textWidths);
 }
 
 static HallJoyConfigLowerLayout Config_ReadLowerLayout(HWND window, const ConfigPageState* st, bool spark)
@@ -13165,7 +13170,7 @@ static void Config_DrawPrimaryControls(HWND hWnd, HDC hdc, ConfigPageState* st)
     Config_DrawCustomToggle(hWnd, hdc, g, view(layout.priority), UiText(L"Last Key Priority"), Settings_GetLastKeyPriority(), true);
 
     RECT lr = view(layout.sensitivity_label);
-    CustomPage_DrawText(hdc, UiText(L"Sensivity"), lr, Settings_GetLastKeyPriority() ? UiTheme::Color_Text() : UiTheme::Color_TextMuted(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    CustomPage_DrawText(hdc, UiText(L"Sensitivity"), lr, Settings_GetLastKeyPriority() ? UiTheme::Color_Text() : UiTheme::Color_TextMuted(), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     int lkp = Config_LkpSensitivityToSlider(Settings_GetLastKeyPrioritySensitivity());
     CustomPage_DrawSlider(g, hWnd, view(layout.sensitivity_slider), 1, 100, lkp);
     wchar_t chip[32]{};
@@ -14663,7 +14668,7 @@ LRESULT CALLBACK KeyboardSubpages_ConfigPageProc(HWND hWnd, UINT msg, WPARAM wPa
             hWnd, (HMENU)(INT_PTR)ID_LAST_KEY_PRIORITY, hInst, nullptr);
         SendMessageW(st->chkLastKeyPriority, WM_SETFONT, (WPARAM)hFont, TRUE);
 
-        st->lblLastKeyPrioritySensitivity = UiCreateWindow(L"STATIC", L"Sensivity",
+        st->lblLastKeyPrioritySensitivity = UiCreateWindow(L"STATIC", L"Sensitivity",
             WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
             0, 0, 10, 10,
             hWnd, nullptr, hInst, nullptr);
@@ -15154,7 +15159,7 @@ static bool Config_TestLocalizedTextRows(HWND page, ConfigPageState* st)
                 upper.preset.right <= upper.reset.left && upper.reset.right <= S(page, width) - S(page, 21) &&
                 (wrapped ? upper.mode.bottom <= upper.preset.top : upper.mode.right <= upper.preset_label.left) &&
                 (width != 330 || wrapped);
-            ok &= fits(lower.sensitivity_label, L"Sensivity") && fits(lower.shortcut_label, L"Toggle shortcut") &&
+            ok &= fits(lower.sensitivity_label, L"Sensitivity") && fits(lower.shortcut_label, L"Toggle shortcut") &&
                 fits(lower.shortcut_clear, L"Clear", S(page, 10)) && fits(lower.spark_mode_label, L"HE poll mode") &&
                 fits(lower.spark_rows_label, L"Rows") && lower.spark_rows.right <= S(page, width) - S(page, 21) &&
                 lower.status.top >= lower.spark_rows.bottom;

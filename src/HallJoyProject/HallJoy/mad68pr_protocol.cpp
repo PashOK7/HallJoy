@@ -70,6 +70,9 @@ bool AnalogTransitionMatchesDigital(
     std::uint16_t rawAtEvent,
     std::uint16_t currentRaw) noexcept
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_mad68pr_edge_matches(expectedDown ? 1u : 0u, threshold, rawAtEvent, currentRaw) != 0;
+#else
     const std::uint16_t pressFloor = std::max<std::uint16_t>(16, threshold / 4);
     const std::uint16_t releaseCeiling = std::max<std::uint16_t>(32, threshold / 2);
     if (expectedDown)
@@ -80,6 +83,7 @@ bool AnalogTransitionMatchesDigital(
     }
     return currentRaw <= releaseCeiling ||
         static_cast<unsigned>(currentRaw) + 8u <= rawAtEvent;
+#endif
 }
 
 bool IsPostSweepAnalogProof(
@@ -87,6 +91,9 @@ bool IsPostSweepAnalogProof(
     std::uint16_t currentRaw,
     std::uint16_t threshold) noexcept
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    return halljoy_mad68pr_post_sweep(previousRaw, currentRaw, threshold) != 0;
+#else
     if (threshold == 0 || threshold > kAnalogFullScale ||
         previousRaw > kAnalogFullScale || currentRaw > kAnalogFullScale)
         return false;
@@ -99,6 +106,7 @@ bool IsPostSweepAnalogProof(
     const bool pressedAcrossThreshold = previousRaw < threshold && currentRaw >= threshold;
     const bool releasedAcrossThreshold = previousRaw >= threshold && currentRaw < threshold;
     return pressedAcrossThreshold || releasedAcrossThreshold;
+#endif
 }
 
 bool DecodeKeySample(const std::uint8_t* payload, std::size_t bytes, KeySample& out) noexcept

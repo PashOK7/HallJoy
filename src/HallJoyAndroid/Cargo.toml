@@ -1,0 +1,37 @@
+[package]
+name = "halljoy-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../HallJoyApp/build.rs"
+
+[lib]
+name = "halljoy"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "halljoy_checks"
+path = "tests/instrumentation/provider.rs"
+crate-type = ["cdylib"]
+
+[features]
+default = ["desktop"]
+desktop = []
+
+[dependencies]
+halljoy-mapping = { path = "../HallJoyRust", features = ["portable-hid-catalog"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ab_glyph = "=0.2.32"
+android-activity = { version = "=0.6.1", features = ["native-activity"] }
+egui = { version = "=0.33.3", features = ["default_fonts"] }
+egui_glow = "=0.33.3"
+jni = "=0.22.4"
+libc = "=0.2.191"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Run the production USB host implementation against a Linux dummy UDC.
+libc = "=0.2.191"
+
+[profile.release]
+strip = "debuginfo"

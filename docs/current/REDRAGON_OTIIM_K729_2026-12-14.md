@@ -1,5 +1,43 @@
 # Redragon Otiim Magnetic K729RGB-M, 2026-12-14
 
+## Wired USB support decision, 2026-12-17
+
+The Windows 1.6.19.1 test report at 2026-12-17T08:41:55Z has 189575 bytes,
+SHA-256 bf87c48597601fea0a444a5b84a3770ca3249a71721ba335796d3aece5207565.
+Two local downloads are identical and count as one session. The tester
+reported correct detection and key operation. In-game testing is pending.
+
+All three inventories show one 19F5:FB3A K729RGB-M with the expected MI_01.
+Stage 4 error 1460 occurred once during initial passive proof. The prepared
+reader stayed open (proven_hid_stream.h). First travel arrived at 884515 ms,
+4422 ms after session start. This is time until first observed input, not a
+latency measurement. Subsequent snapshots show 87 mapped keys, generation 1,
+275, 481, 538 and 538 updates, zero stream failures. Trace records show
+variable depth on W, A, S, D and both stick axes returning to neutral.
+No simultaneous nonzero X and Y in this trace. The report does not measure
+all 87 keys individually, a chord, end-to-end delay or an in-game result.
+
+Supported for the wired K729RGB-M. The physical report covers ANSI FB3A.
+ABNT2 FB52 is covered by the matching firmware 103 descriptor, sensor map,
+A0 writer and independent replay for its 89 keys. No physical ABNT2 run is
+claimed. Both routes use the same read-only decoder and ship distinct presets.
+Keep unrelated Redragon models and USB update identifiers outside this change.
+The following sections preserve the original implementation history.
+
+## Promotion and build verification, 2026-12-17
+
+After layout and detection checks, Main!B691:C691 retained Redragon
+Otiim Magnetic K729RGB-M and changed the status from
+`Implemented; awaiting hardware testing` to `Supported`. Readback verified
+the status, green fill, validation and neighboring rows. Supported layout
+audit covered 110 rows. The Otiim replay passed four positive and nine
+negative cases. Production-linked profiles passed.
+
+Windows 1.7.0.0, build_release.ps1 -RunNativeChecks, installed SHA-256
+`f04414fbb7a5b838c9cd103061f5264c416dcd2559bc0301c675a132ba8b37cb`.
+The build returned zero before the resource limit changes. A separate Windows
+GDI exit crash during the Rust UI check is recorded in development/TESTING.md.
+
 ## Intake
 
 1.6.16.0, UTC 2026-12-13T23:49:07Z, 210938 bytes, SHA-256

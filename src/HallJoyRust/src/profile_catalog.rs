@@ -64,7 +64,7 @@ impl Rule {
     }
 }
 fn same(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b) || (!a.is_ascii() && a.to_lowercase() == b.to_lowercase())
+    a.eq_ignore_ascii_case(b) || ((!a.is_ascii() || !b.is_ascii()) && a.to_lowercase() == b.to_lowercase())
 }
 fn number(doc: &Doc, section: &str, key: &str, max: u32, required: bool) -> io::Result<u32> {
     let raw = doc.get(section, key).unwrap_or_default();

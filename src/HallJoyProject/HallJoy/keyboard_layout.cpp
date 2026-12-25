@@ -926,6 +926,9 @@ namespace
 
     static void BuildUniformDisplayX(const std::vector<KeyDef>& keys, int gap, std::vector<int>& outX)
     {
+#if defined(HALLJOY_RUST_MAPPING)
+        KeyboardLayout_DisplayX(keys, gap, outX);
+#else
         outX.resize(keys.size());
         for (size_t i = 0; i < keys.size(); ++i)
             outX[i] = keys[i].x;
@@ -954,6 +957,7 @@ namespace
                 x += keys[(size_t)id].w + gap;
             }
         }
+#endif
     }
 
     static void RefreshOverlaySnapshot()

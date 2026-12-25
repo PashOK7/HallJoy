@@ -6,7 +6,7 @@ use crate::{
     steelseries::{legacy, session},
 };
 
-include!(concat!(env!("OUT_DIR"), "/apex_factory.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/apex_factory.rs"));
 
 pub const VENDOR: u16 = 0x1038;
 pub const COLLECTION: u32 = 0xffc0_0001;
@@ -26,6 +26,9 @@ pub enum Model {
 }
 
 impl Model {
+    pub fn from_usb(id:(u16,u16))->Option<Self>{
+        if id.0==VENDOR{Self::from_product(id.1)}else{None}
+    }
     pub fn from_product(product: u16) -> Option<Self> {
         match product {
             0x1610 | 0x1614 | 0x1640 => Some(Self::Legacy),
@@ -66,6 +69,10 @@ impl Model {
         let port = &mut Adapter {
             io,
             publisher: &mut publisher,
+            model: self,
+            first: true,
+            aliases: None,
+            physical: false,
         };
         let result = match self {
             Self::Legacy => legacy::run(port, &FACTORY),
@@ -111,6 +118,10 @@ fn exchange_filtered(
 struct Adapter<'a, T, F> {
     io: &'a mut T,
     publisher: &'a mut Publisher<F>,
+    model: Model,
+    first: bool,
+    aliases: Option<[session::Mapping; SLOTS]>,
+    physical: bool,
 }
 impl<T: Transport, F: FnMut(&Depths) -> io::Result<()>> legacy::Port for Adapter<'_, T, F> {
     fn exchange(&mut self, command: Report) -> io::Result<Option<Report>> {
@@ -157,13 +168,37 @@ impl<T: Transport, F: FnMut(&Depths) -> io::Result<()>> session::Port for Adapte
         if self.io.cancelled() {
             return Ok(false);
         }
+        if self.first || frame.aliases != self.aliases.as_ref() {
+            let product = match (self.model, frame.layout) {
+                (Model::TklGen3, 0) => "APEXPROTKLGEN3-1038-1642-ANSI",
+                (Model::TklGen3, 1) => "APEXPROTKLGEN3-1038-1642-ISO",
+                (Model::TklGen3, 2) => "APEXPROTKLGEN3-1038-1642-JIS",
+                (Model::MiniUsb | Model::MiniRadio, 0) => "APEXPROMINIWIRELESS-1038-1626-ANSI",
+                _ => "",
+            };
+            if let Some(preset) = crate::verified_layout::find("steelseries-apex", product) {
+                let mut pairs = [(0, 0); SLOTS];
+                let mut n = 0;
+                for (i, &key) in frame.keys.iter().enumerate() {
+                    if key != 0 {
+                        pairs[n] = (key, frame.aliases.map_or(key, |map| map[i].assigned));
+                        n += 1;
+                    }
+                }
+                self.physical = self.io.stage_layout(preset, &pairs[..n]);
+                // A rebind changes the host output even if the key hasn't moved.
+                self.publisher.previous = None;
+            }
+            self.aliases = frame.aliases.copied();
+            self.first = false;
+        }
         let values = frame.depths();
         let inputs = frame
             .keys
             .iter()
             .enumerate()
             .flat_map(|(i, &key)| {
-                let alias = frame.aliases.map_or(0, |map| map[i].assigned);
+                let alias = if self.physical { 0 } else { frame.aliases.map_or(0, |map| map[i].assigned) };
                 [(key, values[i]), (alias, values[i])]
             })
             .filter(|&(key, _)| key != 0);

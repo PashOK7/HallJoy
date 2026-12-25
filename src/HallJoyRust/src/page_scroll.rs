@@ -258,6 +258,15 @@ impl PageScroll {
         }
     }
 
+    /// Track a finger one-to-one. Wheel inertia must not pull the page back
+    /// after a direction change or after the last contact leaves the screen.
+    pub fn pan(&mut self, distance: i32) {
+        if distance != 0 && !self.captured() {
+            self.shown = self.shown.saturating_add(distance).clamp(0, self.limit);
+            self.stop();
+        }
+    }
+
     pub fn layout(&mut self, client: Rect, content_height: i32, dpi: u32) -> Geometry {
         let mut view = Viewport { client, content_height, offset: self.shown, dpi };
         let limit = view.max_offset();
@@ -296,6 +305,22 @@ impl PageScroll {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pan_cancels_wheel_motion_and_tracks_both_limits() {
+        let mut page = PageScroll::default();
+        page.layout(Rect::new(0, 0, 300, 240), 920, 160);
+        page.wheel(190, 1.);
+        let y = page.offset(1.02);
+        assert!(y > 8 && y < 190);
+        page.pan(-8);
+        assert_eq!(page.offset(1.3), y - 8);
+        assert!(!page.moving());
+        page.pan(i32::MAX);
+        assert_eq!(page.offset(1.31), 680);
+        page.pan(i32::MIN);
+        assert_eq!(page.offset(1.32), 0);
+    }
+
     #[test]
     fn desktop_wheel_reverses_and_resize_releases_capture() {
         let mut page = PageScroll::default();

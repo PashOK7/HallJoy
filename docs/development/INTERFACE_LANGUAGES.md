@@ -2,16 +2,32 @@
 
 Open **Global settings → Language** to select a language for the whole
 application. On first launch or upgrade with no saved language, the shared
-Rust selector uses the Windows user interface language or Linux message
-locale. On Linux, LC_ALL takes priority over LC_MESSAGES and LANG. LANGUAGE
+Rust selector reads the Windows user interface language, Linux message
+locale, the macOS preferred language list or the Android application
+[locale list](https://developer.android.com/reference/android/content/res/Configuration#getLocales()).
+Keep ordered alternatives, script and region in the mobile tags.
+On Linux, LC_ALL takes priority over LC_MESSAGES and LANG. LANGUAGE
 can supply an ordered list of alternatives. Unsupported locales and unknown
 language codes fall back to English. A saved selection, including English,
 takes precedence over subsequent system changes. Simplified Chinese is
 selected for Hans, CN and SG. Traditional Chinese has no catalog entry.
 
-The Linux build compiles the nine columns of the same UTF-8 catalog used by
-Windows. It uses that catalog for tabs and common page controls. Some
-diagnostics and editor messages are still specific to the Linux host.
+The Linux, macOS and Android builds compile the same nine columns of the
+UTF-8 catalog as Windows. A worker discovers system fonts and keeps a single
+copy of each selected collection. The active language selects its regional
+face first. If it lacks one of the other scripts the selector keeps an
+additional face so the other language names can still appear. The shared
+desktop window applies a language change without a new font search.
+
+On Linux the optional test installed_noto_collection requires Fontconfig,
+a single Noto Sans CJK Regular collection covering all three regions and
+HALLJOY_FONT_CHECK=1. It checks the font selected by egui after switching
+from Japanese to Korean, Simplified Chinese and back to Japanese.
+
+The shared catalog also covers the portable layout picker,
+replacement and reload prompts, shortcut feedback, layout detection,
+profile and curve preset errors. Operating system errors and technical
+protocol diagnostics can still appear in the original language.
 
 | Language shown in the dropdown | Settings code |
 | --- | --- |

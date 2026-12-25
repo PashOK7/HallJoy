@@ -1,13 +1,13 @@
 # HallJoy — действующий контекст владельца
 
-[Аудит сохранности исправлений](LOST_FIXES_AUDIT_2026-11-17.md), 2026-11-17.
-[Полная история решений](../archive/OWNER_CONTEXT_BEFORE_CODEX_2026-10-31.md)
-читается по теме. Решения действуют и важнее старых аудитов. Уточнять лишь при новых противоречиях.
+[Аудит исправлений](LOST_FIXES_AUDIT_2026-11-17.md).
+[Решения](../archive/OWNER_CONTEXT_BEFORE_CODEX_2026-10-31.md) важнее старых аудитов. Уточнять лишь новые противоречия.
 
-## Работа и безопасность файлов
+## Работа с файлами
 
 - Корень `HallJoy-main/` без `.git`. Читать оба AGENTS.md. Публикация через отдельный очищенный клон. Не делать `git init`.
-- [Сборка Rust](RUST_MIGRATION_STAGE1_2026-12-02.md) без UAP. [План](../development/RUST_MIGRATION_PLAN.md): Windows и Linux с нативным HID.
+- [Windows и Linux](SHARED_APP_2026-12-20.md) на общих HallJoyApp и HallJoyRust. HID без UAP. C++ — эталон. [План](../development/RUST_MIGRATION_PLAN.md).
+- Подписи как в Windows. Segoe UI, при отсутствии — Selawik.
 - Общение с владельцем на русском. Обычный UI, логи, сообщения, комментарии кода,
   пользовательский README и патчноуты на английском. Исторические scoped исключения
   диагностических заголовков не расширять на обычное приложение.
@@ -15,7 +15,7 @@
   цели, не затирать чужие изменения. Перед широкими правками — проверенный бекап
   с путями, SHA-256 и способом отката. Не удалять рабочие сборки, уникальные captures
   и бекапы по возрасту. Соблюдать [структуру проекта](PROJECT_LAYOUT.md).
-- Владелец разрешил визуально сравнивать Windows и Linux. PASS не заменяет тест железа и замер FPS.
+- Разрешено визуальное сравнение Windows и Linux. PASS не заменяет тест железа и замер FPS.
 - Главное окно не управляется игровыми нажатиями, кроме назначенных биндов,
   захвата и ввода в открытые мышью поля. Редактор имеет отдельную политику:
   [MAIN_WINDOW_KEYBOARD_POLICY](MAIN_WINDOW_KEYBOARD_POLICY.md).
@@ -118,9 +118,10 @@
 ## Текущий baseline и отложенные направления
 
 Публикация по локальной записи: [1.7.0](RELEASE_1.7.0_PUBLICATION_2026-12-16.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
-2026-12-16 [1.7.0](RELEASE_1.7.0_PUBLICATION_2026-12-16.md): published; EXE 4c7e0896; CPU90%.
 [CritHit C-LAVA 81 PRO](CRITHIT_C_LAVA_81_PRO_2026-12-16.md) USB 19F5:9054 Supported, подтверждена в игре.
-1.7 includes [Ctrl groups](AXIS_MULTIKEY_2026-10-09.md) from #18. Leave #15, #17 and #18 open.
+[Версии](../releases/README.md#versioning-and-roadmap) 1.7.x — клавиатуры и исправления. 1.8 — Linux. 1.9 — скорость и размер без потери функций.
+2026-12-25 [1.7.1 prep](RELEASE_1.7.1_PREP_2026-12-25.md) Windows Rust, только локально.
+PR #15, #17, #18 closed. [Ctrl groups](AXIS_MULTIKEY_2026-10-09.md) adapted from #18.
 
 K4 HJO — нативный Rust и onboard. [История маршрутов](K4_UAP_MODE_2026-12-02.md).
 Встроенный pad исчезает вне HallJoy. Постоянный pad не согласован.
@@ -150,7 +151,7 @@ Wired ANSI 1.19.7. Обратный отклик после кривой; Roblox
 [CORSAIR VANGUARD PRO 96](CORSAIR_VANGUARD_PRO96_2026-11-02.md): limited stock
 2.8.171 USB 1B1C:2B0E, C6/C7, ANSI/ISO/JIS. BR исключён. Закрывать SESSION
 после чтения. 004B, calibration-start и запись конфигурации исключены.
-Log23 подтвердил ISO и сохранённую калибровку. Функциональный ретест pending, C183 yellow.
+Log23 подтвердил ISO и сохранённую калибровку. Функциональный ретест pending, yellow.
 
 [ZENITH PRO](RAMPAGE_ZENITH_PRO_2026-11-05.md): USB board 2310 Supported,
 board 2466 ждёт проверки.
@@ -175,16 +176,16 @@ and no manual calibration. Depth scale remains provisional; Main!C61 yellow.
 
 [Akko 5087 V3 HE](AKKO_5087_V3_HE_2026-11-13.md): Experimental, exact 3131/3151:5029, read-only E5/FE, ANSI auto. Image replay PASS, hardware pending. C35 yellow.
 [Akko 5075 V5 HE](AKKO_5075_V5_HE_2026-11-24.md): USB HE-B board 3951 Supported. Boards 3779, 3964 and 4060 Experimental.
-2026-11-16 [F75 HE](AULA_F75_HE_2026-11-13.md): red; stock trials off, research retained; Sheet C134 verified.
-[Akko MOD007 V5 HE](AKKO_MOD007_V5_HE_2026-11-16.md): log63 analog confirmed; E5 fix/retest pending; C38 yellow.
+2026-11-16 [F75 HE](AULA_F75_HE_2026-11-13.md): red; stock trials off, research retained.
+[Akko MOD007 V5 HE](AKKO_MOD007_V5_HE_2026-11-16.md): log63 analog confirmed; E5 fix/retest pending; yellow.
 2026-11-14 [BOOM68-USB](BOOM68_USB_2026-11-14.md): Supported USB stock1.10 ANSI.
 Tester confirmed. Log shows67 channels,9 exercised/9 released,3 simultaneous.
-Sheet Main!C482 green. Trial notice retained for the alternate status getter.
+Trial notice retained for the alternate status getter.
 2026-11-14 [MCHOSE GT75](MCHOSE_GT75_2026-11-14.md): USB 3837:302D V108,
 81 depths and ANSI auto-layout. LIMITED_ONLY, preserve pre-enabled debug
-mode and restore only owned changes. Main!C548 yellow, tester log pending.
+mode and restore only owned changes. Yellow, tester log pending.
 [UI](GAMEPAD_BINDING_CURVES_2026-11-16.md):HJP4 flashed.
-[HE108](HE108_RESTART_LOG62_2026-11-17.md):19 PASS; C264 green11-17.
+[HE108](HE108_RESTART_LOG62_2026-11-17.md):19 PASS; green11-17.
 
 [MG75S HE](MONSGEEK_MG75S_HE_2026-11-17.md): log30: 1674/5009 RF2.00 Supported; 4035 Experimental.
 
@@ -197,17 +198,23 @@ mode and restore only owned changes. Main!C548 yellow, tester log pending.
 [FUN68 / AK980](FUN68_HE_AK980_MAX_TESTER_LOGS_2026-11-24.md): 3091 Supported; 2811 yellow; 8043 incomplete.
 
 2026-12-05 [AULA WIN68 Standard](../protocols/AULA_WIN60HE_STANDARD_PROTOCOL.md):
-`2E3C:C365` USB SI2828 ANSI Supported. Sheet C156 verified green.
+`2E3C:C365` USB SI2828 ANSI Supported.
 
-[Akko MOD68](AKKO_MOD68_3163_2026-12-02.md): 3163 USB ANSI Supported, Main!C43 green.
+[Akko MOD68](AKKO_MOD68_3163_2026-12-02.md): 3163 USB ANSI Supported
 
 [K3 HE и Q HE 8K](KEYCHRON_COMPOUND_LAYOUTS.md): Experimental, low quality expected.
 
-2026-12-02 [1.6.19](RELEASE_1.6.19_PUBLICATION_2026-12-02.md): published; EXE 4224267b; CPU90%.
-2026-12-02 [1.6.19.1](RELEASE_1.6.19.1_PUBLICATION_2026-12-02.md): published; EXE 623d1586; CPU90%.
+2026-12-02 [1.6.19](RELEASE_1.6.19_PUBLICATION_2026-12-02.md) 4224267b, [1.6.19.1](RELEASE_1.6.19.1_PUBLICATION_2026-12-02.md) 623d1586.
 
 [Magcore 87](EPOMAKER_MAGCORE_87_2026-12-09.md): USB ANSI Supported.
 
+[5075 V3](AKKO_5075_V3_HE_2026-12-05.md) 2807 USB Supported, RF trial.
+[FUN60 Pro](FUN60_PRO_2304_2026-10-07.md) USB Supported, RF trial 3151:5026 + 2785 ANSI.
 ALU87B Gamma + HATOR Skyfall 80 MAG Ultra 8K ANSI USB Supported.
-[Otiim](REDRAGON_OTIIM_K729_2026-12-14.md), [HS65](EVOFOX_RONIN_HS65_3934_2026-12-16.md) USB Experimental.
-Sheet 2026-12-14 — Fire Phoenix BK-X68 USB No firmware, [ATK RS6 V2](ATK_RS6_V2_2026-12-12.md) USB ANSI Supported, [TK75 TMR](GAMAKAY_2026-10-23.md) 4226 ANSI USB + 2.4 GHz Supported.
+[Otiim](REDRAGON_OTIIM_K729_2026-12-14.md) USB Supported, ANSI tested. [HS65](EVOFOX_RONIN_HS65_3934_2026-12-16.md) USB Experimental.
+2026-12-14 Fire Phoenix BK-X68 USB No firmware, [ATK RS6 V2](ATK_RS6_V2_2026-12-12.md) USB ANSI Supported, [TK75 TMR](GAMAKAY_2026-10-23.md) 4226 ANSI USB + 2.4 GHz Supported.
+
+[IPI Cloud98](IPI_CLOUD98_2026-12-17.md) USB ANSI Supported.
+
+Redragon USB [K556RGB-M](REDRAGON_K556RGB_M_2026-12-22.md) ABNT2 Supported, [K617 HE](REDRAGON_K617_HE_2026-12-22.md) ANSI/ISO/ABNT2 Experimental.
+[Frame 83 Grim/Fable](DARK_PROJECT_FRAME83_2026-12-22.md) USB 1.19/1.21 red.

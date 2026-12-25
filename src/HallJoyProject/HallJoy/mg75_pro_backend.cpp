@@ -9,6 +9,10 @@
 #include <hidpi.h>
 // clang-format on
 #include "mg75_pro_backend.h"
+#include "backend.h"
+#include "keyboard_layout.h"
+#include "ipi_cloud98.h"
+#include <chrono>
 #include "debug_log.h"
 #include "support_log.h"
 #include "generated/layout_pipeline/identities.h"
@@ -33,6 +37,7 @@ namespace {
 namespace mg = halljoy::mg75pro;
 namespace jt = halljoy::jingtai_v1;
 namespace ying = halljoy::wlmouse_ying75;
+constexpr jt::Model kCloud98{"CLOUD98-1C4F-EE88",L"IPI Cloud98",{},0,3500};
 constexpr jt::Model kLegacyModel{"MG75PRO-1CA5-0807",L"IROK MG75 Pro",mg::kFactoryActions,81,3500};
 std::atomic<unsigned> g_vid{0}, g_pid{0}, g_mapped{0}, g_range{0};
 constexpr DWORD kStopTimeoutMs = 3000;
@@ -209,7 +214,14 @@ std::vector<Candidate> Enumerate(bool log) {
     std::transform(name.begin(), name.end(), name.begin(), [](wchar_t ch) {
       return static_cast<wchar_t>(towupper(ch));
     });
-    const auto* model = mg::ExactModel(a.VendorID,a.ProductID,name)
+    const bool cloud = halljoy::cloud98::Exact(a.VendorID,a.ProductID,name);
+    if (log && cloud) {
+      SupportLog_Event("cloud98.collection", (uint64_t(caps.UsagePage)<<48) |
+        (uint64_t(caps.Usage)<<32) | (uint64_t(caps.InputReportByteLength)<<16) |
+        caps.OutputReportByteLength);
+      if (caps.UsagePage==mg::kUsagePage && !exact) SupportLog_Event("cloud98.invalid_caps",unnumbered);
+    }
+    const auto* model = cloud ? &kCloud98 : mg::ExactModel(a.VendorID,a.ProductID,name)
         ? &kLegacyModel
         : ying::ExactModel(a.VendorID,a.ProductID,name)
         ? &ying::kModel : jt::Find(a.VendorID,a.ProductID,name);
@@ -401,9 +413,15 @@ bool InstallMap(const std::array<std::uint16_t, mg::kSlots> &assigned,
   }
   const auto token =
       halljoy::layout_identity::Token("irok-mg75-pro", model.identity);
-  if (count != model.count ||
-      (token && !halljoy::native_layout::Publish(token, keys.data(), count)))
-    return false;
+  if (count != model.count) return false;
+  if (token && !halljoy::native_layout::Publish(token, keys.data(), count)) {
+    if (model.identity != kCloud98.identity) return false;
+    SupportLog_Event("cloud98.layout_cache",0);
+    // Keep physical input usable if the optional layout cache cannot be populated.
+    g_token.store(0);
+    g_mapped.store(static_cast<unsigned>(count));
+    return true;
+  }
   g_token.store(token);
   g_mapped.store(static_cast<unsigned>(count));
   return true;
@@ -451,6 +469,93 @@ void Publish(unsigned half, const mg::Values &values, std::uint64_t now,
   g_last.store(now);
   ++g_ok;
 }
+#if defined(HALLJOY_RUST_MAPPING)
+// Only this named product on the shared JingTai pair can take the live-map route.
+struct CloudMap {
+  std::uint32_t board;
+  std::uint16_t version, fallback;
+  std::array<std::uint16_t,126> factory, assigned;
+};
+static_assert(sizeof(CloudMap)==512);
+using CloudExchange = size_t (*)(void*, const uint8_t*, uint8_t*);
+extern "C" uint32_t halljoy_cloud98_setup(void*, CloudExchange, CloudMap*);
+extern "C" uint32_t halljoy_cloud98_sample(void*, CloudExchange, uint16_t*);
+
+template<class T>
+size_t CloudTransfer(void* ctx, const uint8_t* payload, uint8_t* bytes) {
+  mg::Report tx{};
+  std::copy_n(payload,64,tx.begin()+1);
+  mg::Frame frame{};
+  if (!static_cast<T*>(ctx)->Exchange(tx,frame) || !frame.Complete()) return 0;
+  std::copy_n(frame.bytes.begin(),frame.size,bytes);
+  return frame.size;
+}
+
+template<class T, class Claim, class Continue>
+uint32_t CloudRun(T& transport, Claim claim, Continue next) {
+  struct Cleanup {
+    ~Cleanup() { Clear(); }
+  } cleanup;
+  CloudMap map{};
+  SupportLog_Event("cloud98.attempt",1);
+  const auto status=halljoy_cloud98_setup(&transport,CloudTransfer<T>,&map);
+  SupportLog_Event("cloud98.board",map.board);
+  SupportLog_Event("cloud98.version_field",map.version);
+  if (status) return status;
+  if (!claim()) return 0x3001;
+  auto model=kCloud98;
+  model.actions=map.factory;
+  model.count=static_cast<unsigned>(std::count_if(map.factory.begin(),map.factory.end(),
+                                         [](uint16_t k){return k!=0;}));
+  if (!InstallMap(map.assigned,model)) return 0x3002;
+  SupportLog_Event("cloud98.mapped",model.count);
+  SupportLog_Event("cloud98.assignment_fallback",map.fallback);
+  g_vid.store(0x1c4f); g_pid.store(0xee88); g_range.store(model.range);
+  g_present.store(true);
+  g_avgUs.store(0); g_maxUs.store(0);
+  uint64_t frames=0;
+  unsigned previous=0, peak=0;
+  bool released=false;
+  auto last=std::chrono::steady_clock::now();
+  uint32_t error=0;
+  while (!g_stop.load()) {
+    std::array<uint16_t,mg::kSlots> raw{};
+    error=halljoy_cloud98_sample(&transport,CloudTransfer<T>,raw.data());
+    if (error || g_stop.load()) break;
+    const auto now=GetTickCount64();
+    unsigned active=0;
+    for (unsigned slot=0;slot<raw.size();++slot) {
+      if (!model.actions[slot]) continue;
+      const auto id=static_cast<uint8_t>(slot+1);
+      const auto depth=halljoy_depth_ratio(raw[slot],model.range);
+      g_factory.PublishDepth(id,depth,now);
+      g_assigned.PublishDepth(id,depth,now);
+      active+=raw[slot]!=0;
+    }
+    g_last.store(now);
+    ++g_ok;
+    if (!frames++) {
+      g_connected.store(true);
+      SupportLog_Event("cloud98.first_frame",1);
+    }
+    if (active>peak) SupportLog_Event("cloud98.peak",peak=active);
+    if (!released && previous>active) {
+      released=true;
+      SupportLog_Event("cloud98.release",1);
+    }
+    previous=active;
+    const auto end=std::chrono::steady_clock::now();
+    const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(end-last).count();
+    last=end;
+    const auto us=static_cast<unsigned>(std::clamp<int64_t>(elapsed,1,0xffffffffll));
+    g_avgUs.store(static_cast<unsigned>(frames==1 ? us : (g_avgUs.load()*7ull+us)/8));
+    g_maxUs.store(std::max(g_maxUs.load(),us));
+    if (!next()) break;
+  }
+  SupportLog_Event("cloud98.frames",frames);
+  return error;
+}
+#endif
 bool Run(const Candidate &c) {
   Clear();
   Session s(c);
@@ -459,6 +564,22 @@ bool Run(const Candidate &c) {
   const bool opened = s.Open();
   if (!opened) s.failure.error = GetLastError();
   g_busy.store(!opened && NativeAnalog_IsAccessBusyError(s.failure.error));
+#if defined(HALLJOY_RUST_MAPPING)
+  if (c.model == &kCloud98) {
+    const auto result = opened ? CloudRun(s,[&] {
+      return NativeAnalogRouting_Claim(c.attributes.VendorID,c.attributes.ProductID,
+          c.path.c_str(),NativeAnalogProtocol::IrokMg75Pro) ||
+          NativeAnalogRouting_IsClaimedBy(c.path.c_str(),NativeAnalogProtocol::IrokMg75Pro);
+    }, [] { return true; }) : 0x3000u;
+    if (result && !g_stop.load()) {
+      ++g_bad;
+      SupportLog_Event("cloud98.failed",result,SupportLog_Win32(s.failure.error));
+      LogAdmissionFailure(6,s.failure);
+    }
+    SupportLog_Event("cloud98.cleanup",1);
+    return false;
+  }
+#endif
   const bool ready = opened && (phase = "identity proof", Proof(s,*c.model,&phaseCode)) &&
                      (phase = "assignments", phaseCode = 4, Map(s,*c.model));
   if (!ready) {
@@ -529,8 +650,12 @@ unsigned __stdcall Worker(void *) {
           break;
         if (NativeAnalogRouting_IsClaimed(c.path.c_str()) &&
             !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),
-                                             NativeAnalogProtocol::IrokMg75Pro))
+                                             NativeAnalogProtocol::IrokMg75Pro)) {
+#if defined(HALLJOY_RUST_MAPPING)
+          if (c.model==&kCloud98) SupportLog_Event("cloud98.owner_busy",1);
+#endif
           continue;
+        }
         Run(c);
         if (g_stop.load())
           break;
@@ -558,6 +683,8 @@ bool Prepare() {
         !NativeAnalogRouting_IsClaimedBy(c.path.c_str(),
                                          NativeAnalogProtocol::IrokMg75Pro))
       continue;
+    // The Rust worker proves live travel and reads the Cloud98 map once per session.
+    if (c.model == &kCloud98) { any=true; continue; }
     Session s(c);
     std::array<std::uint16_t,mg::kSlots> assigned{};
     if (!s.Open() || !Proof(s,*c.model) || !ReadMap(s,*c.model,assigned))
@@ -765,5 +892,126 @@ bool Mg75Pro_TestPublication(int *line) {
   if (Owns(26) || Get(26))
     return fail(__LINE__);
   return true;
+}
+#endif
+
+#if defined(HALLJOY_RUST_MAPPING)
+// Reconstructed Cloud98 fixture. Every transfer still passes through Windows
+// frame assembly and the shared Rust map and depth reader. No hardware I/O.
+int Cloud98_Test() {
+  using halljoy::cloud98::Exact;
+  if (!Exact(0x1c4f,0xee88,L"CLOUD98 KEYBOARD") ||
+      Exact(0x1c4f,0xee88,L"OTHER") || Exact(0x1c4f,0xee89,L"CLOUD98 KEYBOARD")) return 1;
+  if (!KeyboardLayout_InitOverlayTestPresets()) return 2;
+  KeyboardLayout_SetAutomatic(true);
+  BackendAnalogTelemetry telemetry{};
+  telemetry.deviceCount=telemetry.nativeProtocolCount=telemetry.nativeIdentityDeviceCount=1;
+  auto& native=telemetry.nativeProtocols[0];
+  native.protocol=static_cast<uint16_t>(NativeAnalogProtocol::IrokMg75Pro);
+  native.connected=true; native.vendorId=0x1c4f; native.productId=0xee88;
+  KeyboardLayout_UpdateAutomatic(true,telemetry);
+  if (KeyboardLayout_IsAutomaticLocked()) return 3;
+  struct Replay {
+    unsigned scenario=0, frame=0, half=1;
+    bool bad=false;
+    bool Exchange(const mg::Report& tx,mg::Frame& f) {
+      constexpr uint8_t matrix[126]={41, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 76, 74, 73, 75, 78, 0, 0, 0, 53, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 45, 46, 42, 83, 84, 85, 86, 0, 0, 0, 43, 20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 47, 48, 49, 95, 96, 97, 87, 0, 0, 0, 57, 4, 22, 7, 9, 10, 11, 13, 14, 15, 51, 52, 40, 92, 93, 94, 0, 0, 0, 0, 0, 225, 29, 27, 6, 25, 5, 17, 16, 54, 55, 56, 229, 82, 89, 90, 91, 88, 0, 0, 0, 0, 224, 227, 226, 44, 230, 1, 80, 81, 79, 98, 99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+      const auto op=tx[3];
+      if (tx[1]!=0x5c || tx[4]!=mg::Checksum(tx.data()+1) || scenario==10) return false;
+      std::array<uint8_t,192> reply{};
+      reply[0]=0x5c; reply[2]=op|0x80;
+      if (op==1) {
+        reply[1]=32; reply[8]=23;
+        if (scenario==11) reply[11]=0xff;
+      } else if (op==0x12) {
+        if (tx[5]!=2 || tx[6]!=half) return false;
+        reply[1]=128; reply[5]=2;
+        if ((frame==1 || (frame==2 && half==2))) {
+          unsigned i=half==1 ? 0 : 42;
+          unsigned v=half==1 ? 1750 : 3500;
+          reply[6+i*2]=uint8_t(v); reply[7+i*2]=uint8_t(v>>8);
+        }
+        if (scenario==12) reply[7]=0xff;
+        if (scenario==13) reply[2]=0xab;
+        if (scenario==14 && frame==2 && half==2) return false;
+        if (half==2) ++frame;
+        half=3-half;
+      } else if (op==0x2b) {
+        const unsigned row=tx[6];
+        if (row>4 || tx[7]!=row+1) return false;
+        reply[1]=45;
+        reply[5]=scenario==15 ? 8 : uint8_t(row);
+        reply[27]=uint8_t(row+1);
+        if (scenario!=16) {
+          std::copy_n(matrix+row*21,21,reply.begin()+6);
+          std::copy_n(matrix+(row+1)*21,21,reply.begin()+28);
+        }
+        if (scenario==4 && !row) reply[26]=101;
+      } else if (op==0x23) {
+        reply[1]=scenario==3 ? 1 : 57;
+        for (int j=0;j<14;++j) {
+          const uint8_t key=tx[6+4*j];
+          reply[5+4*j]=key;
+          reply[7+4*j]=scenario==1 ? 4 : scenario==2 ? 0 : key;
+          if (!scenario && key==41) reply[7+4*j]=20;
+          if (key==1 && scenario!=1 && scenario!=2) reply[8+4*j]=0xf0;
+        }
+      } else { bad=true; return false; }
+      reply[3]=mg::Checksum(reply.data());
+      if (scenario==17) reply[3]^=1;
+      for (unsigned pos=0;pos<reply[1]+4u;pos+=64) {
+        mg::Report packet{};
+        std::copy_n(reply.data()+pos,64,packet.data()+1);
+        if (!f.Push(packet,packet.size(),op)) return false;
+      }
+      return true;
+    }
+  };
+  for (unsigned scenario=0;scenario<5;++scenario) {
+    Replay wire{scenario};
+    unsigned samples=0; bool ok=true;
+    Clear();
+    const auto rc=CloudRun(wire,[]{return true;},[&]{
+      ++samples;
+      const auto now=GetTickCount64();
+      const auto esc=g_factory.ReadDepth(41,now,kFreshMs).value;
+      const auto ctrl=g_factory.ReadDepth(224,now,kFreshMs).value;
+      ok &= esc==(samples==1 ? 0.5f : 0.f) && ctrl==(samples<3 ? 1.f : 0.f);
+      if (samples==1) {
+        native.verifiedLayoutToken=g_token.load();
+        KeyboardLayout_UpdateAutomatic(true,telemetry);
+        ok &= KeyboardLayout_IsAutomaticLocked() && KeyboardLayout_Count()==98 &&
+           !wcscmp(KeyboardLayout_GetPresetName(KeyboardLayout_GetCurrentPresetIndex()),L"IPI Cloud98 ANSI");
+        // Automatic layout exposes assigned HIDs. Check all physical keys
+        // separately on the factory fallback and unchanged extra-slot maps.
+        for (int i=0;i<KeyboardLayout_Count();++i) {
+          const auto hid=KeyboardLayout_Data()[i].hid;
+          if (scenario==2) ok &= hid==0;
+          else if (scenario==1) ok &= hid==4;
+          else if (scenario==0) ok &= g_assigned.Owns(hid);
+          else ok &= g_factory.Owns(hid);
+        }
+        if (scenario==0) ok &= g_assigned.ReadDepth(20,now,kFreshMs).value==0.5f;
+        if (scenario==1) ok &= g_assigned.ReadDepth(4,now,kFreshMs).value==1.f;
+        if (scenario==2) ok &= !g_assigned.Owns(41);
+        if (scenario==3) ok &= g_assigned.Owns(41);
+      }
+      return samples<3;
+    });
+    if (rc || !ok || samples!=3 || wire.bad || Connected() || g_token.load() ||
+        g_factory.Owns(41) || g_assigned.Owns(4)) return 20+scenario;
+  }
+  for (unsigned scenario=10;scenario<=18;++scenario) {
+    Replay wire{scenario};
+    unsigned frames=0;
+    const auto rc=CloudRun(wire,[&]{return scenario!=18;},[&]{return ++frames<3;});
+    if (!rc || frames!=(scenario==14 ? 1u : 0u) || wire.bad || Connected() ||
+        g_token.load() || g_factory.Owns(41)) return 30+scenario;
+  }
+  constexpr char receipt[]="CLOUD98_SELF_TEST=PASS scenarios=5 negatives=11 proof_to_subscribe=1 "
+      "first_sample=1 multikey=1 release=1 cleanup=1 automatic_layout=1 keys=98 hardware_opened=0\n";
+  DWORD bytes=0;
+  WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),receipt,sizeof(receipt)-1,&bytes,nullptr);
+  return 0;
 }
 #endif

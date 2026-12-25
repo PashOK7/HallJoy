@@ -323,12 +323,25 @@ const METRICS: [&[u8]; 10] = [
 ];
 
 pub fn metrics(query: &[u8]) -> Option<[u64; METRICS.len()]> {
-    let mut values = [None; METRICS.len()];
+    let values = client_metrics(query)?;
+    Some(std::array::from_fn(|i| values[i]))
+}
+
+// Keep the C ABI at ten counters. The browser may send extra bounded
+// timings without changing the layout of the reference application's buffer.
+const EXTRA: [&[u8]; 10] = [
+    b"render_peak_us", b"paint_samples", b"paint_wait_us", b"paint_peak_us",
+    b"late_paints", b"errors", b"taps", b"draws", b"full", b"late_renders",
+];
+pub const CLIENT_METRICS: usize = METRICS.len() + EXTRA.len();
+
+pub fn client_metrics(query: &[u8]) -> Option<[u64; CLIENT_METRICS]> {
+    let mut values = [None; CLIENT_METRICS];
     for field in query.split(|&c| c == b'&') {
         let Some(eq) = field.iter().position(|&c| c == b'=') else {
             continue;
         };
-        let Some(index) = METRICS.iter().position(|name| *name == &field[..eq]) else {
+        let Some(index) = METRICS.iter().chain(EXTRA.iter()).position(|name| *name == &field[..eq]) else {
             continue;
         };
         if values[index].is_some() {
@@ -386,6 +399,9 @@ mod tests {
             100
         );
         assert!(metrics(b"frames=1&frames=1").is_none());
+        assert_eq!(client_metrics(b"frames=3&paint_samples=2").unwrap()[11], 2);
+        assert!(client_metrics(b"frames=1&errors=2&errors=3").is_none());
+        assert!(client_metrics(b"frames=1&draws=1000000001").is_none());
         assert!(metrics(b"frames=1&render_us=1000000001").is_none());
     }
 }

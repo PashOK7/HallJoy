@@ -6,7 +6,7 @@ use crate::{
     drunkdeer::{CELLS, Depths as Matrix, Report, Status, Tracking, decode_depth},
 };
 
-include!(concat!(env!("OUT_DIR"), "/drunkdeer_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/drunkdeer_catalog.rs"));
 
 pub const VENDOR: u16 = 0x352d;
 pub const REPORT_ID: u8 = 4;
@@ -149,11 +149,29 @@ fn poll(
         reply.fill(0);
     }
     let profile = profile(product, reply)?;
+    // A legacy compatibility read can use the A75 matrix without proving
+    // an A75. Only publish the signatures used by the Windows selector.
+    if reply[..4] == [REPORT_ID, 0xa0, 2, 0] {
+        let preset = match &reply[5..8] {
+            [11, 1, 1] | [11, 4, 1] | [11, 4, 4] if product != 0x2387 => Some("DrunkDeer A75 ANSI"),
+            [11, 4, 3] => Some("DrunkDeer A75 Pro"),
+            [11, 4, 2] => Some("DrunkDeer A75 ISO"),
+            [11, 3, 1] => Some("DrunkDeer G60 ANSI"),
+            [11, 2, 1] | [15, 1, 1] => Some("DrunkDeer G65 ANSI"),
+            [11, 4, 5] => Some("DrunkDeer G75 ANSI"),
+            [11, 4, 7] => Some("DrunkDeer G75 JIS"),
+            _ => None,
+        };
+        if let Some(name) = preset {
+            io.stage_layout(name, &[]);
+        }
+    }
     while !io.cancelled() {
         let next = io.now() + INTERVAL;
         let Some(matrix) = read_matrix(io, profile.tracking)? else {
             break;
         };
+        crate::report_rates::received(crate::report_rates::Kind::MatrixScan);
         publisher.update(depth_frame(profile.keys.iter().copied().zip(matrix)))?;
         io.wait(next.saturating_sub(io.now()));
     }

@@ -57,6 +57,7 @@ pub struct Header {
     output_label: i32,
     notes_label: i32,
     range_label: i32,
+    pad_title: i32,
 }
 
 #[repr(C)]
@@ -73,6 +74,7 @@ pub struct HeaderMeasurements {
     pub output_label: i32,
     pub notes_label: i32,
     pub range_label: i32,
+    pub pad_title: i32,
 }
 
 #[unsafe(no_mangle)]
@@ -134,6 +136,7 @@ pub extern "C" fn halljoy_remap_header(
         output_label: text.output_label + px(6),
         notes_label: text.notes_label + px(6),
         range_label: text.range_label + px(6),
+        pad_title: text.pad_title,
     }
 }
 
@@ -336,8 +339,25 @@ impl Layout {
                 self.width - px(22),
                 pad_y + self.pad_stride - px(16) + px(6),
             ),
-            Item::PadTitle => Rect::new(self.grid_x, pad_y, px(78), pad_y + self.header),
-            Item::PadPower => Rect::new(px(80), pad_y, px(102), pad_y + self.header),
+            Item::PadTitle | Item::PadPower => {
+                // Keep the original position when the localized title fits. Reserve
+                // the button first so an unusually long title cannot cover it.
+                let side = px(22);
+                let end = (self.width - px(26) - side).max(self.grid_x);
+                let power = (self.grid_x + self.text_rows.pad_title + px(2))
+                    .max(px(80))
+                    .min(end);
+                if item == Item::PadPower {
+                    Rect::new(power, pad_y, power + side, pad_y + self.header)
+                } else {
+                    Rect::new(
+                        self.grid_x,
+                        pad_y,
+                        (power - px(2)).max(self.grid_x),
+                        pad_y + self.header,
+                    )
+                }
+            }
             Item::PadIcon => {
                 let local = index % self.icons_per_pad;
                 let top = self.pad_top + index / self.icons_per_pad * self.pad_stride + self.header;
@@ -496,6 +516,44 @@ mod tests {
             output_label: 0,
             notes_label: 0,
             range_label: 0,
+            pad_title: 0,
+        }
+    }
+
+    #[test]
+    fn translated_gamepad_headers_keep_the_number_and_remove_button_separate() {
+        for dpi in [96, 120, 144, 192, 240] {
+            let px = |value| scale(dpi, value);
+            for (width, measured) in [(640, 50), (640, 100), (240, 450)] {
+                let metrics = HeaderMeasurements {
+                    pad_title: px(measured),
+                    ..Default::default()
+                };
+                let rows = halljoy_remap_header(dpi, px(width), true, &metrics);
+                let layout =
+                    halljoy_remap_layout(dpi, px(width), px(300), 43, 4, 25, 100, 0, 0, &rows);
+                for pad in 0..4 {
+                    let title = layout.rect(Item::PadTitle, pad);
+                    let button = layout.rect(Item::PadPower, pad);
+                    let card = layout.rect(Item::PadCard, pad);
+                    if measured <= 100 {
+                        assert!(title.right - title.left >= px(measured));
+                    }
+                    if measured == 50 {
+                        assert_eq!(button.left, px(80));
+                    }
+                    assert!(title.right < button.left && button.right < card.right);
+                    assert_eq!(button.right - button.left, px(22));
+                    assert_eq!(
+                        layout.hit(button.left, button.top),
+                        Hit {
+                            item: Item::PadPower,
+                            index: pad
+                        }
+                    );
+                    assert_ne!(layout.hit(title.right - 1, title.top).item, Item::PadPower);
+                }
+            }
         }
     }
 

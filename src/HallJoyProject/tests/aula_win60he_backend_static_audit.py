@@ -212,8 +212,8 @@ def main() -> int:
             "active_before_clear" in backend[disconnect_event:disconnect_event + 700] and
             "published_active_after_clear" in backend[disconnect_event:disconnect_event + 700],
             "disconnect evidence is emitted after authoritative values are neutralized")
-    require("Production image contains isolated Aula diagnostic telemetry" in read(REPO / "tools" / "build.ps1") and
-            all(token in read(REPO / "tools" / "build.ps1") for token in (
+    require("Production image contains isolated Aula diagnostic telemetry" in read(REPO / "tools" / "test_rust_image.ps1") and
+            all(token in read(REPO / "tools" / "test_rust_image.ps1") for token in (
                 "'matrix.health'", "'matrix.activity'", "'matrix.session_summary'",
                 "'matrix.coverage'", "'ten_key_gate=1'")),
             "official production packaging fails if high-detail Aula telemetry leaks into the image")

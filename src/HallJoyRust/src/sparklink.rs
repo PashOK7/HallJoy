@@ -1,3 +1,62 @@
+/// The main settings use Max burst on a fresh install. A legacy named
+/// profile missing this key uses Safe when the profile store loads it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Polling {
+    pub mode: u8,
+    pub rows: u8,
+}
+
+impl Default for Polling {
+    fn default() -> Self { Self::new(2, 0) }
+}
+
+impl Polling {
+    pub fn new(mode: u32, rows: u32) -> Self {
+        Self { mode: mode.min(2) as u8, rows: rows.min(8) as u8 }
+    }
+    pub fn from_fields<'a>(read: impl Fn(&str) -> Option<&'a str>) -> Self {
+        let value = |key| read(key).and_then(|v| v.parse::<u32>().ok());
+        Self::new(value("SparkPollMode").unwrap_or(2), value("SparkRowLimit").unwrap_or(0))
+    }
+    pub fn packed(self) -> u16 { u16::from_le_bytes([self.mode, self.rows]) }
+    pub fn unpack(value: u16) -> Self {
+        let [mode, rows] = value.to_le_bytes();
+        Self::new(mode.into(), rows.into())
+    }
+    pub fn limit(self) -> usize {
+        if self.rows == 0 { 8 } else { usize::from(self.rows.min(8)) }
+    }
+}
+
+/// 0 continues immediately, 1 yields, 2 uses the safe one-millisecond wait.
+/// A yield is a scheduling opportunity, never a fixed millisecond delay.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_spark_pause_v1(mode: u32, sequence: u32) -> u32 {
+    match mode {
+        0 => 2,
+        1 => 1,
+        _ => u32::from(sequence & 15 == 0),
+    }
+}
+
+#[test]
+fn polling_round_trip_and_per_row_schedule() {
+    assert_eq!(Polling::from_fields(|_| None), Polling::new(2, 0));
+    assert_eq!(Polling::unpack(0xffff), Polling::new(2, 8));
+    for raw in 0..=8 {
+        for mode in 0..3 {
+            let plan = Polling::new(mode, raw);
+            assert_eq!(Polling::unpack(plan.packed()), plan);
+            assert_eq!(plan.limit(), if raw == 0 { 8 } else { raw as usize });
+        }
+    }
+    for i in 1..=64 {
+        assert_eq!(halljoy_spark_pause_v1(0, i), 2);
+        assert_eq!(halljoy_spark_pause_v1(1, i), 1);
+        assert_eq!(halljoy_spark_pause_v1(2, i), u32::from(i % 16 == 0));
+    }
+}
+
 const PAYLOAD: usize = 64;
 const COLUMNS: usize = 21;
 

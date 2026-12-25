@@ -14,7 +14,7 @@ struct Layout {
     keys: &'static [u16],
     curves: &'static [u16],
 }
-include!(concat!(env!("OUT_DIR"), "/k70_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/k70_catalog.rs"));
 
 pub(super) fn run(
     mut query: impl FnMut(u8, u8) -> io::Result<Option<Reply>>,

@@ -243,9 +243,45 @@ pub fn otiim_layout(vid: u16, pid: u16) -> Option<&'static str> {
     }
 }
 
+/// Only the alternate wired identities can have a conflicting controller
+/// interface. Its presence alone does not prove analog travel is missing.
+#[cfg(feature = "portable-hid-catalog")]
+pub fn gamepad_model(vid: u16, pid: u16) -> Option<(&'static str, bool)> {
+    match (vid, pid) {
+        (VENDOR, 0x6113) => Some(("NuPhy Halo65 HE", false)),
+        (VENDOR, 0x6135) => Some(("NuPhy BH65", false)),
+        (VENDOR, 0xfe71) => Some(("NuPhy Field75 HE", false)),
+        (VENDOR, 0x6139) => Some(("NuPhy WH80", true)),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+pub fn missing_travel(has_source: bool, saw_travel: bool, pressed_while_waiting: bool) -> bool {
+    !saw_travel && (!has_source || pressed_while_waiting)
+}
+
+#[test]
+#[cfg(feature = "portable-hid-catalog")]
+fn gamepad_warning_requires_alternate_identity_and_missing_travel() {
+    for pid in [0x6113, 0x6135, 0xfe71, 0x6139] {
+        assert_eq!(gamepad_model(VENDOR, pid).unwrap().1, pid == 0x6139);
+        assert!(gamepad_model(0x0001, pid).is_none());
+        assert!(format(VENDOR, pid).is_some());
+    }
+    for pid in [0x6120, 0x6112, 0xfe70, 0xfb3a, 0x9054] {
+        assert!(gamepad_model(VENDOR, pid).is_none());
+    }
+    assert!(missing_travel(false, false, false));
+    assert!(!missing_travel(true, false, false));
+    assert!(missing_travel(true, false, true));
+    assert!(!missing_travel(true, true, true));
+}
+
 #[cfg(feature = "portable-hid-catalog")]
 pub fn passive_layout(vid: u16, pid: u16) -> Option<&'static str> {
     match format(vid, pid)? {
+        _ if (vid, pid) == (0x19f5, 0xfb3e) => Some("DrunkDeer A75 ANSI"),
         Format::CritHit => Some("CritHit C-LAVA 81 PRO ANSI"),
         _ => otiim_layout(vid, pid),
     }
@@ -277,6 +313,32 @@ pub fn passive_collection(
             report_bytes >= 8
         }
 }
+
+#[cfg(feature = "portable-hid-catalog")]
+pub fn passive_interface(vid:u16,pid:u16,number:Option<u16>)->bool{
+    passive_layout(vid,pid).is_none()||number==Some(1)
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+pub fn passive_shape(vid:u16,pid:u16,revision:u16,usage:u32,report_id:u8,bytes:usize,paired:bool)->bool{
+    if (vid,pid)==(VENDOR,0x9054)&&report_id!=0{return false;}
+    if otiim_layout(vid,pid).is_some() && (report_id!=0||!paired){return false;}
+    passive_collection(vid,pid,revision,usage,bytes.saturating_add(usize::from(report_id==0)))
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+pub fn apply_passive(vid:u16,pid:u16,bytes:&[u8],current:&mut crate::Depths)->bool{
+    match passive_input(vid,pid,bytes){
+        Some(PassiveSample::Travel{code,depth})=>current[usize::from(code)]=depth,
+        Some(PassiveSample::Reset)=>current.fill(0.0),
+        None=>return false,
+    }
+    true
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+#[path="qualification/a0.rs"]
+pub(crate) mod fixture;
 
 #[cfg(feature = "portable-hid-catalog")]
 pub fn passive_input(vid: u16, pid: u16, bytes: &[u8]) -> Option<PassiveSample> {

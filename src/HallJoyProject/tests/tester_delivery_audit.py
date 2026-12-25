@@ -29,7 +29,10 @@ image=(root/"tools/test_rust_image.ps1").read_text(encoding="utf-8")
 assert "-Candidate $candidate" in wrapper
 assert "check_tester_delivery.py" in image and "--exe $candidate" in image
 full=(root/"tools/build.ps1").read_text(encoding="utf-8")
-assert full.index("check_tester_delivery.py") < full.index("publish_halljoy_build.ps1")
-assert "--exe $exe" in full
+from windows_build_contract import desktop_pipeline
+desktop_pipeline()
+assert "'build_release.ps1') -PythonPath $buildEnvironment.PythonPath -RunNativeChecks" in full
+assert "'test_rust_image.ps1') -Candidate $exe" in full
+assert "check_tester_delivery.py') --exe $candidate" in image
 assert "TESTER_BUILD_CONTRACT" in (root/"AGENTS.md").read_text(encoding="utf-8")
 print("TESTER_DELIVERY_AUDIT=PASS bad_receipts_rejected metadata_not_hard factory_only_rejected normal_build_enforced")

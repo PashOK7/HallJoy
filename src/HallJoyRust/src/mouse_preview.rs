@@ -25,7 +25,7 @@ pub struct Visibility {
 
 impl Visibility {
     const DURATION_MS: u32 = 210;
-    const MAX_STEP_MS: u32 = 24;
+    pub(crate) const MAX_STEP_MS: u32 = 24;
 
     pub fn new(visible: bool) -> Self {
         let progress = visible as u8 as f32;

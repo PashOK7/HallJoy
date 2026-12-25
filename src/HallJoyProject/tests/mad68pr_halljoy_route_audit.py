@@ -14,7 +14,8 @@ uap_main = (ROOT.parent.parent / 'third_party/UniversalAnalogPluginFixed/main.cp
 uap_patch = (ROOT.parent.parent / 'third_party/UniversalAnalogPluginFixed/tools/Apply-Soup-Madlions-Fix.ps1').read_text(encoding='utf-8-sig')
 uap_standard_sun = (ROOT.parent.parent / 'third_party/UniversalAnalogPluginFixed/abiv1-pluswooting.sun').read_text(encoding='utf-8')
 uap_native_sun = (ROOT.parent.parent / 'third_party/UniversalAnalogPluginFixed/abiv1-pluswooting-mad68native.sun').read_text(encoding='utf-8')
-native_build = (ROOT.parent.parent / 'tools' / 'build.ps1').read_text(encoding='utf-8-sig')
+from windows_build_contract import desktop_pipeline
+native_build = desktop_pipeline()
 mad = (ROOT / 'HallJoy/mad68pr_backend.cpp').read_text(encoding='utf-8-sig')
 
 checks = {
@@ -25,7 +26,7 @@ checks = {
     'digital depth emulation is absent': 'ReadDigitalFallback01' not in backend,
     'native UAP child excludes only capability-validated exact interfaces': 'halljoy_uap_native_hid_excluded' in uap_main and 'HALLJOY_UAP_NATIVE_HID_PATHS' in uap_main and 'UAP_EXCLUDE_HALLJOY_NATIVE=1' in uap_native_sun,
     'normal UAP target remains unchanged': 'UAP_EXCLUDE_HALLJOY_NATIVE=1' not in uap_standard_sun,
-    'native build requires the Rust image without UAP': 'HallJoyRustMapping=true' in native_build and '--halljoy-require-no-uap' in native_build,
+    'native build requires the Rust image without UAP': '--run cargo build --locked --release' in native_build and '--manifest-path $manifest --bin HallJoy' in native_build and '--halljoy-require-no-uap' in native_build,
     'native UAP preserves baseline hotplug policy': 'UAP_DISABLE_HOTPLUG=1' in uap_native_sun and 'UAP_DISABLE_HOTPLUG=1' in uap_standard_sun,
     'native exclusion happens before Soup CreateFileW': 'HallJoy native analogue pre-open exclusion' in uap_patch and 'before CreateFileW' in uap_patch,
     'normal UAP initialization preserved': 'wootingInit = wooting_analog_initialise();' in backend,

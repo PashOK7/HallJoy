@@ -1,13 +1,17 @@
 use crate::KEY_COUNT;
 
 #[repr(C)]
-struct PressRoutes {
+pub struct PressRoutes {
     routes: [u8; KEY_COUNT],
     held: u32,
 }
 
+impl Default for PressRoutes {
+    fn default() -> Self { Self { routes:[0;KEY_COUNT], held:0 } }
+}
 impl PressRoutes {
-    fn filter(&mut self, hid: usize, down: bool, block: bool) -> bool {
+    pub fn idle(&self) -> bool { self.held == 0 }
+    pub fn filter(&mut self, hid: usize, down: bool, block: bool) -> bool {
         if hid == 0 || hid >= self.routes.len() {
             return false;
         }
@@ -61,12 +65,12 @@ extern "C" fn halljoy_raw_contains_payload_v1(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn halljoy_keyboard_synthetic_shift_v1(scan: u32, extended: bool) -> bool {
+pub extern "C" fn halljoy_keyboard_synthetic_shift_v1(scan: u32, extended: bool) -> bool {
     extended && matches!(scan & 255, 0x2a | 0x36)
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn halljoy_keyboard_scan_hid_v1(scan: u32, extended: bool, vk: u32) -> u16 {
+pub extern "C" fn halljoy_keyboard_scan_hid_v1(scan: u32, extended: bool, vk: u32) -> u16 {
     // Win32 virtual-key overrides for Pause and F13..F24.
     match vk {
         0x13 => return 72,

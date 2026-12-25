@@ -923,6 +923,10 @@ HallJoyThresholdLayout ButtonThresholdLayout(HWND parent, int* extraHeight = nul
         cachedDpi = dpi;
         cachedLanguage = language;
     }
+#if defined(HALLJOY_RUST_MAPPING)
+    const int extra = halljoy_config_threshold_fit_v1(&layout, right, labelHeight, hintHeight);
+    if (extraHeight) *extraHeight = extra;
+#else
     const int labelExtra = std::max(0, labelHeight - (layout.label.bottom - layout.label.top));
     layout.label.right = right;
     layout.label.bottom += labelExtra;
@@ -934,6 +938,7 @@ HallJoyThresholdLayout ButtonThresholdLayout(HWND parent, int* extraHeight = nul
     const int hintExtra = std::max(0, hintHeight - (layout.hint.bottom - layout.hint.top));
     layout.hint.bottom += hintExtra;
     if (extraHeight) *extraHeight = labelExtra + hintExtra;
+#endif
     return layout;
 }
 

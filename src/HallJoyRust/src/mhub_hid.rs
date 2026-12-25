@@ -8,6 +8,46 @@ use crate::{
     mchose::{halljoy_mhub_fields, halljoy_mhub_hid},
 };
 
+/// Stored by the supervisor for this physical attachment, independently
+/// of the HID worker. Reopening a failed pipe must not rewrite flash.
+/// A deliberate pause/resume starts a new generation after clean restoration.
+#[derive(Default)]
+pub struct Activation {
+    generation:u32,
+    spent:bool,
+    pending:Option<u8>,
+    recovering:bool,
+}
+impl Activation {
+    pub fn generation(&mut self,generation:u32) {
+        if self.generation!=generation && self.pending.is_none(){
+            *self=Self{generation,..Self::default()};
+        }
+    }
+    pub(super) fn reserve(&mut self,restore:Option<u8>)->io::Result<()>{
+        if self.spent || self.pending.is_some() {
+            return Err(error(io::ErrorKind::InvalidData,"M HUB activation already attempted on this attachment"));
+        }
+        self.spent=true;
+        self.pending=restore;
+        Ok(())
+    }
+    pub(super) fn restored(&mut self){self.pending=None;}
+    /// Only for the audited primary profile of Nano68 and M30. Check the
+    /// exact identity, version and profile format before consulting this.
+    pub(super) fn recovery(&mut self,settings:&[u8])->io::Result<Option<u8>>{
+        let Some(original)=self.pending else {return Ok(None)};
+        if self.recovering || settings.len()!=256 || settings[2..4]!=[0xaa,0xbb]
+            || settings[0]&1!=0 || !(settings[7]==original || settings[7]==original|FLAG){
+            return Err(error(io::ErrorKind::InvalidData,"M HUB pending recovery is not safe"));
+        }
+        self.recovering=true;
+        Ok(Some(original))
+    }
+}
+
+#[path = "qualification/mhub.rs"]
+pub(crate) mod fixture;
 type Packet = [u8; 64];
 type Base = [u8; 8];
 type Settings = Box<[u8]>;
@@ -63,19 +103,35 @@ pub struct Model {
     kind: Kind,
 }
 
-const MODELS: &[Model] = include!(concat!(env!("OUT_DIR"), "/mhub_catalog.rs"));
+const MODELS: &[Model] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mhub_catalog.rs"));
 const FINGERPRINTS: &[(u32, usize, [u8; 32])] =
-    include!(concat!(env!("OUT_DIR"), "/mhub_fingerprints.rs"));
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mhub_fingerprints.rs"));
 
 pub const NANO68_USB: (u16, u16) = (0x373b, 0x106d);
 pub const GT75_USB: (u16, u16) = (0x3837, 0x302d);
 pub const ACE68GT_USB: (u16, u16) = (0x3837, 0x3007);
 pub const ACE60_USB: (u16, u16) = (0x41e4, 0x2101);
-const ACE68GT_KEYS: &[u8] = include!(concat!(env!("OUT_DIR"), "/mhub_ace68gt_keys.rs"));
-const ACE60_KEYS: &[u8] = include!(concat!(env!("OUT_DIR"), "/mhub_ace60_keys.rs"));
-const GT75_KEYS: &[u16] = include!(concat!(env!("OUT_DIR"), "/mhub_gt75_keys.rs"));
-const NANO68_KEYS: &[u8] = include!(concat!(env!("OUT_DIR"), "/mhub_nano68_keys.rs"));
+const ACE68GT_KEYS: &[u8] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mhub_ace68gt_keys.rs"));
+const ACE60_KEYS: &[u8] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mhub_ace60_keys.rs"));
+const GT75_KEYS: &[u16] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mhub_gt75_keys.rs"));
+const NANO68_KEYS: &[u8] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mhub_nano68_keys.rs"));
 
+impl Model {
+    pub fn is_arm(&self) -> bool {
+        matches!(self.kind, Kind::Arm { .. })
+    }
+}
+
+/// Exact USB family and the control application. Devices with an audited
+/// interface number may not redirect requests to a sibling interface.
+pub fn control_pair(id:(u16,u16),interface:Option<u16>,usage:u32,input:usize,output:usize)->bool {
+    if (usage,input,output)!=(0x0001_0000,64,64){return false;}
+    match id {
+        NANO68_USB | ACE68GT_USB | super::fury_m30::USB => interface==Some(1),
+        GT75_USB | ACE60_USB => true,
+        _=>model(id).is_some(),
+    }
+}
 pub fn model(id: (u16, u16)) -> Option<&'static Model> {
     MODELS.iter().find(|model| model.id == id)
 }
@@ -340,6 +396,33 @@ impl<T: Transport> Session<'_, T> {
     }
 }
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Inspection { InfoUnavailable, ForeignFirmware, SettingsUnavailable, InvalidSettings, Enabled, Disabled }
+
+/// The shared query never creates a settings-write lease. A live stream
+/// can prove itself when metadata is absent, but not on a known foreign build.
+pub fn inspect_nano68(io:&mut impl Transport)->(Inspection,u16){
+    use Inspection::*;
+    let end=io.now()+TRANSACTION_TIMEOUT;
+    let mut session=Session{io,kind:Kind::RiscV{base:BaseRule::Bounded,reboots:true}};
+    let Ok(info)=session.exchange(request(3,0,22),false,end) else {return (InfoUnavailable,0);};
+    let version=u16::from_le_bytes([info[8],info[9]]);
+    if !reviewed_nano68(&info){return (ForeignFirmware,version);}
+    let Ok(settings)=session.exchange(request(5,0,8),false,end) else {return (SettingsUnavailable,version);};
+    let state=if settings[10..12]!=[0xaa,0xbb]{InvalidSettings}else if settings[15]&FLAG!=0{Enabled}else{Disabled};
+    (state,version)
+}
+
+/// A second writer must fail specifically because sharing was denied.
+/// A driver ignoring share flags is not proof of exclusive write ownership.
+pub fn with_readers<F>(first:io::Result<F>,probe:impl FnOnce()->io::Result<F>)->io::Result<F>{
+    let file=first?;
+    match probe() {
+        Err(e) if e.raw_os_error()==Some(32)=>Ok(file),
+        _=>Err(error(io::ErrorKind::WouldBlock,"Nano68 writer ownership unconfirmed")),
+    }
+}
+
 fn reviewed_nano68(info: &Packet) -> bool {
     let version = u16::from_le_bytes([info[8], info[9]]);
     match version {
@@ -405,6 +488,7 @@ fn extended_listen(
 
 pub fn drive_nano68(
     io: &mut impl Transport,
+    activation:&mut Activation,
     exclusive: bool,
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -434,6 +518,15 @@ pub fn drive_nano68(
             "Nano 68 Pro primary saved profile is invalid",
         ));
     }
+    if let Some(original)=activation.recovery(&settings)? {
+        if settings[7]!=original {
+            let check=session.read_settings(false,end)?;
+            if check!=settings {return Err(error(io::ErrorKind::InvalidData,"Nano68 settings changed before recovery"));}
+            nano68_flag(&mut session,original,settings,true,end)?;
+        }
+        activation.restored();
+        return Err(error(io::ErrorKind::InvalidData,"Nano68 restored the previous activation. Resume to try again."));
+    }
     let original = settings[7];
     let mut owned = false;
     let active = (|| {
@@ -451,6 +544,7 @@ pub fn drive_nano68(
                     "Nano 68 Pro saved settings changed before activation",
                 ));
             }
+            activation.reserve(Some(original))?;
             owned = true;
             nano68_flag(&mut session, original | FLAG, settings, false, end)?;
         }
@@ -489,6 +583,7 @@ pub fn drive_nano68(
     } else {
         active
     };
+    if owned && restore.is_ok(){activation.restored();}
     finish_flag_session(active, neutral, restore, owned)
 }
 
@@ -609,6 +704,7 @@ fn routed_flag(
 }
 
 fn reviewed_extended(io: &mut impl Transport, route: Extended) -> bool {
+    if io.cancelled(){return false;}
     if matches!(route, Extended::Gt75) {
         return true;
     }
@@ -647,6 +743,7 @@ fn reviewed_extended(io: &mut impl Transport, route: Extended) -> bool {
 
 pub fn drive_extended(
     io: &mut impl Transport,
+    activation:&mut Activation,
     exclusive: bool,
     id: (u16, u16),
     submit: impl FnMut(&Depths) -> io::Result<()>,
@@ -686,7 +783,8 @@ pub fn drive_extended(
             let start = profile * 64;
             let prior = settings[start + 7];
             let allowed = settings[0] & 1 == 0 && settings[start + 2..start + 4] == [0xaa, 0xbb];
-            if allowed && prior & FLAG == 0 {
+            if allowed && prior & FLAG == 0 && !activation.spent {
+                activation.reserve(None)?;
                 lease = Some((profile, prior));
                 routed_flag(
                     &mut session,
@@ -746,6 +844,7 @@ pub fn drive_extended(
 
 pub fn drive(
     io: &mut impl Transport,
+    activation:&mut Activation,
     model: &Model,
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -772,6 +871,7 @@ pub fn drive(
                     "M HUB fresh-reset flag would reboot this device during write",
                 ));
             }
+            activation.reserve(None)?;
             own_attempt = true;
             session.change(base, p, settings, enabled, false, end)?;
         }

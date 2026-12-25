@@ -29,6 +29,19 @@ struct KeyDef
 
 #if defined(HALLJOY_RUST_MAPPING)
 extern "C" bool halljoy_layout_shape_v1(int width, int height, int cut, int step);
+struct HallJoyLayoutSlot { int32_t row, x, width; };
+extern "C" bool halljoy_layout_spacing_v1(const HallJoyLayoutSlot* keys, std::size_t count,
+    int32_t gap, int32_t* positions);
+
+inline void KeyboardLayout_DisplayX(const std::vector<KeyDef>& keys, int gap, std::vector<int>& positions)
+{
+    std::vector<HallJoyLayoutSlot> slots;
+    slots.reserve(keys.size());
+    for (const auto& k : keys) slots.push_back({k.row, k.x, k.w});
+    positions.resize(keys.size());
+    if (!halljoy_layout_spacing_v1(slots.data(), slots.size(), gap, positions.data()))
+        for (std::size_t i = 0; i < keys.size(); ++i) positions[i] = keys[i].x;
+}
 #endif
 inline bool KeyboardLayout_ValidShape(const KeyDef& key)
 {

@@ -61,6 +61,11 @@ int32_t halljoy_config_header_offset(uint32_t dpi, uint32_t compact, int32_t sep
 HallJoyConfigLayoutRect halljoy_config_curve_switch(const HallJoyConfigLayoutRect* row);
 int32_t halljoy_config_warning_width(uint32_t dpi, int32_t client_width);
 HallJoyConfigLowerLayout halljoy_config_lower_layout(const HallJoyConfigLowerInput* input);
+typedef struct HallJoyConfigLabelWidths {
+    int32_t snap, block, allow, priority, sensitivity, shortcut, clear, spark_mode, spark_rows;
+} HallJoyConfigLabelWidths;
+void halljoy_config_fit_lower_v1(HallJoyConfigLowerLayout* layout, uint32_t dpi, int32_t width,
+    const HallJoyConfigLabelWidths* text);
 void halljoy_config_finish_lower_layout(HallJoyConfigLowerLayout* layout, uint32_t dpi, float reveal);
 uint32_t halljoy_config_lower_hit(const HallJoyConfigLowerLayout* layout, int32_t x, int32_t y);
 int32_t halljoy_config_sensitivity_to_slider(float value);

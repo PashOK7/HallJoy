@@ -1,13 +1,66 @@
 # HallJoy Custom UI Architecture
 
-## Linux window
+## Shared desktop as of 2026-12-20
 
-The Linux desktop runs in Rust with eframe on Wayland or X11. The
-[window](../../src/HallJoyLinux/src/desktop.rs) shares the gamepad mapper and
-remap drop rules with Windows. The layout generator consumes the same
-built-in catalog and preserves hit geometry independently of the graphics
-backend. A single viewport scrolls the active page while the keyboard preview
-and tab strip stay visible.
+Windows, Linux and macOS compile the same Rust [entry](../../src/HallJoyApp/src/main.rs)
+and [desktop](../../src/HallJoyApp/src/desktop.rs). Android supplies its own
+activity and uses the same desktop modules. The OS adapter owns native window
+events, input, device access and final presentation. Windows uses a D3D11
+swap chain. Linux uses eframe on Wayland or X11. The C++ host, its legacy
+comparison flag and the earlier viewport implementations described in the
+historical notes below belong to the comparison baseline. See the [verification
+log](../current/SHARED_APP_2026-12-20.md) for what was actually tested.
+
+The [page camera](../../src/HallJoyRust/src/tab_transition.rs) moves the visible
+pages horizontally for 200 ms. The [viewport](../../src/HallJoyApp/src/desktop_viewport.rs)
+composites them before a single [motion blur](../../src/HallJoyApp/src/desktop_blur.rs)
+callback. The kernel uses physical pixels, velocity and frame interval. It
+runs only during motion inside the page. A failed presentation cannot reset
+the host's previous display time. Resize discards cached page geometry. The
+keyboard preview, tab header and foreground popups remain sharp.
+
+The indicator and the page plan sample the same trajectory, including a
+second click during motion. If the view reverses near an end, only the
+duration of the inherited tangent is shortened. Its maximum contribution
+is 16/81 of speed times duration. This keeps the camera in the strip
+without changing the position or incoming speed. If the new target lies
+just ahead, a monotonic time mapping brakes smoothly before the new tab.
+Its derivative supplies the actual speed to the shutter. A stationary
+click or a completed motion needs no extra work. Changing the number of
+tabs resets the camera and cached pages together.
+
+The [font worker](../../src/HallJoyApp/src/desktop_fonts.rs) resolves installed
+faces away from the render thread. Compact captions and icon lettering use
+Segoe UI Regular and Bold with the expected family, style and numeric weights
+400 and 700. A match for the typographic family alone is insufficient. Otherwise
+the shared [Selawik](../../src/HallJoyApp/fonts/README.md) pair is ready from
+the first frame. The substitute uses the reference line height and baseline.
+Labels outside its repertoire retain a system face for the whole string.
+Both measurement and mask creation select by the same text. Mouse labels
+fit the complete string in quarter-pixel steps. The body lettering grid
+and the language-specific fallback list are independent of this decision.
+
+The keyboard batches key labels in an egui atlas. It starts with the same
+fallback as the caption and icon caches. The worker may find Segoe UI while
+the regional lookup is still active. The renderer switches those caches once
+the new atlas contains the primary face, including the deferred pass after
+`set_fonts`. A recreated UI context starts with its own initial selection.
+For one-line Latin keys,
+the [key anchor](../../src/HallJoyApp/src/desktop_fonts.rs) measures the
+reference line in physical pixels, snaps its top, then translates by the
+difference between the two baselines. This order matters when a key is an odd
+number of pixels high at 125% scale. Installed Segoe UI keeps its original
+anchor. The Windows test compares the native and bundled anchors at six
+scales, both whole- and half-pixel centers and sizes from 6 to 34 pixels.
+
+The tab camera can retain two page snapshots. A text shape keeps glyph
+coordinates in the current font atlas. egui reuses the same texture ID
+when the atlas is rebuilt, so the viewport also checks a cached empty
+layout while the camera is moving. Replacing the fonts or recreating
+the atlas discards the old page commands before reuse. An unchanged
+layout keeps its snapshots across frames. No marker is queried at rest.
+A connected-keyboard fixture switches the atlas during an animation in
+Japanese and compares all visible text runs with fresh layout data.
 
 The engine owns HID sessions and output devices. Tabs receive snapshots of
 keys and gamepad reports. Saving first validates the shared profile format
@@ -20,11 +73,11 @@ for the current desktop scope.
 [tester_view.rs](../../src/HallJoyRust/src/tester_view.rs) owns the gamepad
 grid, axis and trigger fill, button order, note selection and MIDI geometry.
 Both hosts measure the MIDI card with the same inner width they use to draw it.
-The Windows adapter supplies generated and sent note tables through the C ABI.
-Linux builds the same eight visible rows from the player's active addresses
-when it takes a snapshot. Both keep the total count for the footer.
+The shared [MIDI output queue](../../src/HallJoyApp/src/platform/midi.rs)
+keeps the generated and delivered note data for the player. The tester
+shows eight rows and keeps the total count for the footer.
 
-The [Linux MIDI adapter](../../src/HallJoyLinux/src/platform/midi.rs) owns the
+The [Linux MIDI adapter](../../src/HallJoyLinux/src/platform/midi/alsa.rs) owns the
 ALSA handle on the output thread. Only successful writes update delivery
 counters. The shared output ledger records attacks before submission so a
 failed write still triggers cleanup. The producer invalidates old queue entries

@@ -10,6 +10,60 @@ const DELTA: u8 = 64;
 const PARK: u8 = 128;
 pub const SIZES: [usize; 4] = [5044, 5100, 5328, 8400];
 pub const MAX: usize = SIZES[3];
+
+/// Byte 17 is the feature mask. The maximum volatile profile size in
+/// bytes 18..19 independently identifies the HJP generation. Do not infer
+/// profile support from the USB product or firmware build number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Firmware {
+    pub flags: u8,
+    pub capacity: usize,
+}
+
+impl Firmware {
+    pub fn from_status(packet: &Packet) -> Option<Self> {
+        let flags = packet[17];
+        let capacity = usize::from(u16::from_le_bytes([packet[18], packet[19]]));
+        (flags & 2 != 0 && SIZES.contains(&capacity)).then_some(Self { flags, capacity })
+    }
+
+    pub fn thresholds(self) -> bool { self.capacity >= SIZES[2] }
+    pub fn binding_curves(self) -> bool { self.capacity >= SIZES[3] }
+
+    pub fn accepts(self, bytes: usize) -> Result<(), &'static str> {
+        match SIZES.iter().position(|&n| n == bytes) {
+            Some(_) if bytes <= self.capacity => Ok(()),
+            Some(3) => Err("K4 HE: separate action curves require HJP4 firmware"),
+            Some(2) => Err("K4 HE: button threshold requires HJP3 firmware"),
+            Some(1) => Err("K4 HE: multiple keys per direction require HJP2 firmware"),
+            _ => Err("K4 onboard profile rejected"),
+        }
+    }
+}
+
+#[test]
+fn status_size_is_independent_of_optional_protocol_flags() {
+    let mut reply = [0; 32];
+    for flags in [2, 0x22, 0xff] {
+        reply[17] = flags;
+        for (generation, capacity) in SIZES.into_iter().enumerate() {
+            reply[18..20].copy_from_slice(&(capacity as u16).to_le_bytes());
+            let fw = Firmware::from_status(&reply).unwrap();
+            assert_eq!(fw.thresholds(), generation >= 2);
+            assert_eq!(fw.binding_curves(), generation >= 3);
+            for (index, size) in SIZES.into_iter().enumerate() {
+                assert_eq!(fw.accepts(size).is_ok(), index <= generation);
+            }
+            assert!(fw.accepts(1).is_err());
+        }
+    }
+    reply[17] = 0x20;
+    assert!(Firmware::from_status(&reply).is_none());
+    reply[17] = 2;
+    reply[18..20].copy_from_slice(&0xffffu16.to_le_bytes());
+    assert!(Firmware::from_status(&reply).is_none());
+}
+
 pub trait Channel: Transport {
     fn reconnect(&mut self, revision: u16) -> bool;
 }
@@ -73,6 +127,9 @@ impl Session {
     }
     pub fn capabilities(&self) -> u8 {
         self.caps
+    }
+    pub fn firmware(&self) -> Firmware {
+        Firmware { flags: self.caps, capacity: usize::from(self.size) }
     }
     pub fn last_status(&self) -> u8 {
         self.status

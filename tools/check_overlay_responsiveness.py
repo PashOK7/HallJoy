@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import socket
 import time
 
@@ -87,8 +88,8 @@ def main() -> int:
         if " 200 " not in status:
             raise SystemExit(f"FAIL: overlay bootstrap returned {status}")
         cookie = headers.get("set-cookie", "").split(";", 1)[0]
-        if not cookie.startswith("HallJoySession=") or len(cookie) != 47:
-            raise SystemExit("FAIL: overlay bootstrap did not issue a 128-bit session cookie")
+        if not re.fullmatch(r"HallJoySession=(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{48})", cookie):
+            raise SystemExit("FAIL: overlay bootstrap did not issue a 128- or 192-bit session cookie")
 
     with socket.create_connection(address, timeout=1.0) as telemetry:
         telemetry.settimeout(1.0)

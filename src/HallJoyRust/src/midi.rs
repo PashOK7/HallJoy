@@ -44,7 +44,7 @@ struct MotionPoint {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct MotionTrace {
     points: [MotionPoint; POINTS],
     count: u32,

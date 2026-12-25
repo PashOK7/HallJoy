@@ -1,6 +1,6 @@
 # HallJoy — актуальная структура проекта
 
-Обновлено 2026-10-31. Этот документ задаёт **текущие пути**. Датированные отчёты,
+Обновлено 2026-12-20. Этот документ задаёт **текущие пути**. Датированные отчёты,
 хеши и команды в старых worklog/handoff относятся к зафиксированным там сборкам.
 Исторический план аудита: [полный Roadmap](../v1.4/FULL_AUDIT_EXECUTION_ROADMAP_2026-09-06.md).
 История раннего аудита: [WORKLOG](../v1.4/WORKLOG.md). Начальная навигация: [docs/README](../README.md).
@@ -37,7 +37,15 @@ The Pwnage correspondence is local-only and must not enter a publication mirror.
 This reorganization changes paths/navigation only, not keyboard support or EXE.
 Backup: `.local/backups/root-structure-1790061701.zip`.
 
-## Build and replacement workflow (2026-09-19)
+## Общий код приложения
+
+Окно, состояние интерфейса и обработка ввода находятся в `src/HallJoyApp`.
+Протоколы, расчёты и команды отрисовки лежат в `src/HallJoyRust`.
+Каталоги `HallJoyWindows`, `HallJoyLinux`, `HallJoyMac` и `HallJoyAndroid`
+содержат интеграцию с конкретными системами. Старый проект Windows нужен
+для сверки поведения и отдельных тестов. См. [проверки переноса](SHARED_APP_2026-12-20.md).
+
+## Build and replacement workflow (2026-12-20)
 
 Use `tools/build_release.ps1` for an incremental ordinary build.
 `BUILD.cmd` / `tools/build.ps1` run the full release checks. Both stage the EXE under `build/obj/ReleaseCandidate/x64`
@@ -63,11 +71,11 @@ Interactive/device tests still require their explicit environment contract.
 | Path | Purpose |
 |---|---|
 | build/bin/Release/x64/ | Ordinary delivery; full build also updates notices/hash manifest |
-| build/obj/ReleaseCandidate/x64/ | Candidate EXE and its matching PDB/MAP before replacement |
+| build/obj/ReleaseCandidate/x64/ | Verified candidate EXE before replacement |
 | build/obj/replacement-backups/ | Previous EXEs retained by atomic replacement |
 | build/bin/<variant>/<configuration>/<platform>/ | Isolated diagnostic/simulator targets |
 | build/obj/<variant>/<configuration>/<platform>/ | Compiler objects and MSBuild data |
-| build/bin/RustMapping/Release/x64/ | Working Rust EXE for development and interactive use |
+| build/obj/HallJoyWindows/x86_64-pc-windows-msvc/ | Cargo intermediates and test binaries |
 
 All paths are checkout-relative. Packaging does not remove user profiles or
 unknown files. Working and release builds use native HID input.

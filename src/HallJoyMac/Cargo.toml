@@ -1,0 +1,38 @@
+[package]
+name = "halljoy-mac"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "../HallJoyApp/build.rs"
+autobins = false
+
+[[bin]]
+name = "HallJoy"
+path = "../HallJoyApp/src/main.rs"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:eframe", "dep:ab_glyph", "dep:ttf-parser", "dep:core-graphics", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:raw-window-handle"]
+
+[dependencies]
+halljoy-mapping = { path = "../HallJoyRust", features = ["portable-hid-catalog"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"], optional = true }
+ab_glyph = { version = "=0.2.32", optional = true }
+raw-window-handle = { version = "=0.6.2", optional = true }
+libc = "0.2.191"
+# Use the same CoreFoundation, Quartz and Objective-C bindings as the GUI.
+core-foundation = "=0.9.4"
+core-graphics = { version = "=0.23.2", optional = true }
+objc2 = { version = "=0.6.5", optional = true }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "std", "libc", "NSApplication", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem",
+    "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton",
+    "NSStatusItem", "NSView", "NSWorkspace", "objc2-core-foundation",
+], optional = true }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std", "NSArray", "NSData", "NSError", "NSGeometry", "NSLocale", "NSNotification",
+    "NSObject", "NSString", "NSURL", "objc2-core-foundation",
+], optional = true }
+eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow"], optional = true }

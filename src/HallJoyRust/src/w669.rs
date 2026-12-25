@@ -7,6 +7,9 @@ use std::{
 
 use crate::{Depths, KEY_COUNT, aula};
 
+pub mod dharma;
+pub mod fizz;
+
 pub const USB_ID: (u16, u16) = (0x2e3c, 0xc365);
 pub const REPORT_ID: u8 = 1;
 pub const REPORT_BYTES: usize = 64;
@@ -27,7 +30,7 @@ struct Profile {
     win68: bool,
 }
 
-include!(concat!(env!("OUT_DIR"), "/w669_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/w669_catalog.rs"));
 
 fn command(opcode: u8) -> Report {
     let mut report = [0; REPORT_BYTES];
@@ -69,6 +72,12 @@ fn product(report: &Report) -> Option<String> {
 }
 
 fn profile(product: &str) -> Option<Profile> {
+    if let Some(matrix) = fizz::matrix(product) {
+        return Some(Profile { matrix, win68: false });
+    }
+    if product == dharma::PRODUCT {
+        return Some(Profile { matrix: &dharma::MATRIX, win68: false });
+    }
     let index = PRODUCTS
         .binary_search_by_key(&product, |&(product, _)| product)
         .ok()?;
@@ -77,10 +86,11 @@ fn profile(product: &str) -> Option<Profile> {
 
 fn fallback(name: &str) -> Option<&'static str> {
     match name.trim().to_ascii_uppercase().as_str() {
+        dharma::USB_NAME => Some(dharma::PRODUCT),
         "WIN 60 HE" => Some("SI2825HEARGB"),
         "WIN 68 HE" => Some("SI2828HEARGB"),
         "KP-TE153" => Some("SI2851UKKZHEARGB"),
-        _ => None,
+        upper => fizz::descriptor(upper),
     }
 }
 
@@ -158,6 +168,14 @@ pub struct Verified {
 }
 
 impl Verified {
+    pub fn physical_channels(&self) -> usize {
+        self.matrix.iter().filter(|&&key| key != 0).count()
+    }
+
+    pub fn travel_range(&self) -> (u16, u16) {
+        (self.floor, self.maximum)
+    }
+
     pub fn layout_product(&self) -> Option<&str> {
         self.layout.as_deref()
     }
@@ -166,6 +184,15 @@ impl Verified {
 /// Called only on the already fingerprinted HID interface. All commands here
 /// are read-only. The same open handle is used for proof and subscription.
 pub fn prove(transport: &mut impl Transport, name: &str) -> io::Result<Verified> {
+    prove_observed(transport, name, |_, _| {})
+}
+
+/// Report only a classification and the allowlisted model code. Never
+/// forward arbitrary firmware fields (a different board may send a serial).
+pub fn prove_observed(
+    transport: &mut impl Transport, name: &str,
+    identify: impl FnOnce(&'static str, Option<&str>),
+) -> io::Result<Verified> {
     check_cancel(transport)?;
     let mut identity = None;
     if transport.send(&command(0x0d)).is_ok() {
@@ -178,6 +205,14 @@ pub fn prove(transport: &mut impl Transport, name: &str) -> io::Result<Verified>
     let identified = identity.is_some();
     let product = identity.as_deref().or_else(|| fallback(name));
     let profile = product.and_then(profile);
+    let source = match (identified, profile.is_some()) {
+        (true, true) => "firmware",
+        (false, true) => "descriptor",
+        (true, false) if product.is_some_and(|p| p.starts_with("7153")) => "unlisted_7153",
+        (true, false) => "unlisted",
+        (false, false) => "unresolved",
+    };
+    identify(source, product.filter(|_| profile.is_some()));
     let win68 = profile.is_some_and(|profile| profile.win68);
     check_cancel(transport)?;
     transport
@@ -202,7 +237,11 @@ pub fn prove(transport: &mut impl Transport, name: &str) -> io::Result<Verified>
         ));
     }
     let factory = profile.map_or([0; SLOTS], |profile| *profile.matrix);
-    let matrix = if win68 {
+    // These boards report physical coordinates even when the optional 0x18
+    // digital map is empty or contains disabled/duplicate assignments.
+    let physical = win68 || product == Some(dharma::PRODUCT)
+        || product.and_then(fizz::preset).is_some();
+    let matrix = if physical {
         factory
     } else {
         check_cancel(transport)?;
@@ -234,7 +273,7 @@ pub fn prove(transport: &mut impl Transport, name: &str) -> io::Result<Verified>
     let floor = if info[2] * 5 < info[0] { info[2] } else { 0 };
     Ok(Verified {
         layout: product
-            .filter(|_| profile.is_some() && (identified || win68))
+            .filter(|_| profile.is_some() && (identified || physical))
             .map(str::to_owned),
         matrix,
         win68,
@@ -248,9 +287,19 @@ pub fn prove(transport: &mut impl Transport, name: &str) -> io::Result<Verified>
 pub fn stream(
     transport: &mut impl Transport,
     verified: Verified,
+    publish: impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
+    stream_observed(transport, verified, publish, |_| {})
+}
+
+fn stream_observed(
+    transport: &mut impl Transport,
+    verified: Verified,
     mut publish: impl FnMut(&Depths) -> io::Result<()>,
+    mut observe: impl FnMut(usize),
 ) -> io::Result<()> {
     use aula::stream::Event;
+    let mut active = 0usize;
     let mut output = [0.0; KEY_COUNT];
     let mut positions = [0; SLOTS];
     let mut published = false;
@@ -267,6 +316,7 @@ pub fn stream(
         let slot = usize::from(row) * COLS + usize::from(column);
         let key = verified.matrix[slot];
         if key == 0 { return Ok(()); }
+        active = active - usize::from(positions[slot] != 0) + usize::from(depth != 0);
         positions[slot] = depth;
         let value = if counts[key as usize] == 1 {
             depth
@@ -277,12 +327,34 @@ pub fn stream(
         };
         output[usize::from(key)] = crate::halljoy_depth_ratio(value.into(), verified.maximum.into());
         published = true;
-        publish(&output)
+        publish(&output)?;
+        // A synthesized neutral on disconnect must not count as a key release.
+        observe(active);
+        Ok(())
     })
 }
 
-#[cfg(test)]
-mod tests {
+/// The command endpoint can disappear while identity and range are being read.
+/// Never subscribe if the host observed a different attachment meanwhile.
+pub fn activate(transport:&mut impl Transport,proof:Verified,same_attachment:bool,
+    select:impl FnMut(&'static str),submit:impl FnMut(&Depths)->io::Result<()>)->io::Result<()> {
+    activate_observed(transport, proof, same_attachment, select, submit, |_| {})
+}
+
+pub fn activate_observed(
+    transport: &mut impl Transport, proof: Verified, same_attachment: bool,
+    mut select: impl FnMut(&'static str), mut submit: impl FnMut(&Depths) -> io::Result<()>,
+    observe: impl FnMut(usize),
+) -> io::Result<()> {
+    if !same_attachment {return Err(io::Error::new(io::ErrorKind::NotConnected,"W669 attachment changed"));}
+    let mut pending=proof.layout_product().and_then(|id|crate::verified_layout::find("aula-w669",id));
+    stream_observed(transport,proof,|v|{
+        if let Some(layout)=pending.take(){select(layout);}
+        submit(v)
+    }, observe)
+}
+
+pub(crate) mod fixture {
     use super::*;
     use std::{cell::Cell, collections::VecDeque};
 
@@ -294,6 +366,8 @@ mod tests {
         overrides: Matrix,
         max: u16,
         short_range: bool,
+        zero_range: bool,
+        denied: bool,
         complete_map: bool,
         bad_enable: bool,
         streaming: bool,
@@ -310,6 +384,8 @@ mod tests {
                 overrides: [0; SLOTS],
                 max: 340,
                 short_range: false,
+                zero_range: false,
+                denied: false,
                 complete_map: true,
                 bad_enable: false,
                 streaming: false,
@@ -324,6 +400,7 @@ mod tests {
         }
 
         fn send(&mut self, report: &Report) -> io::Result<()> {
+            if self.denied{return Err(io::ErrorKind::PermissionDenied.into());}
             self.writes.push(*report);
             match report[1] {
                 0x0d => {
@@ -336,7 +413,7 @@ mod tests {
                     }
                 }
                 0x18 => {
-                    assert_eq!(report[2], 0x80);
+                    crate::qualification::ensure(report[2]==0x80,"W669 assignment request")?;
                     for index in (0..if self.complete_map { 10 } else { 6 }).rev() {
                         let mut report = command(0x18);
                         report[2..6].copy_from_slice(&[
@@ -360,14 +437,14 @@ mod tests {
                 0x21 => match report[6] {
                     4 => {
                         let mut range = analog(4, false);
-                        range[5] = if self.short_range { 3 } else { 6 };
+                        range[5] = if self.zero_range{0}else if self.short_range { 3 } else { 6 };
                         [range[7], range[10]] = self.max.to_le_bytes();
                         range[11] = 8;
                         self.queued.push_back(analog(9, false));
                         self.queued.push_back(range);
                     }
                     2 => {
-                        assert_eq!(report[5], 0x18);
+                        crate::qualification::ensure(report[5]==0x18,"W669 mask")?;
                         self.streaming = true;
                         self.queued.extend(self.live.drain(..));
                         if self.bad_enable {
@@ -375,9 +452,9 @@ mod tests {
                         }
                     }
                     3 => self.streaming = false,
-                    _ => panic!("unsupported analog command"),
+                    _ => return Err(io::ErrorKind::Unsupported.into()),
                 },
-                _ => panic!("unsupported report"),
+                _ => return Err(io::ErrorKind::Unsupported.into()),
             }
             Ok(())
         }
@@ -399,6 +476,9 @@ mod tests {
         report
     }
 
+    include!("qualification/w669.rs");
+
+    #[cfg(test)]
     fn run(replay: &mut Replay, name: &str) -> io::Result<Vec<(f32, f32)>> {
         let mut frames = vec![];
         let proof = prove(replay, name)?;
@@ -430,7 +510,7 @@ mod tests {
             for (slot, &key) in proof.matrix.iter().enumerate() {
                 assert_eq!(mask[7 + slot % COLS] & (1 << (slot / COLS)) != 0, key != 0);
             }
-            assert_eq!(replay.writes.iter().any(|r| r[1] == 0x18), !expected.win68);
+            assert_eq!(replay.writes.iter().any(|r| r[1] == 0x18), !expected.win68 && fizz::preset(identity).is_none());
         }
     }
 

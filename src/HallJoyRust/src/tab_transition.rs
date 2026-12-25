@@ -34,15 +34,73 @@ impl Motion {
         (position, velocity)
     }
 
-    fn retarget(&self, elapsed: f64, target: f64) -> Self {
-        let (start, mut initial_speed) = self.sample(elapsed);
-        let distance = target - start;
-        if distance * initial_speed > 0.0 {
-            // The forward speed bound makes the new curve monotone. Keep speed
-            // in the other direction so a reversal turns smoothly.
-            let limit = 2.5 * distance.abs() / DURATION;
-            initial_speed = initial_speed.clamp(-limit, limit);
+    fn sample_in_strip(&self, elapsed: f64, count: usize) -> (f64, f64) {
+        let speed = self.initial_speed;
+        if speed == 0.0 || elapsed >= self.duration {
+            return self.sample(elapsed);
         }
+        let distance = self.target - self.start;
+        if speed * distance > 0.0 {
+            let limit = 2.5 * distance / self.duration;
+            if speed.abs() <= limit.abs() {
+                return self.sample(elapsed);
+            }
+            // A nearby target needs faster braking. Clamping velocity alone
+            // would make the shutter collapse on this click. Use the fastest
+            // monotone quintic and reparameterize time by
+            // u = t / sqrt(r² + (1-r²)t²). Its initial slope is 1/r,
+            // acceleration starts at zero and u(1)=1. Use du/dt for blur.
+            let r = limit / speed;
+            let t = (elapsed / self.duration).max(0.0);
+            let scale = (r * r + (1.0 - r * r) * t * t).sqrt();
+            let bounded = Self {
+                initial_speed: limit,
+                ..*self
+            };
+            let (position, velocity) = bounded.sample(elapsed / scale);
+            return (position, velocity * (r / scale).powi(2) / scale);
+        }
+        // On reversal the inherited velocity can carry the camera past
+        // either end. Its Hermite term t(1-t)^3(1+3t) peaks at 16/81
+        // when t=1/3. Shorten only this term if it could exceed the room
+        // available. The initial slope is unchanged and the carry ends at
+        // rest with zero acceleration. Travel to the target still takes 200 ms.
+        let room = if speed < 0.0 {
+            self.start
+        } else {
+            count.saturating_sub(1) as f64 - self.start
+        };
+        let duration = (81.0 / 16.0) * room.max(0.0) / speed.abs();
+        if duration >= self.duration {
+            return self.sample(elapsed);
+        }
+        let travel = Self {
+            initial_speed: 0.0,
+            ..*self
+        }
+        .sample(elapsed);
+        let carry = Self {
+            start: 0.0,
+            initial_speed: speed,
+            target: 0.0,
+            duration,
+        }
+        .sample(elapsed);
+        (travel.0 + carry.0, travel.1 + carry.1)
+    }
+
+    // Keep the original v1 reference host's forward speed convention.
+    fn retarget(&self, elapsed: f64, target: f64) -> Self {
+        let mut next = Self::from_sample(self.sample(elapsed), target);
+        let distance = target - next.start;
+        if distance * next.initial_speed > 0.0 {
+            let limit = 2.5 * distance.abs() / DURATION;
+            next.initial_speed = next.initial_speed.clamp(-limit, limit);
+        }
+        next
+    }
+
+    fn from_sample((start, initial_speed): (f64, f64), target: f64) -> Self {
         Self {
             start,
             initial_speed,
@@ -81,20 +139,29 @@ impl Indicator {
 
     pub fn frame(&self, now: f64, dt: f64, width: f32, gap: f32, count: usize) -> Option<Frame> {
         let elapsed = now - self.started;
-        (elapsed < self.motion.duration).then(|| Frame::plan(
-            &self.motion, elapsed, dt, width, width + gap.clamp(0.0, width * 0.125), count as i32,
-        ))
+        (elapsed < self.motion.duration).then(|| {
+            Frame::at(
+                &self.motion,
+                elapsed,
+                self.motion.sample_in_strip(elapsed, count),
+                dt,
+                width,
+                width + gap.clamp(0.0, width * 0.125),
+                count as i32,
+            )
+        })
     }
 
-    pub fn position(&mut self, now: f64, selected: usize) -> Option<f32> {
+    pub fn position(&mut self, now: f64, selected: usize, count: usize) -> Option<f32> {
         let target = selected as f64;
         let elapsed = now - self.started;
         if self.motion.target != target {
-            self.motion = self.motion.retarget(elapsed, target);
+            self.motion = Motion::from_sample(self.motion.sample_in_strip(elapsed, count), target);
             self.started = now;
             return Some(self.motion.start as f32);
         }
-        (elapsed < self.motion.duration).then(|| self.motion.sample(elapsed).0 as f32)
+        (elapsed < self.motion.duration)
+            .then(|| self.motion.sample_in_strip(elapsed, count).0 as f32)
     }
 }
 
@@ -121,7 +188,9 @@ pub struct Frame {
 
 impl Frame {
     pub fn visible_pages(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
-        self.pages[..self.draw_count as usize].iter().map(|p| (p.index as usize, p.x))
+        self.pages[..self.draw_count as usize]
+            .iter()
+            .map(|p| (p.index as usize, p.x))
     }
 
     pub fn blur_sigma(&self) -> f32 {
@@ -136,7 +205,27 @@ impl Frame {
         stride: f32,
         page_count: i32,
     ) -> Self {
-        let (position, speed) = motion.sample(elapsed);
+        // Preserve the original v1 reference host's unbounded motion ABI.
+        Self::at(
+            motion,
+            elapsed,
+            motion.sample(elapsed),
+            frame_seconds,
+            width,
+            stride,
+            page_count,
+        )
+    }
+
+    fn at(
+        motion: &Motion,
+        elapsed: f64,
+        (position, speed): (f64, f64),
+        frame_seconds: f64,
+        width: f32,
+        stride: f32,
+        page_count: i32,
+    ) -> Self {
         let frame_seconds = frame_seconds.clamp(1.0 / 240.0, 1.0 / 30.0);
         let exposure = speed.abs() * f64::from(stride) * frame_seconds * SHUTTER;
         let floor = position.floor() as i32;
@@ -228,6 +317,97 @@ mod tests {
             assert!(position >= previous - 1e-12 && position <= 2.7 + 1e-12);
             previous = position;
         }
+    }
+
+    #[test]
+    fn reversing_near_either_edge_never_exposes_the_end_of_the_strip() {
+        for count in [7, 8] {
+            let last = count - 1;
+            for origin in [0, last] {
+                let edge = last - origin;
+                let next = if origin == 0 { last - 1 } else { 1 };
+                for ms in [144, 149, 156, 177, 198] {
+                    let click = f64::from(ms) / 1000.;
+                    let mut tabs = Indicator::default();
+                    tabs.reset(origin);
+                    tabs.position(0., edge, count);
+                    let before = tabs.motion.sample(click);
+                    tabs.position(click, next, count);
+                    assert!(before.1 * (next as f64 - before.0) < 0.);
+                    let after = tabs.motion.sample_in_strip(0., count);
+                    assert_eq!(before.0, after.0);
+                    assert!((before.1 - after.1).abs() < 1e-10);
+                    for i in 0..200 {
+                        let time = click + f64::from(i) / 1000.;
+                        let header = tabs.position(time, next, count).unwrap();
+                        let frame = tabs.frame(time, 1. / 144., 917., 24., count).unwrap();
+                        assert_eq!(header, frame.position as f32);
+                        assert!((0.0..=last as f32).contains(&header));
+                        let width: f32 = frame
+                            .visible_pages()
+                            .map(|(_, x)| (x + 917.).min(917.) - x.max(0.))
+                            .sum();
+                        assert!(width >= 917. - 24. - 0.001, "only {width} pixels covered");
+                    }
+                    assert_eq!(
+                        tabs.motion.sample_in_strip(DURATION, count),
+                        (next as f64, 0.)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn approaching_a_nearby_target_preserves_speed_without_overshoot() {
+        for count in [7, 8] {
+            let last = count - 1;
+            for origin in [0, last] {
+                let edge = last - origin;
+                let next = if origin == 0 { last - 1 } else { 1 };
+                for ms in [130, 133, 138, 139] {
+                    let mut tabs = Indicator::default();
+                    tabs.reset(origin);
+                    tabs.position(0., edge, count);
+                    let click = f64::from(ms) / 1000.;
+                    let (mut previous, speed) = tabs.motion.sample(click);
+                    let direction = speed.signum();
+                    assert!(direction * (next as f64 - previous) > 0.);
+                    tabs.position(click, next, count);
+                    let (start, rate) = tabs.motion.sample_in_strip(0., count);
+                    assert_eq!(previous, start);
+                    assert!((rate - speed).abs() < 1e-10);
+                    let sample = |t| tabs.motion.sample_in_strip(t, count);
+                    assert!(((sample(1e-8).0 - start) / 1e-8 - speed).abs() < 1e-4);
+                    for i in 1..1000 {
+                        let time = DURATION * f64::from(i) / 1000.;
+                        let (x, v) = sample(time);
+                        let measured = (sample(time + 1e-7).0 - sample(time - 1e-7).0) / 2e-7;
+                        assert!((measured - v).abs() < 1e-4);
+                        assert!((x - previous) * direction >= -1e-12 && v * direction >= -1e-10);
+                        assert!((x - next as f64) * direction <= 1e-12);
+                        previous = x;
+                    }
+                    assert_eq!(sample(DURATION), (next as f64, 0.));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_interrupted_turn_uses_the_same_position_and_exposure_as_the_viewport() {
+        let mut tabs = Indicator::default();
+        for (now, index) in [(0., 7), (0.144, 6), (0.16, 0), (0.18, 5), (0.28, 1)] {
+            let previous = tabs.frame(now, 1. / 240., 840., 24., 8);
+            let header = tabs.position(now, index, 8).unwrap();
+            let current = tabs.frame(now, 1. / 240., 840., 24., 8).unwrap();
+            assert_eq!(header, current.position as f32);
+            if let Some(previous) = previous {
+                assert_eq!(previous.position, current.position);
+                assert!((previous.blur_sigma() - current.blur_sigma()).abs() < 1e-4);
+            }
+        }
+        assert!(tabs.frame(0.481, 1. / 240., 840., 24., 8).is_none());
     }
 
     #[test]

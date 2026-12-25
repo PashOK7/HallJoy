@@ -4,8 +4,8 @@ docs/development/supported_layouts.json lists every Supported Sheet model and th
 built-in presets that draw it.
 
 - `catalog`: every listed model has at least one preset, every preset exists
-  in the production-compiled catalog (layout-catalog.tsv from the profile
-  simulator, see tools/run_profile_transaction_tests.ps1), and the model can be
+  in the production-compiled catalog (layout-catalog.tsv exported by
+  tools/check_app_layouts.py from the Rust application), and the model can be
   found by name in the Brand/Model picker (its Sheet name, or a reviewed
   `shownAs` name).
 - `--sheet`: the Supported rows of a fresh Sheet read are exactly the listed
@@ -84,7 +84,7 @@ def check_sheet_models(models, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('catalog', nargs='?', help='layout-catalog.tsv exported by the profile simulator')
+    parser.add_argument('catalog', nargs='?', help='layout-catalog.tsv exported by the Rust application')
     parser.add_argument('--sheet', help='fresh Sheet snapshot (native or derived rows)')
     args = parser.parse_args()
     if not args.catalog and not args.sheet:

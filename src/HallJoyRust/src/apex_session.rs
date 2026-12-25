@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-include!(concat!(env!("OUT_DIR"), "/apex_factory.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/apex_factory.rs"));
 #[path = "steelseries_gen3_hid.rs"]
 mod gen3;
 #[path = "steelseries_mini_hid.rs"]

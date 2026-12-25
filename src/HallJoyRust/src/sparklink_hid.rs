@@ -1,11 +1,14 @@
 use std::{io, time::Duration};
+use crate::report_rates::{Kind, received};
 
 use super::{Output, Publisher, Transport, depth_frame, error, reply};
 use crate::{
     Depths, KEY_COUNT,
-    sparklink::{halljoy_spark_depth, halljoy_spark_row},
+    sparklink::{Polling, halljoy_spark_depth, halljoy_spark_pause_v1, halljoy_spark_row},
 };
 
+#[path="qualification/spark.rs"]
+pub(crate) mod fixture;
 pub const COLLECTION: u32 = 0xffb0_0001;
 const ROWS: usize = 8;
 const COLS: usize = 21;
@@ -13,7 +16,7 @@ const WAIT: Duration = Duration::from_millis(250);
 const LINK_LOST: Duration = Duration::from_millis(1800);
 const MAX_ROW_AGE: Duration = Duration::from_millis(2160);
 
-include!(concat!(env!("OUT_DIR"), "/sparklink_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/sparklink_catalog.rs"));
 
 pub fn candidate(id: (u16, u16)) -> bool {
     IDS.binary_search(&(u32::from(id.0) << 16 | u32::from(id.1)))
@@ -90,6 +93,15 @@ pub fn drive(
     id: (u16, u16),
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
+    drive_with_settings(io, id, Polling::default, submit)
+}
+
+pub fn drive_with_settings(
+    io: &mut impl Transport,
+    id: (u16, u16),
+    settings: impl Fn() -> Polling,
+    submit: impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
     if !candidate(id) {
         return Err(error(
             io::ErrorKind::InvalidInput,
@@ -149,52 +161,128 @@ pub fn drive(
             "SparkLink layout does not contain any mapped row",
         ));
     }
+    if let Some(factory) = physical {
+        let product = match id.1 {
+            0x3002 => "SU75PRO-3002-00300002-ANSI",
+            0x3007 => "SU75ULTRA-3007-00300007-ANSI",
+            0x1a10 => "FLASH75PRO-1A10-001A0010-ANSI",
+            _ => "",
+        };
+        if let Some(preset) = crate::verified_layout::find("sparklink", product) {
+            let map: Vec<_> = factory.iter().flatten().copied().map(key_code)
+                .zip(remaps.iter().flatten().copied()).filter(|&(key, _)| key != 0).collect();
+            if io.stage_layout(preset, &map) {
+                for (row, keys) in remaps.iter_mut().zip(factory) {
+                    *row = keys.map(key_code);
+                }
+            }
+        }
+    }
     let mut publisher = Publisher::new(submit);
     let result = (|| {
         let mut depths = [[0.0; COLS]; ROWS];
         let mut fresh = [None; ROWS];
         let mut range = [3500; KEY_COUNT];
         let mut last_packet = io.now();
+        let mut next = 0usize;
+        let mut sequence = 0u32;
+        let mut progress = (0, 0usize);
+        let mut misses = 0;
+        let frame = |fresh: &[Option<Duration>; ROWS], depths: &[[f32; COLS]; ROWS]| {
+            depth_frame(
+                active.iter().copied().filter(|&row| fresh[row].is_some())
+                    .flat_map(|row| remaps[row].into_iter().zip(depths[row])),
+            )
+        };
         while !io.cancelled() {
-            let start = io.now();
+            let limit = settings().limit();
+            let now = io.now();
+            let mut dirty = false;
             for &row in &active {
-                if io.cancelled() {
-                    return Ok(());
+                if fresh[row].is_some_and(|until| row >= limit || now >= until) {
+                    fresh[row] = None;
+                    depths[row].fill(0.0);
+                    dirty = true;
                 }
-                let response = query(io, &[4, 3, 1, row as u8], output)?;
-                let now = io.now();
-                if let Some(packet) = response {
-                    let mut raw = [0; COLS];
-                    halljoy_spark_row(&packet, &mut raw);
-                    for (col, &key) in remaps[row].iter().enumerate() {
-                        let physical_key = physical.map_or(key, |map| key_code(map[row][col]));
-                        if physical_key != 0 {
-                            depths[row][col] = halljoy_spark_depth(
-                                raw[col],
-                                &mut range[usize::from(physical_key)],
-                            );
-                        }
-                    }
-                    fresh[row] = Some(now + MAX_ROW_AGE);
-                    last_packet = now;
-                }
-                if now >= last_packet + LINK_LOST {
+            }
+            if dirty {
+                // A smaller physical row limit takes effect before another USB
+                // request. Expanding it cannot replay a previous held value.
+                publisher.update(frame(&fresh, &depths))?;
+            }
+            let eligible = &active[..active.partition_point(|&row| row < limit)];
+            let row = if eligible.is_empty() {
+                // A sparse prefix can exclude every row. Prove the link on the
+                // first populated row, but suppress its output. Retain the
+                // settings handle and detect unplug without a busy loop.
+                active[0]
+            } else {
+                eligible[eligible.partition_point(|&row| row < next) % eligible.len()]
+            };
+            next = row + 1;
+            let response = query(io, &[4, 3, 1, row as u8], output)?;
+            if io.cancelled() {
+                break;
+            }
+            let now = io.now();
+            let Some(packet) = response else {
+                progress.1 = 0;
+                misses += 1;
+                if misses >= 6 || now >= last_packet + LINK_LOST {
                     return Err(error(
                         io::ErrorKind::TimedOut,
                         "SparkLink lost live row replies",
                     ));
                 }
-                if fresh.iter().any(Option::is_some) {
-                    publisher.update(depth_frame(
-                        active
-                            .iter()
-                            .copied()
-                            .filter(|&row| fresh[row].is_some_and(|until| now < until))
-                            .flat_map(|row| remaps[row].into_iter().zip(depths[row])),
-                    ))?;
+                io.wait(Duration::from_millis(15));
+                continue;
+            };
+            misses = 0;
+            last_packet = now;
+            sequence = sequence.wrapping_add(1);
+            let plan = settings();
+            received(Kind::MatrixRow);
+            if plan.limit() == limit && !eligible.is_empty() {
+                if progress.0 != limit || eligible[0] == row {
+                    progress = (limit, 0);
+                }
+                if eligible.get(progress.1) == Some(&row) {
+                    progress.1 += 1;
+                    if progress.1 == eligible.len() {
+                        received(Kind::MatrixScan);
+                        progress.1 = 0;
+                    }
+                }
+            } else {
+                progress.1 = 0;
+            }
+            if row < plan.limit() {
+                let mut raw = [0; COLS];
+                halljoy_spark_row(&packet, &mut raw);
+                let mut changed = fresh[row].is_none();
+                for (col, &key) in remaps[row].iter().enumerate() {
+                    let source = physical.map_or(key, |map| key_code(map[row][col]));
+                    if source != 0 {
+                        let value = halljoy_spark_depth(raw[col], &mut range[usize::from(source)]);
+                        changed |= depths[row][col] != value;
+                        depths[row][col] = value;
+                    }
+                }
+                fresh[row] = Some(now + MAX_ROW_AGE);
+                if changed {
+                    publisher.update(frame(&fresh, &depths))?;
                 }
             }
-            io.wait(Duration::from_millis(1).saturating_sub(io.now().saturating_sub(start)));
+            if eligible.is_empty() && row >= plan.limit() {
+                publisher.update([0.0; KEY_COUNT])?;
+                io.wait(Duration::from_millis(15));
+                continue;
+            }
+            match halljoy_spark_pause_v1(plan.mode.into(), sequence) {
+                2 => io.wait(Duration::from_millis(1)),
+                1 => std::thread::yield_now(),
+                _ => {}
+            }
         }
         Ok(())
     })();

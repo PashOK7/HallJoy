@@ -56,6 +56,7 @@
 #include "mouse_bind_codes.h"
 #if defined(HALLJOY_RUST_MAPPING)
 #include "halljoy_mouse_wheel.h"
+#include "halljoy_physical_binding.h"
 #endif
 #include "backend_curve.h"
 #include "configured_xusb_builder.h"
@@ -248,10 +249,12 @@ static std::mutex g_trackingMutex;
 static std::bitset<halljoy::keycode::kCount> g_mainTracking, g_overlayTracking;
 static std::atomic<std::shared_ptr<const TrackedKeys>> g_trackingSnapshot{nullptr};
 
-// bind-capture state (layout editor)
+// The compatibility host predates the shared Rust capture latch.
+#if !defined(HALLJOY_RUST_MAPPING)
 static std::atomic<bool>         g_bindCaptureEnabled{ false };
 static std::atomic<uint32_t>     g_bindCapturedPacked{ 0 }; // low16=hid, high16=rawMilli
 static std::atomic<bool>         g_bindHadDown{ false };
+#endif
 
 // ---- status / reconnect ----
 static std::atomic<bool>         g_vigemOk{ false };
@@ -3007,8 +3010,12 @@ void Backend_ResetPublishedStateAfterRealtimeFault() noexcept
     for (auto& dirty : g_uiDirty)
         dirty.store(UINT64_MAX, std::memory_order_release);
 
+#if defined(HALLJOY_RUST_MAPPING)
+    halljoy_capture_reset_v1(0, 0);
+#else
     g_bindCapturedPacked.store(0, std::memory_order_release);
     g_bindHadDown.store(false, std::memory_order_release);
+#endif
     for (auto& state : g_physicalDown)
         state.store(0, std::memory_order_release);
     for (auto& button : g_mouseBindButtons)
@@ -3123,6 +3130,16 @@ void Backend_Tick()
         const auto previousDeepest = g_uiDeepestKeyRawM.exchange(deepest, std::memory_order_relaxed);
         previewChanged |= previousDeepest != deepest;
         g_tmTrackedMaxRawMilli.store(maxRaw);g_tmTrackedMaxOutMilli.store(maxOut);
+#if defined(HALLJOY_RUST_MAPPING)
+        if (const auto token = halljoy_capture_token_v1()) {
+            std::array<float, halljoy::keycode::kCount> frameDepths{};
+            for (auto hid : halljoy::k4_onboard::kSlotHid)
+                if (hid && hid < frameDepths.size()) frameDepths[hid] = source.getDepth(hid);
+            const auto code = halljoy_physical_binding_v1(frameDepths.data(),
+                tracked ? tracked->keys.data() : nullptr, tracked ? static_cast<size_t>(tracked->count) : 0u);
+            previewChanged |= halljoy_capture_sample_v1(token, code, frameDepths[code]) != 0;
+        }
+#else
         if(g_bindCaptureEnabled.load()) {
             uint16_t best=0;
             float depth=0.0f;
@@ -3134,6 +3151,7 @@ void Backend_Tick()
                 g_bindCapturedPacked.store(best|(static_cast<uint32_t>(depth*1000.0f+0.5f)<<16));
             else g_bindHadDown.store(down);
         } else g_bindHadDown.store(false);
+#endif
         if (previewChanged) {
 #if defined(HALLJOY_RUST_MAPPING)
             halljoy_preview_notify_v1(WM_APP_ANALOG_PREVIEW_READY);
@@ -3524,6 +3542,22 @@ void Backend_Tick()
     }
 
     // Bind capture includes the two stable Soup/UAP extended layer-key codes.
+#if defined(HALLJOY_RUST_MAPPING)
+    if (const auto token = halljoy_capture_token_v1())
+    {
+        if (tracked) for (int i = 0; i < tracked->count; ++i)
+            if (!halljoy::keycode::IsStandardHid(tracked->keys[i]))
+                ReadRaw01Cached(tracked->keys[i], cache);
+        for (uint16_t hid = 1; hid < 256; ++hid)
+            if (!MouseBind_IsPseudoHid(hid)) ReadRaw01Cached(hid, cache);
+        ReadRaw01Cached(halljoy::keycode::kOem1, cache);
+        ReadRaw01Cached(halljoy::keycode::kFn, cache);
+        const auto bestHid = halljoy_physical_binding_v1(cache.raw.data(),
+            tracked ? tracked->keys.data() : nullptr, tracked ? static_cast<size_t>(tracked->count) : 0u);
+        if (halljoy_capture_sample_v1(token, bestHid, cache.raw[bestHid]))
+            halljoy_preview_notify_v1(WM_APP_ANALOG_PREVIEW_READY);
+    }
+#else
     if (g_bindCaptureEnabled.load(std::memory_order_acquire))
     {
         uint16_t bestHid = 0;
@@ -3554,9 +3588,6 @@ void Backend_Tick()
             const auto displayedDepth = static_cast<uint32_t>(bestRaw*1000.0f+0.5f);
             uint32_t packed = bestHid | (displayedDepth << 16);
             g_bindCapturedPacked.store(packed, std::memory_order_release);
-#if defined(HALLJOY_RUST_MAPPING)
-            halljoy_preview_notify_v1(WM_APP_ANALOG_PREVIEW_READY);
-#endif
         }
         g_bindHadDown.store(down, std::memory_order_relaxed);
     }
@@ -3564,6 +3595,7 @@ void Backend_Tick()
     {
         g_bindHadDown.store(false, std::memory_order_relaxed);
     }
+#endif
 
     const bool snappyJoystick = Settings_GetSnappyJoystick();
     const bool lastKeyPriority = Settings_GetLastKeyPriority();
@@ -4107,6 +4139,21 @@ bool BackendUI_TestDeepestKeyPreview()
 
 void BackendUI_SetBindCapture(bool enable, bool waitForRelease)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    if (enable && !waitForRelease) {
+        // Use the visible snapshot once, without touching a provider from
+        // the UI thread. A held key must not satisfy the new request.
+        const auto tracked = g_trackingSnapshot.load(std::memory_order_acquire);
+        std::array<float, halljoy::keycode::kCount> depths{};
+        if (tracked) for (int i = 0; i < tracked->count; ++i) {
+            const auto hid = tracked->keys[i];
+            if (hid < depths.size()) depths[hid] = BackendUI_GetRawDepth(hid);
+        }
+        waitForRelease = halljoy_physical_binding_v1(depths.data(), tracked ? tracked->keys.data() : nullptr,
+            tracked ? static_cast<size_t>(tracked->count) : 0u) != 0;
+    }
+    halljoy_capture_reset_v1(enable ? 1 : 0, waitForRelease ? 1 : 0);
+#else
     if(enable && waitForRelease) {
         g_bindCapturedPacked.store(0,std::memory_order_release);
         g_bindHadDown.store(true,std::memory_order_release);
@@ -4117,11 +4164,16 @@ void BackendUI_SetBindCapture(bool enable, bool waitForRelease)
         g_bindCapturedPacked.store(0, std::memory_order_release);
         g_bindHadDown.store(false, std::memory_order_relaxed);
     }
+#endif
 }
 
 bool BackendUI_ConsumeBindCapture(uint16_t* outHid, uint16_t* outRawMilli)
 {
+#if defined(HALLJOY_RUST_MAPPING)
+    const auto p = halljoy_capture_take_v1();
+#else
     uint32_t p = g_bindCapturedPacked.exchange(0, std::memory_order_acq_rel);
+#endif
     if (!p) return false;
     if (outHid) *outHid = (uint16_t)(p & 0xFFFFu);
     if (outRawMilli) *outRawMilli = (uint16_t)((p >> 16) & 0xFFFFu);

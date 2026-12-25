@@ -7,8 +7,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "qualification/lightless.rs"]
+pub(crate) mod fixture;
+pub const COLLECTION:u32=0xff60_0061;
+pub const OUTPUT_BYTES:usize=REQUEST_BYTES-1;
+pub fn collection(usage:u32,input_id:u8,input_bytes:usize,output_id:u8,output_bytes:usize)->bool{
+    usage==COLLECTION&&input_id==0&&(27..MAX_REPLY_BYTES).contains(&input_bytes)&&output_id==0&&output_bytes==OUTPUT_BYTES
+}
+
 pub fn supported(id: (u16, u16)) -> bool {
     !matrix(id.0, id.1).is_empty()
+}
+
+pub fn encoding(id: (u16, u16)) -> Option<(&'static [u16], u16)> {
+    let keys = matrix(id.0, id.1);
+    (!keys.is_empty()).then_some((keys, super::FULL_SCALE))
 }
 
 pub fn layout(id: (u16, u16)) -> Option<&'static str> {

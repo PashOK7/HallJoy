@@ -2,6 +2,8 @@ use crate::ui_scene::{Rect, scale};
 
 #[path = "curve_toolbar.rs"]
 pub mod toolbar;
+#[path = "lower_controls.rs"]
+pub mod controls;
 
 fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
     Rect::new(x, y, x + width, y + height)
@@ -98,6 +100,33 @@ pub extern "C" fn halljoy_config_editor_layout(
         mode: rect(mode_x, label_y, mode_right - mode_x, reset_size),
         preset: rect(preset_x, preset_y, preset_right - preset_x, reset_size),
         reset: rect(reset_x, preset_y, right - reset_x, reset_size),
+    }
+}
+
+/// Vertical rhythm for hosts that lay out flowing controls. Measure from
+/// the same edges as the Windows page, including fractional DPI rounding.
+/// The adapter supplies the actual toolbar height (one or two rows).
+pub struct KeyboardSpacing {
+    pub after_graph: i32,
+    pub after_toolbar: i32,
+    pub after_hint: i32,
+    pub between_checks: i32,
+}
+
+impl KeyboardSpacing {
+    pub fn from_dpi(dpi: u32) -> Self {
+        let s = |n| scale(dpi, n);
+        let layout = halljoy_config_editor_layout(
+            dpi, s(950), 0, s(520), 0,
+            &EditorWidths { mode_label: 0, preset_label: 0, mode: 0, preset: 0 },
+        );
+        let threshold = crate::button_threshold_ui::halljoy_config_threshold_layout(dpi, 0, 0);
+        Self {
+            after_graph: layout.mode.top - layout.graph.bottom,
+            after_toolbar: layout.weight.top - layout.reset.bottom,
+            after_hint: threshold.label.top - layout.weight.bottom,
+            between_checks: s(10),
+        }
     }
 }
 
@@ -382,6 +411,35 @@ pub extern "C" fn halljoy_config_slider_to_sensitivity(position: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flowing_editor_reaches_native_lower_rows_without_a_second_threshold_gap() {
+        for dpi in [96, 110, 120, 144, 168, 192, 216, 240, 288] {
+            let px = |n| scale(dpi, n);
+            let spacing = KeyboardSpacing::from_dpi(dpi);
+            for width in [340, 950] {
+                for selected in [0, 1] {
+                    let header = halljoy_config_header_offset(dpi, 1 - selected, px(26) * selected as i32);
+                    let extra = px(72);
+                    let plan = halljoy_config_editor_layout(dpi, px(width), header, px(300), extra,
+                        &EditorWidths { mode_label: px(62), preset_label: px(75), mode: px(172), preset: px(140) });
+                    assert_eq!(plan.graph.bottom + spacing.after_graph, plan.mode.top);
+                    assert_eq!(plan.reset.bottom + spacing.after_toolbar, plan.weight.top);
+                    let toolbar_wrap = plan.reset.top - plan.mode.top;
+                    let threshold = crate::button_threshold_ui::halljoy_config_threshold_section_height(dpi, selected);
+                    for height in [0, threshold, threshold + px(42)] {
+                        let lower = halljoy_config_lower_layout(&LowerInput {
+                            dpi, client_width: px(width), header_offset: header,
+                            extra_height: extra + toolbar_wrap, threshold_height: height, warning_height: 0, flags: 0,
+                        });
+                        assert_eq!(plan.weight.bottom + spacing.after_hint + height, lower.snap.top);
+                        assert_eq!(lower.snap.bottom + spacing.between_checks, lower.priority.top);
+                        assert_eq!(lower.priority.bottom + spacing.between_checks, lower.block.top);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn editor_geometry_preserves_spacing_and_dpi_rounding() {

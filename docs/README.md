@@ -14,7 +14,7 @@ for current records and preserved decisions. No application/device is started.
 | --- | --- | --- |
 | Workspace / Codex | [Agent workflow](development/AGENT_WORKFLOW.md), [project layout](current/PROJECT_LAYOUT.md) | `tools/project_context.py` |
 | Build / tests | [Build](development/BUILD_README.txt), [testing](development/TESTING.md) | `build_release.ps1`, `run_native_backend_checks.py` |
-| Rust migration | [Migration plan](development/RUST_MIGRATION_PLAN.md), [Linux routes](development/LINUX_KEYBOARD_ROUTES.md), [Linux build and setup](development/LINUX_DESKTOP.md), [working build](current/RUST_MIGRATION_STAGE1_2026-12-02.md#рабочая-сборка-на-rust) | [build_rust_mapping.ps1](../tools/build_rust_mapping.ps1) |
+| Rust migration | [Single Rust application](current/SHARED_APP_2026-12-20.md), [Linux parity audit](current/LINUX_PARITY_2026-12-18.md), [macOS port](current/MACOS_PORT_2026-12-19.md), [Android port](current/ANDROID_PORT_2026-12-19.md), [Migration plan](development/RUST_MIGRATION_PLAN.md), [Linux routes](development/LINUX_KEYBOARD_ROUTES.md), [Linux build and setup](development/LINUX_DESKTOP.md), [macOS build and setup](development/MACOS_DESKTOP.md), [Android build and setup](development/ANDROID.md), [working build](current/RUST_MIGRATION_STAGE1_2026-12-02.md#рабочая-сборка-на-rust) | [build_rust_mapping.ps1](../tools/build_rust_mapping.ps1) |
 | Promote to Supported | [Agent commands and examples](development/SUPPORT_PROMOTION_TOOL.md) | [support_promotion.py](../tools/support_promotion.py), [read_support_sheet.js](../tools/read_support_sheet.js) |
 | Support / Sheet | [Support sync](development/SUPPORT_STATUS_SYNC.md), [Sheet rules](development/KEYBOARD_SHEET_RULES.md) | `supported_layouts.json`, `support_notice_catalog.py` |
 | Layout | [Pipeline](current/LAYOUT_PIPELINE.md), [catalog](KEYBOARD_LAYOUTS.md) | `layout_pipeline.py summary <Brand>` |
@@ -33,7 +33,7 @@ are under `tools/`. The focused command prints verified repository-relative path
 
 ## Current baseline and recent work
 
-- [Published release notes](releases/README.md).
+- [Versioning and roadmap](releases/README.md#versioning-and-roadmap) and [published release notes](releases/README.md#published-releases).
   Read `version.h`, `.local/release-state.json` and the actual EXE for current local
   values. A remote/latest claim requires a live GitHub read.
 - [AG75](current/AULA_AG75_2026-10-29.md),

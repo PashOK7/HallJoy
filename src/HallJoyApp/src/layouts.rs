@@ -1,0 +1,677 @@
+use crate::{
+    profiles::read_profile,
+    store::{self, invalid},
+};
+use halljoy_mapping::gamepad_profile::ProfileDocument;
+use std::{fs, io, path::Path};
+
+struct BuiltinKey {
+    label: &'static str,
+    hid: u16,
+    row: i32,
+    rect: [i32; 4],
+    notch: [i32; 2],
+}
+
+struct Builtin {
+    name: &'static str,
+    label: &'static str,
+    brand: &'static str,
+    keys: &'static [BuiltinKey],
+}
+
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/desktop_layouts.rs"));
+
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/desktop_variants.rs"));
+
+// Keep the migration reference immutable. New native layouts register
+// once for the selector, profile resolver and catalog audit.
+use halljoy_mapping::w669::{dharma, fizz};
+
+static DHARMA_KEYS: [BuiltinKey; dharma::KEYS.len()] = {
+    let mut keys = [const { BuiltinKey {
+        label: "", hid: 0, row: 0, rect: [0; 4], notch: [0; 2],
+    } }; dharma::KEYS.len()];
+    let mut i = 0;
+    while i < keys.len() {
+        let (_, usage, label, rect) = dharma::KEYS[i];
+        keys[i] = BuiltinKey {
+            label, hid: usage as u16, row: (rect[1] + 15) / 46, rect,
+            notch: if usage == 0x28 { [13, 42] } else { [0, 0] },
+        };
+        i += 1;
+    }
+    keys
+};
+// Keep the original Fizz ANSI preset and its labels. The two regional
+// layouts differ at Enter, the Shift row and the extra International1 key.
+// Rectangles use the same scaled vendor coordinates as the ANSI import.
+const fn fizz_regional<const N: usize>(br: bool) -> [BuiltinKey; N] {
+    let mut keys = [const { BuiltinKey {
+        label: "", hid: 0, row: 0, rect: [0; 4], notch: [0; 2],
+    } }; N];
+    let mut i = 0;
+    let mut out = 0;
+    let mut letter_x = 88;
+    while i < G_REDRAGON_K617_HE_ANSI.len() {
+        let src = &G_REDRAGON_K617_HE_ANSI[i];
+        let mut key = BuiltinKey { ..*src };
+        match key.hid {
+            49 => {
+                key = BuiltinKey { label: "Enter", hid: 40, row: 1,
+                    rect: [616,46,64,87], notch: [13,42] };
+            }
+            40 => {
+                key = BuiltinKey { label: "\\", hid: 50, row: 2,
+                    rect: [581,91,42,42], notch: [0; 2] };
+            }
+            225 => {
+                keys[out] = BuiltinKey { rect: [0,137,56,42], row: 3, ..key };
+                out += 1;
+                key = BuiltinKey { label: "<>", hid: 100, row: 3,
+                    rect: [60,137,42,42], notch: [0; 2] };
+            }
+            229 => {
+                if br {
+                    keys[out] = BuiltinKey { label: "Intl /", hid: 135, row: 3,
+                        rect: [562,137,42,42], notch: [0; 2] };
+                    out += 1;
+                }
+                key.rect = if br { [608,137,75,42] } else { [562,137,118,42] };
+            }
+            _ if key.rect[1] == 137 => {
+                // Starting at Z, ten keys at a pitch of 38 vendor units.
+                key.rect[0] = (6 * letter_x + 2) / 5;
+                letter_x += 38;
+            }
+            _ => {}
+        }
+        key.row = (key.rect[1] + 15) / 46;
+        keys[out] = key;
+        out += 1;
+        i += 1;
+    }
+    assert!(out == N);
+    keys
+}
+static NATIVE: &[Builtin] = &[
+    Builtin {
+        name: dharma::PRESET, label: dharma::PRESET, brand: "Redragon", keys: &DHARMA_KEYS,
+    },
+    Builtin {
+        name: fizz::ISO, label: fizz::ISO, brand: "Redragon", keys: &fizz_regional::<62>(false),
+    },
+    Builtin {
+        name: fizz::ABNT2, label: fizz::ABNT2, brand: "Redragon", keys: &fizz_regional::<63>(true),
+    },
+];
+
+fn builtins() -> impl Iterator<Item = &'static Builtin> {
+    BUILTINS.iter().chain(NATIVE)
+}
+
+pub const DEFAULT: &str = "Generic 100% ANSI";
+const RETIRED_K4: &str = "Keychron K4 HE";
+const REPLACEMENT_K4: &str = "Keychron K4 HE ANSI - Imported";
+
+fn display_name(name:&str,brand:&str)->String{
+    let display=if brand=="Keychron" { name.strip_suffix(" - Imported").unwrap_or(name) } else {name};
+    display.replace(" + "," / ")
+}
+
+impl From<&BuiltinKey> for Key {
+    fn from(key:&BuiltinKey)->Self{
+        Self {label:key.label.into(),hid:key.hid,row:key.row,packed_x:None,
+            rect:key.rect,notch:key.notch}
+    }
+}
+
+
+#[cfg(feature = "desktop")]
+pub(crate) fn has_preset(name:&str)->bool{
+    builtins().any(|preset|preset.name==name&&!preset.keys.is_empty())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub label: String,
+    pub hid: u16,
+    pub row: i32,
+    // Preserve the serialized coordinate while the rendered layout is spaced.
+    pub packed_x: Option<i32>,
+    pub rect: [i32; 4],
+    pub notch: [i32; 2],
+}
+
+impl Key {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        let [left, top, width, height] = self.rect.map(|n| n as f32);
+        let [cut, lower] = self.notch.map(|n| n as f32);
+        let x = x - left;
+        let y = y - top;
+        x >= 0.0 && y >= 0.0 && x < width && y < height && !(x < cut && y >= lower)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Options {
+    pub automatic: bool,
+    pub gap: i32,
+    pub revision: i32,
+}
+impl Default for Options {
+    fn default() -> Self { Self { automatic: false, gap: 8, revision: 0 } }
+}
+
+pub fn arrange(keys: &mut [Key], automatic: bool, gap: i32) {
+    if !automatic {
+        // Preserve the complete manual layout when even one auto position
+        // does not fit the editable range. Never stack keys at the edge.
+        let restore = keys.iter().any(|k| !(0..=4000).contains(&k.rect[0]));
+        for key in keys {
+            if let Some(x) = key.packed_x.take() && restore { key.rect[0] = x; }
+        }
+        return;
+    }
+    use halljoy_mapping::layout_spacing::{Slot, positions};
+    let slots: Vec<_> = keys.iter_mut().map(|key| Slot {
+        row: key.row, x: *key.packed_x.get_or_insert(key.rect[0]), width: key.rect[2],
+    }).collect();
+    let mut x = vec![0; keys.len()];
+    positions(&slots, gap, &mut x);
+    for (key, left) in keys.iter_mut().zip(x) { key.rect[0] = left; }
+}
+
+// Keep the exact filename (.INI is valid on a case-sensitive filesystem)
+// and a change detector for comments and future fields the parser ignores.
+// We also compare the decoded layout before replacing a user file.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct DiskSource {
+    pub file: std::ffi::OsString,
+    fingerprint: u64,
+}
+
+#[derive(Clone)]
+pub struct Layout {
+    pub(crate) disk: Option<DiskSource>,
+    pub options: Options,
+    pub name: String,
+    pub label: String,
+    pub brand: String,
+    pub keys: Vec<Key>,
+}
+
+impl Layout {
+    // Build a session-only view. Never save a firmware assignment over the
+    // manufacturer's physical geometry or use a previously remapped label.
+    pub fn assigned(&self, pairs: &[(u16, u16)], unassigned: &str) -> Self {
+        use halljoy_mapping::verified_layout::{o3c_labels, O3C_FACTORY, O3C_SWITCHES};
+        let mut result = self.clone();
+        let physical = o3c_labels(pairs);
+        for key in &mut result.keys {
+            let hid = if let Some(labels) = physical {
+                let Some(i) = O3C_FACTORY.iter().position(|&factory| factory == key.hid) else { continue };
+                key.hid = O3C_SWITCHES[i];
+                if labels[i] == 0 || labels[i] == key.hid {
+                    key.label = format!("Key {}", i + 1);
+                    continue;
+                }
+                labels[i]
+            } else {
+                let Some(&(_, hid)) = pairs.iter().find(|&&(original, _)| original == key.hid) else { continue };
+                if hid == key.hid { continue; }
+                key.hid = hid;
+                hid
+            };
+            key.label = if hid == 0 {
+                unassigned.to_owned()
+            } else if let Some(target) = self.keys.iter().find(|target| target.hid == hid) {
+                target.label.clone()
+            } else {
+                builtins().flat_map(|layout| layout.keys)
+                    .find(|target| target.hid == hid)
+                    .map_or_else(|| format!("HID {hid:02X}"), |target| target.label.to_owned())
+            };
+        }
+        result
+    }
+}
+
+pub struct Catalog {
+    pub items: Vec<Layout>,
+    pub warnings: Vec<String>,
+}
+
+impl Catalog {
+    pub(crate) fn stock() -> impl Iterator<Item=Layout> {
+        builtins()
+            .map(|builtin| Layout {
+                disk: None,
+                options: Options::default(),
+                name: builtin.name.into(),
+                label: display_name(builtin.label,builtin.brand),
+                brand: builtin.brand.into(),
+                keys: builtin.keys.iter().map(Key::from).collect(),
+            })
+    }
+
+    pub fn load(directory: &Path) -> io::Result<Self> {
+        let mut items: Vec<_> = Self::stock().collect();
+        let mut warnings = Vec::new();
+        let mut custom = std::collections::BTreeSet::new();
+        match fs::read_dir(directory) {
+            Ok(entries) => {
+                let mut entries = entries.collect::<io::Result<Vec<_>>>()?;
+                entries.sort_by_key(|e| e.file_name());
+                for entry in entries {
+                    let path = entry.path();
+                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
+                        || !entry.file_type()?.is_file()
+                    {
+                        continue;
+                    }
+                    if path.file_stem().is_some_and(|stem|stem.eq_ignore_ascii_case(RETIRED_K4)) {
+                        continue;
+                    }
+                    match Layout::load(&path) {
+                        Ok(layout) if layout.unedited_merged_source() => continue,
+                        Ok(layout) if custom.insert(layout.name.to_ascii_lowercase()) => {
+                            // A saved edit of a factory preset takes precedence, just as on Windows.
+                            if let Some(item) = items.iter_mut().find(|item| item.name.eq_ignore_ascii_case(&layout.name)) {
+                                *item = layout;
+                            } else {
+                                items.push(layout);
+                            }
+                        }
+                        Ok(_) => warnings.push(format!("Duplicate layout: {}", path.display())),
+                        Err(error) => warnings.push(format!("{}: {error}", path.display())),
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        items.sort_by(|a, b| (&a.brand, &a.label).cmp(&(&b.brand, &b.label)));
+        Ok(Self { items, warnings })
+    }
+
+    pub fn index(&self, name: &str) -> Option<usize> {
+        let name = if name.eq_ignore_ascii_case(RETIRED_K4) {REPLACEMENT_K4} else {name};
+        let exact=|name:&str|self.items.iter().position(|l|l.name.eq_ignore_ascii_case(name));
+        // A saved edit only applies to its exact variant. An unedited legacy
+        // copy was filtered at load time and resolves to its shared preset.
+        exact(name).or_else(|| {
+            let (_,canonical)=ALIASES.iter().find(|(alias,_)|alias.eq_ignore_ascii_case(name))?;
+            exact(canonical)
+        })
+    }
+}
+
+impl Layout {
+    fn unedited_merged_source(&self) -> bool {
+        if self.options.automatic || self.options.gap!=8 ||
+            !ALIASES.iter().any(|(a,canonical)|a.eq_ignore_ascii_case(&self.name)
+                && !canonical.eq_ignore_ascii_case(a)) {
+            return false;
+        }
+        let Some(&(_,brand,keys))=VARIANTS.iter().find(|(n,_,_)|n.eq_ignore_ascii_case(&self.name))
+            else {return false;};
+        self.brand==brand && self.keys.len()==keys.len() &&
+            self.keys.iter().zip(keys).all(|(a,b)|a.hid==b.hid && a.row==b.row &&
+                a.rect==b.rect && a.notch==b.notch && a.label==b.label)
+    }
+
+    pub fn built_in(&self) -> bool {
+        builtins().any(|entry| entry.name.eq_ignore_ascii_case(&self.name))
+    }
+
+    pub fn load(path: &Path) -> io::Result<Self> {
+        Self::decode(path, &Self::file_bytes(path)?)
+    }
+
+    pub(crate) fn file_bytes(path: &Path) -> io::Result<Vec<u8>> {
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(invalid("Layout must be a regular file."));
+        }
+        read_profile(path, true)?.ok_or_else(|| invalid("Missing layout file."))
+    }
+
+    pub(crate) fn decode(path: &Path, bytes: &[u8]) -> io::Result<Self> {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut digest = DefaultHasher::new();
+        digest.write(bytes);
+        let doc = ProfileDocument::parse(bytes).map_err(invalid)?;
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| invalid("Invalid layout filename."))?
+            .to_owned();
+        let brand = doc
+            .get("LayoutPreset", "Brand")
+            .unwrap_or("Custom")
+            .to_owned();
+        let field = |key: &str| doc.get("LayoutPreset", key);
+        let number = |value: &str| value.trim().parse::<i32>().map_err(invalid);
+        let optional = |name, default, limit| {
+            let value = field(name).map(number).transpose()?.unwrap_or(default);
+            if !(0..=limit).contains(&value) {
+                return Err(invalid(format!("Invalid {name}.")));
+            }
+            Ok(value)
+        };
+        let options = Options {
+            automatic: optional("UniformSpacing", 0, 1)? != 0,
+            gap: optional("UniformGap", 8, 4096)?.min(120),
+            revision: optional("BuiltinGeometryRevision", 0, i32::MAX)?,
+        };
+        let count = field("Count")
+            .map(number)
+            .transpose()?
+            .filter(|count| (1..=512).contains(count))
+            .ok_or_else(|| invalid("Invalid layout key count."))?;
+        let mut keys = Vec::new();
+        for index in 0..count {
+            let (packed, label) = field(&format!("K{index}"))
+                .and_then(halljoy_mapping::remap_scene::unpack)
+                .ok_or_else(|| invalid("Missing or invalid layout key."))?;
+            let hid = packed.hid as u16;
+            let (x, width, height) = (packed.x, packed.width, packed.height);
+            let y = match field(&format!("Y{index}")).map(number).transpose()?.unwrap_or(-1) {
+                -1 => packed.row * 46,
+                y @ 0..=4000 => y,
+                _ => return Err(invalid("Invalid layout key position.")),
+            };
+            let notch = [
+                field(&format!("NotchW{index}"))
+                    .map(number)
+                    .transpose()?
+                    .unwrap_or(0),
+                field(&format!("NotchY{index}"))
+                    .map(number)
+                    .transpose()?
+                    .unwrap_or(0),
+            ];
+            keys.push(Key {
+                label,
+                hid,
+                row: packed.row,
+                packed_x: None,
+                rect: [x, y, width, height],
+                notch,
+            });
+        }
+        arrange(&mut keys, options.automatic, options.gap);
+        let layout = Self {
+            disk: Some(DiskSource {
+                file: path.file_name().ok_or_else(|| invalid("Invalid layout filename."))?.into(),
+                fingerprint: digest.finish(),
+            }),
+            options,
+            label: display_name(&name,&brand),
+            name,
+            brand,
+            keys,
+        };
+        layout.validate()?;
+        Ok(layout)
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        if !(1..=512).contains(&self.keys.len()) {
+            return Err(invalid("A layout must have between 1 and 512 keys."));
+        }
+        if self.keys.iter().any(|key| {
+            let [x, y, width, height] = key.rect;
+            let [notch, step] = key.notch;
+            !(0..=4000).contains(&key.packed_x.unwrap_or(x))
+                || !(0..=20).contains(&key.row)
+                || self.options.automatic != key.packed_x.is_some()
+                || !(0..=4000).contains(&y)
+                || !(halljoy_mapping::editor_geometry::COMPACT_MIN..=600).contains(&width)
+                || !(halljoy_mapping::editor_geometry::COMPACT_MIN..=600).contains(&height)
+                || !halljoy_mapping::remap_scene::halljoy_layout_shape_v1(width, height, notch, step)
+                || key.label.chars().count() > 120
+        }) {
+            return Err(invalid("Check the key coordinates, size and notch."));
+        }
+        Ok(())
+    }
+
+    pub fn save(&self, path: &Path, replace: bool) -> io::Result<()> {
+        store::write(path, &self.encode()?, replace)
+    }
+
+    fn encode(&self) -> io::Result<Vec<u8>> {
+        self.validate()?;
+        let mut doc = ProfileDocument::default();
+        doc.set("HallJoyPersistence", "SchemaVersion", 1);
+        doc.set("HallJoyPersistence", "Kind", "LayoutPreset");
+        doc.set("LayoutPreset", "Brand", &self.brand);
+        doc.set("LayoutPreset", "Count", self.keys.len());
+        doc.set("LayoutPreset", "UniformSpacing", u8::from(self.options.automatic));
+        doc.set("LayoutPreset", "UniformGap", self.options.gap);
+        doc.set("LayoutPreset", "BuiltinGeometryRevision", self.options.revision);
+        for (index, key) in self.keys.iter().enumerate() {
+            let [display_x, y, w, h] = key.rect;
+            let x = key.packed_x.unwrap_or(display_x);
+            let label = key
+                .label
+                .replace('\\', "\\\\")
+                .replace('|', "\\|")
+                .replace('\r', "\\r")
+                .replace('\n', "\\n");
+            doc.set(
+                "LayoutPreset",
+                &format!("K{index}"),
+                format!("{}|{}|{x}|{w}|{h}|{label}", key.hid, key.row),
+            );
+            doc.set("LayoutPreset", &format!("Y{index}"), y);
+            doc.set("LayoutPreset", &format!("NotchW{index}"), key.notch[0]);
+            doc.set("LayoutPreset", &format!("NotchY{index}"), key.notch[1]);
+        }
+        Ok(doc.serialize())
+    }
+}
+
+#[test]
+fn windows_spacing_round_trip_keeps_manual_positions_and_exact_y() {
+    let dir = std::env::temp_dir().join(format!("halljoy-layout-spacing-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let src = dir.join("Windows.INI");
+    let bytes = b"[LayoutPreset]\r\nCount=2\r\nUniformSpacing=1\r\nUniformGap=12\r\nBuiltinGeometryRevision=17\r\nK0=4|1|10|40|40|A\r\nY0=95\r\nK1=7|1|75|30|40|D\r\nY1=46\r\n";
+    store::write(&src, bytes, false).unwrap();
+    let mut l = Layout::load(&src).unwrap();
+    assert_eq!(l.disk.as_ref().unwrap().file, "Windows.INI");
+    assert_eq!(l.options, Options { automatic: true, gap: 12, revision: 17 });
+    assert_eq!(l.keys[0].rect, [10, 95, 40, 40]);
+    assert_eq!(l.keys[1].rect, [62, 46, 30, 40]);
+    assert_eq!(l.keys[1].packed_x, Some(75));
+    let out = dir.join("Linux.ini");
+    l.save(&out, false).unwrap();
+    let round_trip = Layout::load(&out).unwrap();
+    assert_eq!(round_trip.options, l.options);
+    assert_eq!(round_trip.keys, l.keys);
+    l.options.automatic = false;
+    arrange(&mut l.keys, false, 12);
+    assert!(l.keys.iter().all(|k| k.packed_x.is_none()));
+    assert_eq!(l.keys[1].rect[0], 62);
+    l.save(&out, true).unwrap();
+    assert_eq!(Layout::load(&out).unwrap().keys, l.keys);
+    let invalid = String::from_utf8_lossy(bytes).replace("Y0=95", "Y0=4001");
+    assert!(Layout::decode(&src, invalid.as_bytes()).is_err());
+    assert!(Layout::file_bytes(&dir).is_err());
+    fs::remove_file(src).unwrap();
+    fs::remove_file(out).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn rm_layout_assignments_preserve_stock_catalog_and_geometry() {
+    let catalog = Catalog::load(&std::env::temp_dir().join("halljoy-no-custom-layouts")).unwrap();
+    for board in [0x02040101, 0x06021901, 0x06050409, 0x0a021902, 0x16052201, 0x16052202, 0x2e022201] {
+        let name = halljoy_mapping::vendor_hid::rm6x21::layout(board).unwrap();
+        let original = &catalog.items[catalog.index(name).unwrap_or_else(|| panic!("{name}"))];
+        let index = |hid| original.keys.iter().position(|k| k.hid == hid).unwrap();
+        let (a, d, w) = (index(4), index(7), index(26));
+        let mapped = original.assigned(&[(4, 7), (7, 4), (26, 0)], "Unassigned");
+        assert_eq!(mapped.keys[a].rect, original.keys[a].rect);
+        assert_eq!(mapped.keys[a].label, original.keys[d].label);
+        assert_eq!(mapped.keys[d].label, original.keys[a].label);
+        assert_eq!(mapped.keys[w].label, "Unassigned");
+        assert_eq!(original.keys[w].hid, 26);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn o3c_labels_never_collapse_physical_bindings() {
+        let layout = Catalog::stock().find(|item| item.name == "SayoDevice O3C ANSI").unwrap();
+        let mapped = layout.assigned(&[(0x470, 4), (0x471, 4), (0x472, 0x472)], "unused");
+        let keys: Vec<_> = mapped.keys.iter().map(|k| (k.hid, k.label.as_str())).collect();
+        assert_eq!(keys, [(0x470, "A"), (0x471, "A"), (0x472, "Key 3")]);
+        assert_eq!(layout.keys[0].hid, 29);
+    }
+    #[test]
+    fn catalog_and_iso_enter_geometry_are_available() {
+        let directory =
+            std::env::temp_dir().join(format!("halljoy-layout-test-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let catalog = Catalog::load(&directory).unwrap();
+        assert!(catalog.items.len() > 200);
+        assert!(catalog.index(DEFAULT).is_some());
+        let rs6 = &catalog.items[catalog.index("ATK RS6 + RS6 Ultra + RS6 Air ANSI").unwrap()];
+        assert!(rs6.label.contains("RS6 V2"));
+        assert_eq!(rs6.keys.len(), 68);
+        let iso = catalog
+            .items
+            .iter()
+            .find(|layout| layout.name.contains("K4 HE") && layout.name.contains("ISO"))
+            .unwrap();
+        assert!(!iso.label.ends_with(" - Imported"));
+        assert!(catalog.items.iter().all(|l| !l.label.contains(" + ")));
+        assert_eq!(catalog.items[catalog.index(&iso.name).unwrap()].name, iso.name);
+        let enter = iso.keys.iter().find(|key| key.notch[0] > 0).unwrap();
+        let [x, y, w, h] = enter.rect.map(|n| n as f32);
+        assert!(enter.contains(x + 1.0, y + 1.0));
+        assert!(!enter.contains(x + 1.0, y + h - 1.0));
+        assert!(enter.contains(x + w - 1.0, y + h - 1.0));
+        let path = directory.join("Layout.ini");
+        iso.save(&path, false).unwrap();
+        assert_eq!(Layout::load(&path).unwrap().keys, iso.keys);
+        let mut edited = iso.clone();
+        edited.keys[0].label = "Edited".into();
+        edited.save(&directory.join(format!("{}.INI", iso.name)), false).unwrap();
+        let updated = Catalog::load(&directory).unwrap();
+        assert_eq!(updated.items[updated.index(&iso.name).unwrap()].keys, edited.keys);
+        assert_eq!(updated.items.len(), catalog.items.len() + 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_identity_presets_exist_in_desktop_catalog() {
+    // Includes ANSI/ISO/JIS/ABNT2 and alternate wired and receiver tokens.
+    let catalog = Catalog::load(&std::path::PathBuf::new()).unwrap();
+    let mut missing = std::collections::BTreeSet::new();
+    for name in halljoy_mapping::verified_layout::presets() {
+        if catalog.index(name).is_none() {
+            missing.insert(name);
+        }
+    }
+    assert!(missing.is_empty(), "Missing Windows identity presets: {missing:?}");
+}
+
+/// Produce the same eleven columns used by the layout and support audits.
+/// A variant is reported only after both the legacy INI and the current
+/// name have resolved through the application's persistence code.
+#[cfg(not(target_os="android"))]
+pub(crate) fn inventory(out:&mut impl io::Write)->io::Result<()>{
+    let catalog=Catalog {items:Catalog::stock().collect(),warnings:Vec::new()};
+    let mut counted=std::collections::BTreeSet::new();
+    let mut names=std::collections::BTreeSet::new();
+    let resolve=|name:&str|catalog.index(name).ok_or_else(||invalid(format!("Unknown preset {name}")));
+    if resolve(RETIRED_K4)?!=resolve(REPLACEMENT_K4)? {return Err(invalid("K4 layout migration"));}
+    let native = NATIVE.iter().map(|item| (item.name, item.brand, item.keys));
+    for (name,brand,keys) in VARIANTS.iter().copied().chain(native) {
+        let i=resolve(name)?;
+        let preset=&catalog.items[i];
+        if !names.insert(name) || preset.brand!=brand || keys.is_empty() || keys.len()!=preset.keys.len(){
+            return Err(invalid(format!("Duplicate or incomplete layout source {name}")));
+        }
+        let mut profile=ProfileDocument::default();
+        for requested in [name,&preset.name] {
+            profile.set("KeyboardLayout","Automatic",0);
+            profile.set("KeyboardLayout","PresetName",requested);
+            profile.set("InputOverlay","LayoutPresetName",requested);
+            let restored=ProfileDocument::parse(&profile.serialize()).map_err(invalid)?;
+            for (section,key) in [("KeyboardLayout","PresetName"),("InputOverlay","LayoutPresetName")]{
+                if restored.get(section,key).and_then(|n|catalog.index(n))!=Some(i){
+                    return Err(invalid(format!("Preset round trip {name}")));
+                }
+            }
+        }
+        let source=Layout{
+            name:name.into(),label:display_name(name,brand),brand:brand.into(),disk:None,
+            options:Default::default(),keys:keys.iter().map(Key::from).collect()
+        };
+        // Combined source names like "PRO / MAX" are profile identifiers.
+        // On disk the editor substitutes a hyphen for each path separator.
+        let file_name=name.replace('/',"-");
+        let path=std::path::PathBuf::from(format!("{file_name}.ini"));
+        let mut loaded=Layout::decode(&path,&source.encode().map_err(|e|invalid(format!("{name}: {e}")))?)?;
+        if loaded.keys!=source.keys || loaded.brand!=source.brand || loaded.name!=file_name {
+            return Err(invalid(format!("Layout geometry round trip {name}")));
+        }
+        if name!=preset.name {
+            // Validate legacy source matching with the original identifier.
+            loaded.name.clone_from(&source.name);
+            if !loaded.unedited_merged_source(){return Err(invalid(format!("Unmerged variant {name}")));}
+            loaded.keys[0].rect[0]+=1;
+            if loaded.unedited_merged_source(){return Err(invalid(format!("Lost edit for {name}")));}
+        }
+        counted.insert(i);
+        for key in keys {
+            let [x,y,w,h]=key.rect;
+            let [nw,ny]=key.notch;
+            writeln!(out,"{brand}\t{name}\t{}\t{}\t{x}\t{y}\t{w}\t{h}\t{nw}\t{ny}\t{}",preset.label,key.hid,key.label)?;
+        }
+    }
+    if counted.len()!=catalog.items.len(){return Err(invalid("Unaccounted builtin preset"));}
+    Ok(())
+}
+
+#[cfg(all(test,not(target_os="android")))]
+#[test]
+fn all_source_names_reopen_with_the_original_geometry(){
+    inventory(&mut io::sink()).unwrap();
+}
+
+#[cfg(all(test,not(target_os="android")))]
+#[test]
+fn unedited_legacy_alias_is_absorbed_and_an_edit_becomes_selectable(){
+    let path=std::env::temp_dir().join(format!("halljoy-layout-alias-{}",std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let name="MonsGeek M1 V5 TMR ANSI";
+    let canonical="MonsGeek M1 V5 HE + TMR ANSI";
+    let file=path.join(format!("{name}.ini"));
+    let c=Catalog::load(&path).unwrap();
+    let expected=c.index(canonical).unwrap();
+    assert_eq!(c.index(name),Some(expected));
+    let mut layout=c.items[expected].clone();
+    layout.save(&file,false).unwrap();
+    let unedited=Catalog::load(&path).unwrap();
+    assert_eq!(unedited.items.len(),c.items.len());
+    assert_eq!(unedited.index(name),Some(expected));
+    layout.keys[0].label="Edited".into();
+    layout.save(&file,true).unwrap();
+    let edited=Catalog::load(&path).unwrap();
+    assert_eq!(edited.items.len(),c.items.len()+1);
+    assert_ne!(edited.index(name),edited.index(canonical));
+    assert_eq!(edited.items[edited.index(name).unwrap()].keys,layout.keys);
+    assert_eq!(edited.index("Keychron K4 HE"),edited.index(REPLACEMENT_K4));
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(path).unwrap();
+}

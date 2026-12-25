@@ -1,0 +1,156 @@
+{
+  "sources": {
+    "10f2ba388fca20f7349996ebae26ccda7a6fda5c": {
+      "include": [
+        "android-ndk-MIT.txt"
+      ],
+      "origin": "https://github.com/rust-windowing/android-ndk-rs/blob/10f2ba388fca20f7349996ebae26ccda7a6fda5c/LICENSE-MIT",
+      "packages": [
+        "ndk-context v0.1.1"
+      ]
+    },
+    "44cdd653e2317d300fb8a6c9c36b03f23991e803": {
+      "include": [
+        "egui-MIT.txt"
+      ],
+      "origin": "https://github.com/emilk/egui/blob/44cdd653e2317d300fb8a6c9c36b03f23991e803/LICENSE-MIT",
+      "packages": [
+        "ecolor v0.33.3",
+        "eframe v0.33.3",
+        "egui v0.33.3",
+        "egui-winit v0.33.3",
+        "egui_glow v0.33.3",
+        "emath v0.33.3",
+        "epaint v0.33.3",
+        "epaint_default_fonts v0.33.3"
+      ]
+    },
+    "49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25": {
+      "include": [
+        "android-ndk-MIT.txt"
+      ],
+      "origin": "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT",
+      "packages": [
+        "ndk v0.9.0",
+        "ndk-sys v0.6.0+11769913"
+      ]
+    },
+    "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2": {
+      "include": [
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/madsmtm/objc2/blob/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+      "packages": [
+        "block2 v0.5.1",
+        "objc-sys v0.3.5"
+      ]
+    },
+    "5237cbf081d04ef75a1f6a207b4018e7c1ae7438": {
+      "include": [
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/madsmtm/objc2/blob/5237cbf081d04ef75a1f6a207b4018e7c1ae7438/LICENSE.txt",
+      "packages": [
+        "objc2 v0.5.3"
+      ]
+    },
+    "5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7": {
+      "include": [
+        "jni-MIT.txt"
+      ],
+      "origin": "https://github.com/jni-rs/jni-rs/blob/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-MIT",
+      "packages": [
+        "jni v0.22.4"
+      ]
+    },
+    "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b": {
+      "include": [
+        "objc2-LICENSE.md",
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "packages": [
+        "objc2-app-kit v0.3.2",
+        "objc2-core-foundation v0.3.2",
+        "objc2-core-graphics v0.3.2",
+        "objc2-foundation v0.3.2"
+      ]
+    },
+    "8271551172eb6fa4cba47369aedd93790c623df9": {
+      "include": [
+        "profiling-MIT.txt"
+      ],
+      "origin": "https://github.com/aclysma/profiling/blob/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+      "packages": [
+        "profiling v1.0.18"
+      ]
+    },
+    "82d6c7a5b75dc0c71c3f46f87bb6c16a476f7748": {
+      "include": [
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/SSheldon/rust-dispatch/blob/82d6c7a5b75dc0c71c3f46f87bb6c16a476f7748/Cargo.toml",
+      "packages": [
+        "dispatch v0.2.0"
+      ]
+    },
+    "8852b424193ca41602281b3d7540d7c8ed51e49a": {
+      "include": [
+        "objc2-LICENSE.md",
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/madsmtm/objc2/blob/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+      "packages": [
+        "dispatch2 v0.3.1"
+      ]
+    },
+    "8d214f5477365ffcbcbb7de058c86ed9a518efb7": {
+      "include": [
+        "objc2-LICENSE.md",
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md",
+      "packages": [
+        "objc2-encode v4.1.0"
+      ]
+    },
+    "a71229f8eab05000491982a0e6b4b3e66b3e0c6c": {
+      "include": [
+        "clipboard-win-BSL-1.0.txt"
+      ],
+      "origin": "https://github.com/DoumanAsh/clipboard-win/blob/a71229f8eab05000491982a0e6b4b3e66b3e0c6c/LICENSE",
+      "packages": [
+        "clipboard-win v5.5.0"
+      ]
+    },
+    "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df": {
+      "include": [
+        "objc2-LICENSE.md",
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md",
+      "packages": [
+        "objc2 v0.6.5"
+      ]
+    },
+    "e282618be4c3a3b9542957e0c8540e9588472ce8": {
+      "include": [
+        "objc-MIT.txt"
+      ],
+      "origin": "https://github.com/madsmtm/objc2/blob/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+      "packages": [
+        "objc2-app-kit v0.2.2",
+        "objc2-foundation v0.2.2"
+      ]
+    }
+  },
+  "texts": {
+    "android-ndk-MIT.txt": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1",
+    "clipboard-win-BSL-1.0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+    "egui-MIT.txt": "95ca92f5f8ea5231f1580b3a2a799e8260af3114b900e1def5355a7f44bcf60c",
+    "jni-MIT.txt": "fea1d5bf3dd71605ce5d7d2ff695c1837e914c77195e523a86b5391716477960",
+    "objc-MIT.txt": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+    "objc2-LICENSE.md": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "profiling-MIT.txt": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+  }
+}

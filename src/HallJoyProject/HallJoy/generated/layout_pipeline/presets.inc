@@ -78,6 +78,7 @@
     {L"ATK RS7 Turbo ANSI", g_atk_rs7turbo_ansi, (int)std::size(g_atk_rs7turbo_ansi), L"ATK"},
     {L"ATK RS7 V2 + RS7 Air ANSI", g_atk_rs7v2_ansi, (int)std::size(g_atk_rs7v2_ansi), L"ATK"},
     {L"IPI Aurora75 PRO ANSI", g_ipi_aurora75_pro_ansi, (int)std::size(g_ipi_aurora75_pro_ansi), L"IPI"},
+    {L"IPI Cloud98 ANSI", g_ipi_cloud98_ansi, (int)std::size(g_ipi_cloud98_ansi), L"IPI"},
     {L"IPI Flash 75 PRO ANSI", g_ipi_flash75_pro_ansi, (int)std::size(g_ipi_flash75_pro_ansi), L"IPI"},
     {L"IPI flash68 ANSI", g_ipi_flash68_ansi, (int)std::size(g_ipi_flash68_ansi), L"IPI"},
     {L"IPI QBZ65 + AURORA65 + AURORA65W + RAIN65 ANSI", g_ipi_qbz65_aurora65_rain65_ansi, (int)std::size(g_ipi_qbz65_aurora65_rain65_ansi), L"IPI"},

@@ -6,8 +6,11 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import time
+import struct
+import statistics
 
-from check_overlay_http_framing import bootstrap_session, expect_status, request, wait_until_ready
+from check_overlay_http_framing import ResponseReader, bootstrap_session, expect_status, request, wait_until_ready
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
@@ -26,6 +29,86 @@ def verify_state(address, port):
             raise RuntimeError("The headless snapshot failed to emit labels and neutral travel")
 
 
+def verify_delivery(address, port, pipe):
+    cookie = bootstrap_session(address, port)
+    latencies = []
+    with socket.create_connection(address, timeout=2) as client:
+        reader = ResponseReader(client)
+        client.sendall(request(port, "/state", "keep-alive", cookie=cookie))
+        _, headers, payload = reader.read()
+        keys = json.loads(payload)["keys"]
+        space = next(i for i, key in enumerate(keys) if key["hid"] == 44)
+        scene = headers["x-halljoy-scene"]
+        for i in range(24):
+            rev = headers["x-halljoy-revision"]
+            path = f"/live?after={rev}&scene={scene}"
+            client.sendall(request(port, path, "keep-alive", cookie=cookie))
+            time.sleep(0.004)
+            start = time.perf_counter()
+            pipe.write(b"0" if i % 2 else b"1")
+            pipe.flush()
+            status, headers, body = reader.read()
+            latencies.append((time.perf_counter()-start)*1000)
+            if ("200 OK" not in status or headers["x-halljoy-scene"] != scene
+                    or headers["x-halljoy-revision"] == rev or len(body) != len(keys)*4
+                    or struct.unpack_from("<H", body, space*4)[0] != (0 if i % 2 else 1000)):
+                raise RuntimeError("Live overlay lost or delayed the Space transition")
+        if statistics.median(latencies) > 250:
+            raise RuntimeError("Overlay waiter depended on the idle timeout")
+        print(f"OVERLAY_EVENT_CHECK=PASS events={len(latencies)} "
+              f"median_ms={statistics.median(latencies):.3f} max_ms={max(latencies):.3f}")
+
+
+def verify_stream(address, port, pipe):
+    cookie = bootstrap_session(address, port)
+    timings = []
+    with socket.create_connection(address, timeout=3) as client:
+        client.sendall(request(port, "/state", "keep-alive", cookie=cookie))
+        _, headers, payload = ResponseReader(client).read()
+        keys = json.loads(payload)["keys"]
+        space = next(i for i, key in enumerate(keys) if key["hid"] == 44)
+        if headers.get("x-halljoy-stream") != "1":
+            raise RuntimeError("The page cannot negotiate continuous delivery")
+        url = f"/stream?after={headers['x-halljoy-revision']}&scene={headers['x-halljoy-scene']}"
+        client.sendall(request(port, url, "close", cookie=cookie))
+        with client.makefile("rb") as stream:
+            if b"200 OK" not in stream.readline(2048):
+                raise RuntimeError("The authenticated stream was rejected")
+            for _ in range(32):
+                if stream.readline(2048) == b"\r\n":
+                    break
+            else:
+                raise RuntimeError("Missing end of overlay headers")
+
+            def read_packet():
+                size, = struct.unpack("<I", stream.read(4))
+                if not 1 <= size <= 1 + 10 * len(keys):
+                    raise RuntimeError("Unexpected packet length")
+                data = stream.read(size)
+                if len(data) != size:
+                    raise RuntimeError("Truncated stream")
+                return data
+
+            if read_packet() != b"\x03":
+                raise RuntimeError("Missing immediate stream heartbeat")
+            for i in range(24):
+                time.sleep(0.004)
+                start = time.perf_counter()
+                pipe.write(b"0" if i % 2 else b"1")
+                pipe.flush()
+                body = read_packet()
+                while body == b"\x03" and time.perf_counter() - start < 2:
+                    body = read_packet()
+                timings.append((time.perf_counter() - start) * 1000)
+                if (body[0] != 1 or len(body) != 1 + len(keys)*4
+                        or struct.unpack_from("<H", body, 1 + space*4)[0] != (0 if i % 2 else 1000)):
+                    raise RuntimeError("Streaming overlay lost a transition")
+    if statistics.median(timings) > 250:
+        raise RuntimeError("Overlay streaming depended on an idle timeout")
+    print(f"OVERLAY_STREAM_CHECK=PASS events={len(timings)} "
+          f"median_ms={statistics.median(timings):.3f} max_ms={max(timings):.3f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
@@ -41,6 +124,8 @@ def main():
         try:
             wait_until_ready(address, 5000)
             verify_state(address, port)
+            verify_delivery(address, port, app.stdin)
+            verify_stream(address, port, app.stdin)
             for name in (
                 "check_overlay_http_framing.py",
                 "check_overlay_responsiveness.py",

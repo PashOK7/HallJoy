@@ -16,7 +16,11 @@ struct Layout {
     overrides: [[u8; 135]; 6],
 }
 
-include!(concat!(env!("OUT_DIR"), "/vanguard_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/vanguard_catalog.rs"));
+
+pub(crate) fn sensor_depth(rest: u16, raw: u16, scale: u16, curve: u8) -> f32 {
+    corsair::halljoy_corsair_depth(rest.saturating_sub(raw), scale, 10, &CURVES[usize::from(curve)])
+}
 
 pub(crate) type Packet = [u8; PAYLOAD];
 type Samples = [u16; 100];
@@ -419,6 +423,11 @@ impl Profile {
     }
 
     #[cfg(feature = "portable-hid-catalog")]
+    pub(crate) fn region(&self) -> u8 {
+        self.layout.id
+    }
+
+    #[cfg(feature = "portable-hid-catalog")]
     pub(crate) fn keys(&self) -> &[u16] {
         &self.layout.keys[..self.layout.count]
     }
@@ -444,12 +453,7 @@ impl Profile {
             if *key == 0 {
                 continue;
             }
-            values[i] = corsair::halljoy_corsair_depth(
-                self.rest[i].saturating_sub(raw[i]),
-                self.scale[i],
-                10,
-                &CURVES[usize::from(self.curves[i])],
-            );
+            values[i] = sensor_depth(self.rest[i], raw[i], self.scale[i], self.curves[i]);
         }
         Ok((values, raw))
     }

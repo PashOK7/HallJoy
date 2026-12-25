@@ -148,6 +148,13 @@ expectation from the same conditional manifest it must validate. New protocol
 admissions must update this expectation; deliberate exclusions need an explicit
 owner decision. Local builds are not GitHub publication authorization.
 
+## Release numbering (owner decision, 2026-12-17)
+
+Follow the [versioning and roadmap](docs/releases/README.md#versioning-and-roadmap).
+Keep the current version until release preparation. Use 1.7.x for cumulative
+keyboard additions and targeted fixes. Plan 1.8 for Linux delivery and 1.9
+for performance and size improvements with full functionality preserved.
+
 ## Lean checks and releases (owner decision, 2026-10-11)
 
 Checks must cost little compared with the change. For an ordinary change, run
@@ -160,7 +167,7 @@ Release: write `docs/releases/RELEASE_NOTES_v<version>.md`, then
 `python tools/release.py <version> "v<version>: title" --publish`. It bumps the
 version, transfers under the publication policy, scans for private data, runs
 the suite and the release build once, packages, tags, publishes, checks the
-server-side asset hashes and records the publication. GitHub CI (Windows only)
+server-side asset hashes and records the publication. GitHub CI (Windows and Linux)
 is the clean-checkout run; do not repeat it locally. Do not rerun a passed
 check without a change that affects it.
 

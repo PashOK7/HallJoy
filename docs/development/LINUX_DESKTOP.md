@@ -4,21 +4,48 @@ The Linux desktop build uses the same native keyboard protocols and gamepad
 mapping as HallJoy's shared Rust engine. See [keyboard route coverage](LINUX_KEYBOARD_ROUTES.md)
 and [desktop parity](RUST_MIGRATION_PLAN.md#окно-halljoy-в-linux) for current limits.
 
+## Run HallJoy
+
+Run `uname -m` to choose the package for your system.
+
+| Machine | Portable archive | Debian / Ubuntu |
+| --- | --- | --- |
+| x86_64 | HallJoy-Linux-x86_64.tar.gz | HallJoy-Linux-amd64.deb |
+| aarch64 | HallJoy-Linux-aarch64.tar.gz | HallJoy-Linux-arm64.deb |
+
+Extract the portable archive and start **halljoy-linux** as your regular user.
+On Debian or Ubuntu you can also install your local package with
+`sudo apt install "./HallJoy-Linux-$(dpkg --print-architecture).deb"` and
+launch **HallJoy** from your application menu. Both formats contain the
+same executable for the selected architecture. The Debian
+package keeps instructions and an optional uinput rule in
+`/usr/share/doc/halljoy/`. It grants no additional device access. Removing
+the package leaves your profiles and settings intact.
+
 ## Build and package
 
-From the repository root on x86-64 Linux, use the checked-in lockfile:
+Use the checked-in lockfile from the repository root on x86-64 or ARM64 Linux with glibc.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/build/obj/HallJoyLinux"
+cargo fetch --locked --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu --manifest-path src/HallJoyLinux/Cargo.toml
 cargo build --locked --release --manifest-path src/HallJoyLinux/Cargo.toml
-python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux"
+python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux" --deb "build/packages/HallJoy-Linux-$(dpkg --print-architecture).deb"
 ```
 
-The archive is written under `build/packages/`. It contains the same tested
-ELF, an application menu entry, the HallJoy icon and license notices. CI verifies
-the extracted executable. The archive uses the runner's GNU C library baseline.
-The tested local cross-build needs glibc 2.35 or later. A Wayland or X11 desktop
+Omit the `--deb` option for a portable build only. The packager reads the
+ELF machine type to choose the default archive name and Debian architecture.
+Dependency notices cover both Linux targets. The archive in `build/packages/`
+includes the executable, an application menu entry, the HallJoy icon and
+license notices. CI verifies the extracted executable on the matching runner.
+Its GNU C library requirement depends on the build host. Both local
+cross-builds require glibc 2.35 or later. A Wayland or X11 desktop
 with an OpenGL driver and system XKB support is required for the window.
+For a minimal desktop using the portable archive, check the X11 and XCB
+bridge and XKB extension libraries on X11, or the Wayland client and EGL
+libraries on Wayland. On Debian these include libx11-xcb1 and
+libxkbcommon-x11-0 on X11 and libwayland-egl1 on Wayland. HallJoy loads
+these at runtime. The Debian package declares them as dependencies.
 
 Extract the archive and run `./halljoy-linux`. To add a menu entry locally,
 put the executable in a directory on your desktop session's `PATH` and install
@@ -32,13 +59,17 @@ path to the executable.
 Use **Global settings → Language** to override the initial system language.
 The choice is shared by all profiles. HallJoy asks Fontconfig for installed
 Korean, Japanese and Simplified Chinese fonts on a worker thread.
+Key labels and gamepad icons use Segoe UI if installed. HallJoy includes
+Microsoft Selawik for these labels on other systems. Both faces are
+available offline. For scripts outside the bundled font, HallJoy keeps
+using the installed language fonts.
 
 In **Profiles**, click a card to inspect the profile and its game rules.
 Choose **Activate** to use that profile for bindings and curves. Renaming a
 profile updates its game rules. Activate another profile before deleting one.
 
-Choose **Add running app...** on X11 or select a recent application to
-match by executable name. **Browse for EXE...** lets you select a file
+Choose **Add running app...** or select a recent application. Match it
+by executable name or by the application ID reported by Wayland. **Open…** lets you select a file
 or enter a path. Use **Match title...** to narrow a match to a window
 title substring, then choose **Save**. Exact paths take priority over file
 names. A matching title takes priority among otherwise equal rules.
@@ -47,9 +78,29 @@ Enable automatic switching and choose whether Alt+Tab should keep the game
 profile until exit or return to Default on focus loss. Selecting a profile
 manually holds it for editing. Use **Auto edit** or the return shortcut to
 release that hold. The shortcut preserves the automatic switching preference.
-The focus adapter requires an X11 window manager that exposes the active
-window and process ID via EWMH. Native Wayland sessions use manual selection.
-A missing process ID or inaccessible executable cannot match.
+
+Choose the matching rule according to what the desktop can report.
+
+* On X11 the window manager must provide the active window and process
+  ID through EWMH. HallJoy follows later PID changes and reads
+  `_NET_WM_NAME` or `WM_NAME` only when a rule uses a title.
+* On Wayland, a compositor offering
+  [wlr foreign toplevel management](https://github.com/swaywm/wlr-protocols/blob/master/unstable/wlr-foreign-toplevel-management-unstable-v1.xml)
+  reports window activation and an application ID. Pick that ID from the
+  list. A profile set to stay active until exit follows the matched window
+  until it closes. Two windows can have the same ID.
+* When [Plasma window management](https://github.com/KDE/plasma-wayland-protocols/blob/master/src/protocols/plasma-window-management.xml)
+  is available, HallJoy can also match a full path if the compositor
+  supplies an accessible process ID for your account. The desktop entry
+  declares the window management interface for Plasma 5. The Debian
+  package provides an absolute executable path. If you install the
+  archive on Plasma 5, use the absolute path in the installed Exec line
+  even if the program is already on PATH. The compositor decides which
+  applications can receive window information. HallJoy does not change
+  its permission checks.
+* A reported application ID never counts as a verified path. If your
+  desktop does not share the active window, choose a profile manually
+  or use a profile shortcut. HallJoy ignores partial XWayland lists.
 
 HallJoy reads the Windows game rules and shortcuts from `GameProfiles.ini`
 and accepts earlier Linux shortcuts. It leaves a malformed or externally
@@ -60,7 +111,9 @@ paths stay on the original machine. Importing or duplicating a profile
 selects its card. Choose **Activate** to switch to it. When importing without
 a new name HallJoy adds a suffix if needed and skips conflicting game rules.
 
-**Undo edits** restores gameplay settings from the last activation. If no
+**Undo edits** asks before restoring the active profile to its gameplay
+settings from the last activation. Press Escape to cancel. This affects the
+active profile even if you are inspecting a different card. If no
 edits are pending, it can restore the most recent deletion and its rules
 during this session. HallJoy saves deleted profiles under `recovery/`.
 After restarting, import the saved bundle to recover settings and bindings.
@@ -72,6 +125,31 @@ Confirming **Reset All Settings** in **Global settings** closes HallJoy.
 On the next launch it moves settings, profiles, layouts, curve presets and
 game rules into a dated recovery folder and starts with defaults.
 
+### Isolated focus tests
+
+On a Linux host with Sway, Xvfb and xdotool, run the following as a
+regular user. The Wayland test creates two static XDG windows in a
+temporary headless compositor. Neither test uses the active desktop.
+
+```sh
+cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml -- --ignored private_x11_desktop --test-threads=1
+sh tools/run_linux_wayland_focus.sh cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml -- --ignored private_wayland_compositor --test-threads=1
+```
+
+For the Plasma check, use a disposable Linux VM with a private user
+session bus and a private KWin Wayland display named hj-kwin-test.
+In the test image, install the Linux unit-test executable as
+/usr/bin/halljoy-linux and the package's desktop entry in
+/usr/share/applications. Rebuild the desktop service cache before
+starting KWin. Run the command below from that virtual session as an
+ordinary user only after KWin starts accepting connections. Keep KWin's
+interface checks enabled. The test needs two distinct client processes
+and an initially empty desktop.
+
+```sh
+HALLJOY_PRIVATE_KWIN=1 HALLJOY_PRIVATE_WAYLAND=1 WAYLAND_DISPLAY=hj-kwin-test /usr/bin/halljoy-linux --ignored private_kwin_process_focus --test-threads=1
+```
+
 ## Window size and location
 
 The Linux window starts at 821 × 832 logical units on a clean profile.
@@ -79,7 +157,10 @@ On a normal exit, HallJoy saves the last normal size, display scale and
 maximized state in the global settings. Moving or resizing the window does
 not write profiles. A minimized window keeps the previous size. On X11,
 HallJoy fits the saved rectangle to a connected monitor and accounts for
-the desktop work area. On native Wayland, the compositor chooses the position.
+the desktop work area. If the display scale changes, HallJoy adjusts the size
+and keeps the top left corner in place as far as the work area allows.
+Changing the interface zoom does not change the saved display scale.
+On native Wayland, the compositor chooses the position.
 If settings recovery failed or a factory reset is pending, the window does
 not write settings at exit.
 
@@ -97,19 +178,70 @@ that configuration directory. An import still requires exclusive access.
 
 The three blocking controls have independent **Toggle shortcut** bindings.
 The configured shortcuts are global preferences. Exporting a profile keeps
-its blocking settings and omits the shortcuts. X11 registers shortcuts with
-the window manager. On Wayland, HallJoy asks the desktop's
+its blocking settings and omits the shortcuts. On X11, a shortcut already
+claimed by another program stays local. Other combinations can still work
+outside HallJoy. Reassign or clear the conflicting shortcut to try again.
+Holding a shortcut key does not toggle the command repeatedly.
+
+On Wayland, HallJoy asks the desktop's
 [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html)
 for the configured actions. The desktop can present a permission dialog
 and assign a different key. Without a grant the shortcut remains local.
+If the portal restarts while shortcuts are active, HallJoy asks the new
+service to restore the registration. Dismissing a permission request or
+closing a session does not repeat the prompt.
 
 ## Diagnostics
 
 Use **Open log** to save and open HallJoy.log. Continuous logging is optional.
-The report lists the 43 Linux protocol routes, including quiet routes.
+The report includes the build version, uinput access and the access mode of
+each listed USB HID interface. `read_only` may suffice for passive devices.
+Active protocols generally need `rw`. The `descriptor` flag records whether
+the report descriptor was readable. These checks do not prove analog support.
+
+A regular report can include recent gamepad bindings, the travel of mapped
+keys and the resulting controller values. When MIDI is enabled, playing
+notes can also save a report with note numbers, attack timing, velocity
+and delivery results, even with continuous logging off. A MIDI-only save
+omits gamepad and sensor histories. A regular report for the AULA HERO84 HE
+can include the factory positions, ADC readings, stored calibration and
+travel of **unbound keys** as well. Review the report before sharing it.
+
+For local troubleshooting, `halljoy-linux --version` and `halljoy-linux --diagnose`
+work without a running desktop session. The latter inspects the display
+environment, uinput, ALSA sequencer and USB HID permissions. It sends no
+device commands and leaves the configuration directory untouched.
+If saving HallJoy.log fails, **Global settings** displays a warning below
+**Enable logging**. Correct the destination or permissions. Running a new
+**Open log** request or a successful background write clears the warning.
+
+The report lists the 44 Linux route groups, including quiet groups.
 A listed route alone does not mean the corresponding hardware is connected.
 The tester shows accepted input publications per second. A device that sends
 changes only can show zero when held still. This is not the USB polling rate.
+
+After a live analog frame the tester can identify a matching layout and
+show the USB interface number (MI), HID usage page and usage, and maximum
+input, output and feature report lengths in bytes. Lengths include the
+report ID when present. The support log includes the same numeric HID
+details for up to four interface/usage pairs per session. A keyboard
+with several HID interfaces can have more than one entry. Report contents,
+serial numbers and USB device paths are excluded from these entries.
+
+## Checking gamepad input
+
+Start HallJoy before opening a game. **Gamepad Tester** shows the values sent
+to each virtual gamepad. In a separate Linux input viewer the devices appear
+as HallJoy Virtual Gamepad and, if enabled, HallJoy Virtual Gamepad 2 to 4.
+Each controller has two sticks, two triggers, a directional pad and eleven
+buttons. Your desktop account needs read access to these gamepad devices.
+
+If a newly opened game misses the first partial trigger press while
+**Gamepad Tester** shows it, try a normal full press and release of each
+trigger in a safe menu first. The initial axis filter in some SDL games
+can suppress a tiny movement or treat the first jump to half travel as
+the starting position. HallJoy sends the requested value directly and
+never generates an extra press to initialize a game.
 
 ## Device access
 
@@ -127,10 +259,41 @@ a system administrator can install the bundled `60-halljoy-uinput.rules` in
 active local session. Access to uinput allows creating virtual input devices,
 so use this rule only on machines where that access is appropriate.
 
-For a HID permission error, scope any local udev grant to the required device
-and interface. Use the VID/PID shown in the device's sysfs or
-`udevadm info --attribute-walk` output. Replug that device after reloading the
-rules. The application displays permission failures in its window.
+For a HID permission error, run `halljoy-linux --diagnose` as the user
+who will run HallJoy. If the report suggests a command, run that exact
+command to preview a rule. The example below is specific to one USB
+interface on a Keychron K4 HE. Use the selector from your own report.
+
+```sh
+halljoy-linux --diagnose
+halljoy-linux --print-hid-rule 3434:0E40:01
+```
+
+The preview works on a connected device. It prints a suggested rule
+to standard output. It does not open a HID session, install a rule, ask
+for elevated access or send a command to your keyboard. It covers only
+a unique, vendor-only HID interface used for reading and writing by a
+known route. Ambiguous devices, mixed keyboard and mouse interfaces,
+boot interfaces, optional writers and input-only streams are excluded.
+Absence of a suggestion says nothing about analog compatibility.
+
+Read both lines together. The rule checks the USB vendor, product,
+revision and interface under systemd-udev. Every process in the active
+local user's session could read or send raw reports on all interfaces
+matching those IDs, including other units of the same revision. USB IDs
+are self-reported. Only use the rule with trusted hardware and software.
+A system administrator can place the reviewed text in a new file under
+`/etc/udev/rules.d/` using the suggested 60- filename. Reload udev rules
+and reconnect the keyboard. Run the diagnostic again. Remove that local
+file, reload and reconnect to withdraw the grant. Access to evdev,
+uinput, the USB bus and passive input requires separate consideration.
+Avoid broad grants to every input device. If no example is available,
+check the relevant device in `udevadm info --attribute-walk` and the
+[route matrix](LINUX_KEYBOARD_ROUTES.md).
+
+* [udev rule matching](https://www.freedesktop.org/software/systemd/man/latest/udev.html)
+* [USB identity properties](https://github.com/systemd/systemd/blob/v252/src/udev/udev-builtin-usb_id.c)
+* [systemd active-user access](https://github.com/systemd/systemd/blob/main/rules.d/73-seat-late.rules.in)
 
 ## Keychron K4 HE onboard mode
 
@@ -152,8 +315,14 @@ Turn the switch off to return to host output. Pause and normal exit also
 request keyboard mode. If native activation fails, check the message in
 the window and the log. The desktop attempts to restore passive input.
 Check that the keyboard has returned to its normal USB mode before
-retrying. Toggle the option off and back on after correcting the profile.
-This mode does not install firmware.
+retrying. Toggle the option off and back on after a connection failure.
+
+The desktop checks the keyboard's advertised profile capacity before a mode
+change. HJP2 adds multiple keys for one direction, HJP3 adds thresholds
+per key, and HJP4 adds separate curves per binding. If a profile needs a
+newer format, HallJoy keeps the software gamepad and rechecks on edit.
+The explicit headless onboard option reports the incompatibility and stops.
+HallJoy does not install firmware.
 
 ## Remap
 
@@ -177,20 +346,32 @@ to return to the global curve.
 
 ## MIDI
 
-Choose **Add MIDI Device** on Remap. Connect your music software to the
-**HallJoy** ALSA sequencer source. The desktop loads `libasound.so.2` when
-you enable MIDI. If the sequencer is unavailable, you can still inspect
-the velocity meter. Use **Refresh ports** to retry the connection.
+Choose **Add MIDI Device** on Remap, then choose the output.
+
+- **HallJoy (ALSA)** creates the virtual source. Connect your music software
+  to that source. The status shows when a receiver subscribes.
+- Pick a listed receiver to let HallJoy connect directly. A profile stores
+  the client and port names so it can reconnect after a number changes.
+  Give identically named receivers distinct names to select one.
+- **Monitor only** keeps the velocity meter active without sending notes.
+
+Use **Refresh ports** to find newly added receivers. A healthy connection
+stays open. The desktop loads `libasound.so.2` only with MIDI enabled.
+A missing sequencer leaves the meter available. A profile can hold separate
+Linux and Windows output choices.
 
 In **Gamepad Tester**, the MIDI card shows the last note computed by HallJoy
 and the last note accepted by ALSA. A sent message does not confirm that a
 synthesizer is connected or produced sound. The card lists up to eight held
 notes in channel and pitch order, with separate velocity and depth bars and a
 count of any additional notes. Narrow windows put the label above the bars.
-Input samples count changes to the merged keyboard state. A dash means the
-input source has no separate counter for lost or invalid history.
+Input samples count keyboard publications. Each keyboard owns its notes,
+even when two keyboards have a key held at the same physical position.
+Modifier and pedal bindings use the shared keyboard state. A dash means
+there is no independent hardware history counter.
 
-Pause, disconnecting the last input, replacing MIDI settings and shutdown
+Changing the velocity curve preserves held notes and sustain. Pause, loss of
+the last input, changing bindings, thresholds or pressure mode and shutdown
 cancel pending attacks and release notes and sustain on the output. A full
 queue or a message waiting at least 50 ms resets the queue as well. If a
 send fails, check the error counter and use **Refresh ports** to reconnect.
@@ -201,8 +382,14 @@ sustain to Space. The preset replaces MIDI assignments after confirmation.
 Gamepad bindings stay intact.
 
 On **MIDI settings**, drag a point or select one of the five points and
-enter its speed and velocity. Click **Show full curve** if the horizontal
-axis hides an endpoint. Drag the purple marker to change when notes start
+enter its speed and velocity. Press Enter to apply or Escape to cancel.
+An invalid value leaves the original curve intact. Click **Show full curve**
+if the horizontal axis hides an endpoint. **Off scale** means the last
+measured attack exceeded the visible range. When a fast attack provides
+too few samples to measure speed, the marker uses the curve endpoint and
+only the velocity is shown.
+
+Drag the purple marker to change when notes start
 and the blue marker to set the release threshold. The bar shows the
 deepest bound note. Use a sound that responds to polyphonic aftertouch
 to hear changes in key depth after the attack.
@@ -223,8 +410,14 @@ HallJoy grabs only keyboard interfaces belonging to an active USB input,
 then forwards unbound keys through a virtual keyboard. Keyboard selection
 uses the HID scan code supplied by the kernel. Keys without a usable scan
 code pass through. When enabling, release held keys to finish switching.
-If the relay cannot start, normal input remains available. A device that
-combines keyboard and pointer axes on one node cannot use this feature.
+If the relay cannot start, normal input remains available.
+
+A keyboard with a relative dial can keep using the dial while keys are
+blocked. For a combined keyboard and relative pointer on one input node,
+HallJoy uses a single relay. The device must belong to a live HallJoy USB
+keyboard. Key and mouse blocking remain independent. When mouse bindings
+and preview are off, the relay forwards pointer motion without enabling
+mouse-to-stick. Devices with absolute axes or switch events stay ungrabbed.
 
 ## Mouse preview and bindings
 
@@ -329,17 +522,26 @@ copy to the keyboard preview or overlay that opened the editor. Built-in layouts
 always require a new name. Replacing a custom layout requires confirmation
 and saves a recovery copy under `layouts/backups`. Reload first if another
 program changed the source file.
-**Cancel** discards the draft. Changing the source or using **Reload saved**
-also starts a fresh draft.
+**Save Changes** keeps the editor open. If you have unsaved edits, closing
+the editor or the main window, exiting from the tray, changing the source
+and choosing **Reload saved** all offer to save or discard the draft.
+**Cancel** in that prompt returns to the editor. A failed save keeps the
+draft open. **Reload saved** reads a custom layout from disk.
 
 - Drag a key to move it. Use its edges to resize it. Switch to exact pixels
   for free vertical movement and resizing from the top.
 - Zoom with the wheel and drag with the right button to pan. Use **Fit to window**
   to return to the whole keyboard.
 - Drag guides out of the rulers. Right-click a guide to remove it. Hold Alt
-  to bypass snapping. Use **Undo** and **Redo** for key changes.
+  to bypass snapping. Use **Undo** and **Redo** for key changes. One drag
+  or one continuous label edit counts as a single step.
+- **Auto spacing** uses the stored keyboard row even when keys have distinct
+  vertical offsets. Editing an X coordinate switches to manual placement.
+  **Uniform gap** accepts 0 to 120 logical pixels.
 - Edit the HID number directly or click **Bind Physical Key** and press a
-  key on the connected analog keyboard. Keys already down must be released first.
+  key on the connected analog keyboard. Release held keys first. The first
+  new key to reach 12% travel is latched even if it is released before the
+  preview redraws. Escape cancels the request.
 
 ## Input Overlay
 
@@ -362,6 +564,13 @@ the running preference for the next desktop launch. The listener binds to
 IPv4 loopback and uses a session cookie to read live keyboard data.
 
 ## Profiles
+
+HallJoy applies edits immediately and saves in the background. Global
+preferences and a named profile have independent write queues. Adjusting
+a mouse wheel slider while editing bindings preserves both sets of changes.
+HallJoy drains both queues before a profile switch or exit. If a save fails, correct
+the problem and click **Save** to retry. Closing the window prompts before
+discarding any failed write.
 
 The configuration directory is `$XDG_CONFIG_HOME/halljoy`, or
 `~/.config/halljoy` when XDG_CONFIG_HOME is unset. Use the Profiles tab to
@@ -391,3 +600,5 @@ re-enable the option to update that path. [XDG Autostart specification](https://
 
 The headless mode serves the same engine
 for automated checks and environments without a desktop.
+
+[Preparing the bundled Rust dependency notices](../legal/rust/README.md)

@@ -20,7 +20,8 @@ def main() -> int:
     main_cpp = (PLUGIN / "main.cpp").read_text(encoding="utf-8-sig")
     ui = (ROOT / "HallJoy" / "keyboard_subpages.cpp").read_text(encoding="utf-8-sig")
     runner = (REPO / "tools" / "run_native_backend_checks.py").read_text(encoding="utf-8-sig")
-    build = (REPO / "tools" / "build.ps1").read_text(encoding="utf-8-sig")
+    from windows_build_contract import desktop_pipeline
+    build = desktop_pipeline()
     test = (ROOT / "tests" / "uap_device_identity_test.cpp").read_text(encoding="utf-8-sig")
 
     require("HallJoy/UAP/device-id/v2" in identity and "hid_path" in identity,

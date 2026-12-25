@@ -208,14 +208,17 @@ impl Session {
     }
 
     pub fn prove_capabilities(&mut self, transport: &mut impl Transport) -> Result<bool, SessionError> {
+        self.prove_firmware(transport).map(|firmware| firmware.is_some())
+    }
+
+    pub fn prove_firmware(&mut self, transport: &mut impl Transport) -> Result<Option<onboard::Firmware>, SessionError> {
         self.verified = 0;
         let reply = exchange(transport, STATUS)?;
         if !is_passive(&reply) {
             return Err(SessionError::Status);
         }
         self.verified = 1;
-        let size = u16::from_le_bytes([reply[18], reply[19]]) as usize;
-        Ok(reply[17] & 2 != 0 && onboard::SIZES.contains(&size))
+        Ok(onboard::Firmware::from_status(&reply))
     }
 
     /// One proof per open transport. Never publish a partial snapshot or a
@@ -444,16 +447,16 @@ pub extern "C" fn halljoy_k4_pump_v1(
     reason as u32
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test,feature="portable-hid-catalog"))]
+mod synthetic {
     use super::*;
 
-    fn seal(packet: &mut Packet) {
+    pub(super) fn seal(packet: &mut Packet) {
         let crc = crc16(&packet[..30]);
         packet[30..].copy_from_slice(&crc.to_le_bytes());
     }
 
-    fn page(index: u8, last: bool, values: &[(u8, u16)]) -> Packet {
+    pub(super) fn page(index: u8, last: bool, values: &[(u8, u16)]) -> Packet {
         let mut packet = request(DEPTH);
         packet[2] = 1;
         packet[3] = CALIBRATED | if last { LAST } else { 0 };
@@ -468,6 +471,16 @@ mod tests {
         seal(&mut packet);
         packet
     }
+
+}
+
+#[cfg(feature="portable-hid-catalog")]
+#[path="qualification/k4_depth.rs"]
+pub(crate) mod fixture;
+
+#[cfg(test)]
+mod tests {
+    use super::{*,synthetic::*};
 
     fn decode(reports: &[Packet]) -> Option<Travel> {
         let (last, pages) = reports.split_last()?;

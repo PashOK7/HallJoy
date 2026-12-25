@@ -1,0 +1,65 @@
+//! Anonymous, bounded counters for the local Input Overlay. The mixer
+//! neither samples clocks here nor waits for a diagnostic report.
+use std::{io::Write, sync::atomic::{AtomicU64, Ordering::Relaxed}, time::Instant};
+use halljoy_mapping::overlay_http::CLIENT_METRICS;
+
+static BROWSER: [AtomicU64; CLIENT_METRICS] = [const { AtomicU64::new(0) }; CLIENT_METRICS];
+static SERVER: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+
+pub(crate) fn client(values: [u64; CLIENT_METRICS]) {
+    for (i, v) in values.into_iter().enumerate() {
+        if i == 10 || i == 13 { BROWSER[i].fetch_max(v, Relaxed); }
+        else { BROWSER[i].fetch_add(v, Relaxed); }
+    }
+}
+
+pub(crate) fn server(sampled: Option<Instant>, build: Instant, send: Instant, ok: bool, bytes: usize) {
+    let micros = |d: std::time::Duration| d.as_micros() as u64;
+    let sent = micros(send.elapsed());
+    SERVER[0].fetch_add(1, Relaxed);
+    SERVER[1].fetch_add(bytes as u64, Relaxed);
+    if !ok { SERVER[2].fetch_add(1, Relaxed); }
+    SERVER[3].fetch_max(micros(send.duration_since(build)), Relaxed);
+    SERVER[4].fetch_max(sent, Relaxed);
+    if let Some(published) = sampled {
+        let age = micros(send.saturating_duration_since(published));
+        SERVER[5].fetch_add(1, Relaxed);
+        SERVER[6].fetch_add(age, Relaxed);
+        SERVER[7].fetch_max(age, Relaxed);
+        if age >= 8_000 { SERVER[8].fetch_add(1, Relaxed); }
+    }
+}
+
+pub(super) fn append(out: &mut Vec<u8>, time: u128) {
+    let [requests, bytes, errors, build, send, changed, age, peak, late] =
+        SERVER.each_ref().map(|x| x.load(Relaxed));
+    if requests == 0 { return; }
+    writeln!(out,"uptime_ms={time} overlay.server requests={requests} payload_bytes={bytes} send_errors={errors} max_build_us={build} max_send_us={send} samples={changed} publish_to_send_us={age} max_publish_to_send_us={peak} late_8ms={late}").unwrap();
+    let [frames, fetches, fetch, render, layout, hits, misses, labels, sprites, label_build,
+         render_peak, samples, wait, wait_peak, delayed, failures, taps, draws, full, slow] =
+        BROWSER.each_ref().map(|x| x.load(Relaxed));
+    if frames == 0 { return; }
+    // Fetch totals include intentional long-poll idle time.
+    writeln!(out,"uptime_ms={time} overlay.browser frames={frames} fetches={fetches} fetch_with_idle_us={fetch} render_us={render} max_render_us={render_peak} render_over_8ms={slow} layout_us={layout} receive_to_paint_samples={samples} receive_to_paint_us={wait} max_receive_to_paint_us={wait_peak} wait_over_17ms={delayed} errors={failures} short_taps={taps} key_draws={draws} full_frames={full} sprite_hits={hits} sprite_misses={misses} label_misses={labels} sprite_build_us={sprites} label_build_us={label_build}").unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn log_keeps_browser_and_server_times_separate() {
+        let mut values = [0; CLIENT_METRICS];
+        values[0] = 2;
+        values[10] = 321;
+        client(values);
+        let now = Instant::now();
+        server(Some(now), now, now, true, 4);
+        let mut report = vec![];
+        append(&mut report, 10);
+        let text = String::from_utf8(report).unwrap();
+        assert!(text.contains("overlay.server requests="));
+        assert!(text.contains("overlay.browser frames="));
+        assert!(text.contains("max_render_us=321 "));
+        assert!(!text.contains("hid="));
+    }
+}

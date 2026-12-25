@@ -15,7 +15,28 @@ const DEST: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const API: &str = "org.freedesktop.portal.GlobalShortcuts";
 type Fields = HashMap<String, OwnedValue>;
-type Confirmed = Arc<Mutex<BTreeMap<String, String>>>;
+type Confirmed = Arc<Mutex<Grants>>;
+type Targets = BTreeMap<String, (String, String)>;
+
+#[derive(Default)]
+struct Grants {
+    generation: u64,
+    labels: BTreeMap<String, String>,
+}
+
+impl Grants {
+    fn replace(&mut self, labels: BTreeMap<String, String>) -> bool {
+        let had_grant = !self.labels.is_empty();
+        self.generation = self.generation.wrapping_add(1);
+        self.labels = labels;
+        had_grant
+    }
+}
+
+struct Activation {
+    generation: u64,
+    action: String,
+}
 
 fn trigger(text: &str) -> Option<String> {
     parse(text)?;
@@ -71,7 +92,7 @@ fn description(action: &str) -> String {
 
 pub(super) struct Portal {
     _stop: async_channel::Sender<()>,
-    events: mpsc::Receiver<String>,
+    events: mpsc::Receiver<Activation>,
     confirmed: Confirmed,
 }
 
@@ -102,7 +123,10 @@ impl Portal {
                         let _ = listen(&targets, &state, &send, &repaint).await;
                     },
                 ));
-                state.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .replace(BTreeMap::new());
                 repaint.request_repaint();
             })
             .ok()?;
@@ -113,10 +137,18 @@ impl Portal {
         })
     }
     pub(super) fn poll(&self) -> Option<String> {
-        self.events.try_recv().ok()
+        // A permission change may have crossed a queued activation. Never
+        // run it against the next grant, even if the shortcut ID is reused.
+        for event in self.events.try_iter().take(16) {
+            let grants = self.confirmed.lock().ok()?;
+            if event.generation == grants.generation && grants.labels.contains_key(&event.action) {
+                return Some(event.action);
+            }
+        }
+        None
     }
     pub(super) fn label(&self, action: &str) -> Option<String> {
-        self.confirmed.lock().ok()?.get(action).cloned()
+        self.confirmed.lock().ok()?.labels.get(action).cloned()
     }
 }
 
@@ -131,10 +163,7 @@ async fn response(stream: &mut MessageStream, request: &OwnedObjectPath) -> Opti
     None
 }
 
-fn confirmed_keys(
-    targets: &BTreeMap<String, (String, String)>,
-    result: Vec<(String, Fields)>,
-) -> BTreeMap<String, String> {
+fn confirmed_keys(targets: &Targets, result: Vec<(String, Fields)>) -> BTreeMap<String, String> {
     result
         .into_iter()
         .filter_map(|(id, mut data)| {
@@ -150,42 +179,99 @@ fn confirmed_keys(
 }
 
 async fn listen(
-    targets: &BTreeMap<String, (String, String)>,
+    targets: &Targets,
     state: &Confirmed,
-    send: &mpsc::SyncSender<String>,
+    send: &mpsc::SyncSender<Activation>,
     ctx: &egui::Context,
 ) -> Option<()> {
-    let connection = Connection::session().await.ok()?;
-    let interface = Proxy::new(&connection, DEST, PATH, API).await.ok()?;
-    // Subscribe before the call, including when a previous decision makes
-    // Response arrive before the call itself completes.
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(DEST)
-        .ok()?
-        .interface("org.freedesktop.portal.Request")
-        .ok()?
-        .member("Response")
-        .ok()?
-        .build();
-    let mut replies = MessageStream::for_match_rule(rule, &connection, Some(8))
-        .await
-        .ok()?;
-    let options = HashMap::from([
-        ("session_handle_token", Value::from("halljoy")),
-        ("handle_token", Value::from("start")),
-    ]);
-    let request: OwnedObjectPath = interface.call("CreateSession", &(options,)).await.ok()?;
-    let session = String::try_from(
-        response(&mut replies, &request)
-            .await?
-            .remove("session_handle")?,
-    )
-    .ok()?;
+    loop {
+        let connection = Connection::session().await.ok()?;
+        let interface = Proxy::new(&connection, DEST, PATH, API).await.ok()?;
+        let mut owners = interface.receive_owner_changed().await.ok()?;
+        // Subscribe before the call, including when a previous decision makes
+        // Response arrive before the call itself completes.
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(DEST)
+            .ok()?
+            .interface("org.freedesktop.portal.Request")
+            .ok()?
+            .member("Response")
+            .ok()?
+            .build();
+        let mut replies = MessageStream::for_match_rule(rule, &connection, Some(8))
+            .await
+            .ok()?;
+        let options = HashMap::from([
+            ("session_handle_token", Value::from("halljoy")),
+            ("handle_token", Value::from("start")),
+        ]);
+        let created = interface
+            .call_method("CreateSession", &(options,))
+            .await
+            .ok()?;
+        let owner = created.header().sender()?.as_str().to_owned();
+        let request: OwnedObjectPath = created.body().deserialize().ok()?;
+        // A desktop portal can vanish without a Session.Closed signal.
+        // Racing the owner stream also covers a crash during either prompt.
+        // Recreate only a previously granted registration, once a service
+        // actually returns. A denial or ordinary Closed ends this worker.
+        future::or(
+            async {
+                while let Some(peer) = owners.next().await {
+                    if peer.as_ref().is_some_and(|p| p.as_str() == owner) {
+                        continue; // DBus may have auto-started this owner.
+                    }
+                    let granted = state.lock().ok()?.replace(BTreeMap::new());
+                    ctx.request_repaint();
+                    if !granted {
+                        return None;
+                    }
+                    if peer.is_none() {
+                        while owners.next().await?.is_none() {}
+                    }
+                    return Some(());
+                }
+                None
+            },
+            async {
+                let _ = session(
+                    &connection,
+                    &owner,
+                    &mut replies,
+                    &request,
+                    targets,
+                    state,
+                    send,
+                    ctx,
+                )
+                .await;
+                None
+            },
+        )
+        .await?;
+    }
+}
+
+async fn session(
+    connection: &Connection,
+    owner: &str,
+    replies: &mut MessageStream,
+    request: &OwnedObjectPath,
+    targets: &Targets,
+    state: &Confirmed,
+    send: &mpsc::SyncSender<Activation>,
+    ctx: &egui::Context,
+) -> Option<()> {
+    // Bind and receive session signals from the same unique connection
+    // that created the session. A replacement has no rights to it.
+    let interface = Proxy::new(connection, owner.to_owned(), PATH, API).await.ok()?;
+    let session =
+        String::try_from(response(replies, request).await?.remove("session_handle")?).ok()?;
     let session = OwnedObjectPath::try_from(session).ok()?;
     let session_proxy = Proxy::new(
-        &connection,
-        DEST,
+        connection,
+        owner.to_owned(),
         session.clone(),
         "org.freedesktop.portal.Session",
     )
@@ -210,13 +296,10 @@ async fn listen(
         .call("BindShortcuts", &(&session, keys, "", options))
         .await
         .ok()?;
-    let result = Vec::<(String, Fields)>::try_from(
-        response(&mut replies, &request)
-            .await?
-            .remove("shortcuts")?,
-    )
-    .ok()?;
-    *state.lock().ok()? = confirmed_keys(targets, result);
+    let result =
+        Vec::<(String, Fields)>::try_from(response(replies, &request).await?.remove("shortcuts")?)
+            .ok()?;
+    state.lock().ok()?.replace(confirmed_keys(targets, result));
     ctx.request_repaint();
     future::or(
         async {
@@ -229,10 +312,25 @@ async fn listen(
                     "Activated" => {
                         let (owner, id, _, _): (OwnedObjectPath, String, u64, Fields) =
                             msg.body().deserialize().ok()?;
-                        if owner == session
-                            && let Some((action, _)) = targets.get(&id)
-                            && state.lock().ok()?.contains_key(action)
-                            && send.try_send(action.clone()).is_ok()
+                        if owner != session {
+                            continue;
+                        }
+                        let Some((action, _)) = targets.get(&id) else {
+                            continue;
+                        };
+                        let generation = {
+                            let grants = state.lock().ok()?;
+                            if !grants.labels.contains_key(action) {
+                                continue;
+                            }
+                            grants.generation
+                        };
+                        if send
+                            .try_send(Activation {
+                                generation,
+                                action: action.clone(),
+                            })
+                            .is_ok()
                         {
                             ctx.request_repaint();
                         }
@@ -241,7 +339,7 @@ async fn listen(
                         let (owner, keys): (OwnedObjectPath, Vec<(String, Fields)>) =
                             msg.body().deserialize().ok()?;
                         if owner == session {
-                            *state.lock().ok()? = confirmed_keys(targets, keys);
+                            state.lock().ok()?.replace(confirmed_keys(targets, keys));
                             ctx.request_repaint();
                         }
                     }
@@ -295,6 +393,29 @@ fn portal_accepts_partial_dbus_response_and_displays_confirmed_chord() {
     );
 }
 
+#[test]
+fn portal_drops_queued_activation_after_grants_change() {
+    let (send, events) = mpsc::sync_channel(16);
+    let (_stop, _cancel) = async_channel::bounded(1);
+    let portal = Portal {
+        _stop,
+        events,
+        confirmed: Default::default(),
+    };
+    for key in ["F8", "F9"] {
+        let mut state = portal.confirmed.lock().unwrap();
+        state.replace(BTreeMap::from([("Next".to_owned(), key.to_owned())]));
+        send.try_send(Activation {
+            generation: state.generation,
+            action: "Next".into(),
+        })
+        .ok()
+        .unwrap();
+    }
+    assert_eq!(portal.poll().as_deref(), Some("Next"));
+    assert_eq!(portal.poll(), None);
+}
+
 // Run only with an isolated session bus owned by the QEMU guest.
 #[cfg(test)]
 mod bus_test {
@@ -302,7 +423,7 @@ mod bus_test {
     use std::time::Duration;
 
     const SESSION: &str = "/org/freedesktop/portal/desktop/session/hj/test";
-    struct TestPortal;
+    struct TestPortal(&'static str);
     #[zbus::interface(name = "org.freedesktop.portal.GlobalShortcuts")]
     impl TestPortal {
         async fn create_session(
@@ -337,7 +458,7 @@ mod bus_test {
             let path = "/org/freedesktop/portal/desktop/request/hj/bind";
             let list = vec![(
                 action_id("Next"),
-                HashMap::from([("trigger_description", Value::from("Alt+N"))]),
+                HashMap::from([("trigger_description", Value::from(self.0))]),
             )];
             let data = HashMap::from([("shortcuts", Value::from(list))]);
             conn.emit_signal(
@@ -370,16 +491,19 @@ mod bus_test {
             std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(),
             "unix:path=/tmp/halljoy-qa-bus"
         );
-        let host = future::block_on(
-            zbus::connection::Builder::session()
-                .unwrap()
-                .serve_at(PATH, TestPortal)
-                .unwrap()
-                .name(DEST)
-                .unwrap()
-                .build(),
-        )
-        .unwrap();
+        let host = |chord| {
+            future::block_on(
+                zbus::connection::Builder::session()
+                    .unwrap()
+                    .serve_at(PATH, TestPortal(chord))
+                    .unwrap()
+                    .name(DEST)
+                    .unwrap()
+                    .build(),
+            )
+            .unwrap()
+        };
+        let initial = host("Alt+N");
         let mut keys = Bindings::default();
         keys.keys.insert("Next".into(), "F9".into());
         keys.keys.insert("Toggle".into(), "F8".into());
@@ -388,7 +512,7 @@ mod bus_test {
         assert!(client.label("Toggle").is_none());
         let session = OwnedObjectPath::try_from(SESSION).unwrap();
         for action in ["Toggle", "Next"] {
-            future::block_on(host.emit_signal(
+            future::block_on(initial.emit_signal(
                 None::<&str>,
                 PATH,
                 API,
@@ -397,14 +521,40 @@ mod bus_test {
             ))
             .unwrap();
         }
-        assert_eq!(
-            client
-                .events
-                .recv_timeout(Duration::from_secs(8))
-                .as_deref(),
-            Ok("Next")
-        );
-        future::block_on(host.emit_signal(
+        wait(|| client.poll().as_deref() == Some("Next"));
+        // Simulate a silent portal restart. The previous owner remains
+        // connected so a late signal cannot accidentally operate the UI.
+        assert!(future::block_on(initial.release_name(DEST)).unwrap());
+        wait(|| client.label("Next").is_none());
+        let next = host("Alt+R");
+        wait(|| client.label("Next").as_deref() == Some("Alt+R"));
+        for sender in [&initial, &next] {
+            future::block_on(sender.emit_signal(
+                None::<&str>,
+                PATH,
+                API,
+                "Activated",
+                &(&session, action_id("Next"), 2_u64, Fields::new()),
+            ))
+            .unwrap();
+        }
+        wait(|| client.poll().as_deref() == Some("Next"));
+        // A second signal from the live service is a processing barrier.
+        let shortcuts = vec![(
+            action_id("Next"),
+            HashMap::from([("trigger_description", Value::from("Shift+F9"))]),
+        )];
+        future::block_on(next.emit_signal(
+            None::<&str>,
+            PATH,
+            API,
+            "ShortcutsChanged",
+            &(&session, shortcuts),
+        ))
+        .unwrap();
+        wait(|| client.label("Next").as_deref() == Some("Shift+F9"));
+        assert!(client.events.try_recv().is_err());
+        future::block_on(next.emit_signal(
             None::<&str>,
             SESSION,
             "org.freedesktop.portal.Session",

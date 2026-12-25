@@ -1,6 +1,7 @@
 HALLJOY - WINDOWS X64 BUILD
 ==========================
-Current workflow: 2026-12-16. Source version: src/HallJoyProject/HallJoy/version.h.
+Current workflow as of 2026-12-20. The application version comes from
+src/HallJoyApp/VERSION. The reference version.h must match it.
 Run from HallJoy-main, not from the outer session folder.
 Windows x64 is the supported target.
 
@@ -18,10 +19,14 @@ Ordinary source change - each once, with the test cache enabled:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_release.ps1 -RunNativeChecks
 Never HALLJOY_NO_TEST_CACHE=1; do not repeat PASS without a relevant change.
 
-Rust working build:
+Compatibility alias for the incremental build without the native suite
   powershell -NoProfile -File tools/build_rust_mapping.ps1
-The working image is build/bin/Release/x64/HallJoy.exe. Rust working candidates
-are built and checked under build/obj/RustMapping/Release/x64 before replacement.
+The working image is build/bin/Release/x64/HallJoy.exe. Both entries use
+src/HallJoyWindows/Cargo.toml, the shared src/HallJoyApp/src/main.rs and
+src/HallJoyRust. Cargo builds the intermediate executable in
+build/obj/HallJoyWindows/x86_64-pc-windows-msvc/release. Only HallJoy.exe
+is staged in build/obj/ReleaseCandidate/x64. The publisher checks the
+candidate and installed hashes before replacing the working image.
 The working, ordinary, and package entry points require native HID input.
 Image checks verify the absence of the UAP DLL and the presence of the
 ViGEm installer, embedded licenses and license viewer.
@@ -50,8 +55,9 @@ an existing MSVC + supported portable compiler environment.
 The Python native/diagnostic gates also discover x64 Clang through Visual Studio's
 vswhere, including Community and custom installation paths, when CXX and PATH
 provide no compiler. Explicit CXX and PATH compilers retain priority.
-Release and profile-test MSBuild discovery selects the installed VC x86/x64 tools,
-matching build.ps1 instead of requiring a separate MSBuild component identity.
+The Windows SDK and MSVC provide the linker and resource tools. The independent
+profile simulator also uses MSBuild and the legacy reference application.
+The working Windows desktop uses the same Rust scene as the other platforms.
 The MSBuild source-encoding target uses the discovered python on PATH; a separate
 py.exe launcher is not required for installed uv-managed Python interpreters.
 Discovery regression: python -m unittest discover -s tools/tests -p test_compiler_discovery.py
@@ -70,9 +76,10 @@ Equivalent:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1
 The full entry already runs unified checks. Do not run both workflows just
 to repeat validation.
-The full and incremental entries compile native Rust input and stage the EXE
-before replacing the ordinary delivery. Profile tests use their existing
-isolated simulator target.
+The full and incremental entries build the shared Rust desktop and stage
+the EXE before replacement. The combined command runs Rust core and application
+tests and the isolated reference simulator. The staged executable is checked
+again for real startup, persistence, CLI receipts and tab motion.
 
 Output and replacement
 ----------------------
@@ -97,7 +104,7 @@ and Supported-layout gates are mandatory. These checks are not hardware tests,
 driver installation or visual acceptance.
 ViGEmBus 1.22.0 is embedded and verified; installation requires user action.
 Native HID backends read analog depth directly.
-Debug|x64 retains debugging with the compatible static release CRT.
+The reference Debug|x64 simulator retains the compatible static release CRT.
 The full build also updates package/license/checksum sidecars. Incremental EXE
 replacement alone does not prove old sidecar hashes were refreshed.
 
@@ -121,10 +128,17 @@ manual workflow_dispatch. CI is the clean-checkout run; do not duplicate it loca
 See docs/development/TESTING.md and current OWNER_CONTEXT before delivery.
 
 
-Windows CPU budget (2026-11-16)
-------------------------------
-Independent compiler trees share a serialized build slot; each tree uses a Windows job with a90% CPU
-hard cap and BelowNormal priority. Entry points: BUILD.cmd/full build, ordinary
+Windows build resource limits (2026-12-17)
+------------------------------------------
+Independent Windows build trees take turns. Each job has a 25% CPU cap,
+BelowNormal priority and a 6 GiB total commit limit shared by descendants.
+At the limit allocations can fail and stop the build. Do not retry uncapped.
+The limit covers committed memory in the job, not total system RAM or disk I/O.
+MSVC and the Windows native runner use at most two parallel compiler workers.
+The wrapper sets Cargo, Rust test and Rayon worker counts to two or preserves one.
+At normal wrapper exit BUILD_MEMORY reports peak_commit_mib for the entire job,
+including children that already exited. The publisher runs outside the job.
+Covered entry points include BUILD.cmd/full build, ordinary
 build_release.ps1, profile simulator, Rust working build and run_native_backend_checks.py.
 The wrapper joins before starting a compiler; children inherit the same job, so
 nested entries do not multiply caps. Independent entries wait for the slot,
@@ -145,5 +159,6 @@ See tools/build_cpu_budget.py and build_cpu_budget.ps1; no extra install require
 name while exercising the same kernel lock/job code. This prevents a concurrent
 real build from overtaking the second fixture and causing its ten-second timeout.
 The production mutex stays Local\HallJoy.CompilerTree90.v2, with no CLI/environment
-override; real compiler trees still share90%/BelowNormal. The fixture workers only
+override. The name retains the historical 90 suffix for mutual exclusion.
+The fixture workers only
 print/wait. Native/build entry points need no manual ordering workaround.

@@ -72,7 +72,10 @@
       "files": [
         "src/HallJoyRust/src/open_air75.rs",
         "src/HallJoyProject/HallJoy/nuphy_rust_backend.cpp",
-        "src/HallJoyLinux/src/platform/vendor.rs"
+        "src/HallJoyApp/src/platform/vendor.rs",
+        "src/HallJoyRust/src/vendor_hid.rs",
+        "src/HallJoyRust/src/qualification/usb.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -124,7 +127,201 @@
       "files": [
         "src/HallJoyRust/src/keychron.rs",
         "src/HallJoyRust/src/keychron_hid.rs",
-        "src/HallJoyProject/HallJoy/keychron_far_backend.cpp"
+        "src/HallJoyProject/HallJoy/keychron_far_backend.cpp",
+        "src/HallJoyRust/src/qualification/keychron.rs",
+        "src/HallJoyRust/src/qualification.rs"
+      ]
+    },
+    {
+      "id": "redragon-fizz-usb",
+      "model": "Redragon K617 HE ANSI / ISO / ABNT2 USB",
+      "argument": "--halljoy-fizz-self-test",
+      "marker": "FIZZ_SELF_TEST",
+      "positive_cases": [
+        "ansi_cp",
+        "ansi_x6gt_disabled",
+        "ansi_acp_duplicates",
+        "ansi_dc546_remap",
+        "ansi_jc",
+        "iso_mp_sp",
+        "br_pt",
+        "usb_mp",
+        "usb_mp_sp",
+        "usb_pt"
+      ],
+      "negative_cases": [
+        "wrong_collection",
+        "shared_pid_with_foreign_product_and_no_map",
+        "mechanical_name_no_identity",
+        "hid_open_denied",
+        "unusable_travel_range",
+        "identity_changed",
+        "cancelled_subscription",
+        "subscription_write_failed",
+        "routing_collision",
+        "anonymous_without_map"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_collection",
+          "basis": "The W669 transport requires the FF1B:0091 collection with full input and output reports."
+        },
+        {
+          "condition": "shared_pid_with_foreign_product_and_no_map",
+          "basis": "The generic W669 identifier and an unrecognized product with no explicit assignment map cannot select K617."
+        },
+        {
+          "condition": "mechanical_name_no_identity",
+          "basis": "The K617 name alone cannot identify the magnetic version or its layout."
+        },
+        {
+          "condition": "hid_open_denied",
+          "basis": "A denied HID open prevents sending or receiving W669 commands on that handle."
+        },
+        {
+          "condition": "unusable_travel_range",
+          "basis": "Live travel requires a valid device range to normalize values without fabricating an axis position."
+        },
+        {
+          "condition": "identity_changed",
+          "basis": "A reattached endpoint may belong to a different physical device, invalidating the proof."
+        },
+        {
+          "condition": "cancelled_subscription",
+          "basis": "Shutdown or an in-progress pause must prevent a new subscription."
+        },
+        {
+          "condition": "subscription_write_failed",
+          "basis": "A failed enable write cannot establish an active analogue source."
+        },
+        {
+          "condition": "routing_collision",
+          "basis": "Two HallJoy backends must not claim and concurrently control the same HID path."
+        },
+        {
+          "condition": "anonymous_without_map",
+          "basis": "Gaming Keyboard is shared by unrelated boards. No product proof or usable map is available."
+        }
+      ],
+      "metadata_only": [
+        "missing_assignment_table",
+        "duplicate_or_disabled_usages",
+        "remapped_keys",
+        "extra_table_entries"
+      ],
+      "required_receipt": {
+        "scenarios": 10,
+        "negatives": 10,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "physical_channels": 61,
+        "vendor_framing": 1,
+        "iso_channels": 62,
+        "brazil_channels": 63
+      },
+      "files": [
+        "src/HallJoyRust/src/w669/fizz.rs",
+        "src/HallJoyRust/src/w669.rs",
+        "src/HallJoyRust/src/qualification/w669.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyApp/src/layouts.rs",
+        "src/HallJoyRust/src/verified_layout.rs",
+        "src/HallJoyApp/src/platform/w669.rs"
+      ]
+    },
+    {
+      "id": "redragon-dharma-usb",
+      "model": "Redragon K556RGB-M ABNT2 USB",
+      "argument": "--halljoy-dharma-self-test",
+      "marker": "DHARMA_SELF_TEST",
+      "positive_cases": [
+        "unavailable_assignments",
+        "exact_usb_name_without_identity_and_disabled_keys",
+        "normalized_identity_duplicate_assignments",
+        "sparse_remaps_with_extra_slots"
+      ],
+      "negative_cases": [
+        "wrong_collection",
+        "shared_pid_with_foreign_product_and_no_map",
+        "mechanical_name_no_identity",
+        "hid_open_denied",
+        "unusable_travel_range",
+        "identity_changed",
+        "cancelled_subscription",
+        "subscription_write_failed",
+        "routing_collision"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_collection",
+          "basis": "The W669 transport requires the FF1B:0091 collection with full input and output reports."
+        },
+        {
+          "condition": "shared_pid_with_foreign_product_and_no_map",
+          "basis": "An explicit different firmware product cannot use the Dharma matrix even with the same USB product string."
+        },
+        {
+          "condition": "mechanical_name_no_identity",
+          "basis": "A K556RGB descriptor without the magnetic suffix or any usable protocol identity cannot select the physical map."
+        },
+        {
+          "condition": "hid_open_denied",
+          "basis": "A denied HID open prevents sending or receiving W669 commands on that handle."
+        },
+        {
+          "condition": "unusable_travel_range",
+          "basis": "Live travel requires a valid device range to normalize values without fabricating an axis position."
+        },
+        {
+          "condition": "identity_changed",
+          "basis": "A reattached endpoint may belong to a different physical device, invalidating the proof."
+        },
+        {
+          "condition": "cancelled_subscription",
+          "basis": "Shutdown or an in-progress pause must prevent a new subscription."
+        },
+        {
+          "condition": "subscription_write_failed",
+          "basis": "A failed enable write cannot establish an active analogue source."
+        },
+        {
+          "condition": "routing_collision",
+          "basis": "Two HallJoy backends must not claim and concurrently control the same HID path."
+        }
+      ],
+      "metadata_only": [
+        "missing_assignment_table",
+        "duplicate_or_disabled_usages",
+        "remapped_keys",
+        "extra_table_entries"
+      ],
+      "required_receipt": {
+        "scenarios": 4,
+        "negatives": 9,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "physical_channels": 106,
+        "supported_no_notice": 1,
+        "vendor_framing": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/w669/dharma.rs",
+        "src/HallJoyRust/src/w669.rs",
+        "src/HallJoyRust/src/qualification/w669.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyApp/src/layouts.rs",
+        "src/HallJoyRust/src/verified_layout.rs",
+        "src/HallJoyApp/src/platform/w669.rs"
       ]
     },
     {
@@ -206,7 +403,124 @@
       "files": [
         "src/HallJoyRust/src/aula.rs",
         "src/HallJoyProject/HallJoy/aula_w669_backend.cpp",
-        "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp"
+        "src/HallJoyProject/HallJoy/aula_w669_protocol.cpp",
+        "src/HallJoyRust/src/w669.rs",
+        "src/HallJoyRust/src/qualification/w669.rs",
+        "src/HallJoyRust/src/qualification.rs"
+      ]
+    },
+    {
+      "id": "fun60-pro-2785-rf",
+      "model": "MonsGeek FUN60 Pro 2.4 GHz ANSI (2785)",
+      "argument": "--halljoy-fun60-pro-rf-self-test",
+      "marker": "FUN60_PRO_RF_SELF_TEST",
+      "positive_cases": [
+        "confirmed_stream_and_table",
+        "missing_marker_stream",
+        "malformed_table_stream",
+        "late_table_stream",
+        "table_without_interrupt",
+        "optional_metadata_failed_stream",
+        "all_physical_channels",
+        "restart_with_mailbox",
+        "unprimed_feature_get",
+        "feature_with_id",
+        "precision_report",
+        "delayed_identity"
+      ],
+      "negative_cases": [
+        "foreign_remote_board",
+        "receiver_offline",
+        "wrong_hid_collection",
+        "cancelled_enable",
+        "wrong_receiver_or_board_pair",
+        "bootloader",
+        "short_identity",
+        "no_scale",
+        "cancelled_before_io",
+        "identity_io_failure",
+        "no_safe_input",
+        "other_fun60_board"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_remote_board",
+          "basis": "The shared 5026 receiver must return board 2785 in a remote 8F response before any depth commands."
+        },
+        {
+          "condition": "receiver_offline",
+          "basis": "An offline receiver has no live keyboard to query and cannot publish cached depths."
+        },
+        {
+          "condition": "wrong_hid_collection",
+          "basis": "RongYuan receiver control requires MI_02 FFFF:0002 and the 65-byte request/reply feature report."
+        },
+        {
+          "condition": "cancelled_enable",
+          "basis": "A stop during an enable attempt must leave the stream flag off and publish no stale travel."
+        },
+        {
+          "condition": "wrong_receiver_or_board_pair",
+          "basis": "Neither shared receiver PID alone nor a known board paired through a different receiver establishes this route."
+        },
+        {
+          "condition": "bootloader",
+          "basis": "Firmware update mode cannot supply ordinary keyboard reports."
+        },
+        {
+          "condition": "short_identity",
+          "basis": "Incomplete control reports do not establish remote keyboard identity."
+        },
+        {
+          "condition": "no_scale",
+          "basis": "Neither feature precision nor firmware revision establishes the depth units."
+        },
+        {
+          "condition": "cancelled_before_io",
+          "basis": "A stopped session does not own the receiver."
+        },
+        {
+          "condition": "identity_io_failure",
+          "basis": "An interrupted 8F query cannot identify the paired board."
+        },
+        {
+          "condition": "no_safe_input",
+          "basis": "Without input or a confirmed freshness marker no untagged depth page is safe."
+        },
+        {
+          "condition": "other_fun60_board",
+          "basis": "A similar model name does not authorize the 2785 sensor matrix for an ISO or Max keyboard."
+        }
+      ],
+      "metadata_only": [
+        "assignment_metadata",
+        "layout_cache",
+        "feature_response_marker_with_valid_stream"
+      ],
+      "required_receipt": {
+        "scenarios": 12,
+        "negatives": 12,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "physical_channels": 61,
+        "stream_before_table": 1,
+        "remote_board_proof": 1,
+        "transport_notices": 1,
+        "independent_release": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyRust/src/rongyuan_receiver.rs",
+        "src/HallJoyRust/src/qualification/receiver.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyApp/src/platform/hidraw.rs",
+        "src/HallJoyApp/src/platform/release_catalog.rs",
+        "src/HallJoyRust/catalog/rongyuan_wired_catalog.rs"
       ]
     },
     {
@@ -274,7 +588,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_receiver_client.h",
         "src/HallJoyProject/HallJoy/rongyuan_receiver_start.h",
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
-        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
+        "src/HallJoyRust/src/rongyuan_receiver.rs",
+        "src/HallJoyRust/src/qualification/receiver.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -340,11 +657,13 @@
       },
       "files": [
         "src/HallJoyRust/src/rongyuan.rs",
-        "src/HallJoyLinux/src/rongyuan_receiver.rs",
+        "src/HallJoyRust/src/rongyuan_receiver.rs",
         "src/HallJoyProject/HallJoy/rongyuan_receiver_client.h",
         "src/HallJoyProject/HallJoy/rongyuan_receiver_start.h",
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
-        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
+        "src/HallJoyRust/src/qualification/receiver.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -425,7 +744,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/hator65_wired_self_test.h",
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
-        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h"
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -527,7 +849,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/fun60_max_self_test.h",
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
-        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h"
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -629,7 +954,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/fun60_max_self_test.h",
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
-        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h"
+        "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -738,7 +1066,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
-        "src/HallJoyProject/HallJoy/urx_core75he_self_test.h"
+        "src/HallJoyProject/HallJoy/urx_core75he_self_test.h",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -831,7 +1162,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/steelseries_apex_backend.cpp",
         "src/HallJoyProject/HallJoy/steelseries_apex_mini_protocol.h",
-        "src/HallJoyProject/HallJoy/keyboard_layout.cpp"
+        "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
+        "src/HallJoyRust/src/steelseries_hid.rs",
+        "src/HallJoyRust/src/qualification/apex.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -924,7 +1258,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/steelseries_apex_backend.cpp",
         "src/HallJoyProject/HallJoy/steelseries_apex_mini_protocol.h",
-        "src/HallJoyProject/HallJoy/keyboard_layout.cpp"
+        "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
+        "src/HallJoyRust/src/steelseries_hid.rs",
+        "src/HallJoyRust/src/qualification/apex.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -996,7 +1333,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/steelseries_apex_backend.cpp",
         "src/HallJoyProject/HallJoy/steelseries_apex_gen3_protocol.h",
-        "src/HallJoyProject/HallJoy/steelseries_apex_gen3_self_test.h"
+        "src/HallJoyProject/HallJoy/steelseries_apex_gen3_self_test.h",
+        "src/HallJoyRust/src/steelseries_hid.rs",
+        "src/HallJoyRust/src/qualification/apex.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1064,7 +1404,10 @@
         "src/HallJoyProject/HallJoy/irok_hz94_admission_cases.h",
         "src/HallJoyProject/HallJoy/irok_na87_protocol.h",
         "src/HallJoyProject/HallJoy/irok_na87_backend.cpp",
-        "src/HallJoyProject/tests/hz94_admission_test.cpp"
+        "src/HallJoyProject/tests/hz94_admission_test.cpp",
+        "src/HallJoyRust/src/witmod_hid.rs",
+        "src/HallJoyRust/src/qualification/witmod.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1138,7 +1481,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_receiver_client.h",
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
-        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
+        "src/HallJoyRust/src/rongyuan_receiver.rs",
+        "src/HallJoyRust/src/qualification/receiver.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1222,7 +1568,10 @@
         "src/HallJoyProject/HallJoy/mchose_ace68gt_protocol.h",
         "src/HallJoyProject/HallJoy/mchose_jet75_backend.cpp",
         "src/HallJoyProject/HallJoy/mchose_jet75_protocol.h",
-        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
+        "src/HallJoyRust/src/mhub_hid.rs",
+        "src/HallJoyRust/src/qualification/mhub.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1312,7 +1661,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/mchose_ace60_protocol.h",
         "src/HallJoyProject/HallJoy/mchose_jet75_backend.cpp",
-        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
+        "src/HallJoyRust/src/mhub_hid.rs",
+        "src/HallJoyRust/src/qualification/mhub.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1404,7 +1756,10 @@
         "src/HallJoyProject/HallJoy/keyboard_support_status.h",
         "src/HallJoyProject/HallJoy/keyboard_page_main.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_feature_result.h",
-        "src/HallJoyProject/HallJoy/rongyuan_receiver_sync_cases.h"
+        "src/HallJoyProject/HallJoy/rongyuan_receiver_sync_cases.h",
+        "src/HallJoyRust/src/rongyuan_receiver.rs",
+        "src/HallJoyRust/src/qualification/receiver.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1529,7 +1884,10 @@
         "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
         "src/HallJoyProject/HallJoy/support_log.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_receiver_sync_cases.h",
-        "src/HallJoyProject/tests/rongyuan_receiver_test.cpp"
+        "src/HallJoyProject/tests/rongyuan_receiver_test.cpp",
+        "src/HallJoyRust/src/rongyuan_receiver.rs",
+        "src/HallJoyRust/src/qualification/receiver.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1612,7 +1970,10 @@
         "docs/research/ardor-viper-ansi.json",
         "src/HallJoyProject/HallJoy/support_log.h",
         "src/HallJoyProject/HallJoy/support_log.cpp",
-        "src/HallJoyProject/tests/support_log_windows_test.cpp"
+        "src/HallJoyProject/tests/support_log_windows_test.cpp",
+        "src/HallJoyRust/src/witmod_hid.rs",
+        "src/HallJoyRust/src/qualification/witmod.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1743,7 +2104,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_snapshot_self_test.h",
         "docs/research/akko-5087-v3-he-ansi.json",
         "src/HallJoyProject/HallJoy/support_log.cpp",
-        "src/HallJoyProject/tests/support_log_windows_test.cpp"
+        "src/HallJoyProject/tests/support_log_windows_test.cpp",
+        "src/HallJoyRust/src/rongyuan_snapshot_hid.rs",
+        "src/HallJoyRust/src/qualification/snapshot.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1875,7 +2239,10 @@
         "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
         "src/HallJoyProject/tests/support_log_windows_test.cpp",
         "docs/research/aula-f75-he-legacy-ansi.json",
-        "docs/research/aula-f75-he-current-ansi.json"
+        "docs/research/aula-f75-he-current-ansi.json",
+        "src/HallJoyRust/src/boom68_hid.rs",
+        "src/HallJoyRust/src/qualification/f75.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -1987,7 +2354,10 @@
         "src/HallJoyProject/tests/mchose_gt75_protocol_test.cpp",
         "docs/research/mchose-gt75-ansi.json",
         "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
-        "src/HallJoyProject/HallJoy/support_log.cpp"
+        "src/HallJoyProject/HallJoy/support_log.cpp",
+        "src/HallJoyRust/src/mhub_hid.rs",
+        "src/HallJoyRust/src/qualification/mhub.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -2085,7 +2455,10 @@
         "src/HallJoyProject/HallJoy/boom68_self_test.h",
         "src/HallJoyProject/HallJoy/sonix_trial_evidence.h",
         "src/HallJoyProject/HallJoy/aula_f75_backend.cpp",
-        "docs/research/langtu-boom68-usb-ansi.json"
+        "docs/research/langtu-boom68-usb-ansi.json",
+        "src/HallJoyRust/src/boom68_hid.rs",
+        "src/HallJoyRust/src/qualification/boom68.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ],
       "model": "LANGTU BOOM68-USB",
       "positive_cases": [
@@ -2184,7 +2557,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
-        "src/HallJoyProject/HallJoy/jedel_kl166_self_test.h"
+        "src/HallJoyProject/HallJoy/jedel_kl166_self_test.h",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -2248,7 +2624,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/mchose_mix87_backend.cpp",
         "src/HallJoyProject/HallJoy/mchose_mix87_protocol.h",
-        "src/HallJoyProject/HallJoy/mchose_ace68iii_self_test.h"
+        "src/HallJoyProject/HallJoy/mchose_ace68iii_self_test.h",
+        "src/HallJoyRust/src/mhub_hid.rs",
+        "src/HallJoyRust/src/qualification/mhub.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -2349,7 +2728,10 @@
         "src/HallJoyProject/HallJoy/backend.cpp",
         "src/HallJoyProject/HallJoy/sparklink_su75.h",
         "src/HallJoyProject/HallJoy/sparklink_su75_self_test.h",
-        "src/HallJoyProject/HallJoy/sparklink_model_layouts.h"
+        "src/HallJoyProject/HallJoy/sparklink_model_layouts.h",
+        "src/HallJoyRust/src/sparklink_hid.rs",
+        "src/HallJoyRust/src/qualification/spark.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -2482,7 +2864,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_snapshot_self_test.h",
         "docs/research/akko-mod007-v5-he-ansi.json",
         "src/HallJoyProject/HallJoy/support_log.cpp",
-        "src/HallJoyProject/tests/support_log_windows_test.cpp"
+        "src/HallJoyProject/tests/support_log_windows_test.cpp",
+        "src/HallJoyRust/src/rongyuan_snapshot_hid.rs",
+        "src/HallJoyRust/src/qualification/snapshot.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -2616,7 +3001,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_snapshot_self_test.h",
         "docs/research/rongyuan-layouts/ry_layout_2811.json",
         "src/HallJoyProject/HallJoy/support_log.cpp",
-        "src/HallJoyProject/tests/support_log_windows_test.cpp"
+        "src/HallJoyProject/tests/support_log_windows_test.cpp",
+        "src/HallJoyRust/src/rongyuan_snapshot_hid.rs",
+        "src/HallJoyRust/src/qualification/snapshot.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -2750,7 +3138,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_snapshot_self_test.h",
         "docs/research/akko-mod68-he-ansi.json",
         "src/HallJoyProject/HallJoy/support_log.cpp",
-        "src/HallJoyProject/tests/support_log_windows_test.cpp"
+        "src/HallJoyProject/tests/support_log_windows_test.cpp",
+        "src/HallJoyRust/src/rongyuan_snapshot_hid.rs",
+        "src/HallJoyRust/src/qualification/snapshot.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -2903,7 +3294,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_snapshot_self_test.h",
         "src/HallJoyProject/HallJoy/support_log.cpp",
         "src/HallJoyProject/tests/support_log_windows_test.cpp",
-        "docs/research/monsgeek-mg75s-he-ansi.json"
+        "docs/research/monsgeek-mg75s-he-ansi.json",
+        "src/HallJoyRust/src/rongyuan_snapshot_hid.rs",
+        "src/HallJoyRust/src/qualification/snapshot.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -3015,7 +3409,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
-        "src/HallJoyProject/HallJoy/womier_m68_wired_self_test.h"
+        "src/HallJoyProject/HallJoy/womier_m68_wired_self_test.h",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -3091,7 +3488,10 @@
         "src/HallJoyProject/HallJoy/akko_tac75_self_test.h",
         "src/HallJoyProject/HallJoy/akko_tac75_notice_check.h",
         "src/HallJoyProject/HallJoy/ipi_protocol.h",
-        "docs/research/akko-tac75-he-by-ansi.json"
+        "docs/research/akko-tac75-he-by-ansi.json",
+        "src/HallJoyRust/src/addressed_hid.rs",
+        "src/HallJoyRust/src/qualification/tac75.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -3498,7 +3898,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
         "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
         "src/HallJoyRust/src/rongyuan.rs",
-        "docs/research/rongyuan-stream/monsgeek-m1-v5-tmr-family.json"
+        "docs/research/rongyuan-stream/monsgeek-m1-v5-tmr-family.json",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -3581,7 +3984,9 @@
         "src/HallJoyProject/HallJoy/hex80_backend.cpp",
         "src/HallJoyProject/HallJoy/hex80_protocol.h",
         "src/HallJoyRust/src/vendor_hid.rs",
-        "docs/research/atk-family-sources/hub-rs6-v2-facts.json"
+        "docs/research/atk-family-sources/hub-rs6-v2-facts.json",
+        "src/HallJoyRust/src/qualification/matrix.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -3685,8 +4090,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
         "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
         "src/HallJoyRust/src/rongyuan.rs",
-        "src/HallJoyLinux/src/rongyuan.rs",
-        "docs/research/rongyuan-stream/gamakay-tk75-tmr-4226.json"
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "docs/research/rongyuan-stream/gamakay-tk75-tmr-4226.json",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -3848,7 +4255,114 @@
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
         "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
         "src/HallJoyRust/src/rongyuan.rs",
-        "docs/research/rongyuan-stream/fun60-ultra-he.json"
+        "docs/research/rongyuan-stream/fun60-ultra-he.json",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
+      ]
+    },
+    {
+      "id": "akko-5075-v3-he-rf",
+      "model": "Akko 5075 V3 HE 2.4 GHz ANSI (2807)",
+      "argument": "--halljoy-akko-5075-v3-rf-self-test",
+      "marker": "AKKO_5075_V3_RF_SELF_TEST",
+      "positive_cases": [
+        "confirmed_stream_and_table",
+        "missing_marker_stream",
+        "malformed_table_stream",
+        "late_table_stream",
+        "table_without_interrupt",
+        "rf_firmware_5_scale",
+        "all_physical_channels",
+        "fallback_identity_version",
+        "legacy_scale",
+        "restart",
+        "unprimed_feature",
+        "report_id_counted",
+        "missing_marker_response"
+      ],
+      "negative_cases": [
+        "foreign_remote_board",
+        "receiver_offline",
+        "wrong_hid_collection",
+        "cancelled_enable",
+        "wrong_receiver_or_board_pair",
+        "remote_boot",
+        "short_identity",
+        "missing_version",
+        "early_stop",
+        "identity_io"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_remote_board",
+          "basis": "The shared 5038 receiver must identify paired board 2807 before using the 502F physical map."
+        },
+        {
+          "condition": "receiver_offline",
+          "basis": "An offline receiver has no live keyboard to query and cannot publish cached depths."
+        },
+        {
+          "condition": "wrong_hid_collection",
+          "basis": "RongYuan receiver control requires MI_02 FFFF:0002 and the 65-byte request/reply feature report."
+        },
+        {
+          "condition": "cancelled_enable",
+          "basis": "A stop during an enable attempt must leave the stream flag off and publish no stale travel."
+        },
+        {
+          "condition": "wrong_receiver_or_board_pair",
+          "basis": "Neither shared receiver PID alone nor a known board paired through a different receiver establishes this route."
+        },
+        {
+          "condition": "remote_boot",
+          "basis": "A bootloader cannot supply live key travel."
+        },
+        {
+          "condition": "short_identity",
+          "basis": "Incomplete feature transfer cannot prove the remote board."
+        },
+        {
+          "condition": "missing_version",
+          "basis": "Neither version source established the scale for this legacy board."
+        },
+        {
+          "condition": "early_stop",
+          "basis": "Do not issue commands after cancellation."
+        },
+        {
+          "condition": "identity_io",
+          "basis": "Control failure prevents fresh board proof."
+        }
+      ],
+      "metadata_only": [
+        "assignment_metadata",
+        "layout_cache",
+        "no_feature_list_required"
+      ],
+      "required_receipt": {
+        "scenarios": 13,
+        "negatives": 10,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "physical_channels": 82,
+        "stream_before_table": 1,
+        "version_scale": 1,
+        "independent_release": 1,
+        "transport_notices": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyRust/src/rongyuan_receiver.rs",
+        "src/HallJoyRust/src/qualification/receiver.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyRust/src/support_advisory.rs",
+        "docs/research/rongyuan-stream/akko-5075-v3-he.json"
       ]
     },
     {
@@ -3936,7 +4450,10 @@
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
         "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
-        "src/HallJoyRust/src/rongyuan.rs"
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4026,7 +4543,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/rongyuan_stream_backend.cpp",
         "src/HallJoyProject/HallJoy/rongyuan_stream_protocol.h",
-        "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h"
+        "src/HallJoyProject/HallJoy/akko_5075_v5_self_test.h",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4077,7 +4597,10 @@
         "src/HallJoyProject/HallJoy/aula_mini60_diagnostic.cpp",
         "src/HallJoyProject/HallJoy/aula_mini60_diagnostic_protocol.h",
         "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
-        "docs/research/ajazz-ak980-max-he-ansi.json"
+        "docs/research/ajazz-ak980-max-he-ansi.json",
+        "src/HallJoyRust/src/shark_hid.rs",
+        "src/HallJoyRust/src/qualification/ak980.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4178,7 +4701,10 @@
         "src/HallJoyProject/HallJoy/furycube_m30_protocol.h",
         "src/HallJoyProject/HallJoy/mchose_jet75_backend.cpp",
         "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
-        "src/HallJoyProject/tests/mchose_jet75_session_test.cpp"
+        "src/HallJoyProject/tests/mchose_jet75_session_test.cpp",
+        "src/HallJoyRust/src/mhub_hid.rs",
+        "src/HallJoyRust/src/qualification/mhub.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4275,7 +4801,10 @@
       "files": [
         "src/HallJoyProject/HallJoy/madlions_nano68_protocol.h",
         "src/HallJoyProject/HallJoy/mchose_jet75_backend.cpp",
-        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h"
+        "src/HallJoyProject/HallJoy/keyboard_tester_session_cases.h",
+        "src/HallJoyRust/src/mhub_hid.rs",
+        "src/HallJoyRust/src/qualification/mhub.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4352,7 +4881,10 @@
         "src/HallJoyProject/HallJoy/epomaker_he80_backend.cpp",
         "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
         "src/HallJoyRust/src/driveall.rs",
-        "docs/research/epomaker-layouts/epomaker_he80_ansi.json"
+        "docs/research/epomaker-layouts/epomaker_he80_ansi.json",
+        "src/HallJoyRust/src/vendor_hid.rs",
+        "src/HallJoyRust/src/qualification/usb.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4433,7 +4965,9 @@
         "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
         "src/HallJoyRust/src/driveall.rs",
         "src/HallJoyRust/src/vendor_hid.rs",
-        "docs/research/fire_phoenix_bk_x68_ansi.json"
+        "docs/research/fire_phoenix_bk_x68_ansi.json",
+        "src/HallJoyRust/src/qualification/usb.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4489,8 +5023,11 @@
         "src/HallJoyProject/HallJoy/epomaker_magcore87_backend.cpp",
         "src/HallJoyProject/HallJoy/keyboard_layout.cpp",
         "src/HallJoyRust/src/magcore87_hid.rs",
-        "src/HallJoyLinux/src/platform/vendor.rs",
-        "docs/research/epomaker-layouts/epomaker_magcore87_ansi.json"
+        "src/HallJoyApp/src/platform/vendor.rs",
+        "docs/research/epomaker-layouts/epomaker_magcore87_ansi.json",
+        "src/HallJoyRust/src/vendor_hid.rs",
+        "src/HallJoyRust/src/qualification/usb.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4581,8 +5118,11 @@
         "src/HallJoyProject/HallJoy/aula_win60he_client.cpp",
         "src/HallJoyRust/src/aula_round.rs",
         "src/HallJoyRust/src/rm6x21_hid.rs",
-        "src/HallJoyLinux/src/platform/vendor.rs",
-        "docs/research/dark_project_alu87b_gamma_ansi.json"
+        "src/HallJoyApp/src/platform/vendor.rs",
+        "docs/research/dark_project_alu87b_gamma_ansi.json",
+        "src/HallJoyRust/src/vendor_hid.rs",
+        "src/HallJoyRust/src/qualification/matrix.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4667,11 +5207,13 @@
         "src/HallJoyProject/HallJoy/main.cpp",
         "src/HallJoyProject/HallJoy/support_log.cpp",
         "src/HallJoyRust/src/nuphy.rs",
-        "src/HallJoyLinux/src/descriptor.rs",
-        "src/HallJoyLinux/src/platform/hidraw.rs",
-        "src/HallJoyLinux/src/platform/mod.rs",
+        "src/HallJoyRust/src/descriptor.rs",
+        "src/HallJoyApp/src/platform/hidraw.rs",
+        "src/HallJoyApp/src/platform/mod.rs",
         "docs/research/redragon_otiim_ansi.json",
-        "docs/research/redragon_otiim_abnt2.json"
+        "docs/research/redragon_otiim_abnt2.json",
+        "src/HallJoyRust/src/qualification/a0.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4742,11 +5284,13 @@
         "src/HallJoyRust/src/madlions.rs",
         "src/HallJoyRust/src/madlions_session.rs",
         "src/HallJoyRust/include/halljoy_madlions.h",
-        "src/HallJoyLinux/src/platform/madlions.rs",
-        "src/HallJoyLinux/src/platform/mod.rs",
+        "src/HallJoyApp/src/platform/madlions.rs",
+        "src/HallJoyApp/src/platform/mod.rs",
         "src/HallJoyProject/HallJoy/madlions_rust_backend.cpp",
         "src/HallJoyProject/HallJoy/main.cpp",
-        "docs/research/madlions-layout-reports/madlions_mad68he_ansi.json"
+        "docs/research/madlions-layout-reports/madlions_mad68he_ansi.json",
+        "src/HallJoyRust/src/qualification/lightless.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -4829,9 +5373,11 @@
         "src/HallJoyProject/HallJoy/nuphy_rust_backend.cpp",
         "src/HallJoyProject/HallJoy/main.cpp",
         "src/HallJoyRust/src/nuphy.rs",
-        "src/HallJoyLinux/src/descriptor.rs",
-        "src/HallJoyLinux/src/platform/hidraw.rs",
-        "docs/research/crithit_c_lava_81_pro_ansi.json"
+        "src/HallJoyRust/src/descriptor.rs",
+        "src/HallJoyApp/src/platform/hidraw.rs",
+        "docs/research/crithit_c_lava_81_pro_ansi.json",
+        "src/HallJoyRust/src/qualification/a0.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     },
     {
@@ -5007,9 +5553,114 @@
         "src/HallJoyRust/build.rs",
         "src/HallJoyRust/src/rongyuan.rs",
         "src/HallJoyRust/include/halljoy_rongyuan.h",
-        "src/HallJoyLinux/src/rongyuan.rs",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
         "docs/research/rongyuan-stream/evofox-ronin-hs65.json",
-        "docs/research/rongyuan-stream/evofox_ronin_hs65_ansi.json"
+        "docs/research/rongyuan-stream/evofox_ronin_hs65_ansi.json",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs"
+      ]
+    },
+    {
+      "id": "ipi-cloud98-usb",
+      "model": "IPI Cloud98 ANSI",
+      "argument": "--halljoy-cloud98-self-test",
+      "marker": "CLOUD98_SELF_TEST",
+      "positive_cases": [
+        "remap",
+        "duplicate",
+        "unbound",
+        "missing_records",
+        "extra_factory_slot"
+      ],
+      "negative_cases": [
+        "other_name",
+        "other_pair",
+        "io_failure",
+        "boot",
+        "range",
+        "echo",
+        "partial",
+        "row",
+        "no_map",
+        "checksum",
+        "owner"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "other_name",
+          "basis": "Several unrelated products use this USB pair."
+        },
+        {
+          "condition": "other_pair",
+          "basis": "No Cloud98 protocol evidence for a different pair."
+        },
+        {
+          "condition": "io_failure",
+          "basis": "A failed transport cannot provide untagged halves."
+        },
+        {
+          "condition": "boot",
+          "basis": "Boot mode cannot provide application depth."
+        },
+        {
+          "condition": "range",
+          "basis": "A depth over 6 mm is invalid for this transport."
+        },
+        {
+          "condition": "echo",
+          "basis": "Require a reply to the outstanding request."
+        },
+        {
+          "condition": "partial",
+          "basis": "Never publish a mixed half after a late or lost report."
+        },
+        {
+          "condition": "row",
+          "basis": "DEFKEY rows must match physical slot addresses."
+        },
+        {
+          "condition": "no_map",
+          "basis": "No physical HID channels exist without the factory selectors."
+        },
+        {
+          "condition": "checksum",
+          "basis": "Invalid checksum can corrupt physical identity or samples."
+        },
+        {
+          "condition": "owner",
+          "basis": "A competing driver can consume untagged replies."
+        }
+      ],
+      "metadata_only": [
+        "version",
+        "remap",
+        "unbound",
+        "duplicates",
+        "extra_slots",
+        "missing_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 5,
+        "negatives": 11,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "keys": 98,
+        "hardware_opened": 0
+      },
+      "files": [
+        "src/HallJoyProject/HallJoy/main.cpp",
+        "src/HallJoyProject/HallJoy/mg75_pro_backend.cpp",
+        "src/HallJoyProject/HallJoy/ipi_cloud98.h",
+        "src/HallJoyRust/src/cloud98.rs",
+        "src/HallJoyRust/src/jingtai_hid.rs",
+        "src/HallJoyApp/src/platform/vendor.rs",
+        "docs/research/ipi-cloud98-ansi.json",
+        "src/HallJoyRust/src/qualification/cloud98.rs",
+        "src/HallJoyRust/src/qualification.rs"
       ]
     }
   ]

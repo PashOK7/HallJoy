@@ -9,8 +9,10 @@ use halljoy_mapping::Frame;
 const BUTTONS: [Key; 11] = [
     Key::BTN_SOUTH,
     Key::BTN_EAST,
-    Key::BTN_WEST,
+    // Match xpad and SDL's non-Sony mapping. Linux BTN_X (0x133) is
+    // BTN_NORTH, BTN_Y (0x134) is BTN_WEST, despite Xbox cap positions.
     Key::BTN_NORTH,
+    Key::BTN_WEST,
     Key::BTN_TL,
     Key::BTN_TR,
     Key::BTN_SELECT,
@@ -40,35 +42,28 @@ const RANGES: [(i32, i32); AXES.len()] = [
     (-1, 1),
 ];
 
-fn button(frame: &Frame, bit: usize) -> i32 {
-    ((frame.buttons >> bit) & 1) as i32
-}
+use halljoy_mapping::output_plan::hid::{axes, button};
+#[cfg(test)]
+use halljoy_mapping::output_plan::hid::invert_y;
 
-fn axes(frame: &Frame) -> [i32; AXES.len()] {
-    let [lx, ly, rx, ry] = frame.axes;
-    let [lt, rt] = frame.triggers;
-    [
-        i32::from(lx),
-        i32::from(ly.saturating_neg()),
-        i32::from(rx),
-        i32::from(ry.saturating_neg()),
-        i32::from(lt),
-        i32::from(rt),
-        button(frame, 14) - button(frame, 13),
-        button(frame, 12) - button(frame, 11),
-    ]
-}
+const MAX_EVENTS: usize = AXES.len() + BUTTONS.len();
 
-fn events(frame: &Frame) -> [InputEvent; AXES.len() + BUTTONS.len()] {
-    let positions = axes(frame);
-    std::array::from_fn(|index| {
-        if index < AXES.len() {
-            InputEvent::new(EventType::ABSOLUTE.0, AXES[index].0, positions[index])
-        } else {
-            let bit = index - AXES.len();
-            InputEvent::new(EventType::KEY.0, BUTTONS[bit].0, button(frame, bit))
+fn changes<'a>(previous: &Frame, frame: &Frame, events: &'a mut [InputEvent; MAX_EVENTS]) -> &'a [InputEvent] {
+    let mut count = 0;
+    for ((code, old), new) in AXES.into_iter().zip(axes(previous)).zip(axes(frame)) {
+        if old != new {
+            events[count] = InputEvent::new(EventType::ABSOLUTE.0, code.0, new);
+            count += 1;
         }
-    })
+    }
+    let edges = previous.buttons ^ frame.buttons;
+    for (bit, key) in BUTTONS.into_iter().enumerate() {
+        if edges & (1 << bit) != 0 {
+            events[count] = InputEvent::new(EventType::KEY.0, key.0, button(frame, bit));
+            count += 1;
+        }
+    }
+    &events[..count]
 }
 
 pub struct Pad(VirtualDevice);
@@ -80,7 +75,9 @@ impl Pad {
             else { format!("HallJoy Virtual Gamepad {}", index + 1) };
         let mut builder = VirtualDevice::builder()?
             .name(&name)
-            .input_id(InputId::new(BusType::BUS_VIRTUAL, 0, 0, 1))
+            // Bus-local "HJ" model 1. Zero IDs cause SDL2 to copy the name into
+            // the GUID. The 'r' in "Vir" then selects the Raw Input layout.
+            .input_id(InputId::new(BusType::BUS_VIRTUAL, 0x484a, 1, 1))
             .with_keys(&keys)?;
         for (code, (min, max)) in AXES.into_iter().zip(RANGES) {
             builder = builder.with_absolute_axis(&UinputAbsSetup::new(
@@ -91,10 +88,19 @@ impl Pad {
         builder.build().map(Self)
     }
 
-    pub fn submit(&mut self, frame: &Frame) -> io::Result<()> {
-        self.0.emit(&events(frame))
+    pub fn submit(&mut self, previous: &Frame, frame: &Frame) -> io::Result<()> {
+        let mut batch = [InputEvent::new(0, 0, 0); MAX_EVENTS];
+        let changed = changes(previous, frame, &mut batch);
+        if changed.is_empty() { return Ok(()); }
+        #[cfg(all(test, feature = "desktop"))]
+        super::usb_fixture_timing::submitting();
+        self.0.emit(changed)
     }
 }
+
+#[cfg(test)]
+#[path = "uinput_sdl_tests.rs"]
+mod sdl_tests;
 
 #[cfg(test)]
 mod tests {
@@ -104,11 +110,37 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    fn events(frame: &Frame) -> Vec<InputEvent> {
+        let mut batch = [InputEvent::new(0, 0, 0); MAX_EVENTS];
+        changes(&Frame::default(), frame, &mut batch).to_vec()
+    }
+
     fn press() -> Frame {
         Frame {
             buttons: (1 << 14) | (1 << 11) | 1,
             axes: [120, 45, -27, -32768],
             triggers: [30, 200],
+        }
+    }
+
+    #[test]
+    fn xpad_button_numbers_are_independent_of_evdev_alias_names() {
+        // This is the receiving side contract, not another use of BUTTONS.
+        for (bit, expected) in [0x130, 0x131, 0x133, 0x134, 0x136, 0x137,
+                                0x13a, 0x13b, 0x13c, 0x13d, 0x13e].into_iter().enumerate() {
+            let frame = Frame { buttons: 1 << bit, ..Frame::default() };
+            let pressed: Vec<_> = events(&frame).into_iter()
+                .filter(|e| e.event_type() == EventType::KEY && e.value() == 1)
+                .map(|e| e.code()).collect();
+            assert_eq!(pressed, [expected]);
+        }
+        for (i, hat) in [[0,-1], [0,1], [-1,0], [1,0]].into_iter().enumerate() {
+            let frame = Frame { buttons: 1 << (11+i), ..Frame::default() };
+            assert_eq!(axes(&frame)[6..], hat);
+        }
+        assert_eq!([invert_y(i16::MIN), invert_y(0), invert_y(i16::MAX)], [32767, 0, -32768]);
+        for x in i16::MIN..i16::MAX {
+            assert!(invert_y(x) >= invert_y(x + 1));
         }
     }
 
@@ -125,10 +157,25 @@ mod tests {
             events[0],
             InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_X.0, 120)
         );
-        assert_eq!(
-            events[AXES.len()],
-            InputEvent::new(EventType::KEY.0, Key::BTN_SOUTH.0, 1)
-        );
+        assert!(events.contains(&InputEvent::new(EventType::KEY.0, Key::BTN_SOUTH.0, 1)));
+    }
+
+    #[test]
+    fn only_edges_cross_the_kernel_boundary_and_releases_are_explicit() {
+        let mut batch = [InputEvent::new(0, 0, 0); MAX_EVENTS];
+        let tiny = Frame { triggers: [1, 0], ..Default::default() };
+        assert_eq!(changes(&Frame::default(), &tiny, &mut batch),
+            [InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_Z.0, 1)]);
+        let held = press();
+        assert!(changes(&held, &held, &mut batch).is_empty());
+        let next = Frame { triggers: [30, 199], ..held.clone() };
+        assert_eq!(changes(&held, &next, &mut batch),
+            [InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_RZ.0, 199)]);
+        let releases = changes(&next, &Frame::default(), &mut batch);
+        assert_eq!(releases.len(), 9);
+        assert!(releases.iter().all(|e| e.value() == 0));
+        let full = Frame { buttons: (1 << 11) - 1 | (1 << 11) | (1 << 13), ..held };
+        assert_eq!(changes(&Frame::default(), &full, &mut batch).len(), MAX_EVENTS);
     }
 
     #[test]
@@ -165,11 +212,10 @@ mod tests {
                     .iter()
                     .any(|event| event.event_type() == EventType::SYNCHRONIZATION)
                 {
-                    for expected in events(&sample).iter().filter(|event| {
-                        event.code() == Abs::ABS_X.0 && event.event_type() == EventType::ABSOLUTE
-                            || event.code() == Key::BTN_SOUTH.0
-                                && event.event_type() == EventType::KEY
-                    }) {
+                    for expected in [
+                        InputEvent::new(EventType::ABSOLUTE.0, 0, i32::from(sample.axes[0])),
+                        InputEvent::new(EventType::KEY.0, 0x130, (sample.buttons & 1) as i32),
+                    ] {
                         assert!(
                             observed
                                 .iter()
@@ -198,7 +244,7 @@ mod tests {
         let first = PathBuf::from("first");
         let second = PathBuf::from("second");
         let pads = (0..profile.pad_count()).map(|index| {
-            Ok(PadOutput { device: Pad::new(index)?, last: Frame::default() })
+            Ok(Some(PadOutput { device: Pad::new(index)?, last: Frame::default() }))
         }).collect::<io::Result<Vec<_>>>()?;
         let mut mixer = Mixer {
             onboard: Default::default(),
@@ -209,8 +255,8 @@ mod tests {
             #[cfg(feature = "desktop")]
             desktop: None,
         };
-        let mut first_reader = open_reader(&mut mixer.pads[0].device)?;
-        let mut second_reader = open_reader(&mut mixer.pads[1].device)?;
+        let mut first_reader = open_reader(&mut mixer.pads[0].as_mut().unwrap().device)?;
+        let mut second_reader = open_reader(&mut mixer.pads[1].as_mut().unwrap().device)?;
         let mut depths = [0.0; KEY_COUNT];
         depths[7] = 0.5;
         mixer.update(&first, &depths)?;
@@ -221,7 +267,7 @@ mod tests {
         expect(&mut second_reader, Frame { axes: [-24576, 0, 0, 0], buttons: 1, ..Frame::default() })?;
         mixer.remove(&first)?;
         expect(&mut first_reader, Frame::default())?;
-        assert_eq!(mixer.pads[1].last.axes[0], -24576);
+        assert_eq!(mixer.pads[1].as_ref().unwrap().last.axes[0], -24576);
         mixer.clear()?;
         expect(&mut second_reader, Frame::default())
     }

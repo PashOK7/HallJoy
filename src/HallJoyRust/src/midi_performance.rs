@@ -1,11 +1,11 @@
 use crate::{KEY_COUNT, midi::message};
 
-const NOTES: usize = 128;
-const CHANNELS: usize = 16;
+pub(crate) const NOTES: usize = 128;
+pub(crate) const CHANNELS: usize = 16;
 pub(crate) const ADDRESSES: usize = NOTES * CHANNELS;
-const SHIFT_BINDING: usize = ADDRESSES + 1;
-const CTRL_BINDING: usize = SHIFT_BINDING + 1;
-const SUSTAIN_FIRST: usize = CTRL_BINDING + 1;
+pub(crate) const SHIFT_BINDING: usize = ADDRESSES + 1;
+pub(crate) const CTRL_BINDING: usize = SHIFT_BINDING + 1;
+pub(crate) const SUSTAIN_FIRST: usize = CTRL_BINDING + 1;
 const CONTROL_COUNT: usize = 2 + CHANNELS;
 pub(crate) const CLEANUP_CAPACITY: usize = ADDRESSES + CHANNELS;
 const SILENT_LAYER: usize = ADDRESSES + 1;

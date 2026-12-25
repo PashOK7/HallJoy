@@ -33,6 +33,9 @@ function Get-TargetProcesses {
 $running = @(Get-TargetProcesses)
 $interactive = @($running | Where-Object {
     if ([HallJoyBuild.ProcessIdentity]::MainWindow($_.Id) -ne [IntPtr]::Zero) { return $true }
+    # The current Rust desktop uses winit's generic window class. Only
+    # consider its exact title after verifying the process image path above.
+    if ($_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -ceq 'HallJoy') { return $true }
     $info = Get-CimInstance Win32_Process -Filter "ProcessId = $($_.Id)" -ErrorAction SilentlyContinue
     # Normal app invocation has no internal child-role arguments, even in tray.
     if ($info -and -not $info.CommandLine -and $info.ParentProcessId -notin $running.Id) {
@@ -41,13 +44,19 @@ $interactive = @($running | Where-Object {
     $info -and $info.CommandLine -and $info.CommandLine -notmatch '--'
 })
 $windowStyle = 'Normal'
-if ($interactive.Count -eq 1 -and [HallJoyBuild.ProcessIdentity]::IsIconic([HallJoyBuild.ProcessIdentity]::MainWindow($interactive[0].Id))) {
-    $windowStyle = 'Minimized'
+if ($interactive.Count -eq 1) {
+    $main = [HallJoyBuild.ProcessIdentity]::MainWindow($interactive[0].Id)
+    if ($main -eq [IntPtr]::Zero) { $main = $interactive[0].MainWindowHandle }
+    if ([HallJoyBuild.ProcessIdentity]::IsIconic($main)) { $windowStyle = 'Minimized' }
 }
 $state = [pscustomobject]@{ WasRunning = ($interactive.Count -gt 0); Count = $running.Count; Target = $target; WindowStyle = $windowStyle }
 if ($InspectOnly -or $running.Count -eq 0) { return $state }
 foreach ($process in $interactive) {
-    if (-not $process.HasExited) { $null = [HallJoyBuild.ProcessIdentity]::RequestClose($process.Id) }
+    if (-not $process.HasExited -and -not [HallJoyBuild.ProcessIdentity]::RequestClose($process.Id) -and
+        $process.MainWindowTitle -ceq 'HallJoy' -and
+        [HallJoyBuild.ProcessIdentity]::ImagePath($process.Id).Equals($target, [StringComparison]::OrdinalIgnoreCase)) {
+        $null = $process.CloseMainWindow()
+    }
 }
 $deadline = [DateTime]::UtcNow.AddMilliseconds($GraceMs)
 foreach ($process in $running) {

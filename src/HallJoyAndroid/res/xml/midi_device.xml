@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<devices>
+    <device name="HallJoy" manufacturer="HallJoy" product="HallJoy MIDI">
+        <output-port name="HallJoy" />
+    </device>
+</devices>

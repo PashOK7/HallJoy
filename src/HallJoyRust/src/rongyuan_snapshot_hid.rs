@@ -40,13 +40,32 @@ impl Model {
     }
 }
 
-include!(concat!(env!("OUT_DIR"), "/rongyuan_snapshot_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/rongyuan_snapshot_catalog.rs"));
+
+// No physical MG75S key may cross the end of page 108.
+const _:()={
+    let mut m=0;
+    while m<MODELS.len(){
+        if MODELS[m].board==1674{
+            let mut slot=115;
+            while slot<SLOTS{assert!(MODELS[m].factory[slot]==0);slot+=1;}
+        }
+        m+=1;
+    }
+};
+
+#[path="qualification/snapshot.rs"]
+pub(crate) mod fixture;
 
 pub fn candidate((vendor, product): (u16, u16)) -> bool {
     vendor == VENDOR && matches!(product, 0x4035 | 0x5009 | 0x5029 | 0x5030)
 }
 
 pub trait FeatureTransport {
+    fn verified_board(&mut self, _board: u32) {}
+    fn stage_layout(&mut self, _preset: &'static str, _map: &[(u16, u16)]) -> bool {
+        false
+    }
     fn set(&mut self, request: Report) -> io::Result<()>;
     fn get(&mut self) -> io::Result<Report>;
     fn now(&self) -> Duration;
@@ -404,6 +423,14 @@ pub fn drive(
         ));
     }
 
+    session.io.verified_board(board);
+    let physical = crate::verified_layout::snapshot(board).is_some_and(|preset| {
+        let map: Vec<_> = aliases.as_ref().map(|assigned| {
+            model.factory.iter().copied().zip(assigned.iter().copied())
+                .filter(|&(key, _)| key != 0).collect()
+        }).unwrap_or_default();
+        session.io.stage_layout(preset, &map)
+    });
     let mut poll = |publisher: &mut Publisher<_>| -> io::Result<()> {
         while !session.io.cancelled() {
             let mut expire = || publisher.clear();
@@ -422,13 +449,14 @@ pub fn drive(
                 .enumerate()
                 .flat_map(|(slot, &factory)| {
                     let milli = halljoy_ry_depth(u32::from(raw[slot]), units, model.range_um);
-                    let assigned = if factory == 0 {
+                    let assigned = if physical || factory == 0 {
                         0
                     } else {
                         aliases.as_ref().map_or(0, |keys| keys[slot])
                     };
                     [(factory, milli), (assigned, milli)]
                 });
+            crate::report_rates::received(crate::report_rates::Kind::MatrixScan);
             publisher.update(depth_frame(keys))?;
             session.last_frame = Some(session.io.now());
             session.io.wait(GET_INTERVAL);

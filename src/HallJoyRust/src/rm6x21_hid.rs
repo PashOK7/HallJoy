@@ -11,11 +11,12 @@ use crate::{
 
 pub const COLLECTION: u32 = 0xffa0_0001;
 const PAYLOAD: usize = 64;
+pub fn report(id:u8,size:usize)->bool{id==0&&size==PAYLOAD}
 const WIDTH: usize = 21;
 const WAIT: Duration = Duration::from_secs(1);
 const REFRESH: Duration = Duration::from_secs(2);
 
-include!(concat!(env!("OUT_DIR"), "/win_max_boards.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/win_max_boards.rs"));
 
 pub fn board(id: (u16, u16)) -> Option<u32> {
     BOARDS
@@ -205,8 +206,8 @@ fn poll(
     let physical = factory.map(|key| if key == 1 { 0x409 } else { published(u16::from(key)) });
     // The desktop can apply Fn0 to physical depths and labels atomically.
     // Unknown models and consumers without a layout receive only active usages.
-    let mut use_positions = |aliases: &round::Matrix| {
-        if expected.and_then(layout).is_none() { return false; }
+    let mut use_positions = |io: &mut dyn Transport, aliases: &round::Matrix| {
+        let Some(preset) = expected.and_then(layout) else { return false };
         let mut pairs = [(0, 0); SLOTS];
         let mut count = 0;
         for (factory, &assigned) in physical.into_iter().zip(aliases) {
@@ -215,10 +216,10 @@ fn poll(
                 count += 1;
             }
         }
-        on_map(&pairs[..count])
+        on_map(&pairs[..count]) || io.stage_layout(preset, &pairs[..count])
     };
     let Some(mut aliases) = active_map(io, expected.unwrap_or_default(), &factory)? else { return Ok(()) };
-    let mut positions = use_positions(&aliases);
+    let mut positions = use_positions(io, &aliases);
     let direct = round::direct_poll(expected.unwrap_or_default(), &factory);
     let mut scan = round::AssignmentScan::default();
     let mut refresh = io.now() + REFRESH;
@@ -230,6 +231,7 @@ fn poll(
         };
         let keys = if positions { &physical } else { &aliases };
         let values = raw.into_iter().map(|value| crate::halljoy_depth_ratio(value.into(), max.into()));
+        crate::report_rates::received(crate::report_rates::Kind::MatrixScan);
         publisher.update(depth_frame(keys.iter().copied().zip(values)))?;
         if io.now() >= refresh {
             let next = if direct {
@@ -250,7 +252,7 @@ fn poll(
             };
             if next != aliases {
                 aliases = next;
-                positions = use_positions(&aliases);
+                positions = use_positions(io, &aliases);
                 // Even a stationary key must be published under its new assignment.
                 // Keep the last frame for neutral cleanup if the next read fails.
                 if positions && let Some(previous) = publisher.previous {

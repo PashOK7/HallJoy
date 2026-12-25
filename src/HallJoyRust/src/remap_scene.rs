@@ -223,9 +223,9 @@ pub fn unpack(line: &str) -> Option<(PackedKey, String)> {
             hid: n(0, 0, 65535)?,
             row: n(1, 0, 20)?,
             x: n(2, 0, 4000)?,
-            width: n(3, 18, 600)?,
+            width: n(3, i64::from(crate::editor_geometry::COMPACT_MIN), 600)?,
             height: if fields.len() == 5 {
-                n(4, 18, 600)?
+                n(4, i64::from(crate::editor_geometry::COMPACT_MIN), 600)?
             } else {
                 40
             },
@@ -266,6 +266,17 @@ pub struct Piano {
     pub control: [u16; 36],
 }
 
+pub(crate) fn piano_controls(channel: u16) -> [(usize, u16); 5] {
+    use crate::midi_performance::{CTRL_BINDING, SHIFT_BINDING, SUSTAIN_FIRST};
+    [
+        (225, SHIFT_BINDING as u16),
+        (229, SHIFT_BINDING as u16),
+        (224, CTRL_BINDING as u16),
+        (228, CTRL_BINDING as u16),
+        (44, SUSTAIN_FIRST as u16 + channel.min(15)),
+    ]
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn halljoy_remap_piano_v1(channel: i32, octave: i32, virtual_piano: bool) -> Piano {
     let channel = channel.clamp(0, 15) as u16;
@@ -291,13 +302,7 @@ pub extern "C" fn halljoy_remap_piano_v1(channel: i32, octave: i32, virtual_pian
         }
         return preset;
     }
-    for (hid, code) in [
-        (225, 2049),
-        (229, 2049),
-        (224, 2050),
-        (228, 2050),
-        (44, 2051 + channel),
-    ] {
+    for (hid, code) in piano_controls(channel) {
         preset.base[hid] = code;
     }
     for (i, &key) in b"1234567890QWERTYUIOPASDFGHJKLZXCVBNM".iter().enumerate() {

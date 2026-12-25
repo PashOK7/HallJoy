@@ -4,7 +4,7 @@ use crate::Depths;
 
 use super::{Output, Transport, reply, sonix_stream};
 
-include!(concat!(env!("OUT_DIR"), "/mini60_factory.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mini60_factory.rs"));
 
 pub fn name(product: u16) -> Option<&'static str> {
     Some(match product {

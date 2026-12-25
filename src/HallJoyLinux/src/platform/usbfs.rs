@@ -48,7 +48,7 @@ pub struct Keyboard<C> {
     release_pending: bool,
 }
 
-fn endpoints(interface: &Path) -> Option<(u32, u32)> {
+pub(super) fn endpoints(interface: &Path) -> Option<(u32, u32)> {
     if hex(&interface.join("bAlternateSetting"))? != 0
         || hex(&interface.join("bInterfaceClass"))? != 3
         || hex(&interface.join("bInterfaceSubClass"))? != 0
@@ -189,7 +189,13 @@ impl<C: Fn() -> bool> Keyboard<C> {
             };
             let millis = left.as_nanos().div_ceil(1_000_000).clamp(1, 25) as u32;
             match self.transfer(self.input, buffer, millis) {
-                Ok(size) => return Ok(Some(size)),
+                Ok(size) => {
+                    if size > 0 {
+                        use halljoy_mapping::report_rates::{Kind, received};
+                        received(Kind::HidInput);
+                    }
+                    return Ok(Some(size));
+                }
                 Err(failure)
                     if matches!(
                         failure.kind(),

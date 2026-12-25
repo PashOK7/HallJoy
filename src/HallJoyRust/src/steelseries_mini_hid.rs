@@ -1,6 +1,6 @@
 use super::*;
 
-include!(concat!(env!("OUT_DIR"), "/apex_mini_factory.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/apex_mini_factory.rs"));
 
 fn command(opcode: u8, radio: bool) -> Report {
     let mut packet = [0; 65];

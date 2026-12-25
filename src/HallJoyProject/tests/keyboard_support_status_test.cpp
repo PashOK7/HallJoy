@@ -135,6 +135,8 @@ int main()
     assert(ClassifyFrozen(0x0416,0x7372,L"MU68")==FamilyCandidate);
     assert(ClassifyFrozen(0x0416,0x7372,L"ND75")==ND75);
     assert(ClassifyFrozen(0x1c4f,0xee88,L"NA87 PRO")==NA87Pro);
+    assert(ClassifyFrozen(0x1c4f,0xee88,L"CLOUD98 KEYBOARD")==FamilyCandidate);
+    assert(ClassifyFrozen(0x1c4f,0xee88,L"IROK ND63 UNIVERSAL")==Mg75Pro);
     assert(ClassifyFrozen(0x372e,0x103e,L"HERO84 HE")==FamilyCandidate);
     assert(ClassifyFrozen(0x372e,0x103e,L"AURORA65")==FamilyCandidate);
     assert(ClassifyFrozen(0x0b05,0x1c10,L"")==Azoth96);
@@ -201,6 +203,10 @@ int main()
     assert(NativeNotice(27,0xC19BC9D40FAC0AA4ull,true,0x2132)==0);
     assert(NativeNotice(27,0xC19BC9D40FAC0AA4ull,true,0x300a)==MchoseFamily);
     // WLMOUSE Ying75 (36A7:F887) is Supported: no notice; other JingTai boards keep it.
+    // 1C4F:EE88 is shared. Only the verified Cloud98 layout is confirmed.
+    assert(NativeNotice(18,0xB275614ED8C2F2E3ull,true,0xEE88)==0);
+    assert(NativeNotice(18,0,true,0xEE88)==Mg75Pro);
+    assert(NativeNotice(18,0xB275614ED8C2F2E3ull,true,0x0807)==Mg75Pro);
     assert(NativeNotice(18,0xE6D996D6FD1177ECull,true,0xF887)==0 && NativeNotice(18,0,true,0x0807)==Mg75Pro);
     assert(ClassifyFrozen(0x36a7,0xf887,L"WLKB YING 75")==0);
     assert(NativeNotice(30,0,true,0xC364)==LogitechRapid && NativeNotice(30,0,false,0xC364)==0); // Logitech G RAPID: yellow

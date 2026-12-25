@@ -1,20 +1,44 @@
 # Support diagnostics contract (schema 2)
 
-## Linux desktop, 2026-12-14
+## Rust desktop and mobile clients, 2026-12-19
 
-The desktop writes schema 2 to HallJoy.log in the settings directory.
-The worker retains bounded history in memory, refreshes inventory from sysfs
-and publishes on Open log, incident or continuous logging. Without logging
-or an incident, closing the app creates no report. A scan lists at most 256
-interface identities and records the total and inventory availability.
-The linux_routes catalog counts 43 protocol routes. The history retains
-ten whole sweeps so eviction cannot split a coverage snapshot.
-It cannot be interpreted as a complete Windows provider inventory.
-The report includes pause, output, MIDI, overlay and warning state.
-Per-source input.publications counts accepted updates, including the age
-of the last sample. A quiet source can have zero current Hz.
-The relay does not record physical key events, key text or pointer motion.
+Linux, macOS and Android share the schema 2 report writer in
+HallJoyLinux/src/platform/diagnostics.rs. The application stores HallJoy.log
+in the settings directory. The background worker retains ten whole sweeps
+of 44 route groups and records inventory availability and total count.
+The Linux inventory includes at most 256 individual interfaces from sysfs.
+The groups distinguish transport choices and are independent of Windows
+provider inventory. They include quiet groups. Per-source input.publications
+counts accepted updates, including the age of the last sample. A quiet
+source can show zero current Hz.
+
+Open log, an incident or continuous logging can publish a regular report.
+In a quiet session with MIDI disabled, closing the app creates no report.
+The input relay records no physical key events, key text or pointer motion.
 The log contains no device paths, raw HID payloads or serial numbers.
+
+The shared mapper supplies trace.bindings and trace.pad only for controller
+bindings. Scope is the logical profile after layout assignment. Values in
+permille describe the mapping input and filtered result in the report only.
+The mapper preserves native precision. Onboard frames carry the firmware
+output without a guessed key. The writer marks inverted, custom and summed
+bindings with !, * and ~. The sample queue holds 320 records. It never waits
+on the reader. A final release remains pending until the next sample, UI
+snapshot, explicit log request or shutdown. The worker keeps at most 4000
+lines including the binding tables and charges at most 4 MiB to this history.
+Every retained set starts with its mapping. The report distinguishes queue
+loss from normal history eviction.
+
+Only an enabled MIDI session allocates its evidence queue. A note attack or
+Note On/Off delivery may save a MIDI report even when continuous logging is
+off. The worker coalesces these saves and flushes pending events on shutdown.
+A MIDI-only save cannot publish the controller samples. Input evidence
+contains the mapped key, timing, velocity calculation and up to four initial
+and twelve recent motion points. Output evidence distinguishes a queued
+message from the driver's result. The worker keeps 256 complete events and
+reports contention, overwrites and eviction separately. This trace excludes
+the port name, continuous controllers and unbound keys. The header advertises
+each trace only when the corresponding records have been included.
 
 ## MIDI velocity investigation, 2026-11-15
 
@@ -33,7 +57,8 @@ privacy limits continue for all other inputs.
 
 ## AULA HERO84 HE travel diagnostics
 
-The ordinary Windows support report includes `evidence.hero84.travel` for
+The regular support report on Windows and the portable Rust clients includes
+`evidence.hero84.travel` for
 UUID `110000000005`, including sampled positions without a binding. Each record
 contains the session, sample uptime, factory position, decoded ADC count, saved
 released and bottom counts, and the calculated output depth (0–1). An ADC count
@@ -46,6 +71,14 @@ or 250 ms at rest per position. A 2,048-entry pending queue feeds the regular
 bounded evidence history at snapshots, including **Open log**. Queue losses are
 reported as `evidence.hero84.trace_loss`. No additional HID requests or full HID
 reports are used. The record contains no typed text, remapped keys, serials or paths.
+
+The Rust clients allocate this queue only on the first accepted HERO84
+scan. The session value matches the HERO route generation. The collector
+holds the most recent 2048 entries and reports contention, queue overwrite
+and history eviction separately. The header indicates sensor data with
+hero84_travel_trace=1. The privacy field discloses sensor positions even
+when no gamepad or MIDI binding exists. A save requested by MIDI alone
+excludes sensor values and the controller history.
 
 ## Tester admission evidence — owner decision 2026-11-08
 
@@ -594,3 +627,29 @@ existing `trace.pad` carries the downstream mapped report. A Windows up
 event alone never changes the analog or gamepad output. Unbound keys, raw
 packets, text, device paths and serials are excluded. Logging remains
 opt-in with the usual Open log workflow.
+
+## Windows background input timings, 2026-12-25
+
+The schema 2 report adds aggregate timing rows. No new key, axis or
+per-frame history is retained. The usual report triggers still apply.
+
+* Each input.mixer row belongs to the source whose transport rows follow.
+  Generation numbers are local to a route. max_lock_us covers the wait for
+  the common mixer. max_work_us covers the rest of the accepted callback
+  through mixer unlock, including optional evidence work after pad enqueue.
+  late_frames counts accepted callbacks taking at least 8 ms in total.
+  input.transport max_gap_ms still measures intervals between observed
+  reports. For request/reply sources the interval includes host delays.
+* output.vigem covers all slots of the current isolated bus process. It is
+  omitted if the process is absent or the registration lock is busy. pending
+  and peak_pending count queue entries including control commands. The peak
+  is sampled at the beginning of each UPDATE. max_queue_us measures age at
+  the beginning of the delivery batch. max_delivery_us includes the consumer
+  scan, driver call and scheduling delays in that interval. late_queue and
+  late_delivery count batches at or above late_us. coalesced counts omitted
+  intermediate reports. The counters restart with a new bus process.
+* priority reports the readback of THREAD_PRIORITY_HIGHEST. high_qos means
+  that Windows accepted the explicit execution speed policy. A zero can
+  also mean the observation has no dedicated worker. Neither field measures
+  CPU time. Separate maxima can occur at different times. Never add them
+  together to estimate physical latency or the time a game sampled a stick.

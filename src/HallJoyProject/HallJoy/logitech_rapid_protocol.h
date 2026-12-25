@@ -289,6 +289,14 @@ public:
     // Pairs pending key-downs with ids pressed now (`depth`); `learn(id, hid)`
     // is called for every new pair. Unresolved key-downs expire after kLearnAfterMs.
     template <class F> void Resolve(const std::array<std::uint16_t, 256>& depth, std::uint64_t now, F&& learn) {
+#if defined(HALLJOY_RUST_MAPPING)
+        if (!pendingCount_) return;
+        std::array<std::uint16_t, 64> pairs{};
+        const auto count = halljoy_logitech_resolve_v1(table->data(), pressStart_.data(), depth.data(),
+            now, learned.data(), pending_.data(), &pendingCount_, pairs.data());
+        for (std::size_t i = 0; i < count; ++i)
+            learn(static_cast<std::uint8_t>(pairs[i * 2]), pairs[i * 2 + 1]);
+#else
         std::size_t kept = 0;
         for (std::size_t i = 0; i < pendingCount_; ++i) {
             const auto p = pending_[i];
@@ -307,9 +315,14 @@ public:
             if (count == 0 && now <= p.time + kLearnAfterMs) pending_[kept++] = p; // frame may still come
         }
         pendingCount_ = kept;
+#endif
     }
 private:
+#if defined(HALLJOY_RUST_MAPPING)
+    using Pending = HalljoyLogitechPress;
+#else
     struct Pending { std::uint16_t hid = 0; std::uint64_t time = 0; };
+#endif
     std::array<std::uint64_t, 256> pressStart_{};
     std::array<Pending, 32> pending_{};
     std::size_t pendingCount_ = 0;

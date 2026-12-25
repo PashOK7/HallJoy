@@ -20,12 +20,12 @@ $sources = @{
     'dependency-lock.json' = (Join-Path $root 'tools/dependency-lock.json')
     'THIRD_PARTY_NOTICES.md' = (Join-Path $root 'THIRD_PARTY_NOTICES.md')
 }
-& python (Join-Path $root 'tools/verify_embedded_licenses.py') $exe --without-uap
-if ($LASTEXITCODE -ne 0) { throw 'Executable legal resources are missing or stale; rebuild first.' }
 $before = @{}
 foreach ($name in $names) {
     if ($name -ne 'SHA256SUMS.txt') { $before[$name] = (Get-FileHash -LiteralPath $sources[$name] -Algorithm SHA256).Hash }
 }
+& python -B (Join-Path $root 'tools/verify_embedded_licenses.py') $exe --without-uap --rust-desktop --project-version $version
+if ($LASTEXITCODE -ne 0) { throw 'Executable legal resources are missing or stale; rebuild first.' }
 # Generate the checksum from this exact executable, never a stale previous build.
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $root ('build/packages/HallJoy-' + $publicVersion + '-Windows-x64')

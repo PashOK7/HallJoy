@@ -199,6 +199,7 @@ fn dpad(
 pub enum GamepadIcon {
     Dpad(DpadDirection),
     Labeled(usize),
+    Midi(crate::midi_palette::Binding),
     Menu,
     View,
     Guide,
@@ -207,6 +208,7 @@ pub enum GamepadIcon {
 impl GamepadIcon {
     pub fn from_action(action: usize) -> Option<Self> {
         match action {
+            crate::remap_edit::MIDI_BASE.. => crate::midi_palette::Binding::from_action(action).map(Self::Midi),
             16 => Some(Self::View),
             17 => Some(Self::Menu),
             18 => Some(Self::Guide),
@@ -235,6 +237,17 @@ impl GamepadIcon {
         let accent = accent(style);
         match self {
             Self::Dpad(_) => unreachable!(),
+            Self::Midi(binding) => {
+                let inset = (width as f32 * padding.clamp(0.0, 0.4)).round().max(1.0);
+                let bounds = Rect::from_ltrb(inset, inset, width as f32 - inset, height as f32 - inset)?;
+                let tile = rounded_rect(bounds, 10.0)?;
+                let [r, g, b] = binding.rgb(pressed);
+                fill(&mut target, &tile, [r, g, b, 255], None);
+                stroke(&mut target, &tile, [70, 70, 70, 255], 2.0);
+                let em = size * if binding.control() { 0.22 } else { 0.29 };
+                let glyphs = font?.centered_label(&binding.label(), bounds, em)?;
+                fill(&mut target, &glyphs, [20, 20, 20, 255], None);
+            }
             Self::Labeled(action) => {
                 labeled::draw(&mut target, action, style, pressed, padding, font?)?
             }

@@ -4,6 +4,8 @@ use crate::{Depths, aula};
 
 use super::{Output, Publisher, Transport, depth_frame, error, reply};
 
+#[path="qualification/witmod.rs"]
+pub(crate) mod fixture;
 #[path = "witmod_raw_hid.rs"]
 mod raw;
 
@@ -15,8 +17,8 @@ const SLOTS: usize = 6 * COLUMNS;
 type Packet = [u8; 64];
 type Keys = [u8; SLOTS];
 
-include!(concat!(env!("OUT_DIR"), "/nd75_factory.rs"));
-include!(concat!(env!("OUT_DIR"), "/witmod_factory.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/nd75_factory.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/witmod_factory.rs"));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Board {
@@ -271,14 +273,23 @@ fn read_events(
         {
             last[slot] = crate::halljoy_depth_ratio(travel.into(), 40);
             publisher.update(depth_frame(keys.into_iter().zip(last).map(
-                |(key, depth)| {
-                    let key = if key == 0xfa { 0x409 } else { u16::from(key) };
-                    (key, depth)
-                },
+                |(key, depth)| (host_key(key),depth),
             )))?;
         }
     }
     Ok(())
+}
+
+fn host_key(key:u8)->u16{if key==0xfa{0x409}else{key.into()}}
+
+fn physical_assignments(factory:&Keys,map:&Keys)->Option<Vec<(u16,u16)>>{
+    let mut pairs=Vec::with_capacity(SLOTS);
+    for (&key,&assigned) in factory.iter().zip(map){
+        if key==0{continue;}
+        if !matches!(assigned,0|4..=0xe7|0xfa){return None;}
+        pairs.push((host_key(key),host_key(assigned)));
+    }
+    (!pairs.is_empty()).then_some(pairs)
 }
 
 pub fn drive(
@@ -295,16 +306,28 @@ pub fn drive(
     let Some((board, output)) = prove(io, product)? else {
         return Ok(());
     };
+    use crate::verified_layout::find;
+    let preset = match board {
+        Board::Hz94 => find("witmod-hz94", "7187-AUSHERGB-ANSI"),
+        Board::Viper => find("witmod-viper", "GK8163HERGB-ANSI"),
+        Board::Ajazz => find("ajazz-m484", "SG8994HERGB"),
+        Board::Na87 => Some("IROK NA87 Mag ANSI"),
+        Board::Nd75 => None,
+    };
+    let mut keys = board.factory();
+    let aliases=if board==Board::Nd75{None}else{assignments(io,output)?};
+    if io.cancelled(){return Ok(());}
+    if let Some(name)=preset{
+        // A valid device can have a partial or unsupported action table.
+        // Stage all assignments atomically. A partial map must never turn
+        // a sensor into two active controls or remove the physical channel.
+        let pairs=aliases.as_ref().and_then(|map|physical_assignments(&keys,map));
+        io.stage_layout(name,pairs.as_deref().unwrap_or_default());
+    }
     if matches!(board, Board::Viper | Board::Ajazz) {
-        let aliases = assignments(io, output)?;
-        if io.cancelled() {
-            return Ok(());
-        }
         return raw::drive(io, product, board, output, aliases, submit);
     }
-    let mut keys = board.factory();
     if board != Board::Nd75 {
-        let aliases = assignments(io, output)?;
         if board == Board::Na87
             && let Some(aliases) = aliases
         {

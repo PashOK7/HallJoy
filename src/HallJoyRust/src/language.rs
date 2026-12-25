@@ -51,7 +51,7 @@ pub extern "C" fn halljoy_startup_language_v1(tag: &[u16; 85]) -> u32 {
 }
 
 #[cfg(any(feature = "portable-hid-catalog", test))]
-include!(concat!(env!("OUT_DIR"), "/ui_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/ui_catalog.rs"));
 
 #[cfg(any(feature = "portable-hid-catalog", test))]
 pub fn translate(index: usize, key: &str) -> &str {

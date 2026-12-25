@@ -85,7 +85,7 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 ## Supported
 
 **AJAZZ:** AK680 MAX HE, AK820 MAX HE Wired RGB (**Warning:** AK820 MAX revisions with Sonix boards are not supported)  
-**Akko:** 5075 V5 HE-B, MOD68 HE, TAC75 HE (BY)  
+**Akko:** 5075 V3 HE, 5075 V5 HE-B, MOD68 HE, TAC75 HE (BY)  
 **ATK:** Hex80, RS6 V2  
 **ATTACK SHARK:** R85 HE, R98 HE, X65 Pro, X82 HE  
 **AULA:** AG75, HERO84 HE, WIN 60 HE MAX, WIN 60 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX, WIN 68 HE  
@@ -100,18 +100,18 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 **GamaKay:** TK75 HE V2 US, TK75 TMR  
 **GravaStar:** Mercury V75  
 **HATOR:** Skyfall 65 MAG Ultima 8K Wireless, Skyfall 80 MAG Ultra 8K  
-**IPI:** QBZ75, Aurora 75, Flash 75 PRO / Gemini Seven-Star  
+**IPI:** Cloud98, QBZ75, Aurora 75, Flash 75 PRO / Gemini Seven-Star  
 **IROK:** MG75 Max, NA87  
 **Keychron:** Q1 HE, Q2 HE ANSI, Q3 HE, Q4 HE ANSI, Q5 HE, Q6 HE, Q12 HE, K2 HE, K4 HE, K6 HE ANSI, K8 HE, K10 HE ([custom firmware](https://analogsense.org/firmware/) required)  
 **LANGTU:** BOOM68-USB  
 **Lemokey:** P1 HE  
 **MADLIONS:** MAD 68 Pro R, MAD60HE, MAD68 HE V2 Flagship, MAD68HE, MAD68R, NANO68 Pro  
 **MCHOSE:** Ace 60 Pro, Ace 68 Air II, Ace 68 Air III, Ace 68 GT, Jet 75 II, Mix 87 III  
-**MonsGeek:** FUN60 Pro, FUN60 Ultra HE, FUN60 Ultra TMR, FUN68 HE, FUN87 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
+**MonsGeek:** FUN60 Pro (USB), FUN60 Ultra HE, FUN60 Ultra TMR, FUN68 HE, FUN87 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
 **NuPhy:** Air60 HE, Air75 HE ([custom firmware](https://github.com/androettop/open-air75he/releases/tag/v1.8.0) recommended), Field75 HE  
 **Razer:** Huntsman V2 Analog, Huntsman Mini Analog, Huntsman V3 Pro, Huntsman V3 Pro Mini, Huntsman V3 Pro Tenkeyless  
 **Rampage:** ZENITH PRO  
-**Redragon:** K673RGB-M, K686 HE, Kumara RT Magnetic K552-M  
+**Redragon:** K556RGB-M (Dharma ABNT2), K673RGB-M, K686 HE, Kumara RT Magnetic K552-M, Otiim Magnetic K729RGB-M  
 **Royal Kludge:** RK68 HE  
 **SayoDevice:** O3C  
 **SteelSeries:** Apex Pro  
@@ -128,7 +128,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 
 **AIM1:** MATATAKI US  
 **AJAZZ:** AK680MC, ALUX60, ALUX68 AIR, ALUX68 PRO, NS67, NS67 PRO, NS87  
-**Akko:** 5075 V3 HE, 5075 V5 HE, 5087 V3 HE, MOD 007 V5 HE, MOD007B V3 HE, MOD007S V3 HE, Ray68 HE, TAC75 HE (RongYuan)  
+**Akko:** 5075 V5 HE, 5087 V3 HE, MOD 007 V5 HE, MOD007B V3 HE, MOD007S V3 HE, Ray68 HE, TAC75 HE (RongYuan)  
 **ANGRYSHARK:** Final 75  
 **ANTGAMER:** AGK75 PRO, AGK75 U2, AGK87  
 **ARDOR GAMING:** Radiant, Viper  
@@ -190,7 +190,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **MEETION:** Magic A68, Magic A75  
 **MelGeek:** MADE68 Air  
 **MICROPACK:** K-68M  
-**MonsGeek:** FUN60 Max, FUN60 Ultra HE (board 2381), FUN75, M1 V5 HE, M3 V5 HE  
+**MonsGeek:** FUN60 Max, FUN60 Pro (2.4 GHz, board 2785), FUN60 Ultra HE (board 2381), FUN75, M1 V5 HE, M3 V5 HE  
 **MSI:** STRIKE 700 HE  
 **Neo:** Neo65 Sonic HE+  
 **Ninjadog:** Varna Atlas  
@@ -203,7 +203,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **PSYCommu:** PSY P1  
 **Rampage:** KAISEL  
 **Razer:** Tartarus Pro  
-**Redragon:** K617 HE, K673WB-RGB-M, Otiim Magnetic K729RGB-M  
+**Redragon:** K617 HE, K673WB-RGB-M  
 **Royal Kludge:** A72HE  
 **ROYALAXE:** X68  
 **SALPIDO:** SHOT209  

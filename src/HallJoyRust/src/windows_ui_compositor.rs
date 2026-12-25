@@ -27,6 +27,23 @@ pub extern "C" fn halljoy_ui_compositor_set_enabled_v1(enabled: u32) {
     ENABLED.store(enabled != 0, Ordering::Relaxed);
 }
 
+// This must run on the painting thread after its last paint, before the CRT
+// starts process detach. A Rust TLS destructor can run after GDI teardown.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_ui_compositor_release_thread_v1() {
+    POOL.with_borrow_mut(|pool| {
+        for slot in pool {
+            if let Some(surface) = slot.surface.take() {
+                if slot.saved_dc != 0 {
+                    unsafe { RestoreDC(surface.dc, slot.saved_dc) };
+                    slot.saved_dc = 0;
+                }
+            }
+        }
+    });
+    crate::windows_ui_surface::release_scratch();
+}
+
 fn acquire(reference: Handle, width: i32, height: i32, damage: &Rect, output: &mut Handle) -> u32 {
     POOL.with(|pool| {
         let Ok(mut pool) = pool.try_borrow_mut() else {
@@ -198,6 +215,35 @@ pub extern "C" fn halljoy_ui_compositor_verify_v1() -> u32 {
                 && GetPixel(target.dc, 6, 4) == CONTENT
                 && GetPixel(target.dc, 11, 6) == BACKGROUND
         };
+    }
+    // Exit status alone can hide a fault in CRT teardown. Exercise two
+    // complete allocation/release cycles on the isolated self-test thread.
+    // Never query a deleted handle: its type bits can survive deletion.
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetGuiResources(process: Handle, flags: u32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> Handle;
+    }
+    let gdi_count = || unsafe { GetGuiResources(GetCurrentProcess(), 0) };
+    halljoy_ui_compositor_release_thread_v1();
+    let baseline = gdi_count();
+    for _ in 0..2 {
+        let mut pending = null_mut();
+        let token = acquire(target.dc, 32, 32, &next_damage, &mut pending);
+        ok &= token != 0 && crate::windows_ui_surface::verify_scratch(true);
+        // Pool, graph and icon each own a memory DC and a DIB.
+        ok &= baseline != 0 && gdi_count() >= baseline + 6;
+        // Deliberately leave a saved DC to exercise interrupted painting.
+        halljoy_ui_compositor_release_thread_v1();
+        halljoy_ui_compositor_release_thread_v1();
+        ok &= POOL.with_borrow(|pool| {
+            pool.iter()
+                .all(|slot| slot.surface.is_none() && slot.saved_dc == 0)
+        }) && crate::windows_ui_surface::verify_scratch(false)
+            && gdi_count() == baseline;
     }
     u32::from(ok)
 }

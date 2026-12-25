@@ -1,3 +1,6 @@
+#if defined(HALLJOY_RUST_MAPPING)
+#include "../../HallJoyRust/include/halljoy_settings_pages.h"
+#endif
 #include "ui_font.h"
 #include "ui_language_win32.h"
 #include <array>
@@ -186,6 +189,24 @@ struct Layout {
         if (showBlockOptions) {
             const int childInset = inset + Px(16);
             const int childWidth = contentWidth - childInset - inset;
+#if defined(HALLJOY_RUST_MAPPING)
+            const auto plan = halljoy_midi_shortcut_layout_v1(dpi, innerWidth,
+                TextHeight(dc, childWidth - Px(28), UiText(L"Keep Alt and Tab unblocked")),
+                TextHeight(dc, childWidth, UiText(L"Toggle shortcut")),
+                std::max(Measure(dc, UiText(L"Press shortcut...")).cx, Measure(dc, UiText(L"Set shortcut")).cx),
+                Measure(dc, UiText(L"Clear")).cx,
+                shortcutError.empty() ? 0 : TextHeight(dc, childWidth, shortcutError.c_str()));
+            const auto at = [&](HallJoySettingsRect row) -> RECT {
+                return {left + inset + row.left, bottom + row.top, left + inset + row.right, bottom + row.bottom};
+            };
+            keepAltTab = at(plan.keep);
+            keepAltTabLabel = at(plan.text);
+            shortcutLabel = at(plan.label);
+            shortcut = at(plan.set);
+            shortcutClear = at(plan.clear);
+            if (!shortcutError.empty()) shortcutFeedback = at(plan.error);
+            bottom += plan.next;
+#else
             checkbox(bottom + Px(3), childInset, UiText(L"Keep Alt and Tab unblocked"), keepAltTab, keepAltTabLabel);
             const int shortcutLabelTop = keepAltTab.bottom + gap;
             const int shortcutLabelHeight = TextHeight(dc, childWidth, UiText(L"Toggle shortcut"));
@@ -205,6 +226,7 @@ struct Layout {
                     errorTop + TextHeight(dc, childWidth, shortcutError.c_str())};
                 bottom = shortcutFeedback.bottom;
             }
+#endif
         }
         expressionCard = Row(expressionTop, bottom + Px(7));
         SelectObject(dc, old);

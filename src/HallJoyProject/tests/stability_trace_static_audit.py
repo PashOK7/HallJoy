@@ -46,9 +46,13 @@ assert "#if defined(HALLJOY_DRUNKDEER_DIAGNOSTIC) || (defined(HALLJOY_AULA_MINI6
 assert 'ClCompile Include="stability_trace.cpp"' in project
 assert 'ClInclude Include="stability_trace.h"' in project
 assert "HallJoyStabilityTrace" in project
-assert "/p:HallJoyStabilityTrace=false" in build
+from windows_build_contract import desktop_pipeline, script
+build = desktop_pipeline()
+assert 'HallJoyStabilityTrace.log' in script("test_rust_image.ps1")
+assert '$image.Contains($forbiddenDiagnosticMarker)' in build
+assert '$productionWideStrings.Contains($forbiddenDiagnosticMarker)' in build
 assert "/p:HallJoyStabilityTrace=true" not in build
-package_section = build[build.index("& (Join-Path $PSScriptRoot 'publish_halljoy_build.ps1')"):]
+package_section = script("build.ps1") + script("publish_halljoy_build.ps1")
 assert "COLLECT_STABILITY_TRACE.cmd') -Destination $releaseDir" not in package_section
 assert "HallJoyStabilityTrace.log is enabled" not in build
 assert "HallJoyCrash.txt" in build

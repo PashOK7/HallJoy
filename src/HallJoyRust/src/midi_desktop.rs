@@ -1,13 +1,26 @@
 //! Adapter for native depth frames. Only bound keys retain attack history.
 use super::*;
+#[path = "midi_evidence.rs"]
+mod evidence;
+pub use evidence::Attack;
 pub use crate::midi_performance::OutputLedger;
 use crate::midi_settings::*;
 pub const CLEANUP_CAPACITY: usize = crate::midi_performance::CLEANUP_CAPACITY;
 use crate::{
     Depths, KEY_COUNT,
     gamepad_profile::ProfileDocument,
-    midi_performance::{ADDRESSES, Controls, resolve_note},
+    midi_performance::{ADDRESSES, Controls},
 };
+
+/// One MIDI 1.0 Channel Voice UMP on group zero. HallJoy delivers only
+/// Note Off, Note On, Poly Pressure and Control Change here.
+pub fn ump_note_or_control(message: u32) -> Option<u32> {
+    let [status, key, value, reserved] = message.to_le_bytes();
+    if !(0x80..=0xbf).contains(&status) || key > 127 || value > 127 || reserved != 0 {
+        return None;
+    }
+    Some(u32::from_be_bytes([0x20, status, key, value]))
+}
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub struct Meter {
@@ -18,6 +31,8 @@ pub struct Meter {
     pub interval_us: u64,
     pub quality: u32,
     pub samples: u64,
+    pub capacity_loss: u64,
+    pub invalid: u64,
     pub notes: crate::tester_view::HeldNotes,
     pub output: DeliveryStats,
 }
@@ -238,6 +253,16 @@ impl Settings {
         })
     }
 
+    /// Match Windows RetainsVoices on a stable output. Velocity mapping affects
+    /// only the next attack. Changes to key ownership or hysteresis need a reset.
+    pub fn retains_voices(&self, next: &Self) -> bool {
+        self.config.attack == next.config.attack
+            && self.config.release == next.config.release
+            && self.config.noise == next.config.noise
+            && self.pressure == next.pressure
+            && self.bindings == next.bindings
+    }
+
     pub fn deepest(&self, depths: &Depths) -> f32 {
         self.bindings
             .iter()
@@ -246,6 +271,12 @@ impl Settings {
             .fold(0., f32::max)
             .clamp(0., 1.)
     }
+    pub fn digital_controls(&self) -> impl Iterator<Item = u16> + '_ {
+        self.bindings.iter().filter_map(|&(hid, code, _, _)| {
+            ((4..=231).contains(&hid) && usize::from(code) > ADDRESSES).then_some(hid as u16)
+        })
+    }
+
     pub fn binding(&self, hid: u16) -> u16 {
         self.bindings
             .binary_search_by_key(&(hid as usize), |b| b.0)
@@ -253,126 +284,158 @@ impl Settings {
     }
 }
 
-#[derive(Default)]
-struct Key {
-    attack: AttackState,
-    latched: u16,
-}
 pub struct Player {
     pub settings: Settings,
-    keys: Vec<Key>,
     controls: Controls,
-    old: Vec<Note>,
-    new: Vec<Note>,
+    control_tick: u64,
+    digital: [u64; 4],
+    switches: Vec<(usize, u16, AttackState)>,
+    voices: observations::SnapshotVoices,
     touched: Vec<usize>,
     pub meter: Meter,
 }
 impl Player {
     pub fn new(settings: Settings) -> Self {
         Self {
-            keys: (0..settings.bindings.len())
-                .map(|_| Key::default())
+            switches: settings.bindings.iter()
+                .filter(|&&(_, code, _, _)| usize::from(code) > ADDRESSES)
+                .map(|&(hid, code, _, _)| (hid, code, AttackState::default()))
                 .collect(),
+            voices: observations::SnapshotVoices::new(&settings.bindings),
             settings,
             controls: Controls::default(),
-            old: vec![Note::default(); ADDRESSES],
-            new: vec![Note::default(); ADDRESSES],
+            control_tick: 0,
+            digital: [0; 4],
             touched: Vec::with_capacity(ADDRESSES),
             meter: Meter::default(),
         }
     }
+
     pub fn snapshot(&self, output: &Delivery) -> Meter {
         let mut meter = self.meter;
         meter.output = output.stats;
+        (meter.capacity_loss, meter.invalid) = self.voices.counters();
         for &address in &self.touched {
-            let note = self.old[address];
+            let note = self.voices.note(address);
             let sent = output.sent[address / 64] & (1u64 << (address % 64)) != 0;
-            meter
-                .notes
-                .push(address as u16, note.velocity, note.pressure, sent);
+            meter.notes.push(address as u16, note.velocity, note.pressure, sent);
         }
         meter
     }
 
-    pub fn frame(&mut self, depths: Option<&Depths>, now: u64, mut emit: impl FnMut(u32)) {
-        self.meter.samples += u64::from(depths.is_some());
-        let depth = |hid: usize| depths.map_or(0., |d| d[hid].clamp(0., 1.));
+    pub fn frame(&mut self, depths: Option<&Depths>, now: u64, emit: impl FnMut(u32)) {
+        self.frame_sources(depths, depths.map(|d| (1, d)), Some(1), now, emit);
+    }
+
+    /// The merged keyboard owns the modifier and pedal gates. Individual
+    /// connections own their independent note attacks and latched layers.
+    pub fn frame_sources<'a>(
+        &mut self,
+        combined: Option<&Depths>,
+        sources: impl IntoIterator<Item = (u64, &'a Depths)>,
+        sampled: Option<u64>,
+        now: u64,
+        emit: impl FnMut(u32),
+    ) {
+        self.observed_frame(combined, sources, sampled, now, emit, &|_| {});
+    }
+
+    /// Call on the control thread, before attaching the new player.
+    pub fn enable_diagnostics(&mut self) -> bool {
+        self.voices.enable_diagnostics()
+    }
+
+    /// A physical keyboard-mode pedal or modifier can participate in the
+    /// control gate only. It cannot supply note travel, speed or pressure.
+    pub fn digital_control(&mut self, hid: u16, down: bool, now: u64) -> u32 {
+        if !(4..=231).contains(&hid) { return 0; }
+        let Some((_, code, gate)) = self.switches.iter().find(|(h, _, _)| *h == hid as usize) else {
+            return 0;
+        };
+        let word = &mut self.digital[hid as usize / 64];
+        let bit = 1u64 << (hid % 64);
+        if down { *word |= bit; } else { *word &= !bit; }
+        self.control_tick = self.control_tick.max(now);
+        self.controls.apply(hid, *code, down || gate.down, self.control_tick).message
+    }
+
+    pub fn release_digital(&mut self, now: u64, mut send: impl FnMut(u32)) {
+        for (i, mut bits) in self.digital.into_iter().enumerate() {
+            while bits != 0 {
+                let key = i as u16 * 64 + bits.trailing_zeros() as u16;
+                let message = self.digital_control(key, false, now);
+                if message != 0 { send(message); }
+                bits &= bits - 1;
+            }
+        }
+    }
+
+    pub fn observed_frame<'a>(
+        &mut self,
+        combined: Option<&Depths>,
+        sources: impl IntoIterator<Item = (u64, &'a Depths)>,
+        sampled: Option<u64>,
+        now: u64,
+        mut emit: impl FnMut(u32),
+        capture: &dyn Fn(Attack),
+    ) {
+        self.meter.samples += u64::from(combined.is_some() && sampled.is_some());
         let mut modifiers = 0;
-        for (&(hid, code, _, _), key) in self.settings.bindings.iter().zip(&mut self.keys) {
+        self.control_tick = self.control_tick.max(now);
+        if combined.is_none() { self.digital = [0; 4]; }
+        for (hid, code, attack) in &mut self.switches {
             let input = Input {
                 milli: 0,
-                depth: depth(hid),
-                snapshot: true,
-                timestamp_known: true,
-                available: depths.is_some(),
+                depth: combined.map_or(0., |d| d[*hid].clamp(0., 1.)),
+                snapshot: true, timestamp_known: true, available: combined.is_some(),
                 acquired_unchanged: true,
             };
-            observe(
-                &mut key.attack,
-                &self.settings.config,
-                now,
-                &input,
-                &mut 0,
-                None,
-            );
-            if code > 2048 {
-                let state = self.controls.apply(hid as u16, code, key.attack.down, now);
-                if state.message != 0 {
-                    emit(state.message)
-                }
-                modifiers = state.modifiers;
-            }
+            observe(attack, &self.settings.config, now, &input, &mut 0, None);
+            let physical = *hid < 232 && self.digital[*hid / 64] & (1u64 << (*hid % 64)) != 0;
+            let state = self.controls.apply(*hid as u16, *code, attack.down || physical, self.control_tick);
+            if state.message != 0 { emit(state.message); }
+            modifiers = state.modifiers;
         }
-        for (&(hid, base, shift, ctrl), key) in self.settings.bindings.iter().zip(&mut self.keys) {
-            if base > 2048 {
-                continue;
-            }
-            if !key.attack.down {
-                key.latched = 0;
-                continue;
-            }
-            if key.latched == 0 {
-                let code = resolve_note(base, shift, ctrl, modifiers);
-                key.latched = if code == 0 { u16::MAX } else { code };
-                if code != 0 {
-                    self.meter.speed = key.attack.last.speed;
-                    self.meter.velocity = key.attack.velocity;
-                    self.meter.quality = key.attack.last.quality;
-                    self.meter.interval_us = key.attack.last.interval_us;
+        let report = self.voices.frame(
+            sources, sampled, &self.settings.bindings, &self.settings.config,
+            self.settings.pressure, modifiers, now,
+            |msg| {
+                if msg & 0xf0 == 0x90 {
+                    let i = (msg & 15) as usize * 128 + ((msg >> 8) & 127) as usize;
+                    self.touched.push(i);
+                    self.meter.last_generated = packed(i, (msg >> 16) as u8);
                 }
-            }
-            if key.latched > 2048 || key.attack.velocity == 0 {
-                continue;
-            }
-            let i = usize::from(key.latched - 1);
-            let note = &mut self.new[i];
-            if self.old[i].velocity == 0 && note.velocity == 0 {
-                self.touched.push(i)
-            }
-            note.velocity = note.velocity.max(key.attack.velocity);
-            note.pressure = note.pressure.max(halljoy_midi_pressure(depth(hid)));
-        }
-        self.touched.retain(|&i| {
-            let mut desired = std::mem::take(&mut self.new[i]);
-            let delta = render_note(i as u32, &self.old[i], &mut desired, self.settings.pressure);
-            if delta.edge & 0xf0 == 0x90 {
-                self.meter.last_generated = packed(i, desired.velocity);
-            }
-            for msg in [delta.edge, delta.pressure] {
-                if msg != 0 {
-                    emit(msg)
-                }
-            }
-            self.old[i] = desired;
-            desired.velocity != 0
-        });
+                emit(msg);
+            },
+            capture,
+        );
+        self.touched.retain(|&i| self.voices.note(i).velocity != 0);
         self.meter.active = self.touched.len();
+        self.meter.speed = report.speed;
+        self.meter.velocity = report.velocity as u8;
+        self.meter.quality = report.quality;
+        self.meter.interval_us = report.interval_us;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ump_preserves_channels_notes_pressure_pedal_and_velocity() {
+        for channel in 0..16 {
+            for (input, output) in [
+                (0x7f3c90, 0x20903c7f), (0x003c80, 0x20803c00),
+                (0x103ca0, 0x20a03c10), (0x7f40b0, 0x20b0407f),
+            ] {
+                assert_eq!(ump_note_or_control(input | channel), Some(output | (channel << 16)));
+            }
+        }
+        for invalid in [0x904090, 0x0080a0, 0x1234c0, 0x1234f0, 0x01000090] {
+            assert_eq!(ump_note_or_control(invalid), None);
+        }
+    }
+
     #[test]
     fn profile_curve_matches_windows_during_zoom_and_conversion() {
         let mut d = ProfileDocument::default();
@@ -420,6 +483,136 @@ mod tests {
         d.set("Midi", "AttackMilli", 200);
         assert_eq!(Settings::from_profile(&d).unwrap().config.noise, 50);
     }
+    #[test]
+    fn held_note_and_pedal_survive_velocity_curve_edits_only() {
+        let mut doc = ProfileDocument::default();
+        for (k, v) in [
+            ("Enabled", 1), ("K4", 61), ("ControlBindings", 1),
+            ("ControlK44", 2051), ("DepthPressure", 0), ("QwertyLayers", 1),
+        ] {
+            doc.set("Midi", k, v);
+        }
+        let mut p = Player::new(Settings::from_profile(&doc).unwrap());
+        let mut keys = [0.; KEY_COUNT];
+        let mut out = vec![];
+        p.frame(Some(&keys), 1, |m| out.push(m));
+        keys[4] = 1.;
+        keys[44] = 1.;
+        p.frame(Some(&keys), 1000, |m| out.push(m));
+        assert_eq!(out, [0x7f40b0, 0x7f3c90]);
+        doc.set("Midi", "VelocityY4", 800);
+        let next = Settings::from_profile(&doc).unwrap();
+        assert_ne!(p.settings.config.level, next.config.level);
+        assert!(p.settings.retains_voices(&next));
+        p.settings = next;
+        out.clear();
+        p.frame(Some(&keys), 2000, |m| out.push(m));
+        assert!(out.is_empty());
+        keys[4] = 0.;
+        keys[44] = 0.;
+        p.frame(Some(&keys), 3000, |m| out.push(m));
+        assert_eq!(out, [0x40b0, 0x3c80]);
+        out.clear();
+        keys[4] = 1.;
+        p.frame(Some(&keys), 4000, |m| out.push(m));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0] & 0xffff, 0x3c90);
+        assert!((1..127).contains(&(out[0] >> 16)));
+        for (k, v) in [
+            ("AttackMilli", 300), ("ReleaseMilli", 30), ("NoiseMilli", 19),
+            ("DepthPressure", 1), ("K4", 62), ("ControlK44", 0), ("ShiftK4", 62),
+        ] {
+            let mut other = doc.clone();
+            other.set("Midi", k, v);
+            assert!(!p.settings.retains_voices(&Settings::from_profile(&other).unwrap()), "{k}");
+        }
+    }
+
+    #[test]
+    fn ordinary_controls_join_analog_gates_without_changing_note_travel_or_ownership() {
+        let mut doc = ProfileDocument::default();
+        for (k,v) in [
+            ("Enabled", 1), ("K4", 61), ("K5", 63), ("QwertyLayers", 1), ("ShiftK4", 62),
+            ("ControlBindings", 1), ("ControlK225", 2049), ("ControlK44", 2053),
+            ("ControlK45", 2053), ("DepthPressure", 0),
+        ] { doc.set("Midi", k, v); }
+        let mut p = Player::new(Settings::from_profile(&doc).unwrap());
+        assert_eq!(p.settings.digital_controls().collect::<Vec<_>>(), [44, 45, 225]);
+        let mut d = [0.; KEY_COUNT];
+        let mut sent = vec![];
+        p.frame(Some(&d), 0, |m| sent.push(m));
+        assert_eq!(p.digital_control(4, true, 1), 0);
+        assert_eq!(p.digital_control(225, true, 20), 0);
+        assert_eq!(p.digital_control(44, true, 30), 0x7f40b2);
+        assert_eq!(p.digital_control(45, true, 40), 0);
+        p.frame(Some(&d), 50, |m| sent.push(m));
+        assert!(sent.is_empty());
+        assert_eq!(p.meter.active, 0);
+        d[4] = 1.;
+        d[44] = 1.;
+        p.frame(Some(&d), 1_000, |m| sent.push(m));
+        assert_eq!(sent, [0x7f3d90]);
+        p.release_digital(1_100, |m| sent.push(m));
+        assert_eq!(sent, [0x7f3d90]);
+        d[4] = 0.;
+        d[44] = 0.;
+        p.frame(Some(&d), 2_000, |m| sent.push(m));
+        assert_eq!(sent, [0x7f3d90, 0x40b2, 0x3d80]);
+        assert_eq!(p.digital_control(45, true, 2_100), 0x7f40b2);
+        p.release_digital(2_101, |m| sent.push(m));
+        p.release_digital(2_102, |m| sent.push(m));
+        assert_eq!(&sent[3..], &[0x40b2]);
+    }
+
+    #[test]
+    fn separate_keyboards_latch_different_notes_on_the_same_key() {
+        let mut doc = ProfileDocument::default();
+        for (k,v) in [
+            ("Enabled", 1), ("K4", 61), ("QwertyLayers", 1), ("ShiftK4", 62),
+            ("ControlBindings", 1), ("ControlK225", 2049), ("DepthPressure", 0),
+        ] { doc.set("Midi", k, v); }
+        let mut p = Player::new(Settings::from_profile(&doc).unwrap());
+        let mut a = [0.; KEY_COUNT];
+        let mut b = a;
+        let mut output = vec![];
+        p.frame_sources(Some(&a), [(7, &a), (42, &b)], None, 1, |m| output.push(m));
+        a[4] = 1.;
+        p.frame_sources(Some(&a), [(7, &a), (42, &b)], Some(7), 1000, |m| output.push(m));
+        b[4] = 1.;
+        b[225] = 1.;
+        p.frame_sources(Some(&b), [(7, &a), (42, &b)], Some(42), 2000, |m| output.push(m));
+        assert_eq!(output, [0x7f3c90, 0x7f3d90]);
+        p.frame_sources(Some(&b), [(42, &b)], None, 3000, |m| output.push(m));
+        assert_eq!(output.last(), Some(&0x3c80));
+        assert_eq!(p.meter.active, 1);
+        // Reconnecting with a key already held seeds a new owner silently.
+        p.frame_sources(Some(&b), [(43, &a), (42, &b)], Some(43), 4000, |m| output.push(m));
+        p.frame_sources(Some(&a), [(43, &a)], None, 5000, |m| output.push(m));
+        assert_eq!(output, [0x7f3c90, 0x7f3d90, 0x3c80, 0x3d80]);
+        assert_eq!(p.meter.active, 0);
+    }
+
+    #[test]
+    fn simultaneous_owner_transfer_does_not_retrigger_or_drop_a_note() {
+        let mut doc = ProfileDocument::default();
+        for (k,v) in [("Enabled", 1), ("K4", 61), ("K5", 61), ("DepthPressure", 1)] {
+            doc.set("Midi", k, v);
+        }
+        let mut p = Player::new(Settings::from_profile(&doc).unwrap());
+        let mut a = [0.; KEY_COUNT];
+        let mut out = vec![];
+        p.frame(Some(&a), 1, |m| out.push(m));
+        a[4] = 1.;
+        p.frame(Some(&a), 1000, |m| out.push(m));
+        a[4] = 0.;
+        a[5] = 0.5;
+        p.frame(Some(&a), 2000, |m| out.push(m));
+        assert_eq!(out, [0x7f3c90, 0x7f3ca0, 0x403ca0]);
+        p.frame(None, 3000, |m| out.push(m));
+        assert_eq!(out.last(), Some(&0x3c80));
+        assert_eq!(p.meter.active, 0);
+    }
+
     #[test]
     fn layer_is_latched_and_aliases_release_once() {
         let mut doc = ProfileDocument::default();

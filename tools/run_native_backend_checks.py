@@ -23,9 +23,9 @@ from pathlib import Path
 from check_support_diagnostics import support_audits, support_tests
 
 
-def run(command: list[str], cwd: Path | None = None) -> None:
+def run(command: list[str], cwd: Path | None = None, *, timeout: int = 120) -> None:
     print("+", " ".join(command), flush=True)
-    subprocess.run(command, cwd=cwd, check=True, timeout=120)
+    subprocess.run(command, cwd=cwd, check=True, timeout=timeout)
 
 
 def find_cxx() -> str | None:
@@ -96,6 +96,9 @@ def compile_command(cxx: str, output: Path, sources: list[Path], include: Path) 
         *(["-ladvapi32", "-luser32"] if os.name == "nt" else []),
         *(["-lsetupapi", "-lcfgmgr32", "-lhid", "-lshell32", "-lole32", "-luuid"] if output.name in ("support_log_windows", "input_path_log_windows", "native_layout_devices_windows", "mad68_dual_trial_session", "mchose_mix87_session", "mchose_jet75_session", "alumix104_session", "corsair_vanguard_session") else []),
         *(["-lbcrypt"] if output.name == "mchose_mix87_session" else []),
+        # MinGW emits out-of-line atomic operations for the MouseSpeedCurve in settings.cpp.
+        *(["-latomic"] if os.name == "nt" and Path(cxx).stem.lower().split("-")[-1] == "g++"
+          and any(source.name == "settings.cpp" for source in sources) else []),
         *(["-lwinmm", "-lsynchronization"] if output.name == "midi_output_windows" else []),
         *(["-lgdi32", "-lcomctl32"] if output.name == "ui_font_windows" else []),
         "-o",
@@ -221,7 +224,10 @@ def compile_and_run_many(cxx: str, out: Path, tests: list[tuple[str, list[Path]]
     apply_current()
     jobs = [(name, compile_command(cxx, out / name, sources, include)) for name, sources in tests]
     failures = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as pool:
+    workers = max(1, os.cpu_count() or 1)
+    if os.name == "nt":
+        workers = min(2, workers)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(_build, command, out / name): name for name, command in jobs}
         for future in concurrent.futures.as_completed(futures):
             try:
@@ -242,6 +248,12 @@ def compile_and_run_many(cxx: str, out: Path, tests: list[tuple[str, list[Path]]
     try:
         for name, _ in jobs:
             if name not in background:
+                # Match app_deps.cpp. MinGW imports GetWindowSubclass by name,
+                # which requires Common Controls v6 even for cached test binaries.
+                if name == "ui_font_windows" and os.name == "nt" and Path(cxx).stem.lower().split("-")[-1] == "g++":
+                    manifest = "ui_font_windows.exe.manifest"
+                    with (out / manifest).open("xb") as target:
+                        target.write((include.parent / "tests" / manifest).read_bytes())
                 run([str(out / name)])
     finally:
         failed = []
@@ -287,15 +299,27 @@ def main() -> int:
     run([sys.executable, str(root / "tools" / "generate_corsair_vanguard.py")])
     run([sys.executable, "-m", "unittest", "discover", "-s", str(root / "tools/tests"),
          "-p", "test_project_context.py"], cwd=root)
+    run([sys.executable, "-m", "unittest", "tools.tests.test_release_version",
+         "tools.tests.test_shared_app", "tools.tests.test_embedded_licenses"], cwd=root)
     run([sys.executable, "-m", "unittest", "discover", "-s", str(root / "tools/tests"),
          "-p", "test_build_cpu_budget.py"], cwd=root)
     run([sys.executable, str(root / "tools" / "test_block_keys_group.py")])
-    run([sys.executable, str(root / "tools" / "research_reference_checks.py")])
+    # The Windows job replays private catalogs two at a time. Allow time for
+    # multiple batches without changing the 120 s limit on each replay.
+    run([sys.executable, str(root / "tools" / "research_reference_checks.py")], timeout=600)
     run([sys.executable, str(project_root / "tools" / "validate_addressed_protocol_backend.py")])
     run([sys.executable, str(root / "tools" / "build_sparklink_official_identities.py"), "--check"])
 
+    # Report all independent source regressions in one pass. Never compile
+    # or replace an image after an audit failure.
+    failed_audits = []
     for script in sorted(set(tests.glob("*audit.py")) | set(support_audits(root))):
-        run([sys.executable, str(script)])
+        try:
+            run([sys.executable, str(script)])
+        except subprocess.CalledProcessError as exc:
+            failed_audits.append(f"{script.name} (exit {exc.returncode})")
+    if failed_audits:
+        raise SystemExit("Failed static audits: " + ", ".join(failed_audits))
 
     if args.static_only:
         print("native backend checks: static audits passed")

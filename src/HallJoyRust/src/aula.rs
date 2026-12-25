@@ -159,6 +159,26 @@ pub extern "C" fn halljoy_hero84_depth(
     }
 }
 
+/// Shared diagnostic sampling policy. A new sensor session always records
+/// its first value separately. Changes in publication, scanner or travel
+/// state must survive the normal throttle for ADC noise.
+#[unsafe(no_mangle)]
+pub extern "C" fn halljoy_hero84_trace_due(
+    elapsed_ms: u64,
+    old_adc: u16,
+    old_depth: f32,
+    old_lock: bool,
+    adc: u16,
+    depth: f32,
+    lock: bool,
+) -> bool {
+    (depth > 0.) != (old_depth > 0.)
+        || (depth >= 1.) != (old_depth >= 1.)
+        || (adc == 0) != (old_adc == 0)
+        || lock != old_lock
+        || (adc != old_adc && elapsed_ms >= if depth > 0. { 32 } else { 250 })
+}
+
 /// Calibrated travel for one physical HERO sensor.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -204,6 +224,9 @@ impl HeroTravel {
 
     #[cfg(feature = "portable-hid-catalog")]
     pub fn depth(&self) -> f32 { self.depth }
+
+    #[cfg(feature = "portable-hid-catalog")]
+    pub(crate) fn saved_range(&self) -> (u16, u16) { (self.top, self.bottom) }
 
     #[cfg(test)]
     fn sample_fixed(&mut self, current: u16) -> u16 {
@@ -261,6 +284,21 @@ mod tests {
         ] {
             assert_eq!(halljoy_hero84_travel(&mut travel, adc, false), expected);
         }
+    }
+
+    #[test]
+    fn hero84_trace_limits_noise_but_preserves_transitions() {
+        let due = halljoy_hero84_trace_due;
+        assert!(!due(700, 10000, 0., false, 10000, 0., false));
+        assert!(!due(249, 10000, 0., false, 9998, 0., false));
+        assert!(due(250, 10000, 0., false, 9998, 0., false));
+        assert!(due(0, 10000, 0., false, 7500, 0.5, false));
+        assert!(!due(31, 7500, 0.5, false, 7400, 0.52, false));
+        assert!(due(32, 7500, 0.5, false, 7400, 0.52, false));
+        assert!(due(0, 7500, 0.5, false, 5000, 1., false));
+        assert!(due(0, 5000, 1., false, 10000, 0., false));
+        assert!(due(0, 10000, 0., false, 0, 0., false));
+        assert!(due(0, 0, 0., false, 0, 0., true));
     }
 
     #[test]

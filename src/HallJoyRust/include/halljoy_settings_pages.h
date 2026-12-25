@@ -41,6 +41,8 @@ HallJoyMouseAction halljoy_mouse_action_v1(int control, bool current);
 HallJoyMouseHeader halljoy_mouse_header_v1(unsigned dpi, int width, int info, int speed, int wrapped);
 HallJoyMouseShortcutLayout halljoy_mouse_shortcut_layout_v1(unsigned dpi, int width,
     int keep, int label, int wrap, int set, int clear, int error);
+HallJoyMouseShortcutLayout halljoy_midi_shortcut_layout_v1(unsigned dpi, int width,
+    int keep, int label, int set, int clear, int error);
 HallJoyPauseEdit halljoy_pause_edit_v1(int previous, int request, bool split);
 void halljoy_global_layout_v1(const HallJoyGlobalMetrics&, HallJoyGlobalPlan&);
 HallJoyPauseSettings halljoy_pause_settings_v1(const int (&keys)[3], int split, unsigned legacy);

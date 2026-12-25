@@ -60,17 +60,12 @@ impl Channel {
     }
 }
 
-fn host_key(key: u8) -> u16 {
-    if key == 0xfa { 0x409 } else { u16::from(key) }
-}
-
 fn stream(
     io: &mut impl Transport,
     product: u16,
     board: Board,
     output: Output,
     keys: Keys,
-    aliases: Keys,
     publisher: &mut Publisher<impl FnMut(&Depths) -> io::Result<()>>,
 ) -> io::Result<()> {
     let viper = board == Board::Viper;
@@ -144,13 +139,7 @@ fn stream(
             }
         }
         if valid && (viper || observed.iter().all(Option::is_some)) {
-            let depths =
-                keys.into_iter()
-                    .zip(aliases)
-                    .zip(depths)
-                    .flat_map(|((key, alias), depth)| {
-                        [(host_key(key), depth), (host_key(alias), depth)]
-                    });
+            let depths = keys.into_iter().map(super::host_key).zip(depths);
             publisher.update(depth_frame(depths))?;
         }
     }
@@ -166,7 +155,7 @@ pub(super) fn drive(
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     let valid_key = |key| matches!(key, 4..=0xe7 | 0xfa);
-    let (keys, aliases) = if board == Board::Ajazz {
+    let keys = if board == Board::Ajazz {
         let Some(map) = assignments else {
             return Err(error(
                 io::ErrorKind::InvalidData,
@@ -184,20 +173,10 @@ pub(super) fn drive(
                 "AJAZZ raw scanner has no mapped positions",
             ));
         }
-        (keys, [0; SLOTS])
+        keys
     } else {
-        let keys = board.factory();
-        let aliases = assignments.unwrap_or([0; SLOTS]);
-        let aliases = std::array::from_fn(|slot| {
-            let key = aliases[slot];
-            if keys[slot] != 0 && valid_key(key) {
-                key
-            } else {
-                0
-            }
-        });
         request(io, output, 0x21, 3, None)?;
-        (keys, aliases)
+        board.factory()
     };
     if io.cancelled() {
         return Ok(());
@@ -209,7 +188,7 @@ pub(super) fn drive(
     let mut publisher = Publisher::new(submit);
     let active = io
         .write(&command, output)
-        .and_then(|()| stream(io, product, board, output, keys, aliases, &mut publisher));
+        .and_then(|()| stream(io, product, board, output, keys, &mut publisher));
     let neutral = publisher.clear();
     command[5] = 0;
     let stop = io.write(&command, output);

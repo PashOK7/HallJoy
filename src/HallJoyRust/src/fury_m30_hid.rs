@@ -8,7 +8,7 @@ use crate::{
 };
 
 pub const USB: (u16, u16) = (0x19f5, 0xfb28);
-const KEYS: [u16; 29] = include!(concat!(env!("OUT_DIR"), "/mhub_fury_m30_keys.rs"));
+pub(super) const KEYS: [u16; 29] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/mhub_fury_m30_keys.rs"));
 type Packet = [u8; 64];
 
 struct Session<'a, T> {
@@ -120,6 +120,7 @@ impl<T: Transport> Session<'_, T> {
 
 pub fn drive(
     io: &mut impl Transport,
+    activation:&mut super::mhub::Activation,
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut session = Session {
@@ -144,6 +145,17 @@ pub fn drive(
             "FuryCube M30HE requires a stable first profile",
         ));
     }
+    if let Some(original)=activation.recovery(&settings)? {
+        if settings[7]!=original {
+            let check=session.settings(false)?;
+            if check!=settings || session.changed {
+                return Err(error(io::ErrorKind::InvalidData,"FuryCube M30HE settings changed before recovery"));
+            }
+            session.flag(settings,original,true)?;
+        }
+        activation.restored();
+        return Err(error(io::ErrorKind::InvalidData,"FuryCube M30HE restored the previous activation. Resume to try again."));
+    }
     let original = settings[7];
     let mut owned = false;
     let mut publisher = Publisher::new(submit);
@@ -155,6 +167,7 @@ pub fn drive(
                     "FuryCube M30HE reset flag prohibits activation",
                 ));
             }
+            activation.reserve(Some(original))?;
             owned = true;
             session.flag(settings, original | 8, false)?;
             if session.exchange(request(4, 0, 4), false)?[8] != 0 {
@@ -220,6 +233,7 @@ pub fn drive(
     } else {
         Ok(())
     };
+    if owned && restore.is_ok(){activation.restored();}
     if session.io.cancelled() {
         restore.and(neutral)
     } else {

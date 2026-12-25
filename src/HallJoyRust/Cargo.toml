@@ -5,7 +5,9 @@ edition = "2024"
 publish = false
 
 [features]
-portable-hid-catalog = ["dep:sha2"]
+# C ABI for the old comparison host only. The desktop uses HallJoyApp.
+win32-reference = []
+portable-hid-catalog = ["dep:sha2", "dep:serde_json"]
 
 [lib]
 crate-type = ["rlib", "staticlib"]
@@ -14,3 +16,7 @@ crate-type = ["rlib", "staticlib"]
 ttf-parser = "=0.25.1"
 tiny-skia = { version = "=0.11.4", default-features = false, features = ["std", "simd"] }
 sha2 = { version = "=0.10.9", default-features = false, optional = true }
+
+[build-dependencies]
+# Build-time only. Both desktop adapters consume the same reviewed notice rules.
+serde_json = { version = "=1.0.157", optional = true }

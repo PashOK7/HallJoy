@@ -6,8 +6,8 @@ const WOOTING: u16 = 0x31e3;
 const ATMEL: u16 = 0x03eb;
 const SIXTY_HE_V2: u16 = 0x1340;
 const EIGHTY_HE_PLUS: u16 = 0x1410;
-const LEFT_SPACE: u16 = 0x480;
-const RIGHT_SPACE: u16 = 0x481;
+pub const LEFT_SPACE: u16 = 0x480;
+pub const RIGHT_SPACE: u16 = 0x481;
 const CENTER_FN: u16 = 0x482;
 const RIGHT_FN: u16 = 0x483;
 const MAX_HID_REPORT_BYTES: usize = 4096;
@@ -66,6 +66,11 @@ fn decode_raw(vendor: u16, product: u16, protocol: Protocol, report: &[u8]) -> O
 pub fn input_payload(vendor: u16, product: u16, usage_page: u16, payload: &[u8]) -> Option<crate::Depths> {
     let protocol = protocol(vendor, product, usage_page)?;
     Some(normalize(decode_payload(vendor, product, protocol, payload)?, protocol))
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+pub fn full_scale(vendor: u16, product: u16, usage_page: u16) -> Option<u32> {
+    protocol(vendor, product, usage_page).map(scale)
 }
 
 fn scale(protocol: Protocol) -> u32 {

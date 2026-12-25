@@ -9,7 +9,8 @@ repo = Path(__file__).resolve().parents[3]
 lock_path = repo / "tools" / "dependency-lock.json"
 lock = json.loads(lock_path.read_text(encoding="utf-8"))
 workflow = (repo / ".github" / "workflows" / "native-backend-checks.yml").read_text(encoding="utf-8")
-build = (repo / "tools" / "build.ps1").read_text(encoding="utf-8-sig")
+from windows_build_contract import desktop_pipeline
+build = desktop_pipeline()
 plugin_build = (repo / "third_party" / "UniversalAnalogPluginFixed" / "tools" /
                 "build_fixed_plugin.ps1").read_text(encoding="utf-8-sig")
 guidance_policy = (repo / "src" / "HallJoyProject" / "HallJoy" /
@@ -33,19 +34,29 @@ overlay_integrity=(set(overlay_files)=={p.name for p in overlay_root.iterdir() i
 
 
 # Match each checked-in job to its own pinned runner, including the Linux port.
+jobs = re.split(r"^  ([\w-]+):\n", workflow.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
 job_runners = {
-    job: runner
-    for job, runner in re.findall(
-        r"^  ([\w-]+):\n(?:[ \t]*[^\n]*\n)*?    runs-on: ([\w.-]+)[ \t]*\r?$",
-        workflow.split("\njobs:\n", 1)[1],
-        re.MULTILINE,
-    )
+    job: re.findall(r"^    runs-on: (.+?)\s*$", body, re.MULTILINE)
+    for job, body in zip(jobs[1::2], jobs[2::2])
 }
 expected_runners = {
-    "checks": lock["toolchains"]["windowsRunner"],
-    "linux-native": lock["toolchains"]["linuxRunner"],
-    "windows-release": lock["toolchains"]["windowsRunner"],
+    "checks": [lock["toolchains"]["windowsRunner"]],
+    "linux-native": ["${{ matrix.runner }}"],
+    "windows-release": [lock["toolchains"]["windowsRunner"]],
 }
+# Match the entire checked-in include list. Extra matrix rows, expressions
+# or an architecture assigned to the wrong host must fail the audit.
+linux = dict(zip(jobs[1::2], jobs[2::2])).get("linux-native", "")
+matrix = linux.partition("      matrix:\n")[2].partition("    runs-on:")[0]
+expected_matrix = [
+    "        include:",
+    "          - runner: " + lock["toolchains"]["linuxRunner"],
+    "            arch: x86_64",
+    "            deb_arch: amd64",
+    "          - runner: " + lock["toolchains"]["linuxArmRunner"],
+    "            arch: aarch64",
+    "            deb_arch: arm64",
+]
 
 checks = {
     "lock schema is explicit": lock.get("schemaVersion") == 1,
@@ -75,7 +86,9 @@ checks = {
         "89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A" in guidance_policy and
         "6278576u" in guidance_policy,
     "workflow uses fixed runner labels":
-        workflow.count("runs-on:") == len(expected_runners) and job_runners == expected_runners,
+        workflow.count("runs-on:") == len(expected_runners) == len(jobs[1::2])
+        and job_runners == expected_runners and linux.count("      matrix:") == 1
+        and matrix.splitlines() == expected_matrix,
     "workflow uses every locked action SHA": all(
         f'{action["name"]}@{action["commit"]}' in workflow
         for action in lock["githubActions"].values()

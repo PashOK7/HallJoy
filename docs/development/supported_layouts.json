@@ -19,6 +19,13 @@
   },
   {
    "brand": "Akko",
+   "model": "5075 V3 HE",
+   "presets": [
+    "Akko 5075 V3 HE ANSI"
+   ]
+  },
+  {
+   "brand": "Akko",
    "model": "5075 V5 HE-B",
    "presets": [
     "Akko 5075 V5 HE ANSI"
@@ -296,6 +303,13 @@
    "model": "Aurora 75",
    "presets": [
     "IPI QBZ75 + Aurora 75 ANSI"
+   ]
+  },
+  {
+   "brand": "IPI / QBZ",
+   "model": "Cloud98",
+   "presets": [
+    "IPI Cloud98 ANSI"
    ]
   },
   {
@@ -661,6 +675,13 @@
   },
   {
    "brand": "Redragon",
+   "model": "K556RGB-M",
+   "presets": [
+    "Redragon K556RGB-M ABNT2"
+   ]
+  },
+  {
+   "brand": "Redragon",
    "model": "K673RGB-M",
    "presets": [
     "Redragon K673WB-RGB-M ANSI",
@@ -687,6 +708,14 @@
     "Redragon K552-M ABNT2"
    ],
    "shownAs": "K552-M"
+  },
+  {
+   "brand": "Redragon",
+   "model": "Otiim Magnetic K729RGB-M",
+   "presets": [
+    "Redragon Otiim Magnetic K729RGB-M ANSI",
+    "Redragon Otiim Magnetic K729RGB-M ABNT2"
+   ]
   },
   {
    "brand": "Royal Kludge",

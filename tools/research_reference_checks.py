@@ -154,7 +154,10 @@ def main():
     def run_one(script):
         return subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / 'tools' / script)],
                               capture_output=True, text=True, encoding='utf8', errors='replace', timeout=120)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(replay))) as pool:
+    # Match the Windows build job's two-worker cap. Several private replays
+    # retain entire catalogues. Starting all 19 at once starves the desktop.
+    workers = min(2, max(1, len(replay))) if os.name == 'nt' else max(1, len(replay))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(run_one, replay))
     failed = []
     for script, result in zip(replay, results):

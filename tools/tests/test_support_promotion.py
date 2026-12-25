@@ -35,6 +35,15 @@ def native(status):
 
 
 class PromotionTests(unittest.TestCase):
+    def test_ipi_uses_existing_public_brand(self):
+        before = ("## Supported\n**IPI:** QBZ75  \n### Experimental support\n"
+                  "**IPI:** Aurora75 PRO, Cloud98, flash68  \n## Support\n")
+        after = promotion.update_readme(before, "IPI / QBZ", "Cloud98")
+        self.assertIn("**IPI:** Cloud98, QBZ75  \n", after)
+        self.assertIn("**IPI:** Aurora75 PRO, flash68  \n", after)
+        self.assertNotIn("IPI / QBZ", after)
+        self.assertEqual(promotion.update_readme(after, "IPI / QBZ", "Cloud98"), after)
+
     def test_shared_stream_layout_keeps_both_boards_and_one_predicate_per_pid(self):
         group = {"id": "RongYuanStream", "protocol": 22, "flag": 2, "models": []}
         data = {"groups": [group]}

@@ -3,7 +3,7 @@ use std::{borrow::Cow, cell::Cell, collections::BTreeMap, fmt};
 
 #[path = "profile_document.rs"]
 mod document;
-pub use document::{CurveTarget, GAMEPAD_ACTIONS, ProfileDocument};
+pub use document::{CurveTarget, GAMEPAD_ACTIONS, ProfileDocument, valid_winmm_id};
 
 use crate::{
     ACTION_COUNT, BUTTON_COUNT, Configuration, Depths, Frame, KEY_COUNT, MASK_CHUNKS,
@@ -314,7 +314,13 @@ fn curve_fields(ini: &Ini<'_>, section: &str, prefix: &str, keys: [&str; 10]) ->
 mod k4;
 use crate::keychron_depth::onboard::wire::Curve as SlotCurve;
 
+#[cfg(feature = "portable-hid-catalog")]
+#[path = "gamepad_evidence.rs"]
+mod evidence;
+
 struct KeyCurve {
+    #[cfg(feature = "portable-hid-catalog")]
+    custom: bool,
     wire: SlotCurve,
     curve: RuntimeCurve,
     last: Cell<Option<(f32, f32)>>,
@@ -332,8 +338,10 @@ fn slot_curve(definition: Definition) -> SlotCurve {
 }
 
 impl KeyCurve {
-    fn new(definition: Definition) -> Self {
+    fn new(definition: Definition, _custom: bool) -> Self {
         Self {
+            #[cfg(feature = "portable-hid-catalog")]
+            custom: _custom,
             wire: slot_curve(definition),
             curve: RuntimeCurve::new(definition),
             last: Cell::new(None),
@@ -393,7 +401,7 @@ fn read_overrides(
             return Err(invalid("BindingCurves", name));
         }
         if keys.binary_search(key).is_ok() {
-            let curve = KeyCurve::new(definition);
+            let curve = KeyCurve::new(definition, true);
             if overrides.insert((*pad, *action, *key), curve).is_some() {
                 return Err(invalid("BindingCurves", name));
             }
@@ -424,12 +432,21 @@ impl MouseValues {
     }
 }
 
+fn mouse_value(paired_wheel: u8, key: usize, action: usize, mouse: Option<&MouseValues>) -> Option<f32> {
+    if !(usize::from(FIRST_HID)..=usize::from(WHEEL_DOWN)).contains(&key) { return None; }
+    let paired = action < 8 && paired_wheel & (1 << (action / 2)) != 0;
+    Some(mouse.map_or(0.0, |m| m.value(key, action < SIDE_COUNT, paired)))
+}
+
 pub struct GamepadProfile {
+    pub spark_polling: crate::sparklink::Polling,
     global_curve: SlotCurve,
     block_keys: bool,
     mouse_stick: MouseStickSettings,
     mouse_bound: bool,
-    analog_wheel: [bool; 2],
+    // One bit per pad and output side. Compare two words on a live edit,
+    // including moves between triggers that leave the analog preview enabled.
+    wheel_routes: [u64; 2],
     paired_wheel: [u8; MAX_PADS],
     pads: Vec<Configuration>,
     keys: Vec<(usize, KeyCurve)>,
@@ -439,6 +456,15 @@ pub struct GamepadProfile {
 }
 
 impl GamepadProfile {
+    /// Validate a concrete file in one borrowed pass. Empty input remains
+    /// valid for the separate factory-default construction path.
+    pub fn settings_file(settings: &[u8]) -> Result<bool> {
+        let text = decode(settings)?;
+        let ini = Ini::parse(&text)?;
+        if ini.0.is_empty() {return Err(ProfileError("Empty profile".into()));}
+        validate_header(&ini, false)
+    }
+
     pub fn embeds_bindings(settings: &[u8]) -> Result<bool> {
         let settings = decode(settings)?;
         validate_header(&Ini::parse(&settings)?, false)
@@ -491,10 +517,15 @@ impl GamepadProfile {
             .iter()
             .any(|&value| value);
         let mut paired_wheel = [0; MAX_PADS];
-        let mut analog_wheel = [false; 2];
+        const { assert!(SIDE_COUNT * MAX_PADS <= u64::BITS as usize); }
+        let mut wheel_routes = [0u64; 2];
         for (index, pad) in pads.iter().enumerate() {
-            for (wheel, key) in analog_wheel.iter_mut().zip([WHEEL_UP, WHEEL_DOWN]) {
-                *wheel |= pad.sides.iter().any(|side| crate::side_contains(side, key));
+            for (wheel, key) in wheel_routes.iter_mut().zip([WHEEL_UP, WHEEL_DOWN]) {
+                for (action, side) in pad.sides.iter().enumerate() {
+                    if crate::side_contains(side, key) {
+                        *wheel |= 1 << (index * SIDE_COUNT + action);
+                    }
+                }
             }
             for (axis, sides) in pad.sides[..8].chunks_exact(2).enumerate() {
                 let [negative, positive] = [&sides[0], &sides[1]];
@@ -530,16 +561,17 @@ impl GamepadProfile {
             if number("ButtonUse", 0)? != 0 {
                 thresholds[key] = normalize(number("ButtonThreshold", 100)?);
             }
-            keys.push((key, KeyCurve::new(definition)));
+            keys.push((key, KeyCurve::new(definition, custom)));
         }
 
         let mouse_stick = MouseStickSettings::from_fields(|key| settings.get("Main", key));
         Ok(Self {
             global_curve: slot_curve(global),
+            spark_polling: crate::sparklink::Polling::from_fields(|key| settings.get("Main", key)),
             block_keys: settings.get("Input", "BlockBoundKeys") == Some("1"),
             mouse_stick,
             mouse_bound,
-            analog_wheel,
+            wheel_routes,
             paired_wheel,
             pads,
             keys,
@@ -579,10 +611,16 @@ impl GamepadProfile {
         self.mouse_bound
     }
 
+    /// Match Windows StoreSide. Changing an unrelated analog key or a curve
+    /// leaves accumulated scroll unchanged.
+    pub fn same_wheel_routes(&self, other: &Self) -> bool {
+        self.wheel_routes == other.wheel_routes
+    }
+
     pub fn mouse_preview(&self, mouse: &MouseValues) -> [f32; 7] {
         let paired = self.paired_wheel.iter().any(|&mask| mask != 0);
         std::array::from_fn(|slot| {
-            let analog = slot >= 5 && self.analog_wheel[slot - 5];
+            let analog = slot >= 5 && self.wheel_routes[slot - 5] != 0;
             mouse.value(usize::from(FIRST_HID) + slot, analog, paired)
         })
     }
@@ -614,11 +652,8 @@ impl GamepadProfile {
                 config,
                 state,
                 |key, action| {
-                    if (usize::from(FIRST_HID)..=usize::from(WHEEL_DOWN)).contains(&key) {
-                        let paired =
-                            action < 8 && self.paired_wheel[pad] & (1 << (action / 2)) != 0;
-                        return mouse
-                            .map_or(0.0, |mouse| mouse.value(key, action < SIDE_COUNT, paired));
+                    if let Some(value) = mouse_value(self.paired_wheel[pad], key, action, mouse) {
+                        return value;
                     }
                     depths
                         .and_then(|depths| {
@@ -639,6 +674,29 @@ impl GamepadProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_routes_track_pad_side_and_direction_but_ignore_unrelated_edits() {
+        let compile = |text: String| {
+            let config = format!("[Main]\nVirtualGamepads=4\n{text}");
+            GamepadProfile::from_ini(config.as_bytes(), None).unwrap()
+        };
+        let trigger = compile(format!("[Pad4_Triggers]\nRT={WHEEL_DOWN}"));
+        let other = compile(format!("[Pad4_Triggers]\nRT={WHEEL_DOWN}\nLT=4\n[Pad1_Axes]\nLX_Plus=8"));
+        assert!(trigger.same_wheel_routes(&other));
+        for text in [
+            format!("[Pad4_Triggers]\nRT={WHEEL_UP}"),
+            format!("[Pad4_Triggers]\nLT={WHEEL_DOWN}"),
+            format!("[Pad1_Triggers]\nRT={WHEEL_DOWN}"),
+            format!("[Pad4_Triggers]\nRT={WHEEL_DOWN}\n[Pad1_Axes]\nLX_Plus={WHEEL_DOWN}"),
+            format!("[Pad4_Buttons]\nA={WHEEL_DOWN}"),
+        ] {
+            assert!(!trigger.same_wheel_routes(&compile(text)));
+        }
+        let movement = compile(format!("[Pad1_Axes]\nLX_Minus={WHEEL_UP}\nLX_Plus={WHEEL_DOWN}"));
+        let reversed = compile(format!("[Pad1_Axes]\nLX_Minus={WHEEL_DOWN}\nLX_Plus={WHEEL_UP}"));
+        assert!(!movement.same_wheel_routes(&reversed));
+    }
 
     #[test]
     fn four_controllers_match_the_windows_abi_through_release_and_resume() {

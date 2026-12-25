@@ -1106,6 +1106,19 @@
           "url": ""
         },
         {
+          "id": "ipi_cloud98_ansi",
+          "model": "Cloud98",
+          "brand": "IPI",
+          "variant": "ANSI",
+          "count": 98,
+          "source": "docs/research/ipi-cloud98-ansi.json",
+          "sha256": "864eccd52b0bc5e6cbbfd37c7c5fad96de22ea7445040f8b8cbc8890532f35f8",
+          "products": [
+            "CLOUD98-1C4F-EE88"
+          ],
+          "url": ""
+        },
+        {
           "id": "ipi_flash75_pro_ansi",
           "model": "Flash 75 PRO / Gemini Seven-Star",
           "brand": "IPI",

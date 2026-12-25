@@ -15,14 +15,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_windows_installe
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_windows_installer.ps1
 ```
 
-Only this optional command requires NSIS 3, Python3.10+ x64 and matching embedded
-runtime/license inputs. It compiles a new setup package from the existing EXE;
-it does not rebuild, launch, replace or close HallJoy. No tools are downloaded or
+Optional packaging uses NSIS 3 and Python 3.10+ x64. It takes the version from
+`src/HallJoyApp/VERSION` and the icon from `src/HallJoyApp/catalog/HallJoy.ico`.
+It creates a setup package from the existing EXE and does not rebuild, launch,
+replace or close HallJoy. No tools are downloaded or
 installed by this command. `-CheckOnly` checks prerequisites without packaging.
 Use `-PythonPath <python.exe>`, `-NsisPath <makensis.exe>` or `NSIS_EXE` for tools
 outside PATH. `-OutputDirectory <new-directory>` selects a new package directory.
-Incremental application builds accept their existing supported C++ compiler and
-cached runtime; they do not require Clang solely for tool discovery.
+Packaging a verified EXE works without Cargo, the C++ reference tree or a
+separate analog runtime. A reference version header, if present, must match
+the Rust version. The ordinary build verifies the locked dependency graph.
 
 Each successful invocation writes a unique directory under `build/packages/`:
 `HallJoy-<version>-Windows-x64-setup.exe`, its `.sha256` and JSON payload inventory.
@@ -30,7 +32,10 @@ Existing output directories are refused. There is no stable app/setup output pai
 in build's root, so failed setup publication cannot leave two different generations
 there. Previous packages and the ordinary EXE stay unchanged on packaging failure.
 Internal staging files remain under `build/obj/windows-installer/` for inspection.
-The EXE is staged and hashed, and its embedded runtime/license bytes are verified.
+The installer checks the executable version, license and notices, validates
+the bounded compressed Rust dependency appendix, and rejects legacy UAP resources.
+Staging checks that the EXE still matches the verified input. The separate
+portable release package also compares the appendix with the locked Cargo graph.
 
 ## Installation and removal
 

@@ -88,6 +88,11 @@ public:
                 std::uint16_t bottom, float depth, std::uint64_t now) noexcept
     {
         auto& last = last_[input.position];
+#if defined(HALLJOY_RUST_MAPPING)
+        if (last.session && !halljoy_hero84_trace_due(now - last.time, last.adc, last.depth,
+                last.scannerLock, input.current, depth, input.scannerLock))
+            return;
+#else
         const bool changedState = (depth > 0) != (last.depth > 0)
             || (depth >= 1.0f) != (last.depth >= 1.0f)
             || (input.current == 0) != (last.adc == 0)
@@ -96,6 +101,7 @@ public:
         if (last.session && !changedState &&
             (input.current == last.adc || now - last.time < interval))
             return;
+#endif
 
         if (!TryAcquireSRWLockExclusive(&lock_))
         {

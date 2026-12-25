@@ -21,7 +21,7 @@ struct Model {
     fourth_page: bool,
 }
 
-include!(concat!(env!("OUT_DIR"), "/shark_catalog.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/shark_catalog.rs"));
 
 pub fn candidate((vendor, product): (u16, u16)) -> bool {
     vendor == VENDOR && MODELS.iter().any(|model| model.product == product)
@@ -35,6 +35,10 @@ fn find_model(board: u32, product: u16) -> Option<&'static Model> {
 }
 
 pub trait FeatureTransport {
+    fn verified_board(&mut self, _board: u32) {}
+    fn stage_layout(&mut self, _preset: &'static str, _map: &[(u16, u16)]) -> bool {
+        false
+    }
     fn exchange(&mut self, request: Report, delay: Duration) -> io::Result<Report>;
     fn now(&self) -> Duration;
     fn cancelled(&self) -> bool;
@@ -156,6 +160,10 @@ pub fn drive(
     let Some((model, usb_version)) = board else {
         return Ok(false);
     };
+    io.verified_board(model.board);
+    if let Some(preset) = crate::verified_layout::shark(model.board) {
+        io.stage_layout(preset, &[]);
+    }
     let radio = (|| {
         query(io, 0x80, 0, IDENTIFY_DELAY)?;
         query(io, 0x80, 0, IDENTIFY_DELAY)

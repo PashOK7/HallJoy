@@ -95,6 +95,7 @@ const fn fizz_regional<const N: usize>(br: bool) -> [BuiltinKey; N] {
     keys
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/gamakay_tk75_uk.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/manual_layouts.rs"));
 const TK75_HE_V2_UK: &str = "GamaKay TK75 HE V2 UK ISO";
 
 static NATIVE: &[Builtin] = &[
@@ -113,7 +114,7 @@ static NATIVE: &[Builtin] = &[
 ];
 
 fn builtins() -> impl Iterator<Item = &'static Builtin> {
-    BUILTINS.iter().chain(NATIVE)
+    BUILTINS.iter().chain(NATIVE).chain(MANUAL)
 }
 
 pub const DEFAULT: &str = "Generic 100% ANSI";
@@ -680,6 +681,32 @@ fn tk75_uk_iso_hit_regions_and_round_trip() {
 
 #[cfg(test)]
 #[test]
+fn manual_layouts_are_complete_and_never_selected_automatically() {
+    let counts: Vec<_> = MANUAL.iter().map(|item| (item.name, item.keys.len())).collect();
+    assert_eq!(counts, [
+        ("IQUNIX EZ75 HE ANSI", 82), ("IQUNIX EZ80 HE ANSI", 87),
+        ("Akko 3061S HE ANSI", 61), ("IQUNIX EZ60 HE ANSI", 61),
+        ("IQUNIX EZ63 HE ANSI", 64), ("MelGeek MADE84 Pro ANSI", 84),
+        ("Razer Huntsman V3 HE Magnetic Mini 65% ANSI", 68),
+        ("LUMINKEY Magger68 HE Performance ANSI", 68),
+        ("Varmilo Minilo75 HE ANSI", 81), ("EPOMAKER HE30", 36),
+    ]);
+    for item in MANUAL {
+        assert!(halljoy_mapping::verified_layout::presets().all(|name| name != item.name));
+        for (i, a) in item.keys.iter().enumerate() {
+            let [x, y, w, h] = a.rect;
+            for b in &item.keys[i + 1..] {
+                let [u, v, r, t] = b.rect;
+                assert!(x + w <= u || u + r <= x || y + h <= v || v + t <= y,
+                    "{}: {} overlaps {}", item.name, a.label, b.label);
+                assert!(a.hid == 0 || a.hid != b.hid, "{}: usage {} repeats", item.name, a.hid);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn shared_identity_presets_exist_in_desktop_catalog() {
     // Includes ANSI/ISO/JIS/ABNT2 and alternate wired and receiver tokens.
     let catalog = Catalog::load(&std::path::PathBuf::new()).unwrap();
@@ -702,7 +729,7 @@ pub(crate) fn inventory(out:&mut impl io::Write)->io::Result<()>{
     let mut names=std::collections::BTreeSet::new();
     let resolve=|name:&str|catalog.index(name).ok_or_else(||invalid(format!("Unknown preset {name}")));
     if resolve(RETIRED_K4)?!=resolve(REPLACEMENT_K4)? {return Err(invalid("K4 layout migration"));}
-    let native = NATIVE.iter().map(|item| (item.name, item.brand, item.keys));
+    let native = NATIVE.iter().chain(MANUAL).map(|item| (item.name, item.brand, item.keys));
     for (name,brand,keys) in VARIANTS.iter().copied().chain(native) {
         let i=resolve(name)?;
         let preset=&catalog.items[i];

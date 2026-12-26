@@ -22,6 +22,15 @@ class CatalogAuditTests(unittest.TestCase):
         self.assertEqual(result["visibleVariants"], 2)
         self.assertEqual(len(result["crossBrandGeometryKeptSeparate"]), 1)
 
+    def test_same_shape_ignores_position_and_key_codes(self):
+        moved = self.row("B", "B One", "B One", 10)
+        moved[3] = 53
+        wider = self.row("C", "C One", "C One")
+        wider[6] = 66
+        result = self.run_audit([self.row("A", "A One", "A One"), moved, wider])
+        self.assertEqual(result["sameShape"], [["A One", "B One"]])
+        self.assertEqual(result["crossBrandGeometryKeptSeparate"], [])
+
     def test_cross_brand_merge_is_rejected(self):
         with self.assertRaisesRegex(AssertionError, "cross-brand merge"):
             self.run_audit([self.row("A", "A One", "Shared"), self.row("B", "B One", "Shared")])

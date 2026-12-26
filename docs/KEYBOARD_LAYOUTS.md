@@ -25,6 +25,17 @@ Counts in parentheses are displayed keys, not simultaneous analogue capacity.
 | Brand | Model shown in the layout picker | Variants (keys) |
 |---|---|---|
 | CIDOO | C75 | ANSI (81), manual selection |
+| GamaKay | TK75 HE V2 | UK ISO (82), manual selection |
+| IQUNIX | EZ75 HE | ANSI (82), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| IQUNIX | EZ80 HE | ANSI (87), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| Akko | 3061S HE | ANSI (61), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| IQUNIX | EZ60 HE | ANSI (61), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| IQUNIX | EZ63 HE | ANSI (64), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| MelGeek | MADE84 Pro | ANSI (84), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| Razer | Huntsman V3 HE Magnetic Mini 65% | ANSI (68), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| LUMINKEY | Magger68 HE Performance | ANSI (68), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| Varmilo | Minilo75 HE | ANSI (81), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
+| EPOMAKER | HE30 | One-handed (36), [manual selection](current/MANUAL_LAYOUTS_2026-12-27.md) |
 | Chilkey | Slice75 HE | ANSI (80) |
 | EPOMAKER | G84 HE | ANSI (84) |
 | MonsGeek | M1 V5 HE | ANSI (82) |

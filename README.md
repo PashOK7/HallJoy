@@ -261,7 +261,10 @@ HallJoy stores user data under `%LOCALAPPDATA%\HallJoy` by default:
 - `settings.ini` contains the main settings and Default profile, including bindings;
 - `GlobalProfiles\` contains additional profile settings and bindings;
 - `Layouts\` contains saved custom or edited keyboard layouts; built-in layouts
-  are embedded in HallJoy and do not need to be written here on startup;
+  are embedded in HallJoy and do not need to be written here on startup. If the
+  folder has more than 2048 entries or its layouts exceed 64 MiB in total,
+  HallJoy starts with the built-in layouts, says why in Settings, and leaves
+  the files untouched;
 - `CurvePresets\` contains response-curve presets.
 
 To use an intentionally portable installation, create an empty

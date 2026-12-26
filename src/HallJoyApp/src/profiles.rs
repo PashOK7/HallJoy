@@ -42,6 +42,17 @@ pub(crate) fn default_directory() -> Option<PathBuf> {
 }
 
 pub(crate) fn read_profile(path: &Path, required: bool) -> io::Result<Option<Vec<u8>>> {
+    let mut unlimited = u64::MAX;
+    read_profile_within(path, required, &mut unlimited)
+}
+
+/// Reads a profile and charges its size to a budget shared by several files.
+/// `QuotaExceeded` means the budget ran out, not that this file is invalid.
+pub(crate) fn read_profile_within(
+    path: &Path,
+    required: bool,
+    remaining: &mut u64,
+) -> io::Result<Option<Vec<u8>>> {
     let mut options = fs::OpenOptions::new();
     #[cfg(unix)]
     options.custom_flags(libc::O_NONBLOCK);
@@ -62,12 +73,22 @@ pub(crate) fn read_profile(path: &Path, required: bool) -> io::Result<Option<Vec
         ));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_PROFILE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_PROFILE_BYTES {
+    // One byte past the limit detects a file that grew after its metadata was read.
+    let read = file
+        .take(MAX_PROFILE_BYTES.min(*remaining) + 1)
+        .read_to_end(&mut bytes);
+    let size = bytes.len() as u64;
+    let exhausted = size > *remaining;
+    *remaining = remaining.saturating_sub(size);
+    read?;
+    if size > MAX_PROFILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Profile exceeds 4 MiB",
         ));
+    }
+    if exhausted {
+        return Err(io::ErrorKind::QuotaExceeded.into());
     }
     Ok(Some(bytes))
 }

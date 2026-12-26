@@ -436,20 +436,24 @@ impl Stream {
     }
 
     fn reconcile(&mut self, reply: Option<&Report>) -> (bool, bool) {
-        let mut dirty = [false; 128];
+        // One bit per list head: keys sharing a destination are recomputed once,
+        // after every raw value of the page is in place.
+        let mut pending = 0u128;
         let valid = self.travel.finish_page(reply, self.units, |slot, raw| {
             let slot = usize::from(slot);
             if self.raw[slot] != raw {
                 self.raw[slot] = raw;
-                dirty[slot] = true;
+                let key = self.keys[slot];
+                if key != 0 {
+                    pending |= 1 << self.heads[usize::from(key)];
+                }
             }
         });
         let mut changed = false;
-        for (slot, &dirty) in dirty.iter().enumerate() {
-            let key = self.keys[slot];
-            if dirty && key != 0 {
-                changed |= self.update_key(key);
-            }
+        while pending != 0 {
+            let head = pending.trailing_zeros() as usize;
+            pending &= pending - 1;
+            changed |= self.update_key(self.keys[head]);
         }
         (valid, changed)
     }

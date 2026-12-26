@@ -126,7 +126,15 @@ pub fn flags(protocol: u8, id: (u16, u16), preset: Option<&str>, proof: Proof) -
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Severity { Limited, Review, Unverified }
 
-pub const DISMISS_DELAY_SECS: u64 = 60;
+pub const DISMISS_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether the close button is available, and if not, how long until it is.
+pub fn close_state(elapsed: std::time::Duration, dismissible: bool)
+    -> (bool, Option<std::time::Duration>) {
+    if !dismissible { return (false, None); }
+    let left = DISMISS_DELAY.saturating_sub(elapsed);
+    (left.is_zero(), (!left.is_zero()).then_some(left))
+}
 
 /// Only the invitation and informational hardware review may be hidden.
 /// Closing them never silences failures or warnings about typing side effects.
@@ -287,4 +295,16 @@ fn exact_inventory_does_not_claim_a_shared_pid() {
     assert_eq!(excluded((0x0c45,0x80a2),||unreachable!()),0);
     assert_eq!(notice(excluded((0x0b05,0x1c2f),||unreachable!())).unwrap().model,"ASUS ROG Falcata");
     assert!(notice(YOTEI_SELECTED_ONLY).unwrap().details.contains("selected sensor"));
+}
+
+#[test]
+fn close_button_appears_after_a_minute_and_never_on_warnings() {
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    assert_eq!(close_state(ms(59_999), dismissible(0, false, false)), (false, Some(ms(1))));
+    for elapsed in [60_000, 60_001, 75_000] {
+        assert_eq!(close_state(ms(elapsed), dismissible(0, false, false)), (true, None));
+        assert_eq!(close_state(ms(elapsed), dismissible(KeyboardBusy, true, false)), (false, None));
+        assert_eq!(close_state(ms(elapsed), dismissible(0, false, true)), (false, None));
+    }
 }

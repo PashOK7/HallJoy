@@ -254,12 +254,19 @@ impl App {
                     painter.rect_filled(place(cell), 0.0, ink);
                 }
             }
-            for (bounds, caption) in [(plan.join, join), (plan.copy, copy), (plan.log, log)] {
+            // Translations may give two buttons the same caption.
+            #[derive(Clone, Copy, Hash)]
+            enum Action { Join, Copy, Log }
+            for (bounds, caption, action) in [
+                (plan.join, join, Action::Join),
+                (plan.copy, copy, Action::Copy),
+                (plan.log, log, Action::Log),
+            ] {
                 if bounds.width() <= 0 {
                     continue;
                 }
                 let rect = place(bounds);
-                let response = ui.interact(rect, ui.id().with(caption), Sense::click());
+                let response = ui.interact(rect, ui.id().with(("support", action)), Sense::click());
                 response
                     .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, caption));
                 paint_remap_texture(
@@ -273,12 +280,10 @@ impl App {
                 );
                 paint_caption(&painter, rect, caption, 16.0, body_color, CENTER_CAPTION);
                 if response.clicked() {
-                    if caption == log {
-                        open_log = true;
-                    } else if caption == join {
-                        links::invite(ui.ctx());
-                    } else {
-                        links::copy_invite(ui.ctx());
+                    match action {
+                        Action::Join => links::invite(ui.ctx()),
+                        Action::Copy => links::copy_invite(ui.ctx()),
+                        Action::Log => open_log = true,
                     }
                 }
             }
@@ -287,6 +292,7 @@ impl App {
             }
             let close = place(plan.close);
             let hit = ui.interact(close, ui.id().with("dismiss-support"), Sense::click());
+            hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Close")));
             if hit.hovered() { painter.rect_filled(close, 4., Color32::from_white_alpha(22)); }
             for sign in [-1., 1.] {
                 let d = Vec2::new(5., sign * 5.);

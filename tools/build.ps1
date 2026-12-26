@@ -286,7 +286,8 @@ if ($madBackendText -notmatch 'Mad68ProR_PrepareProtocolRouting' -or
 if ($hexProtocolText -notmatch 'kTravelBuffer = 0x1C' -or
     $hexProtocolText -notmatch 'kTravelInfo = 0x24' -or
     $hexProtocolText -notmatch 'kCalibrationFinish = 0x19' -or
-    $hexBackendText -notmatch 'ProbeCandidate' -or
+    $hexBackendText -notmatch 'CheckCandidate' -or
+    $hexBackendText -notmatch 'ProveProtocol' -or
     $hexBackendText -notmatch 'BuildTravelInfoPayload' -or
     $hexBackendText -notmatch 'BuildTravelBufferPayload\(0, 4\)' -or
     $hexBackendText -notmatch 'NativeAnalogRouting_Claim' -or
@@ -396,7 +397,7 @@ if ($backendText -notmatch 'void Backend_GetAnalogTelemetry' -or
     $keyboardSubpagesText -notmatch 'nativeProtocolCount') {
     throw 'UI telemetry preflight failed: Configuration/Gamepad Tester routes do not cover MAD68, Hex80, Addressed, Spark, Sayo and UAP/Wooting.'
 }
-if ($appText -notmatch 'RegisterRawInputDevices\(rid, 2' -or
+if ($appText -notmatch 'RegisterRawInputDevices\(devices, _countof\(devices\)' -or
     $keyboardSubpagesText -notmatch 'Backend_GetAnalogTelemetry' -or
     (Get-Content -LiteralPath (Join-Path $hallJoyRoot 'HallJoy\keyboard_render.cpp') -Raw) -notmatch 'DrawDigitalIndicatorAA') {
     throw 'UI regression guard failed: Raw Input keyboard preview indicators or telemetry rendering were removed.'

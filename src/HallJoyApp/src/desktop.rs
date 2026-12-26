@@ -1923,10 +1923,12 @@ impl Snapshot {
 impl App {
     fn draw_body(&mut self, ui: &mut egui::Ui) {
         if !self.live.pause_visible() && (self.live.depths.is_none() || self.live.banner_notice().is_some() || self.live.advisory != 0) {
-            use halljoy_mapping::support_advisory::{DISMISS_DELAY_SECS, dismissible};
+            use halljoy_mapping::support_advisory::{close_state, dismissible};
             let dismissible = dismissible(self.live.advisory, self.live.depths.is_some(), self.live.banner_notice().is_some());
             if !self.dismissed_banner || !dismissible {
-                let ready = self.banner_started.elapsed().as_secs() >= DISMISS_DELAY_SECS;
+                let (ready, wait) = close_state(self.banner_started.elapsed(), dismissible);
+                // Show the close button on time even in an idle window.
+                if let Some(wait) = wait { ui.ctx().request_repaint_after(wait); }
                 let (close, open) = Self::support_banner(
                     ui, self.live.banner_notice(), self.live.advisory, dismissible, ready);
                 if close { self.dismissed_banner = true; }

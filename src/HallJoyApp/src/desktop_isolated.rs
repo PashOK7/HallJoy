@@ -349,16 +349,10 @@ fn verify_transition(ctx: &egui::Context, app: &mut App, hz: u32, start: f64) ->
 
 /// Same scene, HTTP parser, origin checks, tokens and shutdown path as the
 /// live browser source. Never load a user's profile or attach a device.
-#[cfg(windows)]
 pub(crate) fn verify_overlay(port: u16) -> io::Result<()> {
     use overlay_transport::{Config, Scene, Server};
     use std::io::Read;
-    use windows_sys::Win32::{
-        Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
-        System::Console::{GetStdHandle, STD_INPUT_HANDLE},
-    };
-    // SAFETY: query only. The inherited control pipe remains owned by stdio.
-    if port == 0 || unsafe { GetFileType(GetStdHandle(STD_INPUT_HANDLE)) } != FILE_TYPE_PIPE {
+    if port == 0 || !host::control_pipe()? {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let profile = ProfileDocument::default();
@@ -378,7 +372,7 @@ pub(crate) fn verify_overlay(port: u16) -> io::Result<()> {
         match pipe.read(&mut command) {
             Ok(1) if matches!(command[0], b'0' | b'1') => {
                 depths[44] = if command[0] == b'1' { 1. } else { 0. };
-                changes.publish(Some(depths));
+                changes.publish_at(Some(depths), None);
             }
             result => break result,
         }

@@ -1,6 +1,8 @@
 //! Desktop-only forwarding of unbound actions. Never capture the desktop
 //! session, only a physical evdev interface paired with a live HallJoy input.
 use super::*;
+#[path = "feedback.rs"]
+mod feedback;
 use evdev::{
     Device, EventSummary, EventType, InputEvent, KeyCode as Key, MiscCode, RelativeAxisCode as Rel,
     SynchronizationCode, uinput::VirtualDevice,
@@ -11,6 +13,11 @@ const MOUSE: &str = "HallJoy unbound pointer";
 const KEYBOARD: &str = "HallJoy unbound keyboard";
 
 include!("../../../HallJoyApp/src/platform/filter_policy.rs");
+
+#[cfg(test)]
+pub(super) fn first_slot_mouse(plan: &Plan) -> u8 {
+    plan.for_slots(1).mouse
+}
 
 // One down/up pair follows the decision at press time, even across a
 // profile switch. No input text or event data is written to diagnostics.
@@ -90,6 +97,8 @@ pub(super) struct Relay {
     grabbed: bool,
 }
 impl Relay {
+    pub(super) fn grabbed(&self) -> bool { self.grabbed }
+
     pub(super) fn create(device: &Device, pointer: bool) -> io::Result<Self> {
         let name = if pointer { MOUSE } else { KEYBOARD };
         let keys = device.supported_keys().ok_or(io::ErrorKind::Unsupported)?;
@@ -222,6 +231,7 @@ pub(super) fn own_pointer(d: &Device) -> bool {
 // bits, keyed by the actual kernel event device, never its virtual copy.
 #[derive(Default)]
 pub(super) struct Physical {
+    contact: Mutex<std::sync::Weak<feedback::Contact>>,
     held: Mutex<Option<[u64; 4]>>,
 }
 impl Physical {
@@ -287,6 +297,8 @@ impl Held {
     }
     fn observe(&mut self, event: InputEvent, scan: Option<usize>) {
         let EventSummary::Key(_, code, value) = event.destructure() else { return };
+        let contact = self.physical.contact.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+        if let Some(contact) = contact { contact.edge(code, value, scan); }
         let Some(slot) = self.usage.get_mut(code.0 as usize) else { return };
         if value == 1 {
             *slot = scan.filter(|&s| s < 232).unwrap_or(0) as u8;
@@ -343,52 +355,33 @@ impl Keyboard {
 pub(super) fn run(output: Output, wake: input_wake::Wake) {
     let mut devices = BTreeMap::<PathBuf, (bool, Vec<Keyboard>)>::new();
     let mut descriptors = Vec::new();
-    let mut next = Instant::now();
-    let mut revision = 0;
+    let mut relay_active = false;
+    let mut retry: Option<Instant> = None;
+    let mut monitor = feedback::Monitor::new(&wake);
     while !STOP.load(Relaxed) {
-        let mut scan = Instant::now() >= next;
-        let Ok((policy, roots, focused)) = with_mixer(&output, |mixer| {
-            let state = mixer.desktop.as_ref().unwrap();
-            scan |= revision != state.input_revision;
-            revision = state.input_revision;
-            let policy = Policy::active(mixer);
-            let roots = if policy.keys == [0; 4] {
-                None
-            } else if scan {
-                Some(
-                    mixer
-                        .inputs
-                        .iter()
-                        .filter(|(_, frame)| frame.is_some())
-                        .map(|(key, _)| key.clone())
-                        .collect::<BTreeSet<_>>(),
-                )
-            } else {
-                Some(BTreeSet::new())
-            };
-            Ok((policy, roots, state.filter_focus || state.pending.is_some()))
-        }) else {
-            break;
-        };
-        let Some(roots) = roots else {
-            devices.clear();
-            next = Instant::now();
-            let _ = with_mixer(&output, |m| {
-                m.desktop.as_mut().unwrap().relay_state(false, false);
-                Ok(())
-            });
+        let reopen = !relay_active || retry.is_some_and(|at| Instant::now() >= at);
+        let Ok((policy, roots, focused)) = monitor.sync(&output, reopen) else { break };
+        if !policy.keyboard_enabled() {
+            if relay_active {
+                relay_active = false;
+                retry = None;
+                devices.clear();
+                let _ = with_mixer(&output, |m| {
+                    m.desktop.as_mut().unwrap().relay_state(false, false);
+                    Ok(())
+                });
+            }
             descriptors.clear();
-            wake.wait(&mut descriptors, 250);
+            monitor.wait(&wake, &mut descriptors, 500);
             continue;
-        };
-        if scan {
+        }
+        relay_active = true;
+        if let Some(roots) = roots {
             devices.retain(|root, _| roots.contains(root));
             let mut failed = false;
             for root in roots {
-                if devices.contains_key(&root) {
-                    continue;
-                }
-                let inputs = vendor::digital_keyboards(&root).and_then(|list| {
+                if devices.contains_key(&root) { continue; }
+                let inputs = evdev_input::event_devices(&root).and_then(|list| {
                     if list.is_empty() { return Err(io::ErrorKind::NotFound.into()); }
                     let combined = list.iter().any(pointer_node);
                     let keyboards = list.into_iter()
@@ -411,17 +404,10 @@ pub(super) fn run(output: Output, wake: input_wake::Wake) {
                 m.desktop.as_mut().unwrap().relay_state(failed, combined);
                 Ok(())
             });
-            next = Instant::now() + Duration::from_millis(250);
+            retry = failed.then(|| Instant::now() + Duration::from_millis(500));
         }
         let mut failed = false;
-        devices.retain(|root, (_, list)| {
-            if !with_mixer(&output, |m| {
-                Ok(m.inputs.get(root).is_some_and(|frame| frame.is_some()))
-            })
-            .unwrap_or(false)
-            {
-                return false;
-            }
+        devices.retain(|_, (_, list)| {
             let ok = list.iter_mut().all(|d| {
                 if focused {
                     d.standby()
@@ -434,6 +420,7 @@ pub(super) fn run(output: Output, wake: input_wake::Wake) {
             ok
         });
         if failed {
+            retry = Some(Instant::now() + Duration::from_millis(500));
             let _ = with_mixer(&output, |m| {
                 m.desktop.as_mut().unwrap().relay_state(true, devices.values().any(|(mixed, _)| *mixed));
                 Ok(())
@@ -441,7 +428,7 @@ pub(super) fn run(output: Output, wake: input_wake::Wake) {
         }
         if focused {
             descriptors.clear();
-            wake.wait(&mut descriptors, 250);
+            monitor.wait(&wake, &mut descriptors, 250);
             continue;
         }
         descriptors.clear();
@@ -450,8 +437,11 @@ pub(super) fn run(output: Output, wake: input_wake::Wake) {
             events: libc::POLLIN,
             revents: 0,
         }));
-        let timeout = if descriptors.is_empty() { 80 } else { 25 };
-        wake.wait(&mut descriptors, timeout);
+        // An eventfd wakes on focus, settings and topology changes. Only
+        // a relay still waiting for neutral keys needs a short arming timer.
+        let arming = devices.values().any(|(_, list)| list.iter().any(|d| !d.relay.grabbed));
+        let timeout = if arming { 25 } else { 500 };
+        monitor.wait(&wake, &mut descriptors, timeout);
     }
 }
 
@@ -505,16 +495,16 @@ mod tests {
         config.sides[0][..5].copy_from_slice(&[4, 43, 226, 240, 246]);
         let pads = [ActionIndex::new(&config)];
         let midi = Settings::from_profile(&doc);
-        let p = Policy::from_profile(&doc, &pads, midi.as_ref(), [true; 3]);
+        let p = Plan::from_profile(&doc, &pads, midi.as_ref(), [true; 3]).for_slots(1);
         assert!(p.blocked(4) && !p.blocked(43) && !p.blocked(226));
         assert_eq!(p.mouse, 64);
         assert_eq!(p.midi[0], 1 << 5);
-        let p = Policy::from_profile(&doc, &pads, midi.as_ref(), [false; 3]);
+        let p = Plan::from_profile(&doc, &pads, midi.as_ref(), [false; 3]).for_slots(1);
         assert!(p.blocked(43) && p.blocked(226));
         assert_eq!(p.mouse, 65);
         assert_eq!(p.midi[0], (1 << 5) | (1 << 43));
         doc.set("Main", "VirtualGamepadsEnabled", 0);
-        assert!(Policy::from_profile(&doc, &pads, None, [false; 3]) == Policy::default());
+        assert!(Plan::from_profile(&doc, &pads, None, [false; 3]).for_slots(1) == Policy::default());
     }
     fn reader(device: &mut VirtualDevice) -> io::Result<Device> {
         let start = Instant::now();
@@ -543,6 +533,7 @@ mod tests {
             .with_keys(&keys)?
             .with_msc(&misc)?
             .build()?;
+        let mut feedback = feedback::Fixture::new(reader(&mut src)?)?;
         let mut k = Keyboard::new(reader(&mut src)?)?;
         let shared = Physical::for_device(&reader(&mut src)?)?;
         let sink = reader(&mut k.relay.sink)?;
@@ -576,6 +567,7 @@ mod tests {
                 assert!(start.elapsed() < Duration::from_secs(1));
                 thread::sleep(Duration::from_millis(2));
             }
+            feedback.check(value == 1)?;
         }
         // The same virtual keyboard must release B on focus, ignore held A
         // and be usable again without waiting for a replacement device.
@@ -585,6 +577,7 @@ mod tests {
             k.process(policy)?;
             assert!(start.elapsed() < Duration::from_secs(2));
         }
+        feedback.check(true)?;
         k.standby()?;
         assert!(!k.relay.grabbed);
         assert!(!shared.merge(&mut [false; 256]));
@@ -598,6 +591,9 @@ mod tests {
             assert!(start.elapsed() < Duration::from_millis(200));
             thread::sleep(Duration::from_millis(2));
         }
+        // The release was delivered after standby through the ordinary
+        // read-only descriptor, not the grab. Both channels must agree.
+        feedback.check(false)?;
         drop(k);
         assert!(!shared.merge(&mut [false; 256]));
         reader(&mut src)?.grab()?;

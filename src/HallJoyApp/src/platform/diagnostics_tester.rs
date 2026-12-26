@@ -22,7 +22,7 @@ fn mapped(values: impl Iterator<Item = u16>) -> usize {
 }
 
 impl Observation {
-    pub(super) fn identify(&self, id: u64, hjo1: bool) {
+    pub(super) fn identify(&self, id: u64, hjo1: bool, keychron_full: Option<u16>) {
         let activity = &self.activity;
         activity.reading.get_or_init(|| {
             let mut r = Reading { id, ..Default::default() };
@@ -39,8 +39,12 @@ impl Observation {
             } else if self.group == RouteId::KeychronTravel as usize
                 || self.group == RouteId::KeychronDepth as usize
             {
+                r.scale = keychron_full.map(u32::from);
                 r.mapped = halljoy_mapping::keychron_hid::model(self.usb())
                     .map(|m| mapped(m.matrix().iter().copied()));
+            } else if self.group == RouteId::A0 as usize {
+                let (vid, pid) = self.usb();
+                r.scale = halljoy_mapping::nuphy::fixed_travel_scale(vid, pid).map(u32::from);
             } else if self.group == RouteId::Tartarus as usize {
                 r.mapped = Some(20);
                 r.scale = Some(255);
@@ -97,13 +101,13 @@ pub(crate) struct Tester {
 
 impl Tester {
     pub(in crate::platform) fn prepare(&mut self) {
-        self.frames.clear();
         // Allocate before taking the mixer. Newly attached devices beyond
         // the current reservation appear on the next UI tick.
-        self.frames.reserve(self.needed.max(2));
+        self.frames.reserve(self.needed.max(2).saturating_sub(self.frames.len()));
     }
 
     pub(in crate::platform) fn capture(&mut self, mixer: &Mixer) {
+        self.frames.clear();
         let Some(d) = mixer.desktop.as_ref() else { return };
         self.needed = mixer.inputs.len();
         for (port, input) in &mixer.inputs {
@@ -159,6 +163,30 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     #[test]
+    fn tester_uses_only_fixed_a0_scales_and_never_legacy_presence_markers() {
+        for (pid, expected) in [
+            (0xfee0, Some(1600)), (0x6112, Some(800)), (0xfb3e, Some(400)), (0x6131, Some(341)),
+            (0x9054, None), (0xfb3a, None), (0xfb52, None), (0x6120, None), (0xffff, None),
+        ] {
+            let mut reader = Observation::open(RouteId::A0 as usize, "test", &PathBuf::from("a0"));
+            reader.usb = Some((0x19f5, pid));
+            reader.identify(1, false, None);
+            let reading = reader.activity.reading.get().unwrap();
+            assert_eq!(reading.scale, expected, "{pid:04x}");
+            assert_eq!(reading.mapped, None);
+        }
+    }
+    #[test]
+    fn tester_uses_negotiated_travel_even_for_identical_usb_ids() {
+        for full in [174, 235, 3200] {
+            let mut reader = Observation::open(RouteId::KeychronTravel as usize, "test", &PathBuf::from("travel"));
+            reader.usb = Some((0x3434, 0x0e40));
+            reader.identify(1, false, Some(full));
+            assert_eq!(reader.activity.reading.get().unwrap().scale, Some(u32::from(full)));
+        }
+    }
+
+    #[test]
     fn tester_distinguishes_real_source_ids_and_never_guesses_k4_scale_from_vid() {
         let catalog = Catalog { items: Vec::new(), warnings: Vec::new() };
         let mut a = [0.; KEY_COUNT];
@@ -172,7 +200,7 @@ mod tests {
             let port = PathBuf::from(id.to_string());
             let mut reader = Observation::open(RouteId::KeychronDepth as usize, "test", &port);
             reader.usb = Some((0x3434, 0x0e40));
-            reader.identify(id, hjo1);
+            reader.identify(id, hjo1, None);
             tester.frames.push(Frame { id, depths, assignments: (!hjo1).then(||
                 Arc::from([(4, 7), (4, 7), (8, 0), (12, 4)])), layout: None });
             let source = Source {

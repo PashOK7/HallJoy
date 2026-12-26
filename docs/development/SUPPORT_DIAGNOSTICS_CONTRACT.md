@@ -653,3 +653,21 @@ per-frame history is retained. The usual report triggers still apply.
   also mean the observation has no dedicated worker. Neither field measures
   CPU time. Separate maxima can occur at different times. Never add them
   together to estimate physical latency or the time a game sampled a stick.
+
+## Windows virtual controller startup, 2026-12-26
+
+`output.permissions vigem_present=1` means the bus interface was enumerated.
+`output.vigem_attach` gives the last completed creation attempt for each
+requested logical pad (1 through 4) in the process, even if its output
+child has exited. This is historical evidence, not a live connected count.
+It includes the last stage reached, success, Windows error (0 if unavailable)
+and Rust error kind. The timestamp is report time. A later retry replaces
+the previous result. No input, target serial, USB path or device name is
+added. The writer takes a nonblocking snapshot.
+
+The stages are ipc, enumerate, open, request, check_version, plug, wait_ready,
+neutral and neutral_after_ready_87. The last stage identifies the compatibility
+probe when WAIT_DEVICE_READY returned 87. Only success=1 shows a completed
+attach, including acceptance of a neutral report. Failed probes preserve the
+original error even if cleanup also fails. The output timing row remains
+specific to the live child.

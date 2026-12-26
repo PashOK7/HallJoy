@@ -346,12 +346,15 @@ fn desktop_and_editor() {
                 let window = &h.main.as_ref().unwrap().window;
                 let _ = window.request_inner_size(size);
                 let id = window.id();
-                h.app.tab = Tab::BASE[i % Tab::BASE.len()].0;
-                if i == 9 {
-                    h.app.edit = Some(LayoutEdit::new(h.app.layout, &h.app.catalog, false));
-                }
-                if i == 12 {
-                    h.app.edit = None;
+                {
+                    let mut app = h.app.borrow_mut();
+                    app.tab = Tab::BASE[i % Tab::BASE.len()].0;
+                    if i == 9 {
+                        app.edit = Some(LayoutEdit::new(app.layout, &app.catalog, false));
+                    }
+                    if i == 12 {
+                        app.edit = None;
+                    }
                 }
                 if i == 13 {
                     h.command(
@@ -401,7 +404,7 @@ fn desktop_and_editor() {
                         desc.Width >= client.last_size[0] && desc.Height >= client.last_size[1]
                     );
                 }
-                assert!(!h.app.key_regions.is_empty());
+                assert!(!h.app.borrow().key_regions.is_empty());
                 self.1 += 1;
             }
             events.exit();

@@ -18,7 +18,7 @@ fn dashed(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32, dash: f32) {
     ));
 }
 
-pub(super) fn backdrop(p: &egui::Painter, frame: Rect, graph: Rect, active: Rect) {
+pub(super) fn backdrop(p: &egui::Painter, frame: Rect, graph: Rect) {
     let pixel = 1. / p.ctx().pixels_per_point();
     p.rect_filled(frame, 0., Color32::from_gray(16));
     p.rect(
@@ -46,6 +46,9 @@ pub(super) fn backdrop(p: &egui::Painter, frame: Rect, graph: Rect, active: Rect
             1.,
         );
     }
+}
+
+pub(super) fn zones(p: &egui::Painter, graph: Rect, active: Rect) {
     for (a, b) in [
         (graph.min, pos(active.left(), graph.bottom())),
         (pos(active.right(), graph.top()), graph.max),
@@ -236,11 +239,9 @@ pub(super) fn curve(
         }),
     ));
 }
-pub(super) fn foreground(
+pub(super) fn live(
     p: &egui::Painter,
     g: Rect,
-    handles: [Pos2; 4],
-    curve: Definition,
     keyboard: bool,
     marker: Option<Pos2>,
     threshold: Option<f32>,
@@ -283,6 +284,15 @@ pub(super) fn foreground(
         );
         p.circle_filled(pt, 3.2 * px, Color32::WHITE);
     }
+}
+
+pub(super) fn handles(
+    p: &egui::Painter,
+    handles: [Pos2; 4],
+    curve: Definition,
+    keyboard: bool,
+) {
+    let px = 1. / p.ctx().pixels_per_point();
     let [r, g, b] = if keyboard {
         [226, 175, 92]
     } else {

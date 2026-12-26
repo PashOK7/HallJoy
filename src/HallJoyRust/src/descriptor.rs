@@ -71,12 +71,10 @@ impl Reports {
             (s.kind==Kind::Feature || s.id==0 && s.bits==512))
     }
 
-    #[cfg(target_os = "linux")]
     pub fn only_vendor_reports(&self) -> bool {
         !self.0.is_empty() && self.0.iter().all(|s| s.usage >> 16 >= 0xff00 && s.bits > 0)
     }
 
-    #[cfg(any(target_os = "android", test))]
     pub fn has_desktop_input(&self) -> bool {
         self.0.iter().any(|shape| matches!(shape.kind,Kind::Input)
             && matches!(shape.usage, 0x0001_0001 | 0x0001_0002 | 0x0001_0006 | 0x0001_0007))

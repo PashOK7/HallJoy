@@ -1,7 +1,6 @@
 //! Bind only explicitly configured shortcuts. No keyboard polling or key history.
-#[cfg(target_os = "linux")]
-#[path = "../../HallJoyLinux/src/desktop_portal.rs"]
-mod portal;
+#[path = "desktop_hotkeys.rs"]
+mod hotkeys;
 use super::*;
 use halljoy_mapping::settings_pages as settings;
 pub(in crate::desktop) struct ShortcutState {
@@ -22,12 +21,6 @@ fn block_key(action: &str) -> Option<(&'static str, &'static str, Tab)> {
     BLOCK.into_iter().find(|&(_, name, _)| name == action)
 }
 use std::collections::BTreeMap;
-#[cfg_attr(target_os = "linux", path = "../../HallJoyLinux/src/desktop_x11_shortcuts.rs")]
-#[cfg_attr(target_os = "macos", path = "../../HallJoyMac/src/shortcuts.rs")]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod native;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use native::Registered;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Bindings {
@@ -213,7 +206,7 @@ fn chord(key: egui::Key, mods: egui::Modifiers) -> Option<String> {
         text.push_str("Win+");
     }
     text.push_str(key.name());
-    parse(&text).map(|_| text)
+    settings::shortcut_code(&text).and_then(settings::shortcut_text)
 }
 // Distinct submitted actions, not raw input, cross the UI boundary.
 #[derive(Default)]
@@ -224,7 +217,6 @@ struct Hardware {
     modifiers: u8,
     enabled: bool,
     midi: bool,
-    #[cfg(windows)]
     installed: bool,
 }
 
@@ -244,8 +236,7 @@ impl App {
         let runtime = &mut self.automatic.shortcuts;
         if blocked || !ctx.input(|i| i.focused) { runtime.capture = None; }
         let current = &mut runtime.hardware;
-        #[cfg(windows)]
-        { current.installed = self.engine.global_commands(); }
+        current.installed = self.engine.global_commands();
         let enabled = !blocked && (!bindings.keys.is_empty() || runtime.capture.is_some());
         if !enabled && !current.enabled { return; }
         let midi = self.midi.is_some();
@@ -287,66 +278,42 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source { Keyboard = 1, Desktop = 2, Window = 4 }
+
 #[derive(Default)]
 pub(in crate::desktop) struct Runtime {
     pub(super) capture: Option<String>,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    registered: Option<Registered>,
-    #[cfg(target_os = "linux")]
-    portal: Option<portal::Portal>,
+    host: hotkeys::Registration,
     configured: Option<Bindings>,
     hardware: Hardware,
-    last: Option<(String, bool, Instant)>,
+    echoes: std::collections::VecDeque<(String, u8, Instant)>,
     pub(super) toast: Option<(Instant, String)>,
 }
 impl Runtime {
-    fn confirmed(&self, action: &str) -> Option<String> {
-        #[cfg(target_os = "linux")]
-        if let Some(portal) = &self.portal {
-            return portal.label(action);
-        }
-        let _ = action;
-        None
-    }
-
-    fn via_portal(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        if self.portal.is_some() {
-            return true;
-        }
-        false
-    }
-
-    fn poll(&self) -> Option<String> {
-        #[cfg(target_os = "linux")]
-        if let Some(portal) = &self.portal {
-            return portal.poll();
-        }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        { self.registered.as_ref().and_then(Registered::poll) }
-        #[cfg(any(windows, target_os = "android"))]
-        { None }
-    }
+    fn confirmed(&self, action: &str) -> Option<String> { self.host.confirmed(action) }
 
     fn global(&self, action: &str) -> bool {
-        #[cfg(windows)]
-        if self.hardware.installed && self.hardware.actions.iter().any(|a| a == action) { return true; }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if self.registered.as_ref().is_some_and(|r| r.active(action)) { return true; }
-        self.confirmed(action).is_some()
+        self.hardware.installed && self.hardware.actions.iter().any(|a| a == action)
+            || self.host.active(action)
     }
 
-    // Only coalesce two reports of the same chord from different sources,
-    // such as a portal activation and an egui key press in the focused app.
-    fn accept(&mut self, action: &str, global: bool, now: Instant) -> bool {
-        if self.last.as_ref().is_some_and(|(previous, origin, when)| {
-            previous == action && *origin != global
-                && now.saturating_duration_since(*when) < Duration::from_millis(210)
-        }) {
-            self.last = None;
+    // One press can appear as travel, a shortcut activation and a window
+    // event. Pair each source once, even if several presses arrive in a burst.
+    // Never debounce repeated edges from the same source.
+    fn accept(&mut self, action: &str, origin: Source, now: Instant) -> bool {
+        let bit = origin as u8;
+        while self.echoes.front().is_some_and(|(_, _, when)|
+            now.saturating_duration_since(*when) >= Duration::from_millis(210)) {
+            self.echoes.pop_front();
+        }
+        if let Some((_, seen, _)) = self.echoes.iter_mut()
+            .find(|(previous, seen, _)| previous == action && *seen & bit == 0) {
+            *seen |= bit;
             return false;
         }
-        self.last = Some((action.to_owned(), global, now));
+        if self.echoes.len() == 32 { self.echoes.pop_front(); }
+        self.echoes.push_back((action.to_owned(), bit, now));
         true
     }
 }
@@ -357,34 +324,19 @@ impl App {
         let runtime = &mut self.automatic.shortcuts;
         if runtime.capture.is_some() {
             // Let the editor see previously registered chords too.
-            if !runtime.via_portal() && runtime.configured.take().is_some() {
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
-                if let Some(keys) = &mut runtime.registered { keys.apply(&Bindings::default()); }
+            if !runtime.host.via_portal() && runtime.configured.take().is_some() {
+                runtime.host.apply(&Bindings::default(), ctx);
             }
-            runtime.last = None;
+            runtime.echoes.clear();
         } else if runtime.configured.as_ref() != Some(bindings) {
-            #[cfg(target_os = "linux")]
-            if crate::native_wayland() {
-                runtime.registered = None;
-                runtime.portal = (!bindings.keys.is_empty())
-                    .then(|| portal::Portal::open(bindings, ctx)).flatten();
-            }
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            if !crate::native_wayland() {
-                #[cfg(target_os = "linux")]
-                { runtime.portal = None; }
-                if runtime.registered.is_none() && !bindings.keys.is_empty() {
-                    runtime.registered = Registered::new(ctx);
-                }
-                if let Some(keys) = &mut runtime.registered { keys.apply(bindings); }
-            }
-            runtime.last = None;
+            runtime.host.apply(bindings, ctx);
+            runtime.echoes.clear();
             runtime.configured = Some(bindings.clone());
         }
         use halljoy_mapping::input_shortcuts::Command;
         let hardware = self.engine.pop_command();
         if hardware.is_some() { ctx.request_repaint(); }
-        let global = if hardware.is_none() { runtime.poll() } else { None };
+        let global = if hardware.is_none() { runtime.host.poll() } else { None };
         let from_global = global.is_some();
         if from_global {
             // A burst may have queued multiple activations in one frame.
@@ -494,7 +446,6 @@ impl App {
             if let Some(Command::Run(index)) = hardware {
                 return runtime.hardware.actions.get(index).cloned();
             }
-            #[cfg(windows)]
             if self.engine.global_commands() { return None; }
             let key = local?;
             if let Some((action, _)) = bindings
@@ -509,7 +460,10 @@ impl App {
         let Some(action) = action else { return };
         if !bindings.active(&action) || bindings.conflict(&action) { return; }
         if self.live.paused && !matches!(action.as_str(), "Toggle" | "Resume") { return; }
-        if !runtime.accept(&action, from_global, Instant::now()) { return; }
+        let source = if from_global { Source::Desktop }
+            else if matches!(hardware, Some(Command::Run(_))) { Source::Keyboard }
+            else { Source::Window };
+        if !runtime.accept(&action, source, Instant::now()) { return; }
         match action.as_str() {
             "Toggle" => self.engine.set_paused(!self.live.paused),
             "Pause" => self.engine.set_paused(true),
@@ -536,7 +490,7 @@ impl App {
                 if let Some(profile) = selected {
                     let result = self.activate(profile);
                     if result.is_ok() {
-                        self.automatic.manual()
+                        self.automatic.manual_shortcut()
                     }
                     self.result(result);
                 }
@@ -556,7 +510,7 @@ impl App {
         };
         let clear_label = if waiting { tr("Cancel") } else { tr("Clear") };
         let feedback = if waiting {
-            Some(tr(if cfg!(windows) { "Press keys... (Esc cancels)" } else { "Ctrl / Alt + key, F1–F24 · Esc" }))
+            Some(tr("Press keys... (Esc cancels)"))
         } else if has_binding && !self.automatic.shortcuts.global(action) {
             Some(tr("Shortcut active only in HallJoy"))
         } else {
@@ -760,13 +714,25 @@ mod tests {
     fn fast_commands_remain_distinct_and_only_cross_source_echoes_are_ignored() {
         let mut keys = Runtime::default();
         let now = Instant::now();
-        assert!(keys.accept("Pause", true, now));
-        assert!(keys.accept("Resume", true, now));
-        assert!(keys.accept("Toggle", false, now));
-        assert!(!keys.accept("Toggle", true, now));
-        assert!(keys.accept("Toggle", false, now));
-        assert!(keys.accept("Toggle", false, now));
-        assert!(keys.accept("Toggle", true, now + Duration::from_millis(400)));
+        assert!(keys.accept("Pause", Source::Desktop, now));
+        assert!(keys.accept("Resume", Source::Desktop, now));
+        assert!(keys.accept("Toggle", Source::Window, now));
+        assert!(!keys.accept("Toggle", Source::Desktop, now));
+        assert!(keys.accept("Toggle", Source::Window, now));
+        assert!(keys.accept("Toggle", Source::Window, now));
+        let now = now + Duration::from_millis(400);
+        assert!(keys.accept("Toggle", Source::Desktop, now));
+        for _ in 0..2 {
+            assert!(keys.accept("Next", Source::Keyboard, now));
+        }
+        for origin in [Source::Desktop, Source::Window] {
+            for _ in 0..2 {
+                assert!(!keys.accept("Next", origin, now));
+            }
+        }
+        assert!(keys.accept("Next", Source::Desktop, now));
+        assert!(!keys.accept("Next", Source::Keyboard, now + Duration::from_millis(209)));
+        assert!(keys.accept("Next", Source::Window, now + Duration::from_millis(210)));
     }
 
     #[test]

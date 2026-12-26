@@ -10,7 +10,10 @@ fn combine(a: f32, b: f32) -> f32 {
 
 pub fn merge_depths<'a>(inputs: impl IntoIterator<Item = &'a Depths>) -> Option<Depths> {
     let mut inputs = inputs.into_iter();
-    let mut result = inputs.next()?.map(|d| combine(0., d));
+    let mut result = *inputs.next()?;
+    for depth in &mut result {
+        *depth = combine(0., *depth);
+    }
     for input in inputs {
         for (maximum, &depth) in result.iter_mut().zip(input) {
             *maximum = combine(*maximum, depth);

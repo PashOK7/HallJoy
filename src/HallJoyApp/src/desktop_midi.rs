@@ -250,6 +250,28 @@ fn clipped_end(x: [u32; 2], y: [u32; 2], axis: u32) -> Option<(f32, f32)> {
     Some((last as f32 / axis as f32, (level / 1000.) as f32))
 }
 
+// Match the original upper start and lower release handles even when
+// both thresholds fall on the same display pixel.
+fn start_handle(bar: Rect, pointer: egui::Pos2, attack: u32, release: u32, scale: f32) -> bool {
+    let pixel = |v: f32| (v * scale).round() as i32;
+    let dist = |v: u32| pixel(pointer.x).abs_diff(pixel(bar.left() + bar.width() * v as f32 / 1000.));
+    let (a, b) = (dist(attack), dist(release));
+    a < b || (a == b && pointer.y < bar.center().y)
+}
+
+fn nearest_point(pointer: egui::Pos2, selected: usize, points: impl Iterator<Item = egui::Pos2>) -> Option<usize> {
+    let mut best = 12. * 12.;
+    let mut closest = None;
+    for (i, point) in points.enumerate() {
+        let distance = pointer.distance_sq(point);
+        if distance < best || (distance == best && i == selected) {
+            closest = Some(i);
+            best = distance;
+        }
+    }
+    closest
+}
+
 fn field_help(index: usize) -> &'static str {
     if index == 2 { "Enter an axis limit greater than zero." }
     else { "Enter a value within the neighbouring points." }
@@ -582,24 +604,31 @@ impl App {
                     violet,
                     Stroke::new(1., Color32::BLACK),
                 );
-                let hit = ui
-                    .interact(
-                        Rect::from_center_size(at, Vec2::splat(18.)),
-                        ui.id().with(("velocity", i)),
-                        Sense::click_and_drag(),
-                    )
-                    .on_hover_cursor(CursorIcon::Move);
-                if hit.clicked() || hit.dragged() {
+            }
+            // One target avoids widget ordering deciding which nearby point wins.
+            let origin = ui.input(|input| input.pointer.press_origin().or(input.pointer.hover_pos()));
+            let near = origin.and_then(|pointer| nearest_point(pointer, self.midi_point,
+                (0..5).take_while(|&i| xs[i] <= axis_ticks).map(point)));
+            let hit = ui.interact(graph.expand(12.), ui.id().with("velocity-points"), Sense::click_and_drag());
+            if let Some(i) = near {
+                hit.clone().on_hover_cursor(CursorIcon::Move);
+                if hit.clicked() || hit.drag_started() {
                     self.midi_point = i;
                 }
-                if hit.drag_started() {
+            }
+            let handle = ui.id().with("velocity-target");
+            if hit.drag_started() {
+                ui.data_mut(|d| d.insert_temp(handle, near));
+                if let Some(i) = near {
                     let id = ui.id().with(("velocity-origin", i));
-                    let origin = ui.input(|input| input.pointer.press_origin()).unwrap_or(at);
-                    ui.data_mut(|d| d.insert_temp(id, (xs[i], ys[i], origin)));
+                    ui.data_mut(|d| d.insert_temp(id, (xs[i], ys[i], origin.unwrap_or_else(|| point(i)))));
                 }
-                if hit.dragged() || hit.drag_stopped() {
-                    drag = hit.interact_pointer_pos()
-                }
+            }
+            if (hit.dragged() || hit.drag_stopped())
+                && let Some(i) = ui.data(|d| d.get_temp::<Option<usize>>(handle)).flatten()
+            {
+                self.midi_point = i;
+                drag = hit.interact_pointer_pos();
             }
             let i = self.midi_point;
             let min = if i == 0 { 0 } else { xs[i - 1] + 1 };
@@ -786,7 +815,7 @@ impl App {
             let bar = widgets::row(ui, 28.).shrink2(Vec2::new(4., 0.));
             let id = ui.id().with("midi-travel");
             let hit = ui
-                .interact(bar.expand(6.), id, Sense::click_and_drag())
+                .interact(bar.expand2(Vec2::new(12., 14.)), id, Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::ResizeHorizontal);
             if let Some(cursor) = hit.interact_pointer_pos() {
                 let to_tick = |x: f32| {
@@ -795,8 +824,9 @@ impl App {
                         .clamp(0., 1000.) as u32
                 };
                 let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(cursor);
+                let scale = ui.ctx().pixels_per_point();
                 let start = ui.data_mut(|d| {
-                    *d.get_temp_mut_or_insert_with(id, || to_tick(origin.x) * 2 >= attack + release)
+                    *d.get_temp_mut_or_insert_with(id, || start_handle(bar, origin, attack, release, scale))
                 });
                 (attack, release) =
                     move_threshold(start, to_tick(cursor.x), attack, release, noise, legacy);
@@ -811,52 +841,39 @@ impl App {
                 0,
                 violet.gamma_multiply(0.41),
             );
-            for (v, color) in [(release, ACCENT), (attack, violet)] {
+            for (v, color, y) in [(release, ACCENT, bar.bottom() + 4.), (attack, violet, bar.top() - 4.)] {
                 let x = bar.left() + bar.width() * v as f32 / 1000.;
                 p.line_segment(
-                    [pos(x, bar.top()), pos(x, bar.bottom())],
+                    [pos(x, bar.top() - 6.), pos(x, bar.bottom() + 6.)],
                     Stroke::new(2., color),
                 );
-                p.circle_filled(pos(x, bar.center().y), 5., color);
+                p.circle_filled(pos(x, y), 5., color);
             }
             ui.add_space(12.);
-            let text = tr("Start {0}, stop {1}, deepest bound key {2}")
-                .replace("{0}", &format!("{:.1}%", attack as f32 / 10.))
-                .replace("{1}", &format!("{:.1}%", release as f32 / 10.))
+            // The two editable percentages share a translated line. Keep the
+            // actual depth read-only and preserve placeholder order in every locale.
+            let caption = tr("Start {0}, stop {1}, deepest bound key {2}")
                 .replace("{2}", &format!("{:.1}%", depth * 100.));
-            let line = widgets::row(ui, 22.);
-            paint_caption(ui.painter(), line, &text, 14., widgets::MUTED, LEFT_CAPTION);
-            let exact = ui
-                .interact(line, id.with("exact"), Sense::click())
-                .on_hover_cursor(CursorIcon::Text);
-            egui::Popup::menu(&exact).width(206.).show(|ui| {
-                let start = halljoy_midi_limits_v1(0, attack, release, noise, legacy.into());
-                let stop = halljoy_midi_limits_v1(1, attack, release, noise, legacy.into());
-                for (j, (label, v, lo, hi)) in [
-                    (tr("Start"), attack, start.min, start.max),
-                    (tr("End"), release, stop.min, stop.max),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let r = widgets::row(ui, 28.);
-                    widgets::caption(ui, r, label);
-                    let f = Rect::from_min_size(r.max - Vec2::new(96., 28.), Vec2::new(96., 28.));
-                    if let Some(value) = fields::edit_number(
-                        ui,
-                        &mut self.typing,
-                        f,
-                        id.with(j),
-                        v as i32,
-                        lo as i32..=hi as i32,
-                        1,
-                        "%",
-                    ) {
-                        (attack, release) =
-                            move_threshold(j == 0, value as u32, attack, release, noise, legacy);
-                        ui.close();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                let mut tail = caption.as_str();
+                while let Some(offset) = tail.find('{') {
+                    let (prefix, rest) = tail.split_at(offset);
+                    if !prefix.is_empty() { widgets::ink_label(ui, prefix, widgets::MUTED); }
+                    let j = if rest.starts_with("{0}") { 0 } else if rest.starts_with("{1}") { 1 } else { tail = rest; break; };
+                    let v = if j == 0 { attack } else { release };
+                    let limits = halljoy_midi_limits_v1(j, attack, release, noise, legacy.into());
+                    let value = format!("{:.1}%", v as f32 / 10.);
+                    let width = widgets::measure(ui, &value).max(44.) + 4.;
+                    let (_, rect) = ui.allocate_space(Vec2::new(width, 24.));
+                    if let Some(next) = fields::caption_number(ui, &mut self.typing, rect, id.with(j),
+                        &value, v as i32, limits.min as i32..=limits.max as i32, 1)
+                    {
+                        (attack, release) = move_threshold(j == 0, next as u32, attack, release, noise, legacy);
                     }
+                    tail = &rest[3..];
                 }
+                if !tail.is_empty() { widgets::ink_label(ui, tail, widgets::MUTED); }
             });
             ui.add_space(8.);
             let filter_max = halljoy_midi_limits_v1(2, attack, release, noise, legacy.into()).max as i32;
@@ -893,30 +910,12 @@ impl App {
                 noise as i32,
             );
             let caption = Rect::from_min_size(track_area.min, Vec2::new(track_area.width(), 23.));
-            widgets::caption(
-                ui,
-                caption,
-                &tr("Motion filter: {0}").replace("{0}", &format!("{:.1}%", noise as f32 / 10.)),
-            );
-            let exact = ui
-                .interact(caption, id.with("filter-edit"), Sense::click())
-                .on_hover_cursor(CursorIcon::Text);
-            egui::Popup::menu(&exact).width(98.).show(|ui| {
-                let r = widgets::row(ui, 28.);
-                if let Some(n) = fields::edit_number(
-                    ui,
-                    &mut self.typing,
-                    r,
-                    id.with("filter-number"),
-                    noise as i32,
-                    0..=filter_max,
-                    1,
-                    "%",
-                ) {
-                    noise = n as u32;
-                    ui.close();
-                }
-            });
+            let label = tr("Motion filter: {0}").replace("{0}", &format!("{:.1}%", noise as f32 / 10.));
+            if let Some(n) = fields::caption_number(ui, &mut self.typing, caption, id.with("filter-number"),
+                &label, noise as i32, 0..=filter_max, 1)
+            {
+                noise = n as u32;
+            }
             if (attack, release, noise) != original {
                 for (key, value) in [
                     ("AttackMilli", attack),
@@ -963,6 +962,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nearby_points_prefer_distance_then_current_selection() {
+        let nearest = |x, selected| nearest_point(egui::pos2(x, 0.), selected,
+            [0., 4., 8.].into_iter().map(|x| egui::pos2(x, 0.)));
+        assert_eq!(nearest(1., 2), Some(0));
+        assert_eq!(nearest(2., 1), Some(1));
+        assert_eq!(nearest(2., 0), Some(0));
+        assert_eq!(nearest(21., 0), None);
+    }
+
+    #[test]
+    fn both_travel_handles_are_reachable_at_one_pixel() {
+        let bar = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(100., 28.));
+        for dpi in [1., 1.25, 1.5, 2.] {
+            assert!(start_handle(bar, egui::pos2(20., -4.), 201, 200, dpi));
+            assert!(!start_handle(bar, egui::pos2(20., 32.), 201, 200, dpi));
+            assert!(start_handle(bar, egui::pos2(49., 32.), 500, 200, dpi));
+            assert!(!start_handle(bar, egui::pos2(21., -4.), 500, 200, dpi));
+        }
+    }
+
     #[test]
     fn travel_markers_cannot_cross_the_filter_gap() {
         assert_eq!(move_threshold(true, 0, 200, 50, 2, false), (53, 50));

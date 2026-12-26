@@ -449,6 +449,9 @@ pub struct GamepadProfile {
     wheel_routes: [u64; 2],
     paired_wheel: [u8; MAX_PADS],
     pads: Vec<Configuration>,
+    // Compiled alongside the masks. An unassigned button has no threshold,
+    // overrides or state to advance for any keyboard or mouse event.
+    bound_buttons: [u16; MAX_PADS],
     keys: Vec<(usize, KeyCurve)>,
     thresholds: Depths,
     overrides: BTreeMap<(usize, usize, usize), KeyCurve>,
@@ -499,12 +502,15 @@ impl GamepadProfile {
         let mut thresholds =
             [normalize(settings.number("Input", "ButtonPressThreshold", 100)?); KEY_COUNT];
         let mut bound = [false; KEY_COUNT];
-        for pad in &pads {
+        const { assert!(BUTTON_COUNT <= u16::BITS as usize); }
+        let mut bound_buttons = [0u16; MAX_PADS];
+        for (index, pad) in pads.iter().enumerate() {
             for &key in pad.sides.iter().flatten().filter(|&&key| key != 0) {
                 bound[crate::side_hid(key) as usize] = true;
             }
-            for mask in &pad.button_masks {
+            for (button, mask) in pad.button_masks.iter().enumerate() {
                 for (offset, mut chunk) in mask.iter().copied().enumerate() {
+                    if chunk != 0 { bound_buttons[index] |= 1 << button; }
                     while chunk != 0 {
                         let key = offset * 64 + chunk.trailing_zeros() as usize;
                         bound[key] = true;
@@ -574,6 +580,7 @@ impl GamepadProfile {
             wheel_routes,
             paired_wheel,
             pads,
+            bound_buttons,
             keys,
             thresholds,
             overrides: read_overrides(&settings, &separate_curves)?,
@@ -665,6 +672,7 @@ impl GamepadProfile {
                 },
                 &self.thresholds,
                 motion.as_ref().filter(|_| pad == 0),
+                self.bound_buttons[pad],
             );
         }
         frames
@@ -696,6 +704,27 @@ mod tests {
         let movement = compile(format!("[Pad1_Axes]\nLX_Minus={WHEEL_UP}\nLX_Plus={WHEEL_DOWN}"));
         let reversed = compile(format!("[Pad1_Axes]\nLX_Minus={WHEEL_DOWN}\nLX_Plus={WHEEL_UP}"));
         assert!(!movement.same_wheel_routes(&reversed));
+    }
+
+    #[test]
+    fn compiled_button_set_preserves_each_pad_and_nonzero_mask_words() {
+        let mut ini = String::from("[Main]\nVirtualGamepads=4\n[Pad1_Buttons]\n");
+        for (i, name) in BUTTONS.iter().enumerate() {
+            ini.push_str(&format!("{name}={}\n", i + 4));
+        }
+        ini.push_str("[Pad2_Buttons]\nDpadRight=200\n[Pad4_Buttons]\nA=4,200\n");
+        let mut profile = GamepadProfile::from_ini(ini.as_bytes(),None).unwrap();
+        let mut levels = [0.; KEY_COUNT];
+        for i in 0..BUTTON_COUNT {
+            levels[i + 4] = 1.;
+            let result = profile.frames(Some(&levels));
+            assert_eq!(result.map(|f| f.buttons), [1 << i, 0, 0, u64::from(i == 0)]);
+            levels[i + 4] = 0.;
+        }
+        levels[200] = 1.;
+        assert_eq!(profile.frames(Some(&levels)).map(|f| f.buttons), [0, 1 << 14, 0, 1]);
+        levels[200] = 0.;
+        assert_eq!(profile.frames(Some(&levels)), std::array::from_fn(|_| Frame::default()));
     }
 
     #[test]

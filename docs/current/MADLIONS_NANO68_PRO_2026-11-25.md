@@ -555,8 +555,9 @@ equivalent stack-level access conflict. The local reports identify
 neither a process nor its intent. To identify the holder, inspect
 successful opens on the exact vendor collection as well as HallJoy's
 failed open, with Process Monitor collection started during boot if
-necessary. Experimental status remains appropriate while the access
-conflict is unresolved.
+necessary. The November 29 follow-up did not identify a holder or
+confirm a fix after reboot. The December 5 support decision below
+supersedes the provisional Experimental assessment.
 
 ### Supported scope, 2026-12-05
 

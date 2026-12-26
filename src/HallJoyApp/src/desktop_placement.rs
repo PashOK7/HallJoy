@@ -3,8 +3,8 @@
 use super::{ProfileDocument, Store, egui};
 use halljoy_mapping::window_placement::{DEFAULT, Rect, scale};
 use std::io;
-#[cfg(windows)]
-use crate::os::desktop::work_areas;
+#[path = "desktop_screen.rs"]
+mod screen;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placement {
@@ -63,14 +63,8 @@ impl Placement {
         Rect {
             w: scale(self.rect.w, self.dpi, dpi),
             h: scale(self.rect.h, self.dpi, dpi),
-            #[cfg(target_os = "macos")]
-            x: screen_coordinate(self.rect.x, self.dpi, dpi),
-            #[cfg(target_os = "macos")]
-            y: screen_coordinate(self.rect.y, self.dpi, dpi),
-            #[cfg(not(target_os = "macos"))]
-            x: self.rect.x,
-            #[cfg(not(target_os = "macos"))]
-            y: self.rect.y,
+            x: screen::coordinate(self.rect.x, self.dpi, dpi),
+            y: screen::coordinate(self.rect.y, self.dpi, dpi),
         }
         .fit(&[limits])
     }
@@ -80,27 +74,15 @@ impl Placement {
             .with_min_inner_size([400., 345.])
             .with_maximized(self.maximized);
         let mut r = self.rect;
-        #[cfg(any(target_os = "linux", windows))]
         let mut dpi = self.dpi;
-        #[cfg(target_os = "macos")]
-        let dpi = self.dpi;
         if self.positioned
             && !crate::native_wayland()
-            && let Some(areas) = work_areas(dpi)
+            && let Some(areas) = screen::work_areas(dpi)
             && !areas.is_empty()
         {
             let fit = r.fit(&areas);
             if let Some(area) = areas.into_iter().find(|a| a.intersection(fit) == Some(fit)) {
-                #[cfg(target_os = "linux")]
-                if let Some(factor) = std::env::var("WINIT_X11_SCALE_FACTOR")
-                    .ok()
-                    .and_then(|v| v.parse::<f32>().ok())
-                    .filter(|f| (0.5..=8.0).contains(f))
-                {
-                    dpi = (factor * 96.).round() as i32;
-                }
-                #[cfg(windows)]
-                if let Some(value) = crate::os::desktop::dpi(area) { dpi = value; }
+                dpi = screen::dpi(area, dpi);
                 r = self.restore_rect(area, dpi, (0, 0));
                 if !self.maximized {
                     self.restore = Some((area, dpi));
@@ -151,13 +133,7 @@ impl Placement {
                         ((outer.width() * px).round() as i32 - w).max(0),
                         ((outer.height() * px).round() as i32 - h).max(0),
                     );
-                    #[cfg(target_os = "macos")]
-                    let area = Rect {
-                        x: screen_coordinate(area.x, guess, dpi),
-                        y: screen_coordinate(area.y, guess, dpi),
-                        w: screen_coordinate(area.w, guess, dpi),
-                        h: screen_coordinate(area.h, guess, dpi),
-                    };
+                    let area = screen::rescale(area, guess, dpi);
                     let target = self.restore_rect(area, dpi, frame);
                     // Do not repeatedly fight a tiling window manager or a user
                     // moving the window. Only correct our own startup estimate.
@@ -185,13 +161,17 @@ impl Placement {
         }
     }
 
-    pub(super) fn save(self, store: &Store) -> io::Result<()> {
+    pub(super) fn save(self, store: &Store, last_layout: Option<&str>) -> io::Result<()> {
         if store.read_only() || store.root.join(".factory-reset").try_exists()? {
             return Ok(());
         }
         let mut doc = store.read("Default")?;
+        let layout = last_layout.filter(|name| doc.get("KeyboardLayout", "LastAutomaticPreset") != Some(*name));
+        if let Some(name) = layout {
+            doc.set("KeyboardLayout", "LastAutomaticPreset", name);
+        }
         if Self::read(&doc) == self {
-            return Ok(());
+            return if layout.is_some() { store.save("Default", &doc) } else { Ok(()) };
         }
         let r = self.rect;
         for (key, n) in [
@@ -209,103 +189,6 @@ impl Placement {
         }
         store.save("Default", &doc)
     }
-}
-
-// Cocoa reports a single logical desktop in points, including monitors
-// left of or above the primary. Keep signs and zero when switching scale.
-#[cfg(any(test, target_os = "macos"))]
-fn screen_coordinate(value: i32, from: i32, to: i32) -> i32 {
-    (f64::from(value) * f64::from(to) / f64::from(from)).round() as i32
-}
-#[test]
-fn signed_screen_positions_preserve_cocoa_points() {
-    assert_eq!(screen_coordinate(-1300, 96, 192), -2600);
-    assert_eq!(screen_coordinate(0, 96, 192), 0);
-    assert_eq!(screen_coordinate(-400, 192, 96), -200);
-    assert_eq!(screen_coordinate(14520, 96, 192), 29040);
-}
-
-#[cfg(target_os = "macos")]
-fn work_areas(dpi: i32) -> Option<Vec<Rect>> {
-    let screens = objc2_app_kit::NSScreen::screens(objc2::MainThreadMarker::new()?);
-    let primary_top = screens.firstObject()?.frame().size.height;
-    let px = |pt: f64| (pt * f64::from(dpi) / 96.).round() as i32;
-    Some((0..screens.count()).map(|i| {
-        let r = screens.objectAtIndex(i).visibleFrame();
-        Rect {
-            x: px(r.origin.x),
-            y: px(primary_top - r.origin.y - r.size.height),
-            w: px(r.size.width),
-            h: px(r.size.height),
-        }
-    }).collect())
-}
-
-// Read the X11 monitor list once at restore time. Never use a stale monitor
-// position if a connection to the window manager cannot be established.
-#[cfg(target_os = "linux")]
-fn work_areas(_dpi: i32) -> Option<Vec<Rect>> {
-    use x11rb::{
-        connection::Connection,
-        protocol::{
-            randr::ConnectionExt as _,
-            xproto::{AtomEnum, ConnectionExt as _},
-        },
-    };
-    let (conn, index) = x11rb::connect(None).ok()?;
-    let screen = &conn.setup().roots[index];
-    let root = screen.root;
-    let prop = |name: &[u8], start: u32, count: u32| -> Option<Vec<u32>> {
-        let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
-        if atom == 0 {
-            return None;
-        }
-        let result = conn
-            .get_property(false, root, atom, AtomEnum::CARDINAL, start, count)
-            .ok()?
-            .reply()
-            .ok()?;
-        let values: Vec<_> = result.value32()?.collect();
-        (values.len() == count as usize).then_some(values)
-    };
-    let desktop = prop(b"_NET_CURRENT_DESKTOP", 0, 1)
-        .map(|p| p[0])
-        .unwrap_or(0);
-    let work = prop(b"_NET_WORKAREA", desktop.checked_mul(4)?, 4)
-        .map(|p| Rect {
-            x: p[0] as i32,
-            y: p[1] as i32,
-            w: p[2] as i32,
-            h: p[3] as i32,
-        })
-        .filter(|r| r.w > 0 && r.h > 0);
-    let mut areas = Vec::new();
-    if let Some(reply) = conn
-        .randr_get_monitors(root, true)
-        .ok()
-        .and_then(|r| r.reply().ok())
-    {
-        for m in reply.monitors {
-            let bounds = Rect {
-                x: m.x.into(),
-                y: m.y.into(),
-                w: m.width.into(),
-                h: m.height.into(),
-            };
-            if bounds.w > 0 && bounds.h > 0 {
-                areas.push(work.and_then(|w| w.intersection(bounds)).unwrap_or(bounds));
-            }
-        }
-    }
-    if areas.is_empty() {
-        areas.push(work.unwrap_or(Rect {
-            x: 0,
-            y: 0,
-            w: screen.width_in_pixels.into(),
-            h: screen.height_in_pixels.into(),
-        }));
-    }
-    Some(areas)
 }
 
 #[test]
@@ -343,7 +226,7 @@ fn normal_window_survives_maximize_minimize_and_profile_switch() {
             h: 610
         }
     );
-    result.save(&store).unwrap();
+    result.save(&store, None).unwrap();
     let saved = store.read("Default").unwrap();
     assert_eq!(Placement::read(&saved), result);
     assert_eq!(saved.get("Window", "Language"), Some("ru"));

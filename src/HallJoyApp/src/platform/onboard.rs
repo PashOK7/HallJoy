@@ -6,8 +6,7 @@ use halljoy_mapping::keychron_depth::{
     onboard::{Channel, Committed, Session as Lease},
 };
 pub(super) use halljoy_mapping::keychron_depth::onboard::Firmware;
-#[cfg(target_os = "linux")]
-use std::fs;
+use super::host::pad_attached;
 use std::path::Path;
 
 #[derive(Default)]
@@ -37,7 +36,7 @@ pub struct Indicator {
 // Enabling the firmware lease changes the USB descriptor. A saved choice
 // from another OS must never request that change on a host which cannot
 // verify the resulting controller. Keep the saved choice intact on disk.
-const CAN_VERIFY_XINPUT: bool = cfg!(any(target_os = "linux", windows));
+use super::host::CAN_VERIFY_XINPUT;
 
 impl Mode {
     pub fn new(requested: bool) -> Self {
@@ -154,38 +153,7 @@ fn serial(path: &Path) -> Option<String> {
     let s = super::hid_host::attribute(path.join("serial")).ok()?;
     crate::descriptor::is_hjo_serial(&s).then(|| s.trim().to_owned())
 }
-// Do not hand over the lease without a proven native game-controller endpoint.
-#[cfg(any(target_os = "macos", target_os = "android"))]
-fn pad_attached(_: &Path) -> bool { false }
-
-#[cfg(windows)]
-fn pad_attached(path: &Path) -> bool { super::hid_host::xinput(path) }
-
-#[cfg(target_os = "linux")]
-fn pad_attached(path: &Path) -> bool {
-    // An exposed vendor collection does not prove that the kernel accepted XInput.
-    fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .any(|iface| {
-            hidraw::hex(&iface.join("bInterfaceClass")) == Some(0xff)
-                && hidraw::hex(&iface.join("bInterfaceSubClass")) == Some(0x5d)
-                && hidraw::hex(&iface.join("bInterfaceProtocol")) == Some(1)
-                && fs::read_dir(iface.join("input"))
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .any(|dev| {
-                        fs::read_dir(dev.path())
-                            .into_iter()
-                            .flatten()
-                            .flatten()
-                            .any(|e| e.file_name().as_encoded_bytes().starts_with(b"event"))
-                    })
-        })
-}
+// The OS must confirm the native game-controller endpoint before handover.
 type Port = hidraw::KeychronTransport<fn() -> bool>;
 fn never_cancel_io() -> bool {
     false
@@ -455,7 +423,7 @@ fn stream(
                 if !m.onboard.confirmed && have_pad && let Some(state) = &mut m.desktop { state.invalidate(); }
                 m.onboard.confirmed = have_pad;
                 m.onboard.pad = pad.clone();
-                return m.acquired(&port.root, &depths, acquired);
+                return m.acquired(&port.root, &depths, acquired, false);
             }
             Ok(None)
         })?;
@@ -634,37 +602,6 @@ mod tests {
         assert!(mode.proofs.is_empty() && mode.firmware.is_none());
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn require_xinput_interface_and_event_on_that_interface() {
-        let path = std::env::temp_dir().join(format!(
-            "halljoy-pad-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&path).unwrap();
-        let iface = path.join("1-4:1.2");
-        fs::create_dir(&iface).unwrap();
-        let a = iface.join("bInterfaceClass");
-        let b = iface.join("bInterfaceSubClass");
-        let c = iface.join("bInterfaceProtocol");
-        for (attr, v) in [(&a, "ff"), (&b, "5d"), (&c, "01")] {
-            fs::File::create_new(attr)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, v.as_bytes()))
-                .unwrap();
-        }
-        let wrong = path.join("1-4:1.3/input/input2/event1");
-        fs::create_dir_all(&wrong).unwrap();
-        assert!(!pad_attached(&path));
-        fs::create_dir_all(iface.join("input/input3/event5")).unwrap();
-        assert!(pad_attached(&path));
-        fs::remove_file(b).unwrap();
-        assert!(!pad_attached(&path));
-        fs::remove_dir_all(path).unwrap();
-    }
     #[test]
     fn native_report_preserves_signed_axes_and_all_buttons() {
         let mut p = [0; 20];

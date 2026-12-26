@@ -118,6 +118,24 @@ with GDI+ requests the same installed family. Key legends and model identities
 are not translated. Native font tests exercise 96/144/192 DPI, cache reuse,
 family selection, line metrics and sample glyph coverage when the family exists.
 
+## Testing invitation for connected keyboards
+
+When the current session has live travel data and the only advisory is
+ordinary hardware review, show "Help test your keyboard". The message
+describes the incoming travel and suggests binding a key to a gamepad
+control, pressing it, opening the log and sharing HallJoy.log on Discord
+with feedback on input latency and how reliably presses register. Use the exact localized Open log caption in each translation.
+HallJoy does not send files automatically. All nine languages use the same presentation
+decision in [support_advisory.rs](../../src/HallJoyRust/src/support_advisory.rs).
+Model identification alone is insufficient. Preserve separate connection
+errors, unlisted protocols, firmware limitations and model-specific instructions.
+There is no change to admission, status or the existing dismissal timer.
+
+Maintain the same nine fields in the [Rust catalog](../../src/HallJoyRust/catalog/ui_catalog.rs)
+and native translation source. The Rust table is sorted by English lookup key.
+The regression test uses TAC75 HE RongYuan board 2782 and covers all nine
+locales, a missing travel snapshot, multiple keyboards and specific notices.
+
 ## Dismissing the keyboard community banner
 
 An informational keyboard/testing invitation exposes a close button to the right

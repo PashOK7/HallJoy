@@ -62,6 +62,16 @@ fn packed(address: usize, velocity: u8) -> u32 {
 }
 
 impl Delivery {
+    pub fn annotate(&self, meter: &mut Meter) {
+        meter.output = self.stats;
+        let count = meter.notes.visible().len();
+        for row in &mut meter.notes.rows[..count] {
+            let address = row.address as usize;
+            row.sent = self.sent.get(address / 64)
+                .is_some_and(|bits| bits & (1u64 << (address % 64)) != 0) as u8;
+        }
+    }
+
     pub fn accepted(&mut self, msg: u32) {
         self.stats.messages += 1;
         let address = ((msg & 15) as usize) * 128 + ((msg >> 8) as usize & 127);
@@ -312,13 +322,17 @@ impl Player {
     }
 
     pub fn snapshot(&self, output: &Delivery) -> Meter {
+        let mut meter = self.generated();
+        output.annotate(&mut meter);
+        meter
+    }
+
+    pub fn generated(&self) -> Meter {
         let mut meter = self.meter;
-        meter.output = output.stats;
         (meter.capacity_loss, meter.invalid) = self.voices.counters();
         for &address in &self.touched {
             let note = self.voices.note(address);
-            let sent = output.sent[address / 64] & (1u64 << (address % 64)) != 0;
-            meter.notes.push(address as u16, note.velocity, note.pressure, sent);
+            meter.notes.push(address as u16, note.velocity, note.pressure, false);
         }
         meter
     }

@@ -150,15 +150,12 @@ impl RongYuanDevice {
                 pair.alternate.push(candidate.clone());
             }
         }
+        #[cfg(feature = "desktop")]
+        super::diagnostics::rongyuan_inventory(keyboards.iter().map(|((_, id), pair)| {
+            (*id, pair.controls.len(), pair.stream.len())
+        }));
         let mut devices = Vec::new();
         for ((usb, id), pair) in keyboards {
-            #[cfg(feature = "desktop")]
-            if id == (0x3151, 0x5026) {
-                super::diagnostics::wireless(rongyuan::receiver::Progress::Discovery {
-                    vid: id.0, pid: id.1, mi02_ffff_0002_controls: pair.controls.len(),
-                    interrupts: pair.stream.len(),
-                });
-            }
             let [control] = pair.controls.as_slice() else {
                 continue;
             };
@@ -197,10 +194,19 @@ impl RongYuanDevice {
         use super::hid_host::lock_input;
         #[cfg(not(target_os="android"))]
         let lock_input=lock;
+        let report = |_stage: &'static str| move |_e: &io::Error| {
+            #[cfg(feature = "desktop")]
+            if matches!(self.id, (0x38ee, 1) | (0x3151, 0x502d)) {
+                super::diagnostics::wired(self.id, rongyuan::WiredEvent::OpenFailed {
+                    stage: _stage, kind: _e.kind(),
+                });
+            }
+        };
         let (control,input)=rongyuan::open_pair(&cancelled,
             ||self.control.open(self.id,true,|bytes|reports(bytes).is_some_and(|d|
-                d.rongyuan_control(require_ffff)&&(!same||accepts(&d).is_some()))),
-            lock,
+                d.rongyuan_control(require_ffff)&&(!same||accepts(&d).is_some())))
+                .inspect_err(report("open_control")),
+            |file| lock(file).inspect_err(report("claim_control")),
             |control|self.input.map(|node|if same{
                 control.try_clone()
             }else{
@@ -208,8 +214,8 @@ impl RongYuanDevice {
                 // to acquire the cooperating per-service lease.
                 node.open(self.id,cfg!(target_os="macos"),|bytes|
                     reports(bytes).is_some_and(|d|accepts(&d).is_some()))
-            }).transpose(),
-            |input|if same{Ok(())}else{lock_input(input)})
+            }).transpose().inspect_err(report("open_input")),
+            |input|if same{Ok(())}else{lock_input(input).inspect_err(report("claim_input"))})
             .inspect_err(|_e|{
                 #[cfg(feature="desktop")]
                 if rongyuan::busy(_e){super::diagnostics::rongyuan_busy(self.id,_e);}
@@ -323,6 +329,10 @@ fn depth_worker_reports_a_control_error_and_joins() -> io::Result<()> {
 }
 
 impl<C: Fn() -> bool> rongyuan::Transport for RongYuan<C> {
+    fn wired(&mut self, _event: rongyuan::WiredEvent) {
+        #[cfg(feature = "desktop")]
+        super::diagnostics::wired((self.wire.vendor, self.wire.product), _event);
+    }
     fn wireless(&mut self,_event:rongyuan::receiver::Progress){
         #[cfg(feature="desktop")]
         super::diagnostics::wireless(_event);
@@ -428,6 +438,7 @@ pub struct PassiveDevice {
 
 pub struct PassiveKeyboard {
     file: File,
+    repair: Option<(super::otiim::Recovery, Candidate, u16)>,
     id: (u16, u16),
     reports: Vec<(Passive, InputReport)>,
     buffer: [u8; 4097],
@@ -534,6 +545,8 @@ impl PassiveDevice {
         })?;
         Ok(PassiveKeyboard {
             file,
+            repair: halljoy_mapping::nuphy::otiim_layout(self.id.0, self.id.1)
+                .map(|_| (super::otiim::Recovery::new(Instant::now()), self.node, self.revision)),
             id: self.id,
             reports: self.reports,
             buffer: [0; 4097],
@@ -543,9 +556,14 @@ impl PassiveDevice {
 }
 
 impl PassiveKeyboard {
-    pub fn read(&mut self) -> io::Result<Option<halljoy_mapping::Depths>> {
+    pub fn read(&mut self, cancelled: &impl Fn() -> bool) -> io::Result<Option<halljoy_mapping::Depths>> {
         match ready(&self.file, READ_SLICE_MS) {
-            Ok(false) => return Ok(None),
+            Ok(false) => {
+                if let Some((repair, node, revision)) = &mut self.repair {
+                    repair.service(node, self.id, *revision, cancelled);
+                }
+                return Ok(None);
+            }
             Ok(true) => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(None),
             Err(e) => return Err(e),
@@ -582,94 +600,19 @@ impl PassiveKeyboard {
                 halljoy_mapping::razer::decode_depth(self.id.0, self.id.1, &self.buffer[..size])
             }
             Passive::Tartarus => halljoy_mapping::razer::tartarus_snapshot(&self.buffer[..size]),
-            Passive::A0 => halljoy_mapping::nuphy::apply_passive(
-                self.id.0,self.id.1,&self.buffer[..size],&mut self.depth
-            ).then(||self.depth),
+            Passive::A0 => {
+                let packet = &self.buffer[..size];
+                let travel = halljoy_mapping::nuphy::apply_passive(self.id.0, self.id.1, packet, &mut self.depth);
+                if let Some((repair, ..)) = &mut self.repair {
+                    if travel { repair.travel(); } else { repair.observe(packet, Instant::now()); }
+                }
+                travel.then_some(self.depth)
+            }
         })
     }
 }
 
-#[cfg(not(target_os = "linux"))]
 pub(super) use super::hid_host::DigitalScans;
-
-#[cfg(target_os = "linux")]
-pub(super) struct DigitalScans {
-    #[cfg(feature = "desktop")]
-    physical: Option<std::sync::Arc<super::filter::Physical>>,
-    device: evdev::Device,
-    keys: std::collections::BTreeMap<evdev::KeyCode, (usize, bool)>,
-    scan: Option<usize>,
-}
-
-#[cfg(target_os = "linux")]
-impl DigitalScans {
-    pub(super) fn open(usb: &Path) -> Vec<Self> {
-        Self::checked(usb).unwrap_or_default()
-    }
-
-    fn checked(usb: &Path) -> io::Result<Vec<Self>> {
-        super::vendor::digital_keyboards(usb)?
-            .into_iter()
-            .map(|device| {
-                device.set_nonblocking(true)?;
-                Ok(Self {
-                    #[cfg(feature = "desktop")]
-                    physical: super::filter::Physical::for_device(&device).ok(),
-                    device, keys: Default::default(), scan: None
-                })
-            })
-            .collect()
-    }
-
-    pub(super) fn released(&self) -> io::Result<bool> {
-        super::hid_host::has_keys_down(&self.device).map(|down| !down)
-    }
-
-    fn collect(&mut self, down: &mut [bool; KEY_COUNT]) {
-        let _ = self.collect_checked(down);
-    }
-
-    pub(super) fn collect_checked(&mut self, down: &mut [bool; KEY_COUNT]) -> io::Result<()> {
-        use evdev::{EventSummary, MiscCode};
-        match self.device.fetch_events() {
-            Ok(events) => {
-                for event in events {
-                    match EventSummary::from(event) {
-                        EventSummary::Misc(_, MiscCode::MSC_SCAN, scan) => {
-                            self.scan = ((scan >> 16) == 7).then_some((scan & 0xff) as usize);
-                        }
-                        EventSummary::Key(_, code, value) => {
-                            let scan = self.scan.take();
-                            if let Some(hid) = scan {
-                                self.keys.insert(code, (hid, value != 0));
-                            } else if let Some((_, pressed)) = self.keys.get_mut(&code) {
-                                *pressed = value != 0;
-                            }
-                        }
-                        EventSummary::Synchronization(..) => self.scan = None,
-                        _ => {}
-                    }
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(error) => {
-                self.keys.clear();
-                self.scan = None;
-                return Err(error);
-            }
-        }
-        #[cfg(feature = "desktop")]
-        if self.physical.as_ref().is_some_and(|shared| shared.merge(down)) {
-            self.keys.clear();
-            self.scan = None;
-            return Ok(());
-        }
-        for &(hid, pressed) in self.keys.values() {
-            down[hid] |= pressed;
-        }
-        Ok(())
-    }
-}
 
 pub struct KeychronTransport<C> {
     file: File,
@@ -765,7 +708,7 @@ impl RawTravelDevice {
     pub fn drive(
         self,
         cancelled: impl Fn() -> bool,
-        on_stock: impl FnMut(bool),
+        on_stock: impl FnMut(bool, u16),
         update: impl FnMut(&Depths) -> io::Result<()>,
     ) -> io::Result<()> {
         if cancelled() {
@@ -784,7 +727,7 @@ impl RawTravelDevice {
             since: Instant::now(),
         };
         match self.route {
-            RawTravel::Keychron(model) => keychron_hid::drive_observed(&mut transport, model, on_stock, update),
+            RawTravel::Keychron(model) => keychron_hid::drive_measured(&mut transport, model, on_stock, update),
             RawTravel::Neo65(matrix) => neo65_hid::drive(&mut transport, matrix, update),
         }
     }
@@ -843,12 +786,12 @@ impl<C: Fn() -> bool> KeychronTransport<C> {
     pub fn drive_k4_fallback(
         &mut self,
         usb: &Path,
-        on_stock: impl FnMut(bool),
+        on_stock: impl FnMut(bool, u16),
         update: impl FnMut(&Depths) -> io::Result<()>,
     ) -> io::Result<()> {
         self.digital = DigitalScans::open(usb);
         let model = keychron_hid::model((VID, PID)).expect("K4 HE in Keychron catalog");
-        keychron_hid::drive_observed(self, model, on_stock, update)
+        keychron_hid::drive_measured(self, model, on_stock, update)
     }
 
     fn read_report(&mut self, deadline: Instant) -> Option<Packet> {

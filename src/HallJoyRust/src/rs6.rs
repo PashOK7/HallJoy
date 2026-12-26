@@ -1,18 +1,18 @@
-//! Wired ATK RS6 V2 only, after the normal scale and matrix proof.
-//! A transaction carries four consecutive physical positions, never arbitrary HIDs.
+//! Wired ATK RS6 V2 and RS8 Air, after the normal scale and matrix proof.
+//! A transaction carries up to four consecutive physical positions, never arbitrary HIDs.
 use crate::hex80::{Reading, halljoy_hex80_chunk};
 use std::io;
 use std::time::Duration;
 
-const GROUPS: usize = 20;
+const MAX_GROUPS: usize = 26;
 const WAIT: Duration = Duration::from_millis(30);
-const ALL: u32 = (1 << GROUPS) - 1;
+
 const TRIAL: usize = 3;
 
-pub(crate) trait Link {
+pub(crate) trait Link<const N: usize> {
     fn now(&self) -> Duration;
     fn cancelled(&self) -> bool;
-    fn priorities(&mut self, keys: &mut [u8; 80]);
+    fn priorities(&mut self, keys: &mut [u8; N]);
     fn send(&mut self, offset: u8) -> io::Result<()>;
     fn receive(&mut self, wait: Duration, packet: &mut [u8; 4096]) -> io::Result<usize>;
     fn publish(
@@ -40,12 +40,12 @@ struct Schedule {
 }
 
 impl Schedule {
-    // All digital bindings keep a slot per 20 requests. Spend at most half
+    // All digital bindings keep a slot per batch. Spend at most half
     // of the unbound slots on extra reads of complete axis/trigger groups.
     // The background cursor survives both batch boundaries and profile edits.
-    fn plan(&mut self, keys: &[u8; 80]) -> ([u8; GROUPS], usize) {
+    fn plan<const GROUPS: usize>(&mut self, keys: &[u8]) -> ([u8; GROUPS], usize) {
         let classes: [u8; GROUPS] =
-            std::array::from_fn(|i| *keys[i * 4..i * 4 + 4].iter().max().unwrap());
+            std::array::from_fn(|i| *keys[i * 4..keys.len().min(i * 4 + 4)].iter().max().unwrap());
         let hot = classes.iter().filter(|&&c| c == 2).count();
         let spare = classes.iter().filter(|&&c| c == 0).count();
         let repeats = if hot == 0 { 1 } else { 1 + spare / (2 * hot) };
@@ -97,22 +97,22 @@ struct Progress {
     failures: usize,
     resume: usize,
     tracked: u32,
-    last: [Option<Duration>; GROUPS],
+    last: [Option<Duration>; MAX_GROUPS],
     sum: Duration,
     maximum: Duration,
     intervals: u32,
 }
 
 impl Progress {
-    fn track(&mut self, keys: &[u8; 80]) {
+    fn track(&mut self, keys: &[u8]) {
         let mut mask = 0;
-        for (i, group) in keys.chunks_exact(4).enumerate() {
+        for (i, group) in keys.chunks(4).enumerate() {
             if group.contains(&2) {
                 mask |= 1 << i;
             }
         }
         if mask == 0 {
-            mask = ALL;
+            mask = (1 << keys.len().div_ceil(4)) - 1;
         }
         if mask != self.tracked {
             self.last.fill(None);
@@ -135,7 +135,7 @@ impl Progress {
         }
     }
 
-    fn report(&mut self, io: &mut impl Link) {
+    fn report<const N: usize>(&mut self, io: &mut impl Link<N>) {
         if self.intervals != 0 {
             io.event(PERIOD_US, micros(self.sum / self.intervals));
             io.event(MAX_GAP_US, micros(self.maximum));
@@ -148,8 +148,8 @@ impl Progress {
 
 // End each batch with no outstanding requests. A late reply cannot be
 // distinguished from a new read of the same address by a sequence number.
-fn batch(
-    io: &mut impl Link,
+fn batch<const N: usize, const GROUPS: usize>(
+    io: &mut impl Link<N>,
     plan: &[u8; GROUPS],
     width: usize,
     maximum: u16,
@@ -195,7 +195,7 @@ fn batch(
         if n == 0 || now > deadline {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        if n < 28 || n > packet.len() || !packet.starts_with(&[2, 0x96, 0x1c]) {
+        if n < 8 || n > packet.len() || !packet.starts_with(&[2, 0x96, 0x1c]) {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let Some(place) = pending
@@ -205,6 +205,15 @@ fn batch(
             return Err(io::ErrorKind::InvalidData.into());
         };
         let request = place.take().unwrap();
+        let count = (N - usize::from(request.offset)).min(4) as u8;
+        // ATK Hub requests four even at offset 100. Accept either a
+        // complete four-record packet or an explicitly shortened final
+        // block. Validate framing before excluding unused padding, whose
+        // values are undefined and must never reject the two real keys.
+        if count < 4 && packet[7] == 4 {
+            if n < 28 { return Err(io::ErrorKind::InvalidData.into()); }
+            packet[7] = count;
+        }
         let mut values = [Reading::default(); 4];
         // SAFETY: n is bounded above by the live array length.
         if !unsafe {
@@ -212,7 +221,7 @@ fn batch(
                 packet.as_ptr(),
                 n,
                 request.offset.into(),
-                4,
+                count,
                 maximum,
                 zone,
                 &mut values,
@@ -227,16 +236,28 @@ fn batch(
             request.offset,
             &values,
             now.saturating_sub(request.start),
-            progress.seen == ALL,
+            progress.seen == (1 << GROUPS) - 1,
         )?;
-        if progress.seen == ALL {
+        if progress.seen == (1 << GROUPS) - 1 {
             progress.seen = 0;
         }
     }
     Ok(())
 }
 
-pub(crate) fn run(io: &mut impl Link, maximum: u16, zone: u16) -> io::Result<()> {
+pub(crate) fn run(io: &mut impl Link<80>, maximum: u16, zone: u16) -> io::Result<()> {
+    poll::<80, 20>(io, maximum, zone)
+}
+
+#[cfg(feature = "portable-hid-catalog")]
+pub(crate) fn run_rs8(io: &mut impl Link<102>, maximum: u16, zone: u16) -> io::Result<()> {
+    poll::<102, 26>(io, maximum, zone)
+}
+
+fn poll<const N: usize, const GROUPS: usize>(
+    io: &mut impl Link<N>, maximum: u16, zone: u16,
+) -> io::Result<()> {
+    const { assert!(GROUPS == N.div_ceil(4) && GROUPS <= MAX_GROUPS); }
     let mut schedule = Schedule::default();
     let mut progress = Progress::default();
     let mut width = 1usize;
@@ -245,13 +266,13 @@ pub(crate) fn run(io: &mut impl Link, maximum: u16, zone: u16) -> io::Result<()>
     let mut phase = 0;
     let mut previous = 0;
     let mut rounds = 0u32;
-    let mut keys = [0; 80];
+    let mut keys = [0; N];
     let mut next_log = Duration::ZERO;
     while !io.cancelled() {
         if phase == TRIAL * 2 {
             io.priorities(&mut keys);
         }
-        let (mut plan, repeats) = schedule.plan(&keys);
+        let (mut plan, repeats) = schedule.plan::<GROUPS>(&keys);
         if progress.failures > 0 {
             // Recover on a uniform pass starting after the last attempted address.
             // A persistently bad group must not starve the rest of the matrix.
@@ -371,7 +392,7 @@ mod windows {
         event: extern "C" fn(u32, u32),
     }
 
-    impl Link for Host {
+    impl Link<80> for Host {
         fn now(&self) -> Duration {
             Duration::from_micros((self.now)())
         }
@@ -431,7 +452,7 @@ mod tests {
         let mut ages = [0; 20];
         let mut counts = [0; 20];
         for i in 0..17 {
-            let (plan, r) = schedule.plan(&keys);
+            let (plan, r) = schedule.plan::<20>(&keys);
             assert_eq!(r, 5);
             for (j, &off) in plan.iter().enumerate() {
                 if j % 4 < 2 {
@@ -455,10 +476,10 @@ mod tests {
             );
         }
         keys.fill(2);
-        assert_eq!(schedule.plan(&keys).0, std::array::from_fn(|i| 4 * i as u8));
+        assert_eq!(schedule.plan::<20>(&keys).0, std::array::from_fn(|i| 4 * i as u8));
         keys.fill(0);
         keys[79] = 2;
-        assert_eq!(schedule.plan(&keys).0[0], 76);
+        assert_eq!(schedule.plan::<20>(&keys).0[0], 76);
     }
 
     #[test]
@@ -475,7 +496,7 @@ mod tests {
                 let mut s = Schedule::default();
                 let mut seen = 0;
                 for _ in 0..2 {
-                    let (plan, _) = s.plan(&keys);
+                    let (plan, _) = s.plan::<20>(&keys);
                     for offset in plan {
                         assert!(offset < 80 && offset % 4 == 0);
                         seen |= 1 << (offset / 4);
@@ -484,7 +505,33 @@ mod tests {
                         assert!(plan.contains(&(g as u8 * 4)));
                     }
                 }
-                assert_eq!(seen, ALL);
+                assert_eq!(seen, (1 << 20) - 1);
+            }
+        }
+    }
+
+    #[test]
+    fn rs8_tail_and_full_matrix_coverage() {
+        for axes in 0..=26 {
+            for buttons in 0..=26 - axes {
+                let mut keys = [0; 102];
+                for g in 0..axes + buttons {
+                    keys[101 - g * 4] = if g < axes { 2 } else { 1 };
+                }
+                let mut schedule = Schedule::default();
+                let mut seen = 0u32;
+                for _ in 0..2 {
+                    let (plan, repeats) = schedule.plan::<26>(&keys);
+                    for offset in plan {
+                        assert!(offset <= 100 && offset % 4 == 0);
+                        seen |= 1 << (offset / 4);
+                    }
+                    for g in 0..axes + buttons {
+                        assert_eq!(plan.iter().filter(|&&off| off == 100 - 4 * g as u8).count(),
+                            if g < axes { repeats } else { 1 });
+                    }
+                }
+                assert_eq!(seen, (1 << 26) - 1);
             }
         }
     }
@@ -502,7 +549,7 @@ mod tests {
         wrong: bool,
         silent: bool,
     }
-    impl Link for Fake {
+    impl Link<80> for Fake {
         fn now(&self) -> Duration {
             self.clock
         }

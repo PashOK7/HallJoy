@@ -35,7 +35,7 @@ fn combined_relay(engine: &mut Engine, settings: &[u8]) -> io::Result<()> {
     doc.set("Input", "BlockBoundKeys", 1);
     let policy = |doc: &ProfileDocument| {
         let config = doc.configurations().unwrap().into_iter().next().unwrap();
-        filter::Policy::from_profile(doc, &[ActionIndex::new(&config)], None, [true;3])
+        filter::Plan::from_profile(doc, &[ActionIndex::new(&config)], None, [true;3])
     };
     // First, check keyboard-only filtering with both mouse tools off.
     engine.set_mouse_settings(MouseSettings { visible: false, ..Default::default() })?;
@@ -67,7 +67,7 @@ fn combined_relay(engine: &mut Engine, settings: &[u8]) -> io::Result<()> {
             let with_mouse = GamepadProfile::from_ini(&doc.bundle().unwrap(),None).unwrap();
             engine.replace_profile(with_mouse, true)?;
             let p = policy(&doc);
-            assert_eq!(p.mouse, 2);
+            assert_eq!(filter::first_slot_mouse(&p), 2);
             engine.set_filter(p, false)?;
             // Cross a real focus boundary and wait for the physical grab
             // before sending a report. A stale copy must not eat the release.

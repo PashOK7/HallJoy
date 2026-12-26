@@ -296,11 +296,15 @@ events. HallJoy generated XUSB reports that reached both limits of LX and LY,
 both trigger maxima, button presses and neutral. Windows enumerated the Xbox 360
 controller at `045E:028E`, and the tester reported that Steam recognized it.
 
-The web tester did not detect a controller according to the tester. Its browser
-and site are unknown. The trace captures HallJoy's generated report before
-transport to the virtual controller, so receipt of changing reports in Windows
-or a game remains to be confirmed. The Windows controller properties test
-(`joy.cpl`) can check that directly. For the website, activate its tab and
+The trace captures HallJoy's generated reports before transport to the virtual
+controller. In the November 29 follow-up, the tester confirmed working input
+in Steam Big Picture and F1 2012. Forza Horizon 6 reportedly did not detect the
+controller even with Block Bound Keys enabled and both apps elevated. The
+cause remains unknown. This does not change the wired keyboard support scope.
+
+The tester also reported a detection issue on an unspecified website and
+browser. Windows controller properties (`joy.cpl`) can independently verify
+the virtual controller output. For the website, activate its tab and
 press a bound gamepad button to satisfy the
 [Gamepad API gesture requirement](https://www.w3.org/TR/gamepad/#dom-navigator-getgamepads).
 

@@ -24,6 +24,146 @@ claimed. Both routes use the same read-only decoder and ship distinct presets.
 Keep unrelated Redragon models and USB update identifiers outside this change.
 The following sections preserve the original implementation history.
 
+## Vendor settings follow-up, 2026-12-19, reviewed 2026-12-26
+
+The same tester reported loss of detection after remapping in the vendor
+utility and recovery after resetting its settings. The affected Windows
+1.6.19.1 session at 2026-12-19T14:19:02Z is 41798 bytes, SHA-256
+acee6fe87618d7ef4a721611e24cc37386d36cf777c56ffe0bcc6acd77bce5f4.
+
+Both inventories found 19F5:FB3A and MI_01. HallJoy accepted the collection
+and mapped 87 keys. Both December logs show the same initial stage 4 timeout.
+Only the December 17 log records first travel. On December 19 the last
+snapshot at +1016 ms shows present_not_connected, running, zero updates
+and zero failures. The engine began stopping at +6891 ms and the session
+ended at +7391 ms. The axis and trigger bindings were empty. This log
+cannot establish that keys moved during capture or distinguish missing
+travel packets from unrecognized traffic. The reset outcome is self-reported.
+
+The 1.7.1 Rust reader still listens for passive A0 travel on this interface.
+Its tests cover both layouts, simultaneous input and releases. Reproduction
+with a changed hardware profile remains open. Compare a working profile
+and a single vendor remap with the utility closed, reconnecting in each case.
+Check the unchanged key and the remapped key separately and save Open log
+before exiting. Preserve the original settings.
+
+Main!A693:C693 retained Redragon / Otiim Magnetic K729RGB-M / Supported,
+strict ONE_OF_LIST validation and green base and effective B/C colors
+(#A8DDB5). That review did not change the Sheet or runtime. The report concerns ANSI only.
+
+## Automatic profile repair in the local test build, 2026-12-26
+
+The owner authorized only the travel-report flag on the K729RGB-M. Normal travel
+is passive. The reader can restore a missing reporting flag automatically.
+This does not update firmware. The original ANSI report does not
+contain settings bytes. A cleared flag explains the symptoms but has not
+been demonstrated on that unit.
+
+### What the vendor files show
+
+Offsets below refer to the driver and firmware hashes in Evidence. The
+vendor service still offered ET-7452-UK 103. The K729RGB-M version file
+advertised 100 but firmware-100.zip returned HTTP 404. ET-7452/version
+also returned 404. The exact ANSI firmware remains unavailable.
+
+- In Redragon Driver 1.0.0.3, RVAs 0x2DD85 and 0x2DDEF read and prepare
+  profile settings. At 0x2E0EA–0x2E19F the driver derives bit 3 of byte 7
+  from its travel test tab (index 7) or calibration state. It queues
+  updates on tab transitions (0x40B40, 0x40C03) and displays A0 in that
+  tab (0x35B09). Saving settings outside that view can clear this bit.
+- In the ABNT2 v103 image the active 32-byte record is loaded at 0x3804.
+  At file offset 0x491E the firmware checks RAM 0x200052AF for mask 08
+  before scanning travel changes. The A0 path at 0x4982/0x470A uses the
+  factory wire table. Remapping a digital key need not change its A0 code.
+  Do not use A8/A9 calibration as a streaming shortcut. The path at
+  0x5034 can skip normal processing until 0x5320.
+- Command 04 at 0x1616 reads identity at 0x20000. The first six bytes in
+  this image are F5 19 52 FB 03 01. The driver's slot lookup at 0x35063
+  expects a first byte below 4. F5 cannot identify a profile. Do not
+  fall back to slot zero. Command 05 at 0x15E8 reads 0x20100 + offset.
+  Slots are 64 bytes apart. Only the first three slots are populated in
+  this image. An empty fourth slot must fail validation.
+- Command 06 at 0x15E2 calls 0xEB0. It accepts a bounded byte range,
+  reloads the active record at 0xEFC and checks a boot flag in slot zero
+  at 0xF3C. The flash routines at 0x919E, 0x934C and 0x9208–0x9268 can
+  erase and rewrite a 256-byte page for one byte. Power loss during a
+  write could affect other settings. Keep the keyboard connected.
+
+### Automatic recovery contract, 2026-12-26
+
+This supersedes the manual profile chooser in the earlier local build.
+The owner wants no user intervention and allows only the analog flag.
+There is no selection UI, profile change, reset, calibration or updater.
+
+- The driver at 0x35063 asks for 16 bytes with 04. On the v103 image
+  this also sets gp-0x6F8, scheduling a settings save at 0x9734–0x9754.
+  The independent project's [current_profile](https://github.com/FelipeRDEV/redragon-magnetic-keyboard-driver-UI/blob/1a57efe79c2368b870e113263c9c95e2839e82b7/redragon_protocol.py)
+  reports identity in place of a slot on FB52 1.07 and defaults to zero.
+  HallJoy sends no 04 and never substitutes zero for invalid metadata.
+- At 0x1E86–0x1EFC the firmware assigns both the RAM selection (gp-0x7AC)
+  and its mirror (gp-0x6F4), queues persistence and prepares an A1 event.
+  A1/A2 builders at 0x48A6 and 0x48E2 copy the mirror to bytes 2 and 10
+  and clear bytes 11–14. Asynchronous events are separate from AA replies.
+  The firmware can defer a four-byte save to 0x20CB0 until keys are quiet
+  (0x9666, 0x973C–0x9754). The F1 reader at 0x1368–0x139E adds the
+  16-bit offset to 0x208B0. The fixed 8-byte read at offset 0x0400 maps
+  to file offset 0x1BCB0. The stock record is 00 04 AA BB A2 A2 A2 A2.
+  A saved record may have a slot in 0–3, zeroes at 1 and 3, and a
+  settings byte at 2. Require the four trailing A2 bytes in both cases.
+- Boot initializes RAM to zero (0x3AE4) and loads the profile indexed by
+  gp-0x7AC at 0x3804. A nonzero stored slot alone could be stale after
+  power loss. Require a matching live notification for it. If HallJoy
+  starts after such a selection, automatic recovery may remain pending
+  until another notification. An observed different slot always vetoes
+  the write. A pending change between the last check and the write cannot
+  be excluded completely because there is no atomic compare-and-set.
+- The passive reader always starts independently. A real A0 sample cancels
+  pending work. An idle reader checks once after a 450 ms settling period.
+  A profile notification or a 32-byte vendor save schedules a fresh check.
+  A one-byte echo does not trigger a loop. The per-reader state coalesces
+  changes, waits at least three seconds after a verified save and only
+  backs off and retries transient failures before the write (four retries).
+  Windows excludes other writers, Linux flock is advisory. No loop on an
+  unknown selector or inactive profile. A verified flag is not input proof.
+- Require an exact wired FB3A or FB52 on 19F5, MI_01, a dedicated
+  unnumbered 64-byte 01:00 duplex interface and USB revision 0100–01FE
+  for repair. Other versions keep normal passive input. Check framing,
+  echoed offset and length, checksums, marker AA BB, normal byte 50 and
+  the slot-zero boot guard. Read the selected 32-byte settings twice and
+  the selector again. Skip an already enabled flag. Send one 06 of length
+  one to 64 * slot + 7 with old | 08. Check ACK and read back 32 bytes.
+  Missing or ambiguous confirmation blocks all saves on this reader.
+  Open log records `otiim.repair` with structural evidence only.
+
+Static inspection and offline fixtures do not establish physical firmware
+behavior. In the pinned image a simulated change of each of the three
+populated records changes 06 to 0E and flips one bit of the 256-byte page.
+The fourth record is empty and rejected. The exact ANSI selector format,
+firmware persistence, ordinary typing and simultaneous vendor access still
+need hardware verification. The support status and layout scope are unchanged.
+
+### Automatic recovery verification, 2026-12-26
+
+Local Windows 1.7.1.0 SHA-256 c6451dc7565936cd3015ff6aa7f1157d93e094bbef999e23fc3ca909a31dbed6.
+Native checks passed. 486 core and 198 Windows tests passed, with 2 and
+8 ignored respectively. All 55 Rust image checks and 54 tester delivery
+cases passed. The Otiim receipt includes automatic_layout=1, profile_flag=1,
+multikey=1, release=1, cleanup=1 and hardware_opened=0. The selector
+fixture covers 16 cases per slot per USB identity plus target refusals.
+Verified 87 ANSI and 89 ABNT2 catalog entries. Manual prompts are absent
+from the installed test image. No publication or hardware test.
+
+### Earlier manual test build, superseded 2026-12-26
+
+1.7.1.0 SHA-256 e2138e28845f6be7f42e7b91253ad472877551dc65f470f34dd907b4313cd9e7.
+Native checks passed. Rust passed 486 core and 198 Windows tests with
+2 and 8 ignored respectively. All 55 image checks passed. The 54-case
+delivery report includes redragon-otiim, 4 input scenarios, 9 negatives,
+automatic_layout=1, profile_flag=1 and hardware_opened=0. The profile
+fixture exercises 12 cases per slot per USB identity plus target refusals.
+The image catalog contains 87 ANSI and 89 ABNT2 positions. No physical
+write, firmware update or release publication was performed.
+
 ## Promotion and build verification, 2026-12-17
 
 After layout and detection checks, Main!B691:C691 retained Redragon

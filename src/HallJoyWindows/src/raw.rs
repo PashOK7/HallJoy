@@ -61,9 +61,11 @@ impl Sink {
         let n=unsafe{GetRegisteredRawInputDevices(list.as_mut_ptr(),&mut size,size_of::<RAWINPUTDEVICE>() as u32)};
         list.get(..n as usize).is_some_and(|all|all.iter().any(|r|r.usUsagePage==1 && r.usUsage==self.usage as u16 && r.hwndTarget==self.window))
     }
-    pub(crate) fn maintain(&self)->io::Result<()>{
-        // A UI event loop started after the engine can change registration.
-        if self.owns(){Ok(())}else{self.register()}
+    // True means registration was restored after a possible gap in delivery.
+    pub(crate) fn maintain(&self)->io::Result<bool>{
+        if self.owns(){return Ok(false);}
+        self.register()?;
+        Ok(true)
     }
     pub(crate) fn drain(&self,mut on:impl FnMut(Input)){
         drain(|msg|{

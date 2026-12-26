@@ -1,9 +1,9 @@
 //! Native monitor geometry and system resource locations. No application
 //! state, page construction or drawing belongs to this module.
-use std::{io,path::{Path,PathBuf},ptr};
+use std::{io,path::PathBuf,ptr};
 use halljoy_mapping::window_placement::Rect;
 use windows_sys::Win32::{Foundation::RECT,Graphics::Gdi::*,Globalization::*,System::SystemInformation::GetWindowsDirectoryW,
-    UI::{HiDpi::*,Shell::ShellExecuteW,WindowsAndMessaging::SW_SHOWNORMAL}};
+    UI::HiDpi::*};
 
 pub(crate) fn preferred_language()->String{
     let mut name=[0u16;85];
@@ -51,19 +51,6 @@ pub(crate) fn dpi(area:Rect)->Option<i32>{
     let (mut x,mut y)=(0,0);
     if !m.is_null() && unsafe{GetDpiForMonitor(m,MDT_EFFECTIVE_DPI,&mut x,&mut y)}==0 && (48..=768).contains(&x){Some(x as i32)}else{None}
 }
-pub(crate) fn open_file(path:&Path)->io::Result<()>{
-    if !path.exists(){return Err(io::ErrorKind::NotFound.into());}
-    let path=super::wide(std::path::absolute(path)?)?;
-    // Shell extensions may block; delegate activation to a fresh STA.
-    std::thread::Builder::new().name("open document".into()).spawn(move||unsafe{
-        use windows_sys::Win32::System::Com::*;
-        let hr=CoInitializeEx(ptr::null(),COINIT_APARTMENTTHREADED as u32);
-        ShellExecuteW(ptr::null_mut(),windows_sys::core::w!("open"),path.as_ptr(),ptr::null(),ptr::null(),SW_SHOWNORMAL);
-        if hr>=0{CoUninitialize();}
-    })?;
-    Ok(())
-}
-
 pub(crate) fn random(bytes:&mut [u8])->io::Result<()>{
     use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom,BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     let len=bytes.len().try_into().map_err(|_|io::ErrorKind::InvalidInput)?;

@@ -7,7 +7,6 @@ use halljoy_mapping::overlay_palette::editor::Field;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Command { Undo, Redo, Cut, Copy, Paste, All }
 
-#[cfg(windows)]
 fn key(key: Key) -> Event {
     Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
 }
@@ -77,10 +76,7 @@ pub(super) fn show(reply: &mut egui::Response, text: &mut String) {
         let undoer = state.undoer();
         let current = (cursor, text.clone());
         let selection = !cursor.is_empty();
-        #[cfg(windows)]
-        let paste = crate::os::actions::can_paste();
-        #[cfg(not(windows))]
-        let paste = true;
+        let paste = links::can_paste();
         for (command, label, keys, enabled) in [
             (Command::Undo, "Undo", "Ctrl+Z", undoer.has_undo(&current)),
             (Command::Redo, "Redo", "Ctrl+Y", undoer.has_redo(&current)),
@@ -106,12 +102,23 @@ pub(super) fn show(reply: &mut egui::Response, text: &mut String) {
     }
 }
 
+fn draft_error(field: Field, paste: bool) -> &'static str {
+    if paste {
+        "Paste a port number or a six-digit HEX color."
+    } else {
+        match field {
+            Field::Port => "Use up to five digits for the port.",
+            Field::Hex => "Use six HEX digits, optionally starting with #.",
+        }
+    }
+}
+
 // Inspect short, ASCII-only overlay drafts before TextEdit deletes a
 // selection to insert a pasted string. Reject a bad replacement as a whole.
-fn prepare(field: Field, text: &str, cursor: CCursorRange, events: &mut Vec<Event>) -> bool {
+fn prepare(field: Field, text: &str, cursor: CCursorRange, events: &mut Vec<Event>) -> Option<&'static str> {
     let mut range = cursor.as_sorted_char_range();
     let mut draft = text.to_owned();
-    let mut rejected = false;
+    let mut rejected = None;
     events.retain_mut(|event| {
         let (input, paste) = match event {
             Event::Key { key: Key::A, pressed: true, modifiers, .. } if modifiers.command => {
@@ -146,18 +153,19 @@ fn prepare(field: Field, text: &str, cursor: CCursorRange, events: &mut Vec<Even
         };
         let value = if paste { input.trim_matches([' ', '\t', '\r', '\n']) } else { input.as_str() };
         if !draft.is_ascii() || input.len() >= 128 || value.is_empty() || value.len() > 7 {
-            rejected = true;
+            rejected = Some(draft_error(field, paste));
             return false;
         }
         let mut next = draft.clone();
         let insert = value.to_ascii_uppercase();
         next.replace_range(range.clone(), &insert);
         if !field.draft(&next) {
-            rejected = true;
+            rejected = Some(draft_error(field, paste));
             return false;
         }
         let index = range.start + insert.len();
         range = index..index;
+        rejected = None;
         *input = insert;
         draft = next;
         true
@@ -167,46 +175,53 @@ fn prepare(field: Field, text: &str, cursor: CCursorRange, events: &mut Vec<Even
 
 pub(in crate::desktop) fn overlay(ui: &mut Ui, id: Id, rect: Rect, text: &mut String, field: Field) -> egui::Response {
     let focused = ui.is_enabled() && ui.memory(|m| m.has_focus(id));
-    let mut rejected = false;
+    let mut rejected = None;
     let mut before = None;
-    if focused && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Paste(_) | Event::Text(_) | Event::Ime(_)))) {
+    if focused && let Some(paste) = ui.input(|i| i.events.iter().rev().find_map(|e| match e {
+        Event::Paste(_) => Some(true),
+        Event::Text(_) | Event::Ime(_) => Some(false),
+        _ => None,
+    })) {
         let state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         let cursor = range(text, &state);
-        before = Some((text.clone(), state.undoer(), cursor));
+        before = Some((text.clone(), state.undoer(), cursor, paste));
         rejected = ui.input_mut(|i| prepare(field, text, cursor, &mut i.events));
     }
     let response = editor(ui, id, rect, text, "", false);
     // Pointer movement and a paste may be batched together by the host.
     // Re-check the actual editor result before applying to the server.
-    if !field.draft(text) && let Some((original, undoer, old)) = before {
+    if !field.draft(text) && let Some((original, undoer, old, paste)) = before {
         *text = original;
         let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         state.cursor.set_char_range(Some(old));
         state.set_undoer(undoer);
         state.store(ui.ctx(), id);
-        rejected = true;
+        rejected = Some(draft_error(field, paste));
         ui.ctx().request_repaint();
     }
-    let warning = if rejected {
-        Some("Paste a port number or a six-digit HEX color.")
-    } else if response.has_focus() && field.value(text).is_none() {
-        Some(match field {
-            Field::Port => "Enter a port from 1 to 65535.",
-            Field::Hex => "Enter six HEX digits, for example #4A90D9.",
-        })
-    } else { None };
+    let invalid = field.value(text).is_none();
+    if invalid {
+        // Draft text may stay invalid after focus leaves the port field.
+        ui.painter().rect_stroke(rect, 3., egui::Stroke::new(
+            1. / ui.ctx().pixels_per_point(), Color32::from_rgb(222, 104, 114),
+        ), egui::StrokeKind::Inside);
+    }
     let status = id.with("draft-error");
-    if rejected {
+    if let Some(reason) = rejected {
         let until = ui.input(|i| i.time) + 1.8;
-        ui.data_mut(|d| d.insert_temp(status, until));
+        ui.data_mut(|d| d.insert_temp(status, (until, reason)));
         ui.ctx().request_repaint_after(Duration::from_millis(1800));
     } else if response.changed() || !response.has_focus() {
-        ui.data_mut(|d| d.remove::<f64>(status));
+        ui.data_mut(|d| d.remove::<(f64, &'static str)>(status));
     }
     if response.has_focus() && !response.context_menu_opened() {
         let now = ui.input(|i| i.time);
-        let recent = ui.data(|d| d.get_temp::<f64>(status).is_some_and(|until| now < until));
-        let message = if recent { Some("Paste a port number or a six-digit HEX color.") } else { warning };
+        let recent = ui.data(|d| d.get_temp::<(f64, &'static str)>(status))
+            .filter(|(until, _)| now < *until).map(|(_, reason)| reason);
+        let message = recent.or_else(|| invalid.then_some(match field {
+            Field::Port => "Enter a port from 1 to 65535.",
+            Field::Hex => "Enter six HEX digits, for example #4A90D9.",
+        }));
         if let Some(message) = message {
             egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), status, rect)
                 .show(|ui| { ui.label(tr(message)); });
@@ -216,7 +231,6 @@ pub(in crate::desktop) fn overlay(ui: &mut Ui, id: Id, rect: Rect, text: &mut St
 }
 
 // Keyboard Cut must preserve the selection if the system clipboard is busy.
-#[cfg(windows)]
 pub(super) fn protect_cut(ui: &Ui, id: Id, text: &str) {
     if !ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Cut | Event::Copy))) { return; }
     let Some(state) = TextEditState::load(ui.ctx(), id) else { return };
@@ -270,6 +284,59 @@ mod tests {
             frame(ctx, text, vec![Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE }]);
         }
         frame(ctx, text, vec![]);
+    }
+
+    #[test]
+    fn overlay_distinguishes_invalid_typing_from_pasting_and_clears_the_hint() {
+        for (field, original, typed) in [
+            (Field::Port, "1234", "Use up to five digits for the port."),
+            (Field::Hex, "#12FFAA", "Use six HEX digits, optionally starting with #."),
+        ] {
+            let ctx = Context::default();
+            let id = Id::new("draft");
+            let mut text = original.to_owned();
+            let mut show = |events| {
+                let output = ctx.run(RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700., 220.))),
+                    events, ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        overlay(ui, id, Rect::from_min_size(pos(20., 20.), Vec2::new(102., 28.)),
+                            &mut text, field);
+                    });
+                });
+                output.shapes.into_iter().filter_map(|s| match s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                }).collect::<Vec<_>>().join(" ")
+            };
+            show(vec![]);
+            ctx.memory_mut(|m| m.request_focus(id));
+            show(vec![ctrl(Key::A)]);
+            for (event, expected) in [
+                (Event::Text("~".into()), typed),
+                (Event::Paste("~".into()), "Paste a port number or a six-digit HEX color."),
+                (Event::Ime(egui::ImeEvent::Commit("~".into())), typed),
+            ] {
+                show(vec![event]);
+                let output = show(vec![]);
+                assert!(output.contains(tr(expected)), "expected {expected}, got {output}");
+            }
+            show(vec![ctrl(Key::A), Event::Text("12345".into())]);
+            assert!(!show(vec![]).contains(tr(typed)));
+            assert_eq!(text, "12345");
+        }
+    }
+
+    #[test]
+    fn incomplete_overlay_value_keeps_the_error_border_until_corrected() {
+        let ctx = Context::default();
+        for (text, invalid) in [("#00", true), ("#00FFAA", false)] {
+            let frame = frame(&ctx, &mut text.to_owned(), vec![]);
+            assert_eq!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.stroke.color == Color32::from_rgb(222, 104, 114)
+            )), invalid);
+        }
     }
 
     #[test]

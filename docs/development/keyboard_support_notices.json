@@ -400,11 +400,6 @@
           "brand": "Redragon",
           "model": "K673WB-RGB-M",
           "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "Redragon",
-          "model": "K617 HE",
-          "status": "Implemented; awaiting hardware testing"
         }
       ],
       "additional_routes": [
@@ -436,6 +431,24 @@
           "pid": 50021,
           "brand": "Redragon",
           "model": "K556RGB-M"
+        },
+        {
+          "token": "4B36313700000001",
+          "pid": 50021,
+          "brand": "Redragon",
+          "model": "K617 HE"
+        },
+        {
+          "token": "4B36313700000002",
+          "pid": 50021,
+          "brand": "Redragon",
+          "model": "K617 HE"
+        },
+        {
+          "token": "4B36313700000003",
+          "pid": 50021,
+          "brand": "Redragon",
+          "model": "K617 HE"
         }
       ]
     },
@@ -1823,6 +1836,7 @@
         "122DA12FD67E0EAF",
         "326B33923E7CB2CB",
         "33CC0CE586CC352E",
+        "373B12A000000001",
         "3B6C8B81F9762CB4",
         "420C00E8C2ABAC9B",
         "50947FC601DAF980",
@@ -1839,6 +1853,12 @@
         {
           "token": "879AE0EED47B9613",
           "pid": 4912
+        },
+        {
+          "token": "373B12A000000001",
+          "pid": 4768,
+          "brand": "ATK",
+          "model": "RS8 Air"
         }
       ],
       "models": [

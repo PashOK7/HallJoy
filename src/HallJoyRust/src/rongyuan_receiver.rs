@@ -28,6 +28,9 @@ pub enum Progress{
     FirstTable,
     Pending{page:usize,elapsed_ms:u128,fetch_sent:bool},
     Completed{page:usize,elapsed_ms:u128},
+    Resync{page:usize,elapsed_ms:u128},
+    Reissued{page:usize,discarded:bool},
+    TableStalled{page:usize,fetch_sent:bool},
     Stopped{fetch_pending:bool,restored:bool},
 }
 struct Ticket{
@@ -264,6 +267,12 @@ impl<T: Transport> Link<'_, T> {
     }
 
     fn ready(&mut self, reading: bool) -> io::Result<()> {
+        self.wait_ready(reading, false).map(|_| ())
+    }
+
+    // Only the Keydous page watchdog can ask for the alternative result:
+    // a synchronized online, writable mailbox with no readable response.
+    fn wait_ready(&mut self, reading: bool, offer_resync: bool) -> io::Result<bool> {
         let deadline = self.bound();
         if self.marker.is_some() {
             self.mark(false)?;
@@ -284,7 +293,10 @@ impl<T: Transport> Link<'_, T> {
                     live.last_good = self.io.elapsed();
                 }
                 if reading && read != 0 {
-                    return Ok(());
+                    return Ok(true);
+                }
+                if offer_resync && send != 0 {
+                    return Ok(false);
                 }
                 if !reading {
                     if read != 0 {
@@ -293,7 +305,7 @@ impl<T: Transport> Link<'_, T> {
                             self.mark(false)?;
                         }
                     } else if send != 0 {
-                        return Ok(());
+                        return Ok(true);
                     }
                 }
             }
@@ -302,6 +314,42 @@ impl<T: Transport> Link<'_, T> {
             }
             self.pause()?;
         }
+    }
+
+    // E5 replies contain no page number. Establish a new remote command
+    // boundary with the same read-only identity query used at startup.
+    // 8F + board 3793 starts with word D18F, impossible at any travel scale.
+    // A racing page may arrive first. Never publish it as identity or vice versa.
+    fn recover_keydous_page(&mut self, ticket: &Ticket) -> io::Result<()> {
+        debug_assert!(self.pending && !self.fetch_sent && self.marker.is_some());
+        self.io.wireless(Progress::Resync {
+            page: ticket.page,
+            elapsed_ms: self.io.elapsed().saturating_sub(ticket.started).as_millis(),
+        });
+        self.send(self.keyboard(0x8f, 0, 0, 0))?;
+        let mut discarded = false;
+        loop {
+            self.ready(true)?;
+            let reply = self.fetch()?;
+            if halljoy_ry_board(&reply) == 3793 {
+                break;
+            }
+            // Ambiguous 8F-shaped data cannot prove that the peer is unchanged.
+            if discarded || reply[1] == 0x8f
+                || halljoy_ry_rf_page_v1(&reply, ticket.page as u32, ticket.units, &mut [0; 32]) != 0
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Keydous recovery lost board identity"));
+            }
+            discarded = true;
+            self.pending = true;
+        }
+        // Drain any queued duplicate before resuming the same page. Keep
+        // the original order fence so interrupts during recovery win too.
+        self.prepare()?;
+        self.pending = true;
+        self.send(self.keyboard(0xe5, 0xfe, 1, ticket.page as u8))?;
+        self.io.wireless(Progress::Reissued { page: ticket.page, discarded });
+        Ok(())
     }
 
     fn prepare(&mut self) -> io::Result<()> {
@@ -717,10 +765,14 @@ pub(super) fn drive(
         sent: None,
     });
     let mut owned = false;
+    let mut identity_lost = false;
     let active = (|| {
         let mut page = 0;
         let mut pages = 0u32;
         let mut pending = None;
+        let keydous_table = board == 3793 && use_table;
+        let mut reissued = false;
+        let mut page_started = link.io.elapsed();
         while !link.io.cancelled() {
             if can_listen && !owned && (stream_first || !use_table || pages >= 4) {
                 owned = true;
@@ -757,7 +809,18 @@ pub(super) fn drive(
                         link.send(link.keyboard(0xe5, 0xfe, 1, page as u8))?;
                     }
                     if !link.fetch_sent {
-                        link.ready(true)?;
+                        let ticket = pending.as_ref().unwrap();
+                        let recover = keydous_table && !reissued && link.marker.is_some()
+                            && link.io.elapsed().saturating_sub(ticket.started) >= TIMEOUT * 2;
+                        if !link.wait_ready(true, recover)? {
+                            // Never resume an ambiguous 8F transaction as a page.
+                            link.recover_keydous_page(ticket).map_err(|e| {
+                                identity_lost = e.kind() == io::ErrorKind::InvalidData;
+                                io::Error::new(io::ErrorKind::ConnectionAborted, e)
+                            })?;
+                            reissued = true;
+                            link.ready(true)?;
+                        }
                     }
                     let data = link.fetch()?;
                     let ticket = pending.take().unwrap();
@@ -776,10 +839,12 @@ pub(super) fn drive(
                         }
                     }
                     if pages == 3 { link.io.wireless(Progress::FirstTable); }
-                    live.last_table[page] = Some(link.io.elapsed());
+                    page_started = link.io.elapsed();
+                    live.last_table[page] = Some(page_started);
                     live.publish(link.submit)?;
                     page = (page + 1) % 4;
                     pages = pages.saturating_add(1);
+                    reissued = false;
                     Ok(())
                 })();
                 read_page
@@ -806,6 +871,12 @@ pub(super) fn drive(
             }
             let live = link.live.as_ref().unwrap();
             let now = link.io.elapsed();
+            // Online status and independent 1B input cannot make a stuck
+            // page fresh. Bound recovery even if the receiver stays online.
+            if keydous_table && now >= page_started + FRESH {
+                link.io.wireless(Progress::TableStalled { page, fetch_sent: link.fetch_sent });
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "Keydous RF table stalled"));
+            }
             if now >= live.last_good + FRESH {
                 return Err(io::ErrorKind::TimedOut.into());
             }
@@ -829,9 +900,17 @@ pub(super) fn drive(
     // FC is a dispatched local GET, even during a table-only session.
     // Drain it before issuing another SET. Do not wait for a never-ready
     // remote page when we still owe the keyboard an OFF.
-    if fetch_pending{let _=link.fetch();}
-    link.abandon_metadata();
-    let restore=if owned{link.set_stream(false)}else{Ok(())};
+    let drain = if fetch_pending { link.fetch().map(|_| ()) } else { Ok(()) };
+    let restore = if identity_lost {
+        // Do not disable a stream on a different remote keyboard.
+        Err(io::ErrorKind::NotConnected.into())
+    } else if board == 3793 && drain.is_err() {
+        // An outstanding FC still owns the mailbox. No SET may overtake it.
+        drain
+    } else {
+        link.abandon_metadata();
+        if owned { link.set_stream(false) } else { Ok(()) }
+    };
     link.io.wireless(Progress::Stopped{fetch_pending,restored:restore.is_ok()});
     if was_cancelled {
         neutral.and(restore)

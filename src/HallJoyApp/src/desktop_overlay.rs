@@ -54,6 +54,15 @@ impl OverlayPanel {
         self.server.as_ref().is_some_and(|s| !s.exited())
     }
 
+    pub(super) fn layout_name(&self) -> &str {
+        &self.config.layout
+    }
+
+    pub(super) fn follow_main(&mut self) {
+        self.config.layout.clear();
+        self.invalidate();
+    }
+
     pub fn invalidate(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }

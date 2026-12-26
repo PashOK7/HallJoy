@@ -16,6 +16,17 @@ use halljoy_mapping::{
     mouse_speed::MouseCurve,
 };
 
+use super::host::{open_local, START_LABEL};
+
+fn pause_controls_text(phase: Phase) -> (&'static str, &'static str) {
+    match phase {
+        Phase::Active => ("Pause HallJoy", phase.label()),
+        Phase::Paused | Phase::Retrying | Phase::Manual => ("Resume HallJoy", phase.label()),
+        Phase::Restart => ("Restart required", "Needs restart"),
+        Phase::Starting | Phase::Pausing | Phase::Resuming => (phase.label(), ""),
+    }
+}
+
 impl App {
     pub(super) fn field(
         ui: &mut egui::Ui,
@@ -27,15 +38,19 @@ impl App {
         fields::text_field(ui, typing, id, target, tr(hint), 230.0);
     }
 
-    pub(super) fn update_support(&mut self, open: bool) {
+    pub(super) fn update_support(&mut self, ctx: &egui::Context, open: bool) {
         use crate::platform::diagnostics::Status;
         let pads = pad_count(&self.document);
-        if open { self.engine.flush_pad_trace(); }
+        let requesting = open || self.support.opening();
+        if open && !self.support.opening() { self.engine.flush_pad_trace(); }
         let status = Status::from_live(&self.live, pads, self.overlay.running());
         match self.support.update(status, open) {
-            Ok(Some(path)) => self.result(open_file(&path)),
-            Err(e) => self.result(Err(e)),
+            Ok(Some(path)) => self.result(open_local(ctx, &path, true)),
+            Err(e) => self.result(Err(host::log_failure(e, requesting))),
             Ok(None) => {}
+        }
+        if self.support.opening() {
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
 
@@ -141,8 +156,7 @@ impl App {
 
     pub(super) fn support_banner(
         ui: &mut egui::Ui,
-        input_notice: Option<&str>,
-        flags: u64,
+        live: &Snapshot,
         dismissible: bool,
         ready: bool,
     ) -> (bool, bool) {
@@ -154,6 +168,8 @@ impl App {
 
         const PROMPT: &str = "Want to help add support for your analogue keyboard?";
         let translated;
+        let flags = live.advisory;
+        let input_notice = live.banner_notice();
         let (title, details, kind, severity) = if let Some(message) = input_notice {
             let title = match message {
                 crate::platform::waiting::UNSTABLE => "Keyboard communication is unstable",
@@ -162,7 +178,7 @@ impl App {
                 _ => "HallJoy input or output is unavailable",
             };
             (tr(title), tr(message), Kind::LogOnly, Severity::Review)
-        } else if let Some(notice) = support_advisory::notice(flags) {
+        } else if let Some(notice) = support_advisory::display_notice(flags, live.depths.is_some()) {
             translated = tr(notice.title).replace("{0}", tr(notice.model));
             let kind = if flags & (support_advisory::KeyboardBusy | support_advisory::INVENTORY_ONLY) != 0 { Kind::LogOnly } else { Kind::Details };
             (translated.as_str(), tr(notice.details), kind, notice.severity)
@@ -594,7 +610,6 @@ impl App {
             None => CurveTarget::Global,
         };
         let mut id = target.history_id();
-        self.keyboard_curve.select(id);
         let original = match doc.curve_for(target) {
             Ok(curve) => curve,
             Err(error) => {
@@ -602,6 +617,7 @@ impl App {
                 return;
             }
         };
+        self.keyboard_curve.select(ui, id, original);
         let mut curve = original;
         let mut inverted = curve.invert != 0;
         let invert = ui.halljoy_toggle(&mut inverted, tr("Invert axis (press to release)"));
@@ -617,12 +633,8 @@ impl App {
         });
         let stored = halljoy_mapping::button_threshold_ui::Setting::read(&doc, self.key);
         let threshold = self.threshold.preview(ui, &self.active, self.key, stored);
-        let caption = match self.key {
-            Some(key) => tr("Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%")
-                .replace("%02X", &format!("{key:02X}")),
-            None => tr("Global | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%").into(),
-        };
-        curve_range_label(ui, &curve, &caption);
+        let caption = keyboard_caption(self.key, customised);
+        let info = reserve_curve_caption(ui, &caption);
         let mut siblings = Vec::new();
         if let Some(active) = active
             && let Some(hid) = self.key
@@ -652,16 +664,25 @@ impl App {
                     curve,
                     GraphInput::Keyboard {
                         raw,
+                        selected: self.key.is_some(),
                         threshold: selection.show_threshold().then_some(threshold),
                         siblings: &siblings,
                     },
                 );
-                if active.is_some() {
-                    self.curve_action_sidebar(ui, &actions, active);
+                let mut graph = graph;
+                if let (Some(_), Some(hid)) = (active, self.key)
+                    && let Some(action) = self.curve_action_sidebar(ui, &actions, active)
+                {
+                    self.curve_action = Some(action);
+                    let next = CurveTarget::Binding(hid, action).history_id();
+                    if let Some(picture) = graph.picture.take() {
+                        self.keyboard_curve.switch_action(ui, next, picture);
+                    }
                 }
                 graph
             })
             .inner;
+        paint_curve_caption(ui, info, &graph.info.format(&caption));
         locale::help(ui, graph.response.rect, "Help.Curve");
         let mut history_step = None;
         graph.response.context_menu(|ui| {
@@ -719,7 +740,6 @@ impl App {
                     CurveTarget::Binding(hid, action)
                 });
                 id = target.history_id();
-                self.keyboard_curve.select(id);
                 before = match doc.curve_for(target) {
                     Ok(original) => original,
                     Err(error) => {
@@ -727,9 +747,10 @@ impl App {
                         return;
                     }
                 };
+                self.keyboard_curve.select(ui, id, before);
                 changed = true;
             }
-            applied_preset = Some(name);
+            applied_preset = Some((name, !enable_override));
             curve = saved;
             history_step = None;
             animate = true;
@@ -866,6 +887,7 @@ impl App {
                 }
             }
         }
+        self.curve_presets.show_status(ui);
         if !ui.is_enabled() { return; }
         let result = if changed { self.save(doc) } else { Ok(()) };
         if result.is_ok() && curve_changed {
@@ -878,10 +900,12 @@ impl App {
                 self.keyboard_curve.animate(ui, original);
             }
         }
-        if let Some(name) = applied_preset {
+        if let Some((name, reverted)) = applied_preset {
             let result = result.and_then(|_| {
-                self.curve_presets
-                    .select(&self.store, (self.key, target), Some(name))
+                self.curve_presets.select(&self.store, (self.key, target), Some(name))?;
+                self.curve_presets.finish_apply(reverted);
+                ui.ctx().request_repaint();
+                Ok(())
             });
             self.result(result);
         } else if changed {
@@ -894,7 +918,8 @@ impl App {
         ui: &mut egui::Ui,
         actions: &[Action],
         active: Option<Action>,
-    ) {
+    ) -> Option<Action> {
+        let mut chosen = None;
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             let multiple = pad_count(&self.document) > 1;
@@ -942,11 +967,12 @@ impl App {
                     .clicked()
                     && !selected
                 {
-                    self.curve_action = Some(action);
+                    chosen = Some(action);
                     ui.ctx().request_repaint();
                 }
             }
         });
+        chosen
     }
 
     pub(super) fn mouse_stick_panel(&mut self, ui: &mut egui::Ui) -> bool {
@@ -1021,12 +1047,12 @@ impl App {
         let plan = settings_ui::halljoy_mouse_header_v1(page.dpi, width,
             page.measure(ui, &reserve), page.measure(ui, &units.replace("%.0f", "9999999")),
             page.wrapped(ui, &reserve, width));
-        curve_range_label(&mut page.child(ui, "speed-range", plan.info), &definition, template);
         widgets::caption(ui, page.at(plan.speed), &units.replace("%.0f", &format!("{speed:.0}")));
         ui.add_space(plan.next as f32 / page.pixels);
         let graph =
             self.mouse_curve
                 .show(ui, 520.0, definition, GraphInput::Mouse { input, output });
+        paint_curve_caption(ui, page.at(plan.info), &graph.info.format(template));
         if let Some(draft) = graph.commit {
             definition = draft;
             *curve = MouseCurve::from_definition(&definition);
@@ -1210,15 +1236,11 @@ impl App {
         let hint = tr(
             "Pause releases your keyboard so you can use its web configurator without a device-access conflict.",
         );
-        let pause = if self.live.paused {
-            "Resume HallJoy"
-        } else {
-            "Pause HallJoy"
-        };
-        let state = self.live.phase.label();
+        let (pause, state) = pause_controls_text(self.live.phase);
         let reset_hint = tr("Backs up and resets settings, bindings, profiles, layouts and curve presets.");
         let mut metrics = settings_ui::GlobalMetrics {
             flags: settings_ui::RESET | settings_ui::LOGGING
+                | if host::device_settings().is_some() { settings_ui::DEVICE_ACCESS } else { 0 }
                 | if self.shell.available() { settings_ui::TRAY } else { 0 },
             logging_error: i32::from(self.support.write_error.is_some()),
             reset: width("Reset All Settings"),
@@ -1229,14 +1251,15 @@ impl App {
             split: self.pause_split() as i32,
             auto_text: page.wrapped(ui, tr("Automatic layout"), page.width - halljoy_mapping::ui_scene::scale(page.dpi, 28)),
             split_text: page.wrapped(ui, tr("Use separate Pause and Resume keys"), page.width - halljoy_mapping::ui_scene::scale(page.dpi, 28)),
-            start_text: page.wrapped(ui, tr("Start with system"), page.width - halljoy_mapping::ui_scene::scale(page.dpi, 28)),
+            start_text: page.wrapped(ui, tr(START_LABEL), page.width - halljoy_mapping::ui_scene::scale(page.dpi, 28)),
             title: width("HallJoy on Discord"),
             join: width("Join Discord"),
             editor: width("Layout editor"),
             folder: width("Open HallJoy folder"),
             licenses: width("Licenses"),
-            pause: width("Resume HallJoy").max(width("Pause HallJoy")),
-            state: width("Active").max(width("Paused")).max(width(state)),
+            pause: [Phase::Active, Phase::Paused, Phase::Pausing, Phase::Resuming, Phase::Restart]
+                .map(|p| width(pause_controls_text(p).0)).into_iter().max().unwrap_or_default(),
+            state: width("Active").max(width("Paused")).max(width("Needs restart")).max(width(state)),
             clear: width("Clear").max(width("Cancel")),
             hint: page.wrapped(ui, hint, page.width),
             status_height: page.wrapped(ui, tr(status), page.width),
@@ -1288,7 +1311,7 @@ impl App {
             self.edit = Some(LayoutEdit::new(self.layout, &self.catalog, false));
         }
         if button(plan.folder, "Open HallJoy folder") {
-            let result = open_file(&self.store.root);
+            let result = open_local(ui.ctx(), &self.store.root, false);
             self.result(result);
         }
         if button(plan.licenses, "Licenses") {
@@ -1296,9 +1319,16 @@ impl App {
             self.result(result);
         }
         locale::help(ui, page.at(plan.pause), "Help.Pause");
-        if !self.live.phase.actionable() {
+        if self.live.phase == Phase::Restart {
+            let rect = page.at(plan.pause);
+            let accent = Color32::from_rgb(222, 104, 114);
+            ui.painter().rect(rect, 4., Color32::from_rgb(67, 35, 39),
+                Stroke::new(1., accent), egui::StrokeKind::Inside);
+            paint_caption(ui.painter(), rect, tr(pause), 14.,
+                Color32::from_rgb(245, 180, 186), CENTER_CAPTION);
+            paint_caption(ui.painter(), page.at(plan.state), tr(state), 14., accent, LEFT_CAPTION);
+        } else if !self.live.phase.actionable() {
             widgets::button(ui, page.at(plan.pause), "pause-busy", tr(pause), false);
-            widgets::ink_label(&mut page.child(ui, "pause-state", plan.state), tr(state), widgets::MUTED);
         } else if self.live.paused {
             let rect = page.at(plan.pause);
             let response = ui.interact(rect, ui.id().with(pause), Sense::click());
@@ -1354,17 +1384,21 @@ impl App {
         #[cfg(not(target_os = "android"))]
         if page
             .child(ui, "startup", plan.start)
-            .halljoy_check(&mut start, tr("Start with system"))
+            .halljoy_check(&mut start, tr(START_LABEL))
             .changed()
         {
-            let result = autostart::set(self.store.config_directory(), start);
-            #[cfg(windows)]
-            let result = result.map_err(|e| invalid(tr("Could not change Windows startup (error {0}).")
-                .replace("{0}", &e.to_string())));
+            let result = host::set_startup(&self.store, start);
             if result.is_ok() {
                 self.autostart = start;
             }
             self.result(result);
+        }
+
+        if let Some(open) = host::device_settings()
+            && let Some(rect) = plan.access_button(&metrics)
+            && page.child(ui, "device-access", rect).halljoy_button(tr("Device access")).clicked()
+        {
+            open(self);
         }
 
         let mut enabled = self.support.enabled;
@@ -1375,11 +1409,10 @@ impl App {
                 let result = self.set_logging(enabled);
                 self.result(result);
             }
-            if ui.halljoy_button(tr("Open log")).clicked() { self.update_support(true); }
+            if ui.halljoy_button(tr("Open log")).clicked() { self.update_support(ui.ctx(), true); }
         });
         if let Some(code) = self.support.write_error {
-            let text = tr("Could not write the support log.");
-            let label = if code == 0 { text.to_owned() } else { format!("{text} ({code})") };
+            let label = host::log_error(code);
             widgets::ink_label(&mut page.child(ui, "log-error", plan.error), &label,
                 Color32::from_rgb(222, 104, 114));
         }
@@ -1426,31 +1459,7 @@ impl App {
 
     pub(super) fn install_layout(&mut self, layout: &Layout, name: &str, overlay: bool) -> io::Result<()> {
         let name = store::name(name)?;
-        if self.catalog.index(name).is_some() {
-            return Err(invalid("A layout with this name already exists."));
-        }
-        let directory = self.store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR);
-        let file = directory.join(format!("{name}.ini"));
-        layout.save(&file, false)?;
-        // A newly sorted preset can precede both the main layout and the
-        // editor's source. Preserve their identity even if activation fails.
-        let saved = Layout::load(&file)?;
-        if saved.options != layout.options || saved.keys != layout.keys || saved.name != name {
-            return Err(invalid("Layout verification failed."));
-        }
-        let index = self.catalog.items.partition_point(|entry| {
-            (&entry.brand, &entry.label) < (&saved.brand, &saved.label)
-        });
-        self.catalog.items.insert(index, saved);
-        if self.layout >= index {
-            self.layout += 1;
-        }
-        if let Some(editor) = &mut self.edit {
-            editor.on_layout_insert(index);
-        }
-        self.overlay.invalidate();
-        self.layout_picker = Default::default();
-        self.overlay.picker = Default::default();
+        self.insert_layout(layout, name)?;
         if overlay {
             self.set_overlay_layout(name)?;
             self.edit = None;
@@ -1462,43 +1471,64 @@ impl App {
 
 }
 
-#[cfg(target_os = "android")]
-use super::shell::open_file;
+#[path = "desktop_curve_transition.rs"]
+mod transition;
 
-#[cfg(windows)]
-use crate::os::desktop::open_file;
+struct CurveDrag {
+    handle: u32,
+    original: Definition,
+    draft: Definition,
+    last: Pos2,
+}
 
-#[cfg(all(unix, not(target_os = "android")))]
-fn open_file(path: &Path) -> io::Result<()> {
-    let path = path.canonicalize()?;
-    #[cfg(target_os = "macos")]
-    let command = "/usr/bin/open";
-    #[cfg(target_os = "linux")]
-    let command = "xdg-open";
-    let mut child = std::process::Command::new(command).arg(path).spawn()?;
-    std::thread::Builder::new().name("halljoy-open".into()).spawn(move || {
-        let _ = child.wait();
-    })?;
-    Ok(())
+impl CurveDrag {
+    fn wheel(&mut self, ui: &mut egui::Ui) -> Option<f32> {
+        if self.handle < 3 || self.draft.linear != 0 {
+            return None;
+        }
+        // Only a captured control point owns the vertical wheel. Preserve
+        // direction changes at a limit, partial deltas and multiple notches.
+        ui.input_mut(|input| {
+            for event in &input.events {
+                let egui::Event::MouseWheel { unit, delta, .. } = event else { continue };
+                if delta.y == 0. {
+                    continue;
+                }
+                let lines = match unit {
+                    egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => delta.y,
+                    egui::MouseWheelUnit::Point => delta.y / 44.,
+                };
+                self.draft.adjust_weight(self.handle, (lines * 120.).round() as i32);
+                input.raw_scroll_delta.y = 0.;
+                input.smooth_scroll_delta.y = 0.;
+            }
+        });
+        Some(self.draft.weights[(self.handle - 3) as usize])
+    }
 }
 
 #[derive(Default)]
 pub(super) struct CurveEditor {
     target: u32,
-    drag: Option<(u32, Definition, Definition)>,
+    drag: Option<CurveDrag>,
+    visible: Option<Definition>,
+    change_key: bool,
+    fade: transition::BindingFade,
     morph: Option<(Definition, f64)>,
     siblings: Vec<Definition>,
     sibling_points: Vec<Vec<Point>>,
 }
 
 struct PlotEdit {
+    info: CurveInfo,
+    picture: Option<transition::Picture>,
     response: egui::Response,
     commit: Option<Definition>,
     weight: Option<f32>,
 }
 
 enum GraphInput<'a> {
-    Keyboard { raw: f32, threshold: Option<u32>, siblings: &'a [Definition] },
+    Keyboard { raw: f32, selected: bool, threshold: Option<u32>, siblings: &'a [Definition] },
     Mouse { input: f32, output: f32 },
 }
 
@@ -1506,13 +1536,39 @@ impl CurveEditor {
     pub(super) fn cancel(&mut self) {
         self.drag = None;
         self.morph = None;
+        self.fade.clear();
+        self.visible = None;
+        self.change_key = false;
     }
 
-    fn select(&mut self, target: u32) {
-        if self.target != target {
+    pub(super) fn change_key(&mut self, ui: &egui::Ui) {
+        self.change_key = true;
+        self.drag = None;
+        self.fade.clear();
+        ui.ctx().request_repaint();
+    }
+
+    fn select(&mut self, ui: &egui::Ui, target: u32, definition: Definition) {
+        if self.target != target || self.change_key {
+            let from = self.visible.filter(|&c| self.change_key && definition != c);
             self.cancel();
             self.target = target;
+            if let Some(from) = from {
+                self.animate(ui, from);
+            }
         }
+    }
+
+    fn switch_action(&mut self, ui: &egui::Ui, target: u32, picture: transition::Picture) {
+        if self.target == target {
+            return;
+        }
+        self.target = target;
+        self.drag = None;
+        self.morph = None;
+        self.siblings.clear();
+        self.fade.switch(ui.input(|i| i.time), ui.ctx().pixels_per_point(),
+            picture, std::mem::take(&mut self.sibling_points));
     }
 
     fn animate(&mut self, ui: &egui::Ui, from: Definition) {
@@ -1525,6 +1581,7 @@ impl CurveEditor {
             );
         }
         self.drag = None;
+        self.fade.clear();
         self.morph = Some((visible, now));
         ui.ctx().request_repaint();
     }
@@ -1544,73 +1601,47 @@ impl CurveEditor {
         let bounds = GraphBounds::new(graph.left(), graph.top(), graph.width(), graph.height());
         let point = |p: Pos2| Point { x: p.x, y: p.y };
         let keyboard = matches!(input, GraphInput::Keyboard { .. });
-        let move_cursor = if keyboard {
-            egui::CursorIcon::Move
-        } else {
-            egui::CursorIcon::Grab
-        };
         let focused = ui.is_enabled() && ui.input(|input| input.focused);
-        if !focused || self.drag.is_some_and(|(_, original, _)| original != curve) {
+        if !focused || self.drag.as_ref().is_some_and(|d| d.original != curve) {
             self.drag = None;
         }
-        if focused
-            && response.drag_started_by(egui::PointerButton::Primary)
-            && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+        let (pressed, down, released, pointer) = ui.input(|i| {
+            let p = &i.pointer;
+            (p.primary_pressed(), p.primary_down(), p.primary_released(), p.interact_pos())
+        });
+        const HIT_RADIUS: f32 = 10.;
+        if focused && pressed && response.is_pointer_button_down_on()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
-            let handle = curve.hit(bounds, point(origin), 9.0);
+            self.fade.clear();
+            let handle = curve.hit(bounds, point(origin), HIT_RADIUS);
             if handle != 0 {
-                self.drag = Some((handle, curve, curve));
+                self.drag = Some(CurveDrag { handle, original: curve, draft: curve, last: origin });
                 self.morph = None;
             }
         }
-
         let mut commit = None;
         let mut weight = None;
-        let adjust = |ui: &mut egui::Ui, curve: &mut Definition, handle| {
-            if curve.linear != 0 || handle < 3 {
-                return (false, None);
-            }
-            let delta = ui.input(|input| input.raw_scroll_delta.y);
-            let changed =
-                delta != 0.0 && curve.adjust_weight(handle, if delta > 0.0 { 120 } else { -120 });
-            if delta != 0.0 {
-                ui.input_mut(|input| {
-                    input.raw_scroll_delta.y = 0.0;
-                    input.smooth_scroll_delta.y = 0.0;
-                });
-            }
-            (changed, Some(curve.weights[(handle - 3) as usize]))
-        };
-        if let Some((handle, original, mut draft)) = self.drag.take() {
-            let released = response.drag_stopped_by(egui::PointerButton::Primary);
-            if response.dragged_by(egui::PointerButton::Primary) || released {
-                if let Some(pointer) = response.interact_pointer_pos() {
-                    draft.drag(bounds, point(pointer), handle);
+        if let Some(mut drag) = self.drag.take() {
+            if down || released {
+                if let Some(pointer) = pointer.filter(|&p| p != drag.last) {
+                    drag.draft.drag(bounds, point(pointer), drag.handle);
+                    drag.last = pointer;
                 }
-                weight = adjust(ui, &mut draft, handle).1;
-                curve = draft;
-                ui.ctx().set_cursor_icon(if keyboard {
-                    move_cursor
-                } else {
-                    egui::CursorIcon::Grabbing
-                });
+                weight = drag.wheel(ui);
+                curve = drag.draft;
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
                 if released {
-                    commit = (draft != original).then_some(draft);
+                    commit = (curve != drag.original).then_some(curve);
+                    weight = None;
                 } else {
-                    self.drag = Some((handle, original, draft));
+                    self.drag = Some(drag);
                 }
             }
-        } else if focused && let Some(pointer) = response.hover_pos() {
-            let handle = curve.hit(bounds, point(pointer), 9.0);
-            if handle != 0 {
-                ui.ctx().set_cursor_icon(move_cursor);
-                let (changed, hovered_weight) = adjust(ui, &mut curve, handle);
-                weight = hovered_weight;
-                if changed {
-                    self.morph = None;
-                    commit = Some(curve);
-                }
-            }
+        } else if focused && let Some(pointer) = response.hover_pos()
+            && curve.hit(bounds, point(pointer), HIT_RADIUS) != 0
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
         }
         let now = ui.input(|input| input.time);
         let morph = self.morph.and_then(|(from, start)| {
@@ -1633,8 +1664,16 @@ impl CurveEditor {
         if let Some(morph) = &morph {
             halljoy_curve_graph_interpolate(&morph.from, &morph.to, morph.fraction, &mut displayed);
         }
-        let active = plot::region(graph, &plan, &displayed);
-        plot::backdrop(&painter, outer, graph, active);
+        self.visible = Some(displayed);
+        let picture = transition::Picture { graph, displayed, plan };
+        let progress = self.fade.advance(now, graph, ui.ctx().pixels_per_point());
+        let mut current = painter.clone();
+        if progress < 1. {
+            current.multiply_opacity(progress);
+            ui.ctx().request_repaint();
+        }
+        plot::backdrop(&painter, outer, graph);
+        self.fade.paint_previous(&painter, progress, false);
         if let GraphInput::Keyboard { siblings, .. } = input {
             if self.siblings != siblings {
                 self.siblings = siblings.to_vec();
@@ -1648,19 +1687,18 @@ impl CurveEditor {
                     })
                     .collect();
             }
-            for points in &self.sibling_points {
-                plot::sibling(&painter, graph, points);
-            }
         }
         let at = |x: f32, y: f32| pos(
             graph.left() + graph.width() * x, graph.bottom() - graph.height() * y,
         );
         let (marker, strength, threshold) = match input {
-            GraphInput::Keyboard { raw, threshold, .. } => (
-                (raw > 0.).then(|| at(
-                    if displayed.invert == 0 { raw } else { 1. - raw },
-                    displayed.keyboard_sample(raw),
-                )),
+            GraphInput::Keyboard { raw, selected, threshold, .. } => (
+                (selected || raw > 0.).then(|| {
+                    let marker = halljoy_mapping::curve_graph::marker(
+                        &displayed, bounds, morph.as_ref(), raw, curve.keyboard_sample(raw),
+                    );
+                    pos(marker.x, marker.y)
+                }),
                 raw,
                 threshold.map(|t| halljoy_mapping::normalize_button_threshold(t as f32 * 0.001)),
             ),
@@ -1668,10 +1706,13 @@ impl CurveEditor {
                 (input > 0.).then(|| at(input, output)), input, None,
             ),
         };
-        plot::curve(&painter, graph, active, &plan, keyboard, marker, strength);
-        let handles = displayed.handles(bounds).map(|p| pos(p.x, p.y));
-        plot::foreground(&painter, graph, handles, displayed, keyboard, marker, threshold);
+        picture.paint(&current, &self.sibling_points, keyboard, marker, strength);
+        plot::live(&painter, graph, keyboard, marker, threshold);
+        self.fade.paint_previous(&painter, progress, true);
+        picture.handles(&current, keyboard);
         PlotEdit {
+            info: CurveInfo::new(&displayed, picture.plan.output_range()),
+            picture: Some(picture),
             response,
             commit,
             weight,
@@ -1679,26 +1720,63 @@ impl CurveEditor {
     }
 }
 
-fn curve_range_label(ui: &mut egui::Ui, curve: &Definition, template: &str) {
-    let [start, _, _, end] = curve.points;
-    let mut text = template.to_owned();
-    for fraction in [start.x, end.x, start.y, end.y] {
-        text = text.replacen("%.1f", &format!("{:.1}", fraction * 100.0), 1);
+fn keyboard_caption(key: Option<u16>, customised: bool) -> String {
+    let template = match key {
+        Some(_) if !customised => tr("Editing Global via Key 0x%02X | Min: %.1f%% | Max: %.1f%%"),
+        Some(_) => tr("Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%"),
+        None => tr("Global | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%"),
+    };
+    match key {
+        Some(hid) => template.replace("%02X", &format!("{hid:02X}")),
+        None => template.to_owned(),
     }
-    let text = text.replace("%%", "%");
-    // Reserve a single caption line above the plot. Preserve wrapping for
-    // long translations instead of clipping the plot into the second line.
+}
+
+struct CurveInfo([f32; 4]);
+
+impl CurveInfo {
+    fn new(curve: &Definition, [min, max]: [f32; 2]) -> Self {
+        Self([curve.points[0].x, curve.points[3].x, min, max])
+    }
+
+    fn format(&self, template: &str) -> String {
+        use std::fmt::Write;
+        let mut parts = template.split("%.1f%%");
+        let count = parts.clone().count() - 1;
+        let mut result = String::with_capacity(template.len() + 8);
+        result.push_str(parts.next().unwrap_or_default());
+        for (fraction, rest) in self.0[4usize.saturating_sub(count)..].iter().zip(parts) {
+            let _ = write!(result, "{:.1}%{rest}", fraction * 100.);
+        }
+        result
+    }
+}
+
+// Reserve stable space before processing the drag. Paint the actual plotted
+// range afterwards so a draft, a morph and a non-monotone curve all agree.
+fn reserve_curve_caption(ui: &mut egui::Ui, template: &str) -> Rect {
+    let reserve = template.replace("%.1f%%", "100.0%");
+    let width = ui.available_width().max(1.);
     let gap = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.;
-    if widgets::measure(ui, &text) <= ui.available_width() {
+    let rect = if widgets::measure(ui, &reserve) <= width {
         let line = widgets::row(ui, 17.);
-        let caption = Rect::from_min_size(
-            line.min + Vec2::new(0.,2.), Vec2::new(line.width(),20.));
-        widgets::caption(ui, caption, &text);
+        Rect::from_min_size(line.min + Vec2::new(0., 2.), Vec2::new(line.width(), 20.))
     } else {
-        widgets::label(ui, text);
-    }
+        let lines = lettering::Paragraph::new(ui.painter(), &reserve, widgets::TEXT, width);
+        widgets::row(ui, lines.size().y)
+    };
     ui.spacing_mut().item_spacing.y = gap;
+    rect
+}
+
+fn paint_curve_caption(ui: &egui::Ui, rect: Rect, text: &str) {
+    if widgets::measure(ui, text) <= rect.width() {
+        widgets::caption(ui, rect, text);
+    } else {
+        lettering::Paragraph::new(ui.painter(), text, widgets::TEXT, rect.width().max(1.))
+            .paint(ui.painter(), rect.min, widgets::TEXT);
+    }
 }
 
 pub(super) fn curve_controls(
@@ -1835,5 +1913,66 @@ fn curve_weight_hint(ui: &mut egui::Ui, weight: Option<f32>) {
             widgets::MUTED,
             LEFT_CAPTION,
         );
+    }
+}
+
+#[cfg(test)]
+mod caption_checks {
+    use super::*;
+
+    #[test]
+    fn startup_and_pause_captions_follow_platform_and_service_phase() {
+        #[cfg(windows)]
+        assert_eq!(START_LABEL, "Start with Windows");
+        #[cfg(not(windows))]
+        assert_eq!(START_LABEL, "Start with system");
+        for phase in [Phase::Starting, Phase::Resuming, Phase::Pausing] {
+            assert_eq!(pause_controls_text(phase), (phase.label(), ""));
+            assert!(!phase.actionable());
+        }
+        assert_eq!(pause_controls_text(Phase::Restart), ("Restart required", "Needs restart"));
+        assert!(!Phase::Restart.actionable());
+        for phase in [Phase::Paused, Phase::Retrying, Phase::Manual] {
+            assert_eq!(pause_controls_text(phase).0, "Resume HallJoy");
+            assert!(phase.actionable());
+        }
+        assert_eq!(pause_controls_text(Phase::Active).0, "Pause HallJoy");
+    }
+
+    #[test]
+    fn curve_captions_report_the_edited_scope_and_plotted_extrema_in_every_language() {
+        let bounds = GraphBounds::new(0., 0., 500., 150.);
+        let mut curve = ProfileDocument::default().keyboard_curve(None).unwrap();
+        curve.points = [
+            Point { x: 0.1, y: 0.4 }, Point { x: 0.3, y: 0.0 },
+            Point { x: 0.7, y: 1.0 }, Point { x: 0.9, y: 0.6 },
+        ];
+        curve.weights = [0.8, 0.8];
+        for linear in [0, 1] {
+            curve.linear = linear;
+            let range = curve.plot(bounds, None).output_range();
+            assert!(range[0] < 0.4 && range[1] > 0.6);
+            let info = CurveInfo::new(&curve, range);
+            let low = format!("{:.1}%", range[0] * 100.);
+            let high = format!("{:.1}%", range[1] * 100.);
+            for language in 0..halljoy_mapping::language::LANGUAGES.len() {
+                locale::use_language(language);
+                let common = info.format(&keyboard_caption(Some(0x1a), false));
+                assert!(common.contains("1A") && common.contains(&low) && common.contains(&high),
+                    "{language} {common}");
+                assert_eq!(common.matches('%').count(), 2);
+                for template in [
+                    keyboard_caption(None, false), keyboard_caption(Some(0x1a), true),
+                    tr("DZ: %.1f%% | Full: %.1f%% | Min: %.1f%% | Max: %.1f%%").to_owned(),
+                ] {
+                    let text = info.format(&template);
+                    assert!(text.contains("10.0%") && text.contains("90.0%")
+                        && text.contains(&low) && text.contains(&high), "{language} {text}");
+                    assert_eq!(text.matches('%').count(), 4);
+                }
+            }
+        }
+        locale::use_language(0);
+        assert!(keyboard_caption(Some(4), false).contains("Editing Global via Key 0x04"));
     }
 }

@@ -22,6 +22,43 @@ class ControlFontTests(unittest.TestCase):
                          "77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c")
 
 
+class ArchitectureTests(unittest.TestCase):
+    def test_release_cannot_lose_policy_that_compiled_in_tests(self):
+        for condition in ("windows", "unix", 'target_os = "linux"', "any(windows, test)",
+                          'all(feature = "desktop", windows)', 'not(target_os = "linux")'):
+            with self.subTest(condition=condition):
+                for code in (f"#[cfg({condition})]\nfn tick() {{}}",
+                             f"fn tick() {{ if cfg!({condition}) {{ return; }} }}"):
+                    with self.assertRaisesRegex(ValueError, "branches by OS"):
+                        app.check_source(app.APP + "platform/worker.rs", code)
+
+    def test_test_only_and_both_desktop_gates_are_distinct(self):
+        code = ('#[cfg(any(windows, target_os = "linux"))]\nfn tick() {}\n'
+                '#[cfg(test)]\nmod checks {\n    #[cfg(windows)]\n    fn sample() {}\n}\n')
+        app.check_source(app.APP + "platform/worker.rs", code)
+        with self.assertRaisesRegex(ValueError, "branches by OS"):
+            app.check_source(app.APP + "platform/worker.rs", code + "#[cfg(unix)]\nfn broken() {}")
+
+    def test_driver_import_does_not_exempt_worker_or_logic(self):
+        path = app.APP + "platform/midi.rs"
+        app.check_source(path, '#[cfg(windows)]\n#[path = "native.rs"]\nmod driver;\n')
+        with self.assertRaisesRegex(ValueError, "branches by OS"):
+            app.check_source(path, "#[cfg(any(windows, test))]\nfn worker() {}")
+
+    def test_path_overrides_and_inline_os_dispatch_stay_in_adapters(self):
+        path = app.APP + "desktop.rs"
+        app.check_source(path, '#[cfg_attr(windows, path = "../../HallJoyWindows/src/window.rs")]\nmod host;')
+        with self.assertRaisesRegex(ValueError, "cfg_attr"):
+            app.check_source(path, '#[cfg_attr(windows, path = "other_screen.rs")]\nmod page;')
+        for line in ('std::env::consts::OS == "linux"', "use windows_sys::Win32::UI;",
+                     "use std::os::unix::fs::OpenOptionsExt;"):
+            with self.assertRaisesRegex(ValueError, "native API"):
+                app.check_source(app.APP + "platform/worker.rs", line)
+
+    def test_repository_has_common_logic_on_both_hosts(self):
+        self.assertGreater(app.check_architecture(), 0)
+
+
 class SharedAppTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="HallJoy shared ")
@@ -31,6 +68,8 @@ class SharedAppTests(unittest.TestCase):
     def fixture(self, target, exclude=(), extra=()):
         host, image = app.ADAPTERS[target]
         modules = app.REQUIRED | app.CONTROL_FONTS
+        if target in app.FULL_DESKTOP:
+            modules.update(app.DESKTOP_REQUIRED)
         if target != "android":
             modules.add(app.APP + "main.rs")
         modules.add(f"src/{host}/src/host.rs")
@@ -63,7 +102,7 @@ class SharedAppTests(unittest.TestCase):
 
     def test_one_host_is_a_presence_check_and_never_100_percent(self):
         line, = app.report({"linux": self.fixture("linux")}, self.root)
-        self.assertIn(f"app_and_core_files={len(app.REQUIRED)+1}", line)
+        self.assertIn(f"app_and_core_files={len(app.REQUIRED | app.DESKTOP_REQUIRED)+1}", line)
         self.assertNotIn("source_overlap", line)
         with self.assertRaisesRegex(ValueError, "at least one"):
             app.report({}, self.root)
@@ -109,6 +148,29 @@ class SharedAppTests(unittest.TestCase):
         path = self.fixture("windows", extra=[app.CORE+"windows_ui_surface.rs"])
         with self.assertRaisesRegex(ValueError, "Win32 reference modules"):
             app.sources(path, "windows", self.root)
+
+    def test_desktop_requires_runtime_consumers_in_both_binaries(self):
+        for platform in sorted(app.FULL_DESKTOP):
+            for name in ("digital_preview", "pointer_worker", "midi_controls", "overlay_updates"):
+                with self.subTest(platform=platform, module=name):
+                    path = self.fixture(platform, [app.APP + f"platform/{name}.rs"])
+                    with self.assertRaisesRegex(ValueError, f"missing shared modules.*{name}"):
+                        app.sources(path, platform, self.root)
+
+    def test_new_shared_code_cannot_silently_run_on_one_host_only(self):
+        groups = {os: set(app.HOST_FILES[os]) | app.DESKTOP_REQUIRED for os in app.FULL_DESKTOP}
+        self.assertEqual(app.shared_desktop(groups), app.DESKTOP_REQUIRED)
+        for platform in sorted(groups):
+            extra = app.CORE + f"only_on_{platform}.rs"
+            groups[platform].add(extra)
+            with self.assertRaisesRegex(ValueError, "mismatch.*only_on_"):
+                app.shared_desktop(groups)
+            groups[platform].remove(extra)
+
+    def test_foreign_desktop_adapter_is_rejected(self):
+        path = self.fixture("linux", extra=["src/HallJoyWindows/src/host.rs"])
+        with self.assertRaisesRegex(ValueError, "unexpected adapter"):
+            app.sources(path, "linux", self.root)
 
     def test_native_source_reference_is_detected(self):
         path = self.fixture("windows", extra=["src/HallJoyProject/HallJoy/app.cpp"])

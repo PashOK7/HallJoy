@@ -158,6 +158,17 @@ impl App {
         ui.ctx().request_repaint();
     }
 
+    // PageScroll reads raw input independently of egui's ScrollArea. Only
+    // the front layer owns the wheel, touch gestures and scrollbar capture.
+    fn page_covered(&self, ui: &egui::Ui, tab: Tab) -> bool {
+        !ui.is_enabled()
+            || self.secondary_dialog()
+            || (tab == Tab::Profiles && self.browser.modal())
+            || (tab == Tab::Remap && self.midi_confirm.is_some())
+            || egui::Popup::is_any_open(ui.ctx())
+            || ui.memory(|mem| !mem.allows_interaction(ui.layer_id()))
+    }
+
     fn draw_page(&mut self, ui: &mut egui::Ui, bounds: Rect, tab: Tab, interactive: bool) {
         let pixels = ui.ctx().pixels_per_point();
         let dpi = (96.0 * pixels).round() as u32;
@@ -165,6 +176,10 @@ impl App {
         let client = ui_scene::Rect::new(0, 0, px(bounds.width()), px(bounds.height()));
         let index = tab as usize;
         let now = ui.input(|i| i.time);
+        // Check before AND after drawing. A dialog can open or close in
+        // this input batch, while egui's modal layer describes the last pass.
+        let covered = interactive && self.page_covered(ui, tab);
+        if covered { self.pages.scroll[index].stop(); }
         let y = self.pages.scroll[index].offset(now);
         // Shared card renderers already include their internal padding.
         let (left, top, right) = match tab {
@@ -192,9 +207,12 @@ impl App {
             Tab::Profiles => self.profiles(&mut page),
         }
         let height = px(page.min_rect().height() + top);
+        let covered = covered || (interactive && self.page_covered(ui, tab));
         let scroll = &mut self.pages.scroll[index];
         let geometry = scroll.layout(client, height, dpi);
-        if interactive {
+        if covered {
+            scroll.stop();
+        } else if interactive {
             let (pointer, pressed, down, wheel) = ui.input(|i| {
                 let at = i.pointer.interact_pos().filter(|_| i.focused);
                 (
@@ -204,8 +222,7 @@ impl App {
                     i.raw_scroll_delta.y,
                 )
             });
-            let popup = egui::Popup::is_any_open(ui.ctx());
-            let inside = pointer.is_some_and(|p| bounds.contains(p)) && !popup;
+            let inside = pointer.is_some_and(|p| bounds.contains(p));
             if inside && wheel != 0.0 && !ui.input(|i| i.modifiers.ctrl || i.modifiers.command) {
                 let distance = ui.input(|i| {
                     i.events
@@ -227,7 +244,7 @@ impl App {
             }
             // Only pan a free part of the page. A slider, curve handle,
             // scroll thumb or draggable binding owns its entire gesture.
-            if down && !popup && self.drag.is_none() && !ui.ctx().is_using_pointer() {
+            if down && self.drag.is_none() && !ui.ctx().is_using_pointer() {
                 let pan = ui.input(|i| {
                     let p = &i.pointer;
                     if i.any_touches() && p.is_decidedly_dragging()
@@ -317,6 +334,45 @@ pub(super) fn verify_cache() -> io::Result<()> {
 mod tests {
     use super::*;
     use egui::{ColorImage, Shape, TextureOptions};
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn disabled_page_and_modal_release_scrollbar_capture_and_ignore_raw_page_ticks() {
+        use egui::{Event, Modifiers, MouseWheelUnit};
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let ctx = egui::Context::default();
+        let bounds = Rect::from_min_size(pos(16., 16.), Vec2::new(560., 150.));
+        let client = ui_scene::Rect::new(0, 0, 560, 150);
+        let events = || vec![Event::PointerMoved(bounds.center()), Event::MouseWheel {
+            unit: MouseWheelUnit::Page, delta: egui::vec2(0., -1.), modifiers: Modifiers::NONE,
+        }];
+        for disabled in [true, false] {
+            if !disabled {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::Modal::new(Id::new("other-dialog")).show(ctx, |ui| { ui.label("Test"); });
+                });
+            }
+            let scroll = &mut app.pages.scroll[Tab::Profiles as usize];
+            let bar = scroll.layout(client, 860, 96);
+            scroll.pointer(client, 96, Some((bar.thumb.left + 1, bar.thumb.top + 1)), true, true);
+            assert!(scroll.captured());
+            for _ in 0..2 {
+                let _ = ctx.run(egui::RawInput { events: events(), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if disabled { ui.disable(); }
+                        app.draw_page(ui, bounds, Tab::Profiles, true);
+                    });
+                    if !disabled {
+                        // A modal opened by the host after the page was painted.
+                        egui::Modal::new(Id::new("other-dialog")).show(ctx, |ui| { ui.label("Test"); });
+                    }
+                });
+                let scroll = &app.pages.scroll[Tab::Profiles as usize];
+                assert!(!scroll.captured() && !scroll.moving());
+            }
+        }
+    }
 
     #[test]
     fn page_cache_survives_frames_and_expires_with_the_atlas() {

@@ -7,50 +7,16 @@ use super::{
 };
 use std::{
     collections::BTreeMap,
-    fmt,
     io::{self, Write},
 };
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct Key(u16, u16, u8);
+use super::access_rules::{Key, dedicated_vendor};
 
 impl Key {
-    fn parse(value: &str) -> Option<Self> {
-        let mut fields = value.split(':');
-        let mut next = |length| {
-            let item = fields.next()?;
-            if item.len() != length || !item.bytes().all(|c| c.is_ascii_hexdigit()) {
-                return None;
-            }
-            u16::from_str_radix(item, 16).ok()
-        };
-        let key = Self(next(4)?, next(4)?, u8::try_from(next(2)?).ok()?);
-        (fields.next().is_none() && key.0 != 0 && key.1 != 0).then_some(key)
-    }
-
-    fn from_usb(item: &UsbInterface) -> Option<Self> {
+    pub(super) fn from_usb(item: &UsbInterface) -> Option<Self> {
         let (vid, pid) = item.id;
         let number = u8::try_from(item.number()?).ok()?;
         (vid != 0 && pid != 0).then_some(Self(vid, pid, number))
-    }
-
-    fn format_rule(self, revision: u16) -> String {
-        let Self(vid, pid, number) = self;
-        // USB interface attributes and device ID live on different parents.
-        // Match only the nearest USB device identified by the usb_id builtin.
-        // Only fixed-width hex fields enter this output, never product text.
-        format!(
-            "# HallJoy {self} revision {revision:04X}. Review before installing as 60-halljoy-{vid:04x}-{pid:04x}-{number:02x}.rules\n\
-             # Grants read/write access to the active local user for every matching interface.\n\
-             ACTION==\"add|change\", SUBSYSTEM==\"hidraw\", SUBSYSTEMS==\"usb\", ATTRS{{bInterfaceNumber}}==\"{number:02x}\", ATTRS{{bInterfaceClass}}==\"03\", ATTRS{{bInterfaceSubClass}}==\"00\", ATTRS{{bInterfaceProtocol}}==\"00\", IMPORT{{builtin}}=\"usb_id\", ENV{{.HALLJOY_IF_{number:02X}}}=\"1\"\n\
-             ACTION==\"add|change\", SUBSYSTEM==\"hidraw\", ENV{{.HALLJOY_IF_{number:02X}}}==\"1\", ENV{{ID_USB_VENDOR_ID}}==\"{vid:04x}\", ENV{{ID_USB_MODEL_ID}}==\"{pid:04x}\", ENV{{ID_USB_REVISION}}==\"{revision:04x}\", ENV{{ID_USB_INTERFACE_NUM}}==\"{number:02x}\", TAG+=\"uaccess\"\n"
-        )
-    }
-}
-
-impl fmt::Display for Key {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:04X}:{:04X}:{:02X}", self.0, self.1, self.2)
     }
 }
 
@@ -69,28 +35,6 @@ fn writes(device: &Device, node: &Candidate) -> bool {
         Device::Vendor(d) => d.required_writer() == Some(node),
         Device::Passive(_) => false,
     }
-}
-
-// The normal parser checks collection structure and lengths. For an
-// access example also reject *any* standard usage page, including inside
-// a vendor application, and short/extended usage ranges from other pages.
-fn dedicated_vendor(mut bytes: &[u8]) -> bool {
-    if !crate::descriptor::reports(bytes).is_some_and(|r| r.only_vendor_reports()) {
-        return false;
-    }
-    while let Some((&header, rest)) = bytes.split_first() {
-        let length = [0, 1, 2, 4][usize::from(header & 3)];
-        let Some(data) = rest.get(..length) else {
-            return false;
-        };
-        match header & 0xfc {
-            0x04 if !matches!(data, [_, 0xff] | [_, 0xff, 0, 0]) => return false,
-            0x08 | 0x18 | 0x28 if length == 4 && data[3] != 0xff => return false,
-            _ => {}
-        }
-        bytes = &rest[length..];
-    }
-    true
 }
 
 fn proposed(item: &UsbInterface, devices: &[(std::path::PathBuf, Device)]) -> Option<u16> {
@@ -113,6 +57,10 @@ fn proposed(item: &UsbInterface, devices: &[(std::path::PathBuf, Device)]) -> Op
 
 pub(super) fn suggestions(items: &[UsbInterface]) -> BTreeMap<Key, u16> {
     let devices = Device::from_inventory(Source::Auto, items, &mut BTreeMap::new());
+    suggestions_for(items, &devices)
+}
+
+pub(super) fn suggestions_for(items: &[UsbInterface], devices: &[(std::path::PathBuf, Device)]) -> BTreeMap<Key, u16> {
     let mut hints = BTreeMap::new();
     for item in items {
         let Some(key) = Key::from_usb(item) else {
@@ -121,7 +69,7 @@ pub(super) fn suggestions(items: &[UsbInterface]) -> BTreeMap<Key, u16> {
         hints
             .entry(key)
             .and_modify(|old| *old = None)
-            .or_insert_with(|| proposed(item, &devices));
+            .or_insert_with(|| proposed(item, devices));
     }
     hints
         .into_iter()

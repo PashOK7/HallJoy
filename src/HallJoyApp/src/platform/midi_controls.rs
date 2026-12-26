@@ -49,7 +49,6 @@ struct Pending {
 pub(in crate::platform) struct Digital {
     keys: [u64; 4],
     pending: AtomicBool,
-    #[cfg(windows)]
     needs_seed: AtomicBool,
     state: Mutex<Pending>,
 }
@@ -60,7 +59,6 @@ impl Digital {
         for hid in settings.digital_controls() { keys[hid as usize / 64] |= 1 << (hid % 64); }
         if keys == [0; 4] { return None; }
         Some(Arc::new(Self {
-            #[cfg(windows)]
             needs_seed: AtomicBool::new(true),
             keys, pending: AtomicBool::new(false),
             state: Mutex::new(Pending {
@@ -121,7 +119,7 @@ impl Digital {
         wake && !self.pending.swap(true, Ordering::Release)
     }
 
-    pub(super) fn take(&self) -> impl Iterator<Item = Edge> {
+    pub(in crate::platform) fn take(&self) -> impl Iterator<Item = Edge> {
         let mut items = [Edge::Release; CAPACITY];
         let mut len = 0;
         if self.pending.load(Ordering::Acquire) {
@@ -137,12 +135,10 @@ impl Digital {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.len = 0;
         state.gates.fill(Physical::default());
-        #[cfg(windows)]
         self.needs_seed.store(true, Ordering::Release);
         self.pending.store(false, Ordering::Release);
     }
 
-    #[cfg(windows)]
     pub(in crate::platform) fn rearm(&self) -> bool { self.needs_seed.swap(false, Ordering::AcqRel) }
 
     pub(in crate::platform) fn ready(&self) -> bool { self.pending.load(Ordering::Acquire) }

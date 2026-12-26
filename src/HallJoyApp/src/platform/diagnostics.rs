@@ -122,13 +122,9 @@ struct Route {
 struct Activity {
     reading: std::sync::OnceLock<tester::Reading>,
     transport: Arc<TransportSession>,
-    #[cfg(windows)]
     scheduling: AtomicU64,
-    #[cfg(windows)]
     lock_us: AtomicU64,
-    #[cfg(windows)]
     work_us: AtomicU64,
-    #[cfg(windows)]
     late_frames: AtomicU64,
     interfaces: std::sync::OnceLock<Vec<hid::Interface>>,
     last_ms: AtomicU64,
@@ -192,7 +188,6 @@ fn transport_lines(
 ) {
     let (vid, pid) = usb.unwrap_or_default();
     activity.hid_log(time, (vid, pid), generation, protocol, &mut emit);
-    #[cfg(windows)]
     {
         let flags = activity.scheduling.load(Relaxed);
         emit(format!("uptime_ms={time} input.mixer generation={generation} priority={} high_qos={} max_lock_us={} max_work_us={} late_frames={} late_us=8000\n",
@@ -212,13 +207,15 @@ fn transport_lines(
 struct Registry {
     sources: Vec<Source>,
     routes: [Route; GROUPS.len()],
+    rs8_scan: Rs8Scan,
+    ry_scan: Vec<RyGroup>,
     events: History,
     incident: u64,
 }
 impl Default for Registry {
     fn default() -> Self {
         Self { routes: [Route::default(); GROUPS.len()], sources: Vec::new(),
-               events: History::default(), incident: 0 }
+               events: History::default(), rs8_scan: Rs8Scan::default(), ry_scan: Vec::new(), incident: 0 }
     }
 }
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -227,7 +224,6 @@ fn state() -> std::sync::MutexGuard<'static, Registry> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-#[cfg(not(target_os="android"))]
 pub(super) fn resume_failed(error: io::ErrorKind, delay: Option<Duration>) {
     let mut registry = state();
     registry.incident += 1;
@@ -242,6 +238,11 @@ pub(super) fn guard_unavailable(id:(u16,u16),error:&io::Error){
         START.elapsed().as_millis(),id.0,id.1,error.kind()).as_bytes());
 }
 
+pub(super) fn otiim_event((vid,pid):(u16,u16), revision:u16, stage:&str, selector:&str, live:bool, result:&Result<halljoy_mapping::nuphy::otiim::Outcome,halljoy_mapping::nuphy::otiim::Failure>) {
+    state().events.push(format!("uptime_ms={} otiim.repair vid={vid:04X} pid={pid:04X} rev={revision:04X} stage={stage} selector={selector} live_slot={live} result={result:?}\n",
+        START.elapsed().as_millis()).as_bytes());
+}
+
 pub(super) fn w669_event(fields: std::fmt::Arguments<'_>) {
     state().events.push(format!("uptime_ms={} trace.w669 {fields}\n",
         START.elapsed().as_millis()).as_bytes());
@@ -252,12 +253,136 @@ pub(super) fn rongyuan_busy(id:(u16,u16),error:&io::Error){
         START.elapsed().as_millis(),id.0,id.1,error.kind()).as_bytes());
 }
 
+type RyGroup = ((u16, u16), usize, usize);
+
+impl Registry {
+    fn observe_ry(&mut self, groups: impl Iterator<Item = RyGroup>) {
+        // Compare whole scans, not just the previous row. Several devices
+        // sharing VID/PID must not evict each other's milestones every 250 ms.
+        let mut scan: Vec<_> = groups
+            .filter(|(id, _, _)| matches!(id, (0x38ee, 1) | (0x3151, 0x502d | 0x5026)))
+            .take(32)
+            .collect();
+        scan.sort_unstable();
+        if self.ry_scan == scan { return; }
+        for &((vid, pid), controls, inputs) in &scan {
+            let time = START.elapsed().as_millis();
+            if (vid, pid) == (0x3151, 0x5026) {
+                let event = crate::rongyuan::receiver::Progress::Discovery {
+                    vid, pid, mi02_ffff_0002_controls: controls, interrupts: inputs,
+                };
+                self.events.push(format!("uptime_ms={time} rongyuan.rf {event:?}\n").as_bytes());
+            } else {
+                let event = crate::rongyuan::WiredEvent::Collections { controls, inputs };
+                self.events.push(format!("uptime_ms={time} rongyuan.wired vid={vid:04X} pid={pid:04X} {event:?}\n").as_bytes());
+            }
+        }
+        self.ry_scan = scan;
+    }
+}
+
+pub(super) fn rongyuan_inventory(groups: impl Iterator<Item = RyGroup>) {
+    state().observe_ry(groups);
+}
+
+#[test]
+fn unchanged_ry_discovery_preserves_subscription_and_rearms_after_removal() {
+    let mut registry = Registry::default();
+    let tmr = ((0x38ee, 1), 1, 1);
+    let ambiguous = ((0x38ee, 1), 2, 1);
+    let receiver = ((0x3151, 0x5026), 1, 0);
+    let other = ((0x3151, 0x5030), 1, 1);
+    registry.observe_ry([tmr].into_iter());
+    registry.events.push(b"uptime_ms=277 rongyuan.wired Subscribe\n");
+    for _ in 0..2500 {
+        registry.observe_ry([tmr, other].into_iter());
+    }
+    for _ in 0..600 {
+        registry.observe_ry([tmr, receiver, ambiguous].into_iter());
+        registry.observe_ry([ambiguous, tmr, receiver].into_iter());
+    }
+    registry.observe_ry(std::iter::empty());
+    registry.observe_ry([tmr].into_iter());
+    let mut lines = String::new();
+    assert!(registry.events.emit(|line| {
+        lines.push_str(std::str::from_utf8(line).unwrap());
+        true
+    }));
+    assert_eq!(lines.lines().count(), 6);
+    assert!(lines.contains("Subscribe"));
+    assert_eq!(lines.matches("controls: 1, inputs: 1").count(), 3);
+    assert!(lines.contains("controls: 2, inputs: 1"));
+    assert_eq!(lines.matches("rongyuan.rf Discovery").count(), 1);
+    assert!(!lines.contains("5030"));
+}
+
+pub(super) fn wired(id: (u16, u16), event: crate::rongyuan::WiredEvent) {
+    state().events.push(format!("uptime_ms={} rongyuan.wired vid={:04X} pid={:04X} {event:?}\n",
+        START.elapsed().as_millis(), id.0, id.1).as_bytes());
+}
+
 pub(super) fn wireless(event:crate::rongyuan::receiver::Progress){
     state().events.push(format!("uptime_ms={} rongyuan.rf {event:?}\n",START.elapsed().as_millis()).as_bytes());
 }
 
 pub(super) fn womier(event:crate::rongyuan::womier::Evidence){
     state().events.push(format!("uptime_ms={} womier.3719 {event:?}\n",START.elapsed().as_millis()).as_bytes());
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Rs8Scan {
+    pub ready: usize,
+    pub ambiguous: usize,
+    pub unmatched: usize,
+}
+
+impl Registry {
+    fn observe_rs8(&mut self, scan: Rs8Scan) {
+        if scan == self.rs8_scan { return; }
+        self.rs8_scan = scan;
+        // A bad collection must not evict the successful probe, scale and
+        // travel evidence from bounded history every discovery interval.
+        if scan == Rs8Scan::default() { return; }
+        let status = if scan.ready == 0 && scan.unmatched != 0 {
+            "missing_ff60_0061_unnumbered_io_bytes=384"
+        } else {
+            "inventory"
+        };
+        self.events.push(format!(
+            "uptime_ms={} atk.rs8 {status} ready={} unmatched_groups={} ambiguous_claim={}\n",
+            START.elapsed().as_millis(), scan.ready, scan.unmatched, scan.ambiguous
+        ).as_bytes());
+    }
+}
+
+pub(super) fn rs8_inventory(scan: Rs8Scan) {
+    state().observe_rs8(scan);
+}
+
+#[test]
+fn rs8_inventory_distinguishes_extra_groups_from_missing_and_rearms_after_removal() {
+    let mut registry = Registry::default();
+    let mut scan = Rs8Scan { ready: 1, unmatched: 1, ambiguous: 0 };
+    for _ in 0..600 { registry.observe_rs8(scan); }
+    scan.ready = 0;
+    registry.observe_rs8(scan);
+    registry.observe_rs8(Rs8Scan::default());
+    registry.observe_rs8(scan);
+    registry.observe_rs8(Rs8Scan { ambiguous: 1, ..Default::default() });
+    let mut lines = Vec::new();
+    assert!(registry.events.emit(|line| {
+        lines.push(std::str::from_utf8(line).unwrap().to_owned());
+        true
+    }));
+    assert_eq!(lines.len(), 4);
+    assert!(lines[0].contains("inventory ready=1 unmatched_groups=1"));
+    assert!(!lines[0].contains("missing_"));
+    assert!(lines[1..3].iter().all(|l| l.contains("missing_ff60_0061_unnumbered_io_bytes=384")));
+    assert!(lines[3].contains("ambiguous_claim=1"));
+}
+
+pub(super) fn rs8(stage: &'static str, value: u32) {
+    state().events.push(format!("uptime_ms={} atk.rs8 {stage}={value}\n", START.elapsed().as_millis()).as_bytes());
 }
 
 pub(super) fn nano68(result:halljoy_mapping::vendor_hid::mhub::Inspection,version:u16) {
@@ -354,12 +479,10 @@ impl Observation {
             .as_bytes(),
         );
     }
-    #[cfg(windows)]
     pub(super) fn scheduling(&self, flags: u32) {
         self.activity.scheduling.store(u64::from(flags), Relaxed);
     }
 
-    #[cfg(windows)]
     pub(super) fn timing(&self, wait: Duration, total: Duration) {
         // Per-source counters have one writer. No logging locks on the HID thread.
         let work = total.saturating_sub(wait);
@@ -371,6 +494,10 @@ impl Observation {
     }
 
     pub(super) fn sample(&mut self, id: u64, hjo1: bool) {
+        self.sample_with_scale(id, hjo1, None);
+    }
+
+    pub(super) fn sample_with_scale(&mut self, id: u64, hjo1: bool, keychron_full: Option<u16>) {
         self.rate
             .sample(&self.activity, START.elapsed().as_millis() as u64);
         if !self.active {
@@ -378,7 +505,7 @@ impl Observation {
             self.publish_interfaces();
             // The scale can depend on the exact HID usage. Resolve it once
             // after proof, outside both the mixer and the diagnostics lock.
-            self.identify(id, hjo1);
+            self.identify(id, hjo1, keychron_full);
             let mut r = state();
             r.routes[self.group].active += 1;
             r.sources.push(Source {
@@ -502,23 +629,7 @@ fn snapshot(
     };
     let valid = inventory.is_ok();
     let items = inventory.unwrap_or_default();
-    #[cfg(target_os = "linux")]
-    writeln!(out, "uptime_ms={time} output.permissions uinput={}", super::access::uinput().label()).unwrap();
-    #[cfg(target_os = "macos")]
-    {
-        let (listen, post) = super::access::permissions();
-        writeln!(out, "uptime_ms={time} output.permissions virtual_hid=unchecked input_monitoring={} post_events={}",
-            listen as u8, post as u8).unwrap();
-    }
-    #[cfg(target_os = "android")]
-    writeln!(out, "uptime_ms={time} output.permissions tester=in_app external_gamepad=unavailable").unwrap();
-    #[cfg(windows)]
-    writeln!(out, "uptime_ms={time} output.permissions vigem_present={}", super::uinput::present() as u8).unwrap();
-    #[cfg(windows)]
-    super::uinput::write_timing(&mut out, time);
-    let transport = match std::env::consts::OS {
-        "macos" => "iokit", "android" => "usb_host", "windows" => "hid", _ => "hidraw",
-    };
+    let transport = super::host::describe(&mut out, time);
     for d in items.iter().take(256) {
         writeln!(out,"uptime_ms={time} hid.candidate vid={:04X} pid={:04X} interface={:02X} metadata_only=1 {transport}={} descriptor={}",
             d.vid, d.pid, d.number, d.access.label(), u8::from(d.descriptor)).unwrap();
@@ -558,15 +669,24 @@ fn snapshot(
 
 enum Command {
     Update(Status, bool),
-    Open(Status),
+    Open(Status, Instant),
 }
+
+const OPEN_TIMEOUT: Duration = Duration::from_secs(12);
+
+struct Reply {
+    deadline: Option<Instant>,
+    result: io::Result<Option<PathBuf>>,
+}
+
 pub(crate) struct Log {
     pub enabled: bool,
     /// Keep a failed publication visible until a later write really succeeds.
     pub write_error: Option<i32>,
     last: Option<(Status, bool)>,
     tx: Option<mpsc::SyncSender<Command>>,
-    replies: mpsc::Receiver<io::Result<Option<PathBuf>>>,
+    replies: mpsc::Receiver<Reply>,
+    pending: Option<Instant>,
     worker: Option<thread::JoinHandle<()>>,
 }
 impl Log {
@@ -589,13 +709,13 @@ impl Log {
                 let mut last = Instant::now();
                 let mut reported_error = false;
                 loop {
-                    let mut open = false;
+                    let mut deadline = None;
                     let mut force = false;
                     let mut shutdown = false;
                     match rx.recv_timeout(Duration::from_secs(1)) {
-                        Ok(Command::Open(now)) => {
+                        Ok(Command::Open(now, due)) => {
                             status = now;
-                            open = true;
+                            deadline = Some(due);
                         }
                         Ok(Command::Update(now, on)) => {
                             force = continuous != on
@@ -619,6 +739,7 @@ impl Log {
                         midi.collect(&evidence.midi);
                         midi_dirty = true;
                     }
+                    let open = deadline.is_some();
                     let regular = open || force || failed
                         || (continuous && (shutdown || last.elapsed() >= Duration::from_secs(1)));
                     let save = regular || (midi_dirty && (shutdown || last_attempt.elapsed() >= Duration::from_secs(1)));
@@ -644,13 +765,14 @@ impl Log {
                                 Ok(()) => {
                                     midi_dirty = false;
                                     if open || reported_error {
-                                        let _ = reply.send(Ok(open.then(|| path.clone())));
+                                        let result = Ok(open.then(|| path.clone()));
+                                        let _ = reply.send(Reply { deadline, result });
                                     }
                                     reported_error = false;
                                 }
                                 Err(e) => {
                                     if !reported_error || open {
-                                        let _ = reply.send(Err(e));
+                                        let _ = reply.send(Reply { deadline, result: Err(e) });
                                     }
                                     reported_error = true;
                                 }
@@ -668,34 +790,57 @@ impl Log {
             last: None,
             tx: Some(tx),
             replies,
+            pending: None,
             worker: Some(worker),
         })
     }
+    pub fn opening(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn update(&mut self, live: Status, open: bool) -> io::Result<Option<PathBuf>> {
+        self.update_at(live, open, Instant::now())
+    }
+
+    fn update_at(&mut self, live: Status, open: bool, now: Instant) -> io::Result<Option<PathBuf>> {
         let tx = self.tx.as_ref().unwrap();
-        if open {
-            tx.try_send(Command::Open(live))
-                .map_err(|_| io::Error::other("Support log is busy"))?;
+        if self.pending.is_some_and(|due| now >= due) {
+            self.pending = None;
+            return Err(io::Error::new(io::ErrorKind::TimedOut,
+                "Saving the support log timed out. Please try again."));
+        }
+        // A second click while writing must not open another editor or enqueue
+        // another full report. Never wait for the filesystem on the UI thread.
+        if open && self.pending.is_none() {
+            let deadline = now + OPEN_TIMEOUT;
+            tx.try_send(Command::Open(live, deadline))
+                .map_err(|_| io::Error::other("Could not open the log. Please try again."))?;
+            self.pending = Some(deadline);
         } else if self.last != Some((live, self.enabled))
             && tx.try_send(Command::Update(live, self.enabled)).is_ok()
         {
             self.last = Some((live, self.enabled));
         }
-        match self.replies.try_recv() {
-            Ok(Ok(path)) => {
-                self.write_error = None;
-                Ok(path)
+        loop {
+            match self.replies.try_recv() {
+                Ok(Reply { deadline, result }) => {
+                    // Ignore a writer finishing a timed-out request. Ordinary
+                    // logging acknowledgements cannot finish an explicit open.
+                    if deadline.is_some() {
+                        if deadline != self.pending { continue; }
+                        self.pending = None;
+                    }
+                    self.write_error = result.as_ref().err().map(|e| e.raw_os_error().unwrap_or_default());
+                    return result;
+                }
+                Err(mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    let report = self.pending.take().is_some() || self.write_error.is_none();
+                    if !report { return Ok(None); }
+                    self.write_error = Some(0);
+                    return Err(io::Error::other("Could not open the log. Please try again."));
+                }
             }
-            Ok(Err(error)) => {
-                self.write_error = Some(error.raw_os_error().unwrap_or_default());
-                Err(error)
-            }
-            Err(mpsc::TryRecvError::Empty) => Ok(None),
-            Err(mpsc::TryRecvError::Disconnected) if self.write_error.is_none() => {
-                self.write_error = Some(0);
-                Err(io::Error::other("Support log is unavailable"))
-            }
-            Err(mpsc::TryRecvError::Disconnected) => Ok(None),
         }
     }
 }
@@ -711,7 +856,6 @@ impl Drop for Log {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
     #[test]
     fn mixer_latency_is_separate_from_hid_and_output_latency() {
         let a = Observation::open(RouteId::Rm6x21 as usize, "test", std::path::Path::new("absent"));
@@ -742,6 +886,38 @@ mod tests {
         assert_eq!(src.stats(2500), (202, 1, 200, 0));
     }
     #[test]
+    fn support_open_is_coalesced_bounded_and_never_uses_an_old_ack() {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let (reply, replies) = mpsc::channel();
+        let now = Instant::now();
+        let status = Status::default();
+        let mut log = Log {
+            enabled: false, last: Some((status, false)), worker: None, pending: None,
+            tx: Some(tx), replies, write_error: None,
+        };
+        for _ in 0..15 {
+            assert!(log.update_at(status, true, now).unwrap().is_none());
+        }
+        let Command::Open(_, first) = rx.try_recv().unwrap() else { panic!() };
+        assert_eq!(first, now + Duration::from_secs(12));
+        assert!(log.opening() && rx.try_recv().is_err());
+        assert_eq!(log.update_at(status, false, first).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(!log.opening());
+        assert!(log.update_at(status, true, first).unwrap().is_none());
+        let Command::Open(_, second) = rx.try_recv().unwrap() else { panic!() };
+        reply.send(Reply { deadline: Some(first), result: Ok(Some("stale".into())) }).unwrap();
+        reply.send(Reply { deadline: None, result: Ok(None) }).unwrap();
+        assert!(log.update_at(status, false, first).unwrap().is_none());
+        assert!(log.opening());
+        reply.send(Reply { deadline: Some(second), result: Ok(Some("new".into())) }).unwrap();
+        assert_eq!(log.update_at(status, false, first).unwrap(), Some("new".into()));
+        assert!(!log.opening());
+        drop(reply);
+        assert!(log.update_at(status, true, first).is_err());
+        assert!(!log.opening());
+    }
+
+    #[test]
     fn disabled_log_is_written_on_explicit_open_only() {
         let root = std::env::temp_dir().join(format!("halljoy-report-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
@@ -753,6 +929,7 @@ mod tests {
             log.replies
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap()
+                .result
                 .unwrap()
         });
         assert_eq!(opened.as_ref(), Some(&path));

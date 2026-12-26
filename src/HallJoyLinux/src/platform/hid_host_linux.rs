@@ -1,6 +1,7 @@
 //! Linux binding for the portable HID sessions. USB identity and the
 //! report descriptor are checked again on the open kernel handle.
 pub(super) use std::fs::File;
+pub(super) use super::evdev_input::{DigitalDevice, DigitalScans, digital_keyboards, digital_keyboards_on};
 pub(super) use std::fs::read_to_string as attribute;
 use std::{
     cell::OnceCell,
@@ -211,6 +212,66 @@ fn usb_identity(hid: &Path) -> Option<(&Path, &Path, (u16, u16))> {
     let vendor = hex(&usb.join("idVendor"))?;
     let product = hex(&usb.join("idProduct"))?;
     Some((usb, interface, (vendor, product)))
+}
+
+pub(super) fn pad_attached(path: &Path) -> bool {
+    // An exposed vendor collection does not prove that the kernel accepted XInput.
+    fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .any(|iface| {
+            hex(&iface.join("bInterfaceClass")) == Some(0xff)
+                && hex(&iface.join("bInterfaceSubClass")) == Some(0x5d)
+                && hex(&iface.join("bInterfaceProtocol")) == Some(1)
+                && fs::read_dir(iface.join("input"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|dev| {
+                        fs::read_dir(dev.path())
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .any(|e| e.file_name().as_encoded_bytes().starts_with(b"event"))
+                    })
+        })
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+    #[test]
+    fn require_xinput_interface_and_event_on_that_interface() {
+        let path = std::env::temp_dir().join(format!(
+            "halljoy-pad-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&path).unwrap();
+        let iface = path.join("1-4:1.2");
+        fs::create_dir(&iface).unwrap();
+        let a = iface.join("bInterfaceClass");
+        let b = iface.join("bInterfaceSubClass");
+        let c = iface.join("bInterfaceProtocol");
+        for (attr, v) in [(&a, "ff"), (&b, "5d"), (&c, "01")] {
+            fs::File::create_new(attr)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, v.as_bytes()))
+                .unwrap();
+        }
+        let wrong = path.join("1-4:1.3/input/input2/event1");
+        fs::create_dir_all(&wrong).unwrap();
+        assert!(!pad_attached(&path));
+        fs::create_dir_all(iface.join("input/input3/event5")).unwrap();
+        assert!(pad_attached(&path));
+        fs::remove_file(b).unwrap();
+        assert!(!pad_attached(&path));
+        fs::remove_dir_all(path).unwrap();
+    }
 }
 
 pub(super) fn xinput(usb: &Path) -> bool {

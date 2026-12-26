@@ -37,4 +37,4 @@ impl Handler for Buttons {
     }
 }
 
-include!("../../HallJoyApp/src/platform/pointer_worker.rs");
+include!("../../HallJoyApp/src/platform/pointer_hook.rs");

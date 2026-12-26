@@ -85,8 +85,8 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 ## Supported
 
 **AJAZZ:** AK680 MAX HE, AK820 MAX HE Wired RGB (**Warning:** AK820 MAX revisions with Sonix boards are not supported)  
-**Akko:** 5075 V3 HE, 5075 V5 HE-B, MOD68 HE, TAC75 HE (BY)  
-**ATK:** Hex80, RS6 V2  
+**Akko:** 5075 V3 HE, 5075 V5 HE-B, 5075 V5 TMR, MOD68 HE, TAC75 HE (BY)  
+**ATK:** Hex80, RS6 V2, RS8 Air (wired ANSI)  
 **ATTACK SHARK:** R85 HE, R98 HE, X65 Pro, X82 HE  
 **AULA:** AG75, HERO84 HE, WIN 60 HE MAX, WIN 60 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX, WIN 68 HE  
 **CORSAIR:** K70 PRO TKL  
@@ -111,7 +111,7 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 **NuPhy:** Air60 HE, Air75 HE ([custom firmware](https://github.com/androettop/open-air75he/releases/tag/v1.8.0) recommended), Field75 HE  
 **Razer:** Huntsman V2 Analog, Huntsman Mini Analog, Huntsman V3 Pro, Huntsman V3 Pro Mini, Huntsman V3 Pro Tenkeyless  
 **Rampage:** ZENITH PRO  
-**Redragon:** K556RGB-M (Dharma ABNT2), K673RGB-M, K686 HE, Kumara RT Magnetic K552-M, Otiim Magnetic K729RGB-M  
+**Redragon:** K556RGB-M (Dharma ABNT2), K617 HE, K673RGB-M, K686 HE, Kumara RT Magnetic K552-M, Otiim Magnetic K729RGB-M  
 **Royal Kludge:** RK68 HE  
 **SayoDevice:** O3C  
 **SteelSeries:** Apex Pro  
@@ -203,7 +203,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **PSYCommu:** PSY P1  
 **Rampage:** KAISEL  
 **Razer:** Tartarus Pro  
-**Redragon:** K617 HE, K673WB-RGB-M  
+**Redragon:** K673WB-RGB-M  
 **Royal Kludge:** A72HE  
 **ROYALAXE:** X68  
 **SALPIDO:** SHOT209  

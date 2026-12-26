@@ -213,6 +213,25 @@ a batch. Reserving viewport height preserves the current frame's position. Logic
 are cached with the active layout snapshot. Centered key labels reuse shaped
 text at different sizes of keycap, with exact clipping kept for tight bounds.
 
+The main keyboard preview renders two independent signals. Blue fill is analog
+travel. A green dot in the lower left of the inner key shows digital actuation.
+Use the assigned HID usage (1 through 255), including keys without bindings.
+Move the anchor inside the lower leg on notched Enter. Draw after the label
+and binding badges, before the override gear. Match the original diameter of
+7 pixels at 96 DPI, bounded to 5–12 physical pixels, with a 1.2 pixel rim.
+
+On Windows the [per-device digital state](../../src/HallJoyWindows/src/preview.rs)
+shares the existing Raw Input keyboard sink. It does not depend on MIDI, the
+keyboard filter, or an active analog device. The repaint worker retains the
+subscription only for a running engine. Each drain publishes four current
+bit masks and coalesces wakes until a visible snapshot. Two keyboards can
+hold the same usage independently. Removal clears only that device. Pause
+uses a renewable 150 ms pulse. Losing registration clears stale state.
+No preview events go into profiles, support logs, mapping or the OBS feed.
+Other hosts use focused window key events for the supported key names.
+That fallback cannot distinguish all modifier sides or keypad variants and
+clears on focus loss. It does not open global input devices.
+
 Mouse to bind uses one Rust Visibility sample for the device geometry and
 the opening below the switch. Each frame advances by at most 24 ms so a
 late first callback or a long present cannot consume all 210 ms at once.

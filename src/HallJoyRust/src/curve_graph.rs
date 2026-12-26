@@ -368,7 +368,7 @@ fn build_plan(definition: &Definition, bounds: Bounds, morph: Option<&Morph>) ->
     plan
 }
 
-fn marker(
+pub fn marker(
     definition: &Definition,
     bounds: Bounds,
     morph: Option<&Morph>,

@@ -119,7 +119,7 @@ def main():
     address = ("127.0.0.1", port)
     with subprocess.Popen(
         [str(args.exe.resolve()), "--halljoy-test-rust-overlay-server", str(port)],
-        cwd=ROOT, stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW,
+        cwd=ROOT, stdin=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as app:
         try:
             wait_until_ready(address, 5000)

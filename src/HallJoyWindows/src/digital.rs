@@ -1,4 +1,4 @@
-//! A digital side channel is opened only on request by a verified route.
+//! One keyboard sink serves the desktop preview and verified digital side channels.
 //! Use the exact Raw Input collection, never a global keyboard snapshot for
 //! position learning. A digital event cannot produce an analog frame by itself.
 use super::registry;
@@ -69,7 +69,17 @@ impl Drop for ControlReader {
     }
 }
 
+#[cfg(feature = "desktop")]
+#[path = "preview.rs"]
+mod preview;
+#[cfg(feature = "desktop")]
+pub(in crate::platform) use preview::PreviewReader;
+#[cfg(feature = "desktop")]
+use crate::platform::digital_preview::{Owners, Preview};
+
 struct Worker{
+    #[cfg(feature = "desktop")]
+    preview: Arc<Preview>,
     #[cfg(feature = "desktop")]
     listener: Arc<Listener>,
     targets:Targets,stop:Arc<AtomicBool>,wake:Wake,task:Option<thread::JoinHandle<()>>,
@@ -101,6 +111,10 @@ fn worker()->io::Result<Arc<Worker>>{
     let listener=Arc::new(Listener::default());
     #[cfg(feature = "desktop")]
     let observer=listener.clone();
+    #[cfg(feature = "desktop")]
+    let preview=Arc::new(Preview::default());
+    #[cfg(feature = "desktop")]
+    let mut owners=Owners::new(preview.clone());
     let targets=Targets::default();
     let wake=Wake::new()?;
     let stop=Arc::new(AtomicBool::new(false));
@@ -120,20 +134,30 @@ fn worker()->io::Result<Arc<Worker>>{
                     if device==0{return;}
                     let Some(usage)=raw::hid(packet.MakeCode.into(),packet.Flags&2!=0,packet.VKey.into()) else{return;};
                     #[cfg(feature = "desktop")]
-                    observer.edge(|d| d.push(usage, packet.Flags & 1 == 0, _stamp, true));
+                    {
+                        if owners.key(device, usage, packet.Flags & 1 == 0, Instant::now()) {
+                            observer.edge(|d| d.push(usage, packet.Flags & 1 == 0, _stamp, true));
+                        }
+                    }
                     if subscriptions.lock().is_ok_and(|all| all.is_empty()) { return; }
                     let name=known.entry(device).or_insert_with(||raw::device_name(device).unwrap_or_default());
                     if !name.is_empty(){dispatch(&subscriptions,name,|s|s.key(usage,packet.Flags&1==0));}
                 }
                 Input::Removed(device,_stamp)=>{
                     #[cfg(feature = "desktop")]
-                    observer.edge(|d| d.removed(_stamp));
+                    {
+                        owners.removed(device);
+                        observer.edge(|d| d.removed(_stamp));
+                    }
                     if let Some(name)=known.remove(&device){dispatch(&subscriptions,&name,State::lost);}
                 }
                 _=>{}
             });
             if last.elapsed()>=Duration::from_millis(500){
-                if sink.maintain().is_err(){
+                let registration = sink.maintain();
+                #[cfg(feature = "desktop")]
+                if matches!(registration, Ok(true)) { owners.reset(); }
+                if registration.is_err(){
                     #[cfg(feature = "desktop")]
                     observer.edge(|d| d.removed(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }));
                     if let Ok(all)=subscriptions.lock(){
@@ -145,13 +169,19 @@ fn worker()->io::Result<Arc<Worker>>{
                 }
                 last=Instant::now();
             }
-            control.wait(500);
+            #[cfg(feature = "desktop")]
+            let delay = owners.flush(Instant::now());
+            #[cfg(not(feature = "desktop"))]
+            let delay = 500;
+            control.wait(delay);
         }
     })?;
     rx.recv().map_err(|_|io::ErrorKind::BrokenPipe)??;
     let active=Arc::new(Worker{
         #[cfg(feature = "desktop")]
         listener,
+        #[cfg(feature = "desktop")]
+        preview,
         targets,wake,stop,task:Some(task)});
     *current=Arc::downgrade(&active);
     Ok(active)

@@ -23,7 +23,6 @@ pub(super) struct Commands {
     inner: Mutex<State>,
     enabled: AtomicBool,
     pub(super) wake: OnceLock<mpsc::SyncSender<()>>,
-    #[cfg(windows)]
     pub(super) installed: AtomicBool,
 }
 
@@ -66,10 +65,8 @@ impl Commands {
         if changed { self.notify(); }
     }
 
-    #[cfg(windows)]
     pub(super) fn seed(&self, hid: u16) { self.lock().keys.seed(hid as usize); }
 
-    #[cfg(windows)]
     pub(super) fn digital(&self, hid: u16, down: bool, focused: bool) -> (bool, bool) {
         let paused = PAUSE.load(Relaxed);
         let mut s = self.lock();
@@ -106,7 +103,6 @@ impl Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
     #[test]
     fn one_press_survives_teardown_without_a_second_command() {
         let bus = Commands::default();

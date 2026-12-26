@@ -174,3 +174,135 @@ pub(super) fn rs6()->io::Result<Receipt>{
 }
 #[test] fn gamma_qualification(){gamma().unwrap();}
 #[test] fn rs6_qualification(){rs6().unwrap();}
+
+// Reconstructed reports, never a claim of captured RS8 hardware input.
+// The driver reads physical channels only. Reject even an attempted keymap,
+// mode switch, calibration or configuration write in every scenario.
+#[derive(Clone, Copy, PartialEq)]
+enum Rs8 { Stock, Missing, BadScale, Loss, Busy, Offset, Truncated, Count, Cancelled }
+
+fn rs8_session(mode: Rs8, model: &vendor_hid::HexModel) -> io::Result<Trace> {
+    use Rs8::*;
+    let max: u16 = if matches!(mode, Missing | BadScale) { 3300 } else { 3500 };
+    let mut wire = Replay::new(move |w, q, out| {
+        let n = w.writes.len();
+        ensure(out == Output::Interrupt && q.starts_with(&[2,0x96]), "RS8 read only")?;
+        if n == 1 {
+            ensure(q == [2,0x96,0x24], "RS8 scale request")?;
+            if mode == Busy { return Err(io::ErrorKind::PermissionDenied.into()); }
+            if mode != Missing {
+                let mut p = vec![2,0x96,0x24,0x0d,0xac];
+                if mode == BadScale { p[3..].fill(0xff); }
+                w.replies.push_back(p);
+            }
+            return Ok(());
+        }
+        ensure(q.len() == 8 && q[2..6] == [0x1c,0,0,0] && q[6] % 4 == 0
+            && q[6] <= 100 && q[7] == 4, "RS8 chunk bounds")?;
+        let mut p = vec![0;384];
+        p[..8].copy_from_slice(q);
+        if n == 2 {
+            match mode {
+                Offset => p[6] = 4,
+                Count => p[7] = 3,
+                Truncated => p.truncate(27),
+                _ => {}
+            }
+        } else {
+            // Drop one tail reply mid-chord. Other groups must still progress.
+            if mode == Loss && n == 54 { return Ok(()); }
+            if n > 236 { w.replies.push_back(vec![]); return Ok(()); }
+            for i in 0..usize::from(q[7]) {
+                let slot = usize::from(q[6]) + i;
+                let travel = match slot {
+                    36 if n <= 54 => max,             // W
+                    95 if n <= 54 => 20,              // Menu, shallow
+                    96 if n <= 54 => 1700,            // Fn
+                    100 if n <= 54 => 1660,           // Down
+                    101 if n <= 54 || n >= 159 => max,// Right, held at stop
+                    66 => max,                         // non-key must stay ignored
+                    _ => 0,
+                };
+                p[10+5*i..12+5*i].copy_from_slice(&travel.to_be_bytes());
+            }
+            if q[6] == 100 {
+                if mode == Missing {
+                    p[7] = 2;
+                    p.truncate(18);
+                } else {
+                    p[18..28].fill(0xff); // unused records are not sensor values
+                }
+            }
+        }
+        w.replies.push_back(p);
+        Ok(())
+    });
+    wire.stop = mode == Cancelled;
+    let mut trace = Trace::default();
+    let mut chord = false;
+    let mut neutral_before_stop = false;
+    let mut held = false;
+    let result = vendor_hid::drive_hex_with_priorities(&mut wire, model, |keys, priorities| {
+        priorities.fill(0);
+        for (i,&hid) in keys.iter().enumerate() {
+            if hid == 79 { priorities[i] = 2; }
+            if hid == 26 { priorities[i] = 1; }
+        }
+    }, |v| {
+        trace.frame(v)?;
+        if v[26] == 1.0 && v[79] == 1.0 {
+            chord |= v[81] == crate::hex80::halljoy_hex80_depth(1660,max,8)
+                && v[101] > 0.0 && v[101] < 0.01 && v[1033] > 0.4
+                && v.iter().filter(|&&d| d > 0.0).count() == 5;
+        }
+        if neutral_before_stop && v[79] == 1.0 { held = true; }
+        neutral_before_stop |= chord && trace.final_neutral;
+        Ok(())
+    });
+    if matches!(mode, Stock | Missing | BadScale | Loss) {
+        result?;
+        ensure(chord && neutral_before_stop && held && trace.first_neutral
+            && trace.final_neutral && trace.full && trace.intermediate, "RS8 chord/cleanup")?;
+        let addresses = &wire.writes[158..210];
+        ensure(addresses.iter().filter(|(q,_)| q[6] == 100).count() >= 24
+            && (0..26).all(|g| addresses.iter().any(|(q,_)| q[6] == g*4)),
+            "RS8 final-group priority or background starvation")?;
+    } else {
+        let expected = match mode { Cancelled => 0, Busy => 1, _ => 2 };
+        ensure(trace.frames == 0 && wire.writes.len() == expected
+            && result.is_ok() == (mode == Cancelled), "RS8 proof boundary")?;
+    }
+    Ok(trace)
+}
+
+pub(super) fn rs8() -> io::Result<Receipt> {
+    let model = vendor_hid::hex_model((0x373b,0x12a0)).ok_or_else(|| io::Error::other("RS8 USB"))?;
+    ensure(model.layout() == "ATK RS8 Air ANSI" && model.report(0,384)
+        && crate::verified_layout::find("hex80","ATK-RS8AIR") == Some(model.layout()), "RS8 layout")?;
+    let mut r = Receipt::default();
+    for mode in [Rs8::Stock, Rs8::Missing, Rs8::BadScale, Rs8::Loss] {
+        r.sample(&rs8_session(mode,model)?)?;
+    }
+    for id in [(0x36b0,0x3002),(0x373b,0x21c4),(0x373b,0x12ca)] {
+        r.refused(vendor_hid::hex_model(id).is_none(),"RS8 wrong device")?;
+    }
+    let mut desc = [6,0x60,0xff,9,0x61,0xa1,1,0x75,8,0x96,0x80,1,0x81,2,0x91,2,0xc0];
+    let valid = |d: &[u8]| crate::descriptor::reports(d).and_then(|rep| rep.match_io(
+        vendor_hid::HEX_USAGE, |r| model.report(r.id,r.bytes), |r| model.report(r.id,r.bytes))).is_some();
+    ensure(valid(&desc), "RS8 IO")?;
+    desc[4] = 0x62;
+    r.refused(!valid(&desc), "RS8 foreign collection")?;
+    r.refused(!model.report(0,383), "RS8 short report")?;
+    r.refused(!model.report(1,384), "RS8 numbered report")?;
+    let mut claims = std::collections::BTreeMap::new();
+    for owner in ["one","two"] { vendor_hid::unique_candidate(&mut claims,1,owner); }
+    r.refused(claims.get(&1) == Some(&None),"RS8 ambiguous")?;
+    for mode in [Rs8::Busy,Rs8::Offset,Rs8::Truncated,Rs8::Count,Rs8::Cancelled] {
+        r.refused(rs8_session(mode,model)?.frames == 0,"RS8 invalid session")?;
+    }
+    for field in ["proof_to_subscribe","layout_auto","priority_tail","read_only"] { r.record(field,1); }
+    Ok(r)
+}
+
+#[test]
+fn rs8_qualification() { rs8().unwrap(); }

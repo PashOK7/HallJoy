@@ -47,10 +47,9 @@ impl Connections {
     pub(super) fn remove(&mut self, port: &PathBuf) { self.0.remove(port); }
 
     pub(super) fn ended(&mut self, port: &PathBuf, proved: bool, result: &io::Result<()>, now: Instant) {
-        // Only a sharing/lock violation identifies contention on first
-        // access. A refusal, file not found or EACCES cannot prove it.
-        let conflict = cfg!(windows) && result.as_ref().is_err_and(|e|
-            matches!(e.raw_os_error(), Some(32 | 33)));
+        // A device explicitly held by another process is different from
+        // an unsupported first probe or a permission problem.
+        let conflict = result.as_ref().is_err_and(super::host::conflict);
         if !proved && !conflict { return; }
         let link = self.0.entry(port.clone()).or_default();
         if proved {
@@ -130,5 +129,10 @@ mod tests {
         monitor.remove(&a);
         monitor.ended(&b, false, &Err(io::Error::from_raw_os_error(32)), next);
         assert_eq!(monitor.update(&present, &sessions, next), cfg!(windows));
+        #[cfg(unix)]
+        {
+            monitor.ended(&b, false, &Err(io::ErrorKind::ResourceBusy.into()), next);
+            assert!(monitor.update(&present, &sessions, next));
+        }
     }
 }

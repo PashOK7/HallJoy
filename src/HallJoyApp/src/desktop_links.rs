@@ -16,6 +16,15 @@ pub(super) fn take_feedback(ctx: &egui::Context) -> Option<String> {
     ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new("shell-feedback")))
 }
 
+pub(super) fn can_paste() -> bool {
+    #[cfg(windows)]
+    { crate::os::actions::can_paste() }
+    // Clipboard providers on Wayland can only be queried on an explicit
+    // paste action. Leave it available until the compositor answers.
+    #[cfg(not(windows))]
+    { true }
+}
+
 pub(super) fn copy(ctx: &egui::Context, text: &str) -> bool {
     #[cfg(windows)]
     {

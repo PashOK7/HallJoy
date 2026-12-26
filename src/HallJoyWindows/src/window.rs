@@ -7,6 +7,8 @@ mod coverage;
 mod graphics;
 #[path = "present.rs"]
 mod present;
+#[path = "session_end.rs"]
+mod session_end;
 
 use egui::{
     Context, FullOutput, RawInput, ViewportBuilder, ViewportCommand, ViewportId, ViewportInfo,
@@ -97,11 +99,11 @@ fn abort_capture(input: &mut RawInput) {
     input.events.push(egui::Event::PointerGone);
 }
 
-// A complete fast drag can be in one native message batch. egui hit
+// A fast drag or held wheel gesture can share one native batch. egui hit
 // tests the pointer only once per pass. Keep the press on its original
 // widget and the release (with its modifiers) on the destination. Ordinary
 // clicks, keyboard, touch and HID delivery do not need an extra pass.
-fn remap_split(events: &[egui::Event]) -> Option<usize> {
+fn pointer_split(events: &[egui::Event]) -> Option<usize> {
     let mut press = None;
     let mut release = false;
     for (i, event) in events.iter().enumerate() {
@@ -109,7 +111,8 @@ fn remap_split(events: &[egui::Event]) -> Option<usize> {
             Some(true) if release => return Some(i),
             Some(true) => press = Some(i),
             Some(false) => release = true,
-            None if matches!(event, egui::Event::PointerMoved(_)) && press.is_some() && !release => {
+            None if matches!(event, egui::Event::PointerMoved(_) | egui::Event::MouseWheel { .. })
+                && press.is_some() && !release => {
                 return Some(i);
             }
             None => {}
@@ -411,12 +414,13 @@ impl EditorPass {
 }
 
 struct Host {
+    session: Option<Rc<session_end::Registration>>,
     main: Option<Client>,
     editor: Option<Client>,
     images: Images,
     gpu: Renderer,
     ctx: Context,
-    app: App,
+    app: Rc<RefCell<App>>,
     listener: Option<shell::Listener>,
     startup: bool,
     epoch: Instant,
@@ -462,7 +466,7 @@ impl Host {
         let callback = Rc::clone(&child);
         Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
             let id = viewport.ids.this;
-            let input = callback.borrow_mut().next_input().unwrap_or_else(|| {
+            let input = callback.borrow_mut().next_input().filter(|input| input.viewport_id == id).unwrap_or_else(|| {
                 let size = viewport
                     .builder
                     .inner_size
@@ -488,7 +492,8 @@ impl Host {
         Ok(Self {
             ctx,
             child,
-            app,
+            session: None,
+            app: Rc::new(RefCell::new(app)),
             listener,
             startup,
             epoch: Instant::now(),
@@ -506,20 +511,25 @@ impl Host {
         let icon = app_icon()?;
         let viewport = self
             .app
+            .borrow_mut()
             .placement
             .viewport()
             .with_title("HallJoy")
             .with_icon(icon.clone())
             .with_app_id("halljoy");
         let primary = Client::new(&self.ctx, events, ViewportId::ROOT, viewport)?;
-        self.app.attach_shell(
+        self.app.borrow_mut().attach_shell(
             &self.ctx,
             &primary.window,
             self.listener.take().unwrap(),
             icon,
             self.startup,
         )?;
-        self.app.engine.set_repaint(self.ctx.clone())?;
+        self.app.borrow().engine.set_repaint(self.ctx.clone())?;
+        match session_end::Registration::attach(primary.hwnd(), &self.app, &self.ctx) {
+            Ok(binding) => self.session = Some(binding),
+            Err(error) => self.app.borrow_mut().result(Err(error)),
+        }
         self.main = Some(primary);
         self.paint(events)
     }
@@ -548,25 +558,27 @@ impl Host {
         };
         self.repaint = None;
         let now = self.epoch.elapsed().as_secs_f64();
-        self.app.pages.presentation_seconds = main.clock.begin(now);
+        let mut app = self.app.borrow_mut();
+        app.pages.presentation_seconds = main.clock.begin(now);
         let mut input = main.input(&self.ctx, now);
         let closing = input.viewport().close_requested();
         let obscured = main.coverage.sample(main.hwnd(),
             main.presented && main.visible && !input.focused && !closing
                 && !main.left_down && !main.lost_capture && !main.occluded
-                && self.editor.is_none() && self.app.edit.is_none()
+                && self.editor.is_none() && app.edit.is_none()
                 && input.viewport().minimized != Some(true));
-        self.app.shell.covered = obscured || (main.presented && main.occluded)
+        app.shell.covered = obscured || (main.presented && main.occluded)
             || main.last_size.contains(&0) || input.viewport().minimized == Some(true);
-        if self.app.shell.covered { main.clock.previous = None; }
+        if app.shell.covered { main.clock.previous = None; }
         if std::mem::take(&mut main.lost_capture) {
             abort_capture(&mut input);
-            self.app.cancel_pointer(&self.ctx);
+            app.cancel_pointer(&self.ctx);
             self.ctx.input_mut(|i| i.pointer = Default::default());
-        } else if input.focused && !closing && self.app.tab == super::Tab::Remap
-            && !self.app.secondary_dialog() && self.app.edit.is_none()
+        } else if input.focused && !closing && matches!(app.tab,
+            super::Tab::Remap | super::Tab::Configuration | super::Tab::Mouse)
+            && !app.secondary_dialog() && app.edit.is_none()
             && !input.events.iter().any(|e| matches!(e, egui::Event::Touch { .. } | egui::Event::WindowFocused(false)))
-            && let Some(split) = remap_split(&input.events)
+            && let Some(split) = pointer_split(&input.events)
         {
             let tail = input.events.split_off(split);
             main.state.egui_input_mut().events.extend(tail);
@@ -578,10 +590,16 @@ impl Host {
             input.viewports.insert(editor.id, editor.info.clone());
             self.child.borrow_mut().input = Some(child);
         }
-        let mut root = self.ctx.run(input, |ctx| self.app.update_frame(ctx));
+        let owner = self.editor.as_ref()
+            .filter(|window| window.id == ViewportId::from_hash_of("halljoy-layout-editor"))
+            .map_or(0, |window| window.hwnd() as isize);
+        self.ctx.data_mut(|d| d.insert_temp(egui::Id::new("editor-owner"), owner));
+        let mut root = self.ctx.run(input, |ctx| app.update_frame(ctx));
+        drop(app);
         let mut editor_pass = self.child.borrow_mut().output.take();
         self.child.borrow_mut().input = None;
-        let new_editor = editor_pass.is_some() && self.editor.is_none();
+        let new_editor = editor_pass.as_ref().is_some_and(|(id, _, _)|
+            self.editor.as_ref().is_none_or(|old| old.id != *id));
         if let Some((id, builder, _)) = &editor_pass {
             if new_editor {
                 self.editor = Some(Client::new(
@@ -629,7 +647,9 @@ impl Host {
                 self.images.set(&self.gpu, &out.textures_delta)?;
             }
             self.images.set(&self.gpu, &root.textures_delta)?;
-            let mut done = !self.app.shell.visible() || self.main.as_mut().unwrap().paint(
+            // Never retain an App borrow across Present or a nested native dispatch.
+            let visible = self.app.borrow().shell.visible();
+            let mut done = !visible || self.main.as_mut().unwrap().paint(
                 &self.ctx,
                 &mut self.gpu,
                 &mut self.images,
@@ -732,6 +752,10 @@ impl ApplicationHandler<Wake> for Host {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if self.session.as_ref().is_some_and(|s| s.ended()) {
+            events.exit();
+            return;
+        }
         if events.exiting() {
             return;
         }
@@ -740,7 +764,7 @@ impl ApplicationHandler<Wake> for Host {
             && let Some(main) = &self.main
         {
             self.repaint = None;
-            if main.visible && !main.occluded && !self.app.shell.covered && main.window.is_minimized() != Some(true) {
+            if main.visible && !main.occluded && !self.app.borrow().shell.covered && main.window.is_minimized() != Some(true) {
                 main.window.request_redraw();
             } else {
                 // A hidden or covered HWND may get no WM_PAINT. Keep the
@@ -763,7 +787,7 @@ pub(super) fn run_window(app: App, listener: shell::Listener, startup: bool) -> 
     let mut host = Host::new(&events, app, Some(listener), startup)?;
     let result = events.run_app(&mut host).map_err(io::Error::other);
     if host.main.is_some() {
-        host.app.placement.save(&host.app.store)?;
+        host.app.borrow().save_session()?;
     }
     result?;
     host.fault.map_or(Ok(()), Err)
@@ -780,10 +804,14 @@ fn rapid_remap_keeps_press_and_release_targets_and_discards_lost_capture() {
     };
     let moved = Event::PointerMoved(end);
     let steps = [button(true), moved.clone(), button(false), button(true)];
-    assert_eq!(remap_split(&steps), Some(1));
-    assert_eq!(remap_split(&steps[1..]), Some(2));
-    assert_eq!(remap_split(&steps[1..3]), None);
-    assert_eq!(remap_split(&[button(true), button(false)]), None);
+    assert_eq!(pointer_split(&steps), Some(1));
+    assert_eq!(pointer_split(&steps[1..]), Some(2));
+    assert_eq!(pointer_split(&steps[1..3]), None);
+    assert_eq!(pointer_split(&[button(true), button(false)]), None);
+    let wheel = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0., 1.), modifiers: Modifiers::NONE,
+    };
+    assert_eq!(pointer_split(&[button(true), wheel, button(false)]), Some(1));
     let mut input = RawInput { events: steps.to_vec(), ..Default::default() };
     abort_capture(&mut input);
     assert_eq!(input.events, [moved, Event::PointerGone]);

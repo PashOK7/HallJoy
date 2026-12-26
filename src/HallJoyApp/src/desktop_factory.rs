@@ -9,36 +9,25 @@ static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 pub(crate) fn restart_if_requested() -> io::Result<()> {
     use std::sync::atomic::Ordering;
     if !RESTART.swap(false, Ordering::AcqRel) { return Ok(()); }
-    // Never replay import, helper, startup or hardware-selection arguments.
-    let restart = std::env::current_exe().and_then(|path| std::process::Command::new(path).spawn());
-    #[cfg(windows)]
-    if restart.is_err() {
-        crate::os::actions::fatal(tr("HallJoy closed safely, but Windows could not restart it automatically.\n\nStart HallJoy again to finish the factory reset."));
-    }
-    restart.map(drop)
+    host::restart()
 }
 
 #[derive(Default)]
 pub(super) struct SettingsDialogs {
-    #[cfg(windows)]
-    reset: Option<crate::os::prompts::Prompt<bool>>,
-    #[cfg(not(windows))]
-    reset: bool,
+    reset: Option<prompts::Confirmation>,
     pub(super) recovery: bool,
 }
 
 impl SettingsDialogs {
     pub(super) fn active(&self) -> bool {
-        #[cfg(windows)]
-        let reset = self.reset.is_some();
-        #[cfg(not(windows))]
-        let reset = self.reset;
-        reset || self.recovery
+        self.reset.is_some() || self.recovery
     }
 }
 
 #[cfg(not(target_os = "android"))]
 const CONFIRM: &str = "Reset all HallJoy settings to defaults?\n\nHallJoy will safely back up and reset:\n  - application and Input Overlay settings\n  - all keyboard and gamepad bindings\n  - global profiles and custom layouts\n  - curve presets\n\nHallJoy will then restart automatically. Your backup will be kept in the HallJoy data folder.";
+#[cfg(target_os = "android")]
+const CONFIRM: &str = "Backs up and resets settings, bindings, profiles, layouts and curve presets.";
 
 impl App {
     pub(super) fn reset_button(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -53,14 +42,10 @@ impl App {
         painter.rect(rect, 7., ink(108,35,43), Stroke::new(1., ink(222,78,91)), egui::StrokeKind::Inside);
         paint_caption(painter, rect, name, 14., ink(255,238,240), CENTER_CAPTION);
         if enabled && reply.clicked() {
-            #[cfg(windows)]
-            match crate::os::prompts::confirm_reset(ui.ctx(), self.shell.owner,
-                tr("Reset all HallJoy settings"), tr(CONFIRM)) {
+            match prompts::reset(ui.ctx(), tr("Reset all HallJoy settings"), tr(CONFIRM)) {
                 Ok(dialog) => self.settings_dialogs.reset = Some(dialog),
                 Err(error) => self.result(Err(error)),
             }
-            #[cfg(not(windows))]
-            { self.settings_dialogs.reset = true; }
         }
     }
 
@@ -71,9 +56,7 @@ impl App {
                 ui.heading(tr("HallJoy settings recovery"));
                 ui.add_space(12.);
                 let text = if self.store.read_only() {
-                    if cfg!(windows) {
-                        "HallJoy is running, but Windows prevented safe recovery or saving.\n\nYour existing files were not replaced without a backup. Changes in this session will not be saved."
-                    } else { "Profiles cannot be changed in this session." }
+                    host::recovery_message()
                 } else {
                     "HallJoy recovered the settings it could read and reset any unavailable data.\n\nPlease check your bindings before playing. Other saved profiles and layouts were not removed."
                 };
@@ -89,34 +72,23 @@ impl App {
             return;
         }
 
-        #[cfg(windows)]
-        let answer = {
-            let Some(prompt) = &self.settings_dialogs.reset else { return };
-            let Some(answer) = prompt.poll() else { return };
-            self.settings_dialogs.reset = None;
-            match answer {
-                Ok(yes) => yes,
-                Err(error) => { self.result(Err(error)); return; }
-            }
-        };
-        #[cfg(not(windows))]
-        let answer = {
-            if !self.settings_dialogs.reset { return; }
+        let Some(prompt) = &self.settings_dialogs.reset else { return };
+        let Some(answer) = prompt.poll(|| {
             let response = egui::Modal::new(egui::Id::new("reset-all-confirm")).show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 52.).clamp(150., 470.));
                 widgets::label(ui, tr("Reset all HallJoy settings"));
-                #[cfg(not(target_os = "android"))]
                 widgets::label(ui, tr(CONFIRM));
-                #[cfg(target_os = "android")]
-                widgets::label(ui, tr("Backs up and resets settings, bindings, profiles, layouts and curve presets."));
                 ui.horizontal_wrapped(|ui| {
                     if ui.halljoy_button(tr("Cancel")).clicked() { ui.close(); }
-                    ui.halljoy_button(tr("Reset All Settings")).clicked()
+                    ui.halljoy_button(tr("Reset All Settings")).clicked_by(egui::PointerButton::Primary)
                 }).inner
             });
-            if !response.inner && !response.should_close() { return; }
-            self.settings_dialogs.reset = false;
-            response.inner
+            if response.should_close() { Some(false) } else { response.inner.then_some(true) }
+        }) else { return };
+        self.settings_dialogs.reset = None;
+        let answer = match answer {
+            Ok(yes) => yes,
+            Err(error) => { self.result(Err(error)); return; }
         };
         if !answer || self.shell.exiting || self.live.stopping { return; }
         match self.store.writable().and_then(|_| halljoy_mapping::profile_files::request_reset(&self.store.root)) {

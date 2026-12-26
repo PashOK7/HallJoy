@@ -8,19 +8,27 @@ and [desktop parity](RUST_MIGRATION_PLAN.md#окно-halljoy-в-linux) for curre
 
 Run `uname -m` to choose the package for your system.
 
-| Machine | Portable archive | Debian / Ubuntu |
-| --- | --- | --- |
-| x86_64 | HallJoy-Linux-x86_64.tar.gz | HallJoy-Linux-amd64.deb |
-| aarch64 | HallJoy-Linux-aarch64.tar.gz | HallJoy-Linux-arm64.deb |
+| Machine | Portable archive | Debian / Ubuntu | Fedora |
+| --- | --- | --- | --- |
+| x86_64 | HallJoy-Linux-x86_64.tar.gz | HallJoy-Linux-amd64.deb | HallJoy-Linux-x86_64.rpm |
+| aarch64 | HallJoy-Linux-aarch64.tar.gz | HallJoy-Linux-arm64.deb | HallJoy-Linux-aarch64.rpm |
 
-Extract the portable archive and start **halljoy-linux** as your regular user.
-On Debian or Ubuntu you can also install your local package with
-`sudo apt install "./HallJoy-Linux-$(dpkg --print-architecture).deb"` and
-launch **HallJoy** from your application menu. Both formats contain the
-same executable for the selected architecture. The Debian
-package keeps instructions and an optional uinput rule in
-`/usr/share/doc/halljoy/`. It grants no additional device access. Removing
-the package leaves your profiles and settings intact.
+Choose one format. Use a package from a trusted source and check its published
+SHA-256 before installation. Run HallJoy as your regular desktop user.
+
+* Extract the portable archive, open a terminal in that folder and run
+  `./halljoy-linux`. Use `./halljoy-linux` in place of `halljoy-linux` in
+  the commands below.
+* On Debian or Ubuntu, open the matching DEB in the system package manager.
+* On a Fedora desktop, open the matching RPM in the system package manager.
+
+The DEB and RPM add **HallJoy** to the application menu, install its device
+access helper and keep this guide under `/usr/share/doc/halljoy/`. All three
+formats contain the same executables per architecture. Installation creates
+no device grants. On first launch, see [Device access](#device-access) if
+the keyboard or virtual gamepad is unavailable. Before uninstalling, remove
+any grants you chose if you no longer need them. Package removal leaves your
+profiles, settings and locally approved rules intact.
 
 ## Build and package
 
@@ -29,12 +37,15 @@ Use the checked-in lockfile from the repository root on x86-64 or ARM64 Linux wi
 ```sh
 export CARGO_TARGET_DIR="$PWD/build/obj/HallJoyLinux"
 cargo fetch --locked --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu --manifest-path src/HallJoyLinux/Cargo.toml
-cargo build --locked --release --manifest-path src/HallJoyLinux/Cargo.toml
+cargo build --locked --release --bins --manifest-path src/HallJoyLinux/Cargo.toml
 python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux" --deb "build/packages/HallJoy-Linux-$(dpkg --print-architecture).deb"
 ```
 
-Omit the `--deb` option for a portable build only. The packager reads the
-ELF machine type to choose the default archive name and Debian architecture.
+Omit `--deb` for a portable archive only. To build an RPM on Linux, install
+`rpmbuild` and `rpm`, then use `--rpm build/packages/HallJoy-Linux-x86_64.rpm`
+instead of or alongside `--deb`. Use the target architecture in the filename
+when cross-compiling. The packager checks both ELF files and derives the
+package architecture and minimum glibc version from the binaries.
 Dependency notices cover both Linux targets. The archive in `build/packages/`
 includes the executable, an application menu entry, the HallJoy icon and
 license notices. CI verifies the extracted executable on the matching runner.
@@ -92,8 +103,8 @@ Choose the matching rule according to what the desktop can report.
 * When [Plasma window management](https://github.com/KDE/plasma-wayland-protocols/blob/master/src/protocols/plasma-window-management.xml)
   is available, HallJoy can also match a full path if the compositor
   supplies an accessible process ID for your account. The desktop entry
-  declares the window management interface for Plasma 5. The Debian
-  package provides an absolute executable path. If you install the
+  declares the window management interface for Plasma 5. Both native
+  packages provide an absolute executable path. If you install the
   archive on Plasma 5, use the absolute path in the installed Exec line
   even if the program is already on PATH. The compositor decides which
   applications can receive window information. HallJoy does not change
@@ -127,13 +138,15 @@ game rules into a dated recovery folder and starts with defaults.
 
 ### Isolated focus tests
 
-On a Linux host with Sway, Xvfb and xdotool, run the following as a
-regular user. The Wayland test creates two static XDG windows in a
-temporary headless compositor. Neither test uses the active desktop.
+On a Linux host with dbus-daemon, Sway, Xvfb and xdotool, run the following
+as a regular user. The first check starts an isolated D-Bus session without
+service activation. The display checks use Xvfb and a headless compositor
+with two static XDG windows. They leave the active desktop alone.
 
 ```sh
-cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml -- --ignored private_x11_desktop --test-threads=1
-sh tools/run_linux_wayland_focus.sh cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml -- --ignored private_wayland_compositor --test-threads=1
+sh tools/run_linux_bus_tests.sh cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml --bin halljoy-linux -- --ignored private_bus_ --test-threads=1
+cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml --bin halljoy-linux -- --ignored private_x11_desktop --test-threads=1
+sh tools/run_linux_wayland_focus.sh cargo test --locked --manifest-path src/HallJoyLinux/Cargo.toml --bin halljoy-linux -- --ignored private_wayland_compositor --test-threads=1
 ```
 
 For the Plasma check, use a disposable Linux VM with a private user
@@ -209,8 +222,10 @@ travel of **unbound keys** as well. Review the report before sharing it.
 
 For local troubleshooting, `halljoy-linux --version` and `halljoy-linux --diagnose`
 work without a running desktop session. The latter inspects the display
-environment, uinput, ALSA sequencer and USB HID permissions. It sends no
-device commands and leaves the configuration directory untouched.
+environment, uinput, ALSA sequencer and USB HID permissions. The `device_setup`
+line reports the setup path, number of managed rules, suggested grants and
+optional input nodes. This sends no device commands and leaves the
+configuration directory untouched.
 If saving HallJoy.log fails, **Global settings** displays a warning below
 **Enable logging**. Correct the destination or permissions. Running a new
 **Open log** request or a successful background write clears the warning.
@@ -251,6 +266,41 @@ Linux uses `/dev/uinput` for virtual gamepads. Some routes also use the target
 USB device node or its digital event node. The exact needs are in the route
 matrix. Existing permissions from your distribution or device configurator
 may already cover those nodes.
+
+### From Global settings
+
+Open **Device access**. HallJoy can also offer this panel on a permission
+failure. Review the selection before making changes.
+
+* **Create virtual input devices (uinput)** enables virtual gamepads and
+  forwarding unblocked input while using the blocking options.
+* **USB keyboard control** is limited to a specific vendor interface.
+  Check the vendor, product, interface number and revision shown.
+* **Keyboard input** and **Mouse input** are optional and initially off.
+  Enable only the matching node if you need digital feedback in the
+  background, MIDI control keys, mouse bindings or input blocking.
+
+Approval gives other processes in the active local session access to
+matching devices too. That can include reading keystrokes or injecting input.
+Identical USB devices with the same revision can match the same rule.
+Grant access only to hardware and sessions you trust.
+
+**Allow access** opens the system authorization prompt. HallJoy checks
+the result again. If a change is pending, reconnect the affected device
+or reboot and choose **Check again**. To undo a grant, choose **Remove
+HallJoy rules**, select the rules and choose **Remove selected rules**.
+Restart Linux to clear existing access. Files edited outside HallJoy are
+left alone.
+
+This flow needs the installed helper, [polkit](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html)
+with a desktop authentication agent, systemd-logind and udev. The portable
+archive does not elevate an executable from a user-writable directory.
+Where automatic setup is unavailable, choose **Copy rules** for an
+administrator to review. The DEB or RPM installs the helper at
+`/usr/lib/halljoy/halljoy-access` with ordinary executable permissions.
+Keep HallJoy itself unprivileged.
+
+### Manual setup
 
 On a system using systemd-logind and udev, if `/dev/uinput` is missing, load
 the kernel module with `sudo modprobe uinput`. If it exists but is inaccessible,
@@ -355,6 +405,11 @@ Choose **Add MIDI Device** on Remap, then choose the output.
   Give identically named receivers distinct names to select one.
 - **Monitor only** keeps the velocity meter active without sending notes.
 
+Digital control keys for the piano use the same event queue as on Windows.
+When using them outside HallJoy, check **Keyboard input** for that device in
+[Device access](#device-access). A physical key held by two keyboards stays
+down until both release it. Digital input cannot supply analog travel.
+
 Use **Refresh ports** to find newly added receivers. A healthy connection
 stays open. The desktop loads `libasound.so.2` only with MIDI enabled.
 A missing sequencer leaves the meter available. A profile can hold separate
@@ -428,8 +483,8 @@ wheel settings are global. Bindings are stored in the active profile and
 continue working when the preview is hidden.
 
 The mouse input service reads the physical mouse's `/dev/input/event*` node
-in the background. If the Mouse tab reports a permission problem, grant the
-desktop user read access to that specific mouse node. **Block Bound Mouse
+in the background. If the Mouse tab reports a permission problem, open
+[Device access](#device-access) and check only the relevant device. **Block Bound Mouse
 Buttons** optionally filters assigned buttons and wheel directions on
 physical relative mice. **Keep left mouse button unblocked** is on by default.
 Motion and unassigned actions continue through a virtual pointer. The same
@@ -553,6 +608,10 @@ before changing its port.
 
 The server accepts up to 16 simultaneous clients and expires idle connections
 after five seconds. Stopping the server closes connected clients.
+
+An authenticated overlay can receive changes over a continuous loopback
+stream. This path does not wait for the next desktop repaint. Browser
+rendering, composition and OBS frame scheduling still affect visible delay.
 
 The overlay uses HallJoy's shared canvas renderer and can follow the main
 keyboard layout or use its own preset. It shows raw depth or depth after the

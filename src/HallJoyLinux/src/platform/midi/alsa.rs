@@ -398,11 +398,15 @@ mod tests {
             Settings::from_profile(&doc).unwrap(), target.clone(), &recorder, &mut runner, wake,
         ).unwrap();
         wait_for(|| s.snapshot().1 == Status::Missing as u8);
-        assert!(s.ports().iter().any(|e| e.id == endpoint.id && e.ambiguous));
+        let ports = |session: &Session| {
+            let (mut meter, readout) = session.readout();
+            readout.finish(&mut meter).1
+        };
+        assert!(ports(&s).iter().any(|e| e.id == endpoint.id && e.ambiguous));
         drop(duplicate);
         s.refresh();
         wait_for(|| s.connected());
-        assert!(s.ports().contains(&endpoint));
+        assert!(ports(&s).contains(&endpoint));
         let mut keys = [0.; KEY_COUNT];
         s.sample(Some(&keys));
         keys[44] = 1.;

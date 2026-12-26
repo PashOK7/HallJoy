@@ -17,6 +17,10 @@ pub struct SelectorPlacement {
 }
 
 impl SelectorPlacement {
+    pub fn compact(&self) -> bool {
+        self.mode == SelectorMode::Compact
+    }
+
     pub fn icon_button(&self, dpi: u32) -> Option<Rect> {
         if self.mode != SelectorMode::Icon {
             return None;

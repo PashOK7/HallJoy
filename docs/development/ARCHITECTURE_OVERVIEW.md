@@ -1,5 +1,37 @@
 # Native protocol architecture overview
 
+## Current desktop boundary
+
+Windows and Linux compile [the same entry point](../../src/HallJoyApp/src/main.rs).
+Make a change to a binding, setting, page, curve, layout or protocol once.
+Use the same application tests for both desktops.
+
+| Responsibility | Change here |
+| --- | --- |
+| Models, protocol proof, matrix decoding, mapping and saved data formats | `src/HallJoyRust/src` and its catalog |
+| Input ownership, worker lifecycle, MIDI controls, pointer processing, profiles, overlay and user interface | `src/HallJoyApp/src` |
+| Host calls, window and device handles, HID transfers, system permissions, desktop services and delivery of gamepad or MIDI events | `src/HallJoyWindows/src` and `src/HallJoyLinux/src`, connected by the host adapters |
+| Executable identity, launchers, dependencies and distribution formats | Shared `VERSION`, Cargo manifests and `tools/package_*` |
+
+An adapter translates native events into the application's data types. It can
+report unavailable hardware or a missing compositor service. The shared code
+decides how those events affect bindings, saved data and the next output.
+Keep a platform's filesystem paths, error numbers and event delivery details
+at that boundary. Put capability-specific controls there when the operation
+itself only exists on that system, such as driver setup or udev access.
+
+`python tools/check_shared_app.py --check-architecture` checks new platform
+branches and both release manifests. With `--windows <HallJoy.d> --linux
+<halljoy-linux.d>` it also compares the modules the actual Cargo builds used.
+See the [current qualification](../current/LINUX_READINESS_2026-12-26.md)
+and [desktop design](CUSTOM_UI_ARCHITECTURE.md).
+
+## Windows reference architecture
+
+The C++ catalog and ViGEm flows below describe the historical Windows
+implementation used for comparison. Add product behavior to the shared
+Rust application.
+
 ## One-way data flow
 
 ```text

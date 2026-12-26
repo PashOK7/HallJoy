@@ -485,12 +485,9 @@ mod bus_test {
     }
 
     #[test]
-    #[ignore = "requires an isolated session bus in QEMU"]
+    #[ignore = "requires tools/run_linux_bus_tests.sh or the isolated QEMU bus"]
     fn private_bus_shortcuts() {
-        assert_eq!(
-            std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(),
-            "unix:path=/tmp/halljoy-qa-bus"
-        );
+        crate::desktop::shell::assert_private_bus();
         let host = |chord| {
             future::block_on(
                 zbus::connection::Builder::session()

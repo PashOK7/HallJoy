@@ -55,8 +55,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Required executed regression evidence is missi
 & python (Join-Path $root 'tools/audit_layout_catalog.py') (Join-Path $testRoot 'layout-catalog.tsv') > (Join-Path $testRoot 'layout-catalog-audit.json')
 if ($LASTEXITCODE -ne 0) { throw 'Production layout catalog audit failed.' }
 Write-Output 'LAYOUT_CATALOG=PASS all aliases round-trip, no cross-brand merges, no exact same-brand duplicates'
-& python (Join-Path $root 'tools/audit_yellow_layouts.py') (Join-Path $testRoot 'layout-catalog.tsv') --output (Join-Path $testRoot 'yellow-layout-coverage.json')
-if ($LASTEXITCODE -ne 0) { throw 'Experimental-model layout coverage audit failed.' }
 # The frozen C++ catalog above cannot describe Rust-native layouts. Keep
 # the Supported gate mandatory, including when running this script directly.
 if (-not $RustImage) {
@@ -71,6 +69,8 @@ if (-not $RustImage) {
 & python (Join-Path $root 'tools/check_app_layouts.py') --exe $RustImage --evidence (Join-Path $testRoot 'rust-layouts')
 if ($LASTEXITCODE -ne 0) { throw 'A Supported keyboard has no built-in layout.' }
 
+& python (Join-Path $root 'tools/audit_yellow_layouts.py') (Join-Path $testRoot 'rust-layouts/layout-catalog.tsv') --output (Join-Path $testRoot 'yellow-layout-coverage.json')
+if ($LASTEXITCODE -ne 0) { throw 'Experimental-model layout coverage audit failed.' }
 # Recovery must start successfully and preserve original files in a verified backup.
 $badRoot = Join-Path $testRoot 'rejected-startup'
 New-Item -ItemType Directory -Path $badRoot | Out-Null

@@ -53,6 +53,8 @@ mod hid_claims;
 mod hid_session;
 pub mod hid_registry;
 pub mod input_shortcuts;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod io_status;
 #[cfg(all(windows, any(test, feature = "win32-reference")))]
 mod keyboard_hook;
 pub mod keyboard_window_layout;
@@ -255,7 +257,7 @@ impl Input<'_> {
 
 pub fn build_frame(config: &Configuration, input: &Input<'_>, state: &mut State) -> Frame {
     build_frame_from(config, state, |key, action| input.depth(key, action),
-        input.button_thresholds, input.mouse.as_ref())
+        input.button_thresholds, input.mouse.as_ref(), u16::MAX)
 }
 
 fn build_frame_from(
@@ -264,6 +266,7 @@ fn build_frame_from(
     depth: impl Fn(usize, usize) -> f32,
     thresholds: &Depths,
     mouse: Option<&Mouse>,
+    bound_buttons: u16,
 ) -> Frame {
     let strongest = |action: usize| {
         let mut strongest = None;
@@ -302,7 +305,9 @@ fn build_frame_from(
     });
     let mut buttons = 0;
     for (button, mask) in config.button_masks.iter().enumerate() {
-        if button_pressed(mask, &depth, thresholds, SIDE_COUNT + button) {
+        if bound_buttons & (1 << button) != 0
+            && button_pressed(mask, &depth, thresholds, SIDE_COUNT + button)
+        {
             buttons |= 1 << button;
         }
     }

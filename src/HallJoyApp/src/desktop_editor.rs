@@ -1,5 +1,6 @@
 //! Layout editor. Canvas coordinates are the 96 dpi units stored in LayoutPreset.
 use super::*;
+use super::prompts::{LayoutAnswer, Prompt};
 use egui::{PointerButton, Ui, UiBuilder};
 use halljoy_mapping::editor_canvas::{self as canvas, View};
 use halljoy_mapping::editor_geometry::{self as geometry, Geometry, Guide};
@@ -13,6 +14,14 @@ struct Draft {
     automatic: bool,
 }
 impl Draft {
+    fn hint(&self) -> &'static str {
+        tr(if self.automatic {
+            "Wheel: zoom  |  Right-drag: pan\nExact values use layout pixels."
+        } else {
+            "Drag rulers: guides  |  Alt: no snapping\nWheel: zoom  |  Right-drag: pan"
+        })
+    }
+
     fn arrange(&mut self) {
         crate::layouts::arrange(&mut self.keys, self.automatic, self.gap);
     }
@@ -101,6 +110,8 @@ enum Intent {
     Save,
     Close,
     Switch(String),
+    Create { name: String, brand: String },
+    Delete(String),
     Reload,
     CloseMain,
     Exit,
@@ -111,9 +122,12 @@ pub(super) struct LayoutEdit {
     name: String,
     source: usize,
     confirming: bool,
+    question: Option<Prompt<LayoutAnswer>>,
+    use_inline: bool,
     initial_name: String,
     pending: Option<Intent>,
     picker: layout_picker::Picker,
+    error: Option<String>,
     draft: Draft,
     undo: Vec<Draft>,
     redo: Vec<Draft>,
@@ -142,24 +156,27 @@ fn prefer_cancel(ui: &Ui, others: &[&str]) {
 impl LayoutEdit {
     pub(super) fn new(index: usize, catalog: &Catalog, overlay: bool) -> Self {
         let l = &catalog.items[index];
-        let mut name = format!("{} - Custom", l.label.replace('/', "-"));
-        if store::name(&name).is_err() {
-            name = "Custom".to_owned()
-        }
-        let mut n = 2;
-        let prefix = name.clone();
-        while catalog.index(&name).is_some() {
-            name = format!("{prefix} {n}");
-            n += 1;
-        }
-        if !l.built_in() && store::name(&l.name).is_ok() { name.clone_from(&l.name); }
+        let name = if layout_catalog::filename(&l.name).is_ok_and(|name| name == l.name) {
+            l.name.clone()
+        } else {
+            let mut name = "Custom".to_owned();
+            let mut n = 2;
+            while catalog.index(&name).is_some() {
+                name = format!("Custom {n}");
+                n += 1;
+            }
+            name
+        };
         Self {
             overlay,
             initial_name: name.clone(),
+            error: None,
             name,
             source: index,
             pending: None,
             confirming: false,
+            question: None,
+            use_inline: false,
             picker: Default::default(),
             draft: Draft {
                 keys: l.keys.clone(),
@@ -197,7 +214,52 @@ impl LayoutEdit {
             || self.draft.automatic != saved.options.automatic || self.draft.keys != saved.keys
     }
 
+    fn native_question(&mut self, ctx: &egui::Context) -> Option<LayoutAnswer> {
+        let owner = ctx.data(|d| d.get_temp::<isize>(egui::Id::new("editor-owner"))).unwrap_or(0);
+        if self.question.is_none() && owner != 0 && !self.use_inline {
+            let question = if self.confirming { format!("{} «{}»?", tr("Replace"), self.name.trim()) }
+                else { tr("Save changes to this layout?").to_owned() };
+            let detail = if self.confirming { String::new() } else {
+                format!("{}\n{}", self.name, tr("This layout is shared by HallJoy and Input Overlay."))
+            };
+            let save = if self.confirming { "Replace" } else { "Save changes" };
+            self.question = prompts::layout(ctx, owner, self.confirming,
+                ["HallJoy", &question, &detail, tr(save), tr("Discard changes"), tr("Cancel")]).ok();
+            self.use_inline = self.question.is_none();
+        }
+        let answer = self.question.as_ref()?.poll()?;
+        self.question = None;
+        match answer {
+            Ok(choice) => Some(choice),
+            Err(_) => {
+                self.use_inline = true;
+                // Keep the original question for the embedded fallback.
+                None::<LayoutAnswer>
+            }
+        }
+    }
+
+    fn answer(&mut self, choice: LayoutAnswer, replace: bool) -> Option<(Intent, bool)> {
+        if self.confirming {
+            self.confirming = false;
+            (choice == LayoutAnswer::Save && replace).then_some((Intent::Save, true))
+        } else {
+            self.pending.take().filter(|_| choice != LayoutAnswer::Cancel)
+                .map(|intent| (intent, choice == LayoutAnswer::Save))
+        }
+    }
+
+    fn needs_decision(&self, catalog: &Catalog) -> bool {
+        if let Some(Intent::Delete(name)) = &self.pending
+            && name != &catalog.items[self.source].name
+        {
+            return false;
+        }
+        self.pending.is_some() && self.dirty(catalog)
+    }
+
     fn request(&mut self, action: Intent) {
+        if self.question.is_some() { return; }
         self.drag = None;
         self.bind = None;
         self.finish();
@@ -237,6 +299,7 @@ impl LayoutEdit {
     }
 
     pub(super) fn window_close(&mut self) {
+        if self.question.is_some() { return; }
         // A system close while a question is open targets the question.
         if self.confirming || self.pending.is_some() {
             self.confirming = false;
@@ -250,6 +313,7 @@ impl LayoutEdit {
         if self.source >= index {
             self.source += 1;
         }
+        self.picker = Default::default();
     }
 
     fn select(&mut self, selected: Option<usize>) {
@@ -762,6 +826,7 @@ impl LayoutEdit {
         let mut start = false;
         let now = ui.input(|i| i.time);
         let width = ui.available_width();
+        label(ui, tr("Key properties"));
         let overflow = self.draft.overflow();
         if overflow {
             widgets::ink_label(ui, tr("Automatic spacing exceeds the editable range.\nReduce spacing before dragging keys."),
@@ -960,44 +1025,27 @@ fn live_depth(depths: Option<&[f32]>, hid: u16) -> f32 {
         .filter(|v| v.is_finite()).unwrap_or_default().clamp(0., 1.)
 }
 impl App {
-    pub(super) fn replace_custom_layout(&mut self, index: usize, layout: &Layout, overlay: bool) -> io::Result<()> {
-        let old = &self.catalog.items[index];
-        if old.built_in() || layout.name != old.name {
-            return Err(invalid(tr("Choose a different layout name.")));
+    // A session query cannot wait for an interactive save/discard choice.
+    // Use the ordinary collision checks and atomic writer. Keep the editor
+    // and its pending intent intact if the draft cannot be saved.
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn prepare_logoff(&mut self, ctx: &egui::Context) -> io::Result<()> {
+        self.store.flush()?;
+        if let Some(edit) = self.edit.as_mut() {
+            edit.cancel_gesture();
+            let dirty = edit.dirty(&self.catalog);
+            self.resolve_editor(ctx, Intent::Close, dirty)?;
         }
-        let name = store::name(&old.name)?.to_owned();
-        let directory = self.store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR);
-        let source = old.disk.as_ref().ok_or_else(|| invalid("Missing layout source."))?;
-        let file = directory.join(&source.file);
-        let original = Layout::file_bytes(&file)?;
-        let current = Layout::decode(&file, &original)?;
-        if old.disk != current.disk || old.options != current.options || old.keys != current.keys || old.brand != current.brand || old.name != current.name {
-            return Err(invalid(tr("Layout changed on disk. Reload it before saving.")));
+        // A failed placement update alone must not veto an OS logoff.
+        if let Err(error) = self.save_session() {
+            self.result(Err(error));
         }
-        let backup = directory.join("backups").join(format!("{name}-{}.ini",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
-        store::write(&backup, &original, false)?;
-        if Layout::file_bytes(&file)? != original {
-            return Err(invalid(tr("Layout changed on disk. Reload it before saving.")));
-        }
-        layout.save(&file, true)?;
-        let saved = Layout::load(&file)?;
-        if saved.options != layout.options || saved.keys != layout.keys || saved.name != name {
-            return Err(invalid("Layout verification failed."));
-        }
-        self.catalog.items[index] = saved;
-        self.preview_cache = Default::default();
-        self.key_motion.clear();
-        self.overlay.invalidate();
-        self.layout_picker = Default::default();
-        self.overlay.picker = Default::default();
-        if overlay { self.set_overlay_layout(&name)?; } else { self.layout_choice(&name)?; }
-        self.edit = None;
         Ok(())
     }
 
     pub(super) fn confirm_editor_exit(&mut self, ctx: &egui::Context, force_exit: bool) -> bool {
         let Some(edit) = &mut self.edit else { return false; };
+        if edit.question.is_some() { return true; }
         if !edit.dirty(&self.catalog) {
             self.edit = None;
             return false;
@@ -1019,15 +1067,12 @@ impl App {
             layout.options.automatic = edit.draft.automatic;
             layout.options.gap = edit.draft.gap;
             let name = edit.name.trim().to_owned();
-            let replace = !layout.built_in() && name == original;
+            let replace = name == original;
             let result = if replace {
-                self.replace_custom_layout(edit.source, &layout, overlay)
+                self.replace_layout(edit.source, &layout)
             } else {
-                self.install_layout(&layout, &name, overlay)
+                self.insert_layout(&layout, &name).map(|_| ())
             };
-            // Catalog insertion may change indices, even if assigning the
-            // newly written file to the active profile fails.
-            if let Some(index) = self.catalog.index(&original) { edit.source = index; }
             if let Err(error) = result {
                 self.edit = Some(edit);
                 return Err(error);
@@ -1045,6 +1090,35 @@ impl App {
         match intent {
             Intent::Save => self.edit = Some(edit),
             Intent::Close => {}
+            Intent::Create { name, brand } => {
+                // A discarded draft must not leak into a newly created preset.
+                let mut copy = self.catalog.items[edit.source].clone();
+                copy.brand = brand;
+                match self.insert_layout(&copy, &name) {
+                    Ok(index) => self.edit = Some(LayoutEdit::new(index, &self.catalog, overlay)),
+                    Err(error) => {
+                        self.edit = Some(edit);
+                        return Err(error);
+                    }
+                }
+            }
+            Intent::Delete(name) => {
+                let removed = match self.delete_layout(&name) {
+                    Ok(index) => index,
+                    Err(error) => {
+                        self.edit = Some(edit);
+                        return Err(error);
+                    }
+                };
+                if removed == edit.source {
+                    let next = removed.min(self.catalog.items.len() - 1);
+                    self.edit = Some(LayoutEdit::new(next, &self.catalog, overlay));
+                } else {
+                    if edit.source > removed { edit.source -= 1; }
+                    edit.picker = Default::default();
+                    self.edit = Some(edit);
+                }
+            }
             Intent::Switch(name) => {
                 if let Some(index) = self.catalog.index(&name) {
                     self.edit = Some(LayoutEdit::new(index, &self.catalog, overlay));
@@ -1060,12 +1134,7 @@ impl App {
                     match Layout::load(&path) {
                         Ok(loaded) => {
                             self.catalog.items[edit.source] = loaded;
-                            self.preview_cache = Default::default();
-                            self.key_motion.clear();
-                            self.overlay.invalidate();
-                            self.layout_picker = Default::default();
-                            self.overlay.picker = Default::default();
-                            self.refresh_assignments();
+                            self.catalog_changed(edit.source == self.layout);
                         }
                         Err(error) => {
                             self.edit = Some(edit);
@@ -1085,7 +1154,17 @@ impl App {
         Ok(())
     }
 
+    fn finish_editor_action(&mut self, ctx: &egui::Context, intent: Intent, write: bool) {
+        let result = self.resolve_editor(ctx, intent, write);
+        if let Some(editor) = &mut self.edit {
+            editor.error = result.as_ref().err().map(|e| e.to_string());
+        }
+        self.result(result);
+        ctx.request_repaint();
+    }
+
     pub(super) fn layout_editor(&mut self, ui: &mut Ui) {
+        let locked = self.locked_layout();
         let Some(edit) = self.edit.as_mut() else {
             return;
         };
@@ -1098,18 +1177,20 @@ impl App {
         }
         edit.keyboard(ui);
         let mut close = false;
-        let selected = edit.picker.show(
-            ui,
-            &mut self.typing,
-            &self.catalog,
-            Some(edit.source),
-            false,
-        );
-        if let Some(name) = selected
-            && let Some(next) = self.catalog.index(&name)
-            && next != edit.source
-        {
-            edit.request(Intent::Switch(name));
+        if let Some(action) = edit.picker.editor(ui, &mut self.typing, &self.catalog, edit.source, locked) {
+            use layout_picker::Action;
+            match action {
+                Action::Select(name) => {
+                    if self.catalog.index(&name).is_some_and(|next| next != edit.source) {
+                        edit.request(Intent::Switch(name));
+                    }
+                }
+                Action::Create { name, brand } => edit.request(Intent::Create { name, brand }),
+                Action::Delete(name) => edit.request(Intent::Delete(name)),
+            }
+        }
+        if let Some(error) = &edit.error {
+            widgets::ink_label(ui, error, Color32::LIGHT_RED);
         }
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
@@ -1184,6 +1265,7 @@ impl App {
             ui.ctx().request_repaint();
         }
         ui.horizontal_wrapped(|ui| {
+            widgets::ink_label(ui, edit.draft.hint(), widgets::MUTED);
             if let Some(view) = &mut edit.view {
                 label(ui, format!("{:.0}%", view.scale * 100.));
                 if fixed_button(ui, "100%", 80., 30.) {
@@ -1196,31 +1278,27 @@ impl App {
             label(ui, tr(if edit.dirty(&self.catalog) { "Unsaved changes" } else { "All changes saved" }));
         });
         let original = &self.catalog.items[edit.source];
-        let replace = !original.built_in() && edit.name.trim() == original.name;
+        let replace = edit.name.trim() == original.name;
         if close { edit.request(Intent::Close); }
         if save && replace && edit.pending.is_none() {
             edit.confirming = true;
             save = false;
         }
-        if edit.confirming {
-            let confirmation = egui::Modal::new(egui::Id::new("overwrite-layout")).show(ui.ctx(), |ui| {
-                label(ui, format!("{} «{}»?", tr("Replace"), original.name));
-                ui.horizontal_wrapped(|ui| {
-                    prefer_cancel(ui, &["Replace"]);
-                    if fixed_button(ui, "Replace", 100., 28.) {
-                        save = replace;
-                        edit.confirming = false;
-                    }
-                    if fixed_button(ui, "Cancel", 100., 28.) { edit.confirming = false; }
-                });
-            });
-            if confirmation.should_close() { edit.confirming = false; }
-        }
         let mut resolve = None;
-        if edit.pending.is_some() {
-            if !edit.dirty(&self.catalog) {
-                resolve = edit.pending.take().map(|action| (action, false));
-            } else {
+        if edit.confirming || edit.needs_decision(&self.catalog) {
+            let mut answer = edit.native_question(ui.ctx());
+            if edit.question.is_some() { return; }
+            if answer.is_none() && edit.confirming {
+                let prompt = egui::Modal::new(egui::Id::new("overwrite-layout")).show(ui.ctx(), |ui| {
+                    label(ui, format!("{} «{}»?", tr("Replace"), original.name));
+                    ui.horizontal_wrapped(|ui| {
+                        prefer_cancel(ui, &["Replace"]);
+                        if fixed_button(ui, "Replace", 100., 28.) { answer = Some(LayoutAnswer::Save); }
+                        if fixed_button(ui, "Cancel", 100., 28.) { answer = Some(LayoutAnswer::Cancel); }
+                    });
+                });
+                if prompt.should_close() { answer = Some(LayoutAnswer::Cancel); }
+            } else if answer.is_none() {
                 let prompt = egui::Modal::new(egui::Id::new("layout-unsaved")).show(ui.ctx(), |ui| {
                     ui.set_max_width((ui.ctx().content_rect().width() - 48.).clamp(100., 512.));
                     label(ui, tr("Save changes to this layout?"));
@@ -1228,23 +1306,24 @@ impl App {
                     label(ui, tr("This layout is shared by HallJoy and Input Overlay."));
                     ui.horizontal_wrapped(|ui| {
                         prefer_cancel(ui, &["Save changes", "Discard changes"]);
-                        if fixed_button(ui, "Save changes", 152., 32.) {
-                            resolve = edit.pending.take().map(|action| (action, true));
-                        }
-                        if fixed_button(ui, "Discard changes", 168., 32.) {
-                            resolve = edit.pending.take().map(|action| (action, false));
-                        }
-                        if fixed_button(ui, "Cancel", 136., 32.) { edit.pending = None; }
+                        if fixed_button(ui, "Save changes", 152., 32.) { answer = Some(LayoutAnswer::Save); }
+                        if fixed_button(ui, "Discard changes", 168., 32.) { answer = Some(LayoutAnswer::Discard); }
+                        if fixed_button(ui, "Cancel", 136., 32.) { answer = Some(LayoutAnswer::Cancel); }
                     });
                 });
-                if prompt.should_close() { edit.pending = None; }
+                if prompt.should_close() { answer = Some(LayoutAnswer::Cancel); }
             }
+            if let Some(choice) = answer {
+                resolve = edit.answer(choice, replace);
+                ui.ctx().request_repaint();
+            }
+        } else if edit.pending.is_some() {
+            resolve = edit.pending.take().map(|action| (action, false));
         } else if save {
             resolve = Some((Intent::Save, true));
         }
         if let Some((action, write)) = resolve {
-            let result = self.resolve_editor(ui.ctx(), action, write);
-            self.result(result);
+            self.finish_editor_action(ui.ctx(), action, write);
         }
     }
 }
@@ -1346,6 +1425,203 @@ mod tests {
             }],
         }
     }
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn logoff_keeps_an_unsaved_draft_on_conflict_and_retries_without_a_prompt() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let ctx = egui::Context::default();
+        let base = app.catalog.items[app.layout].clone();
+        let first = app.insert_layout(&base, "First keyboard").unwrap();
+        let mut edit = LayoutEdit::new(first, &app.catalog, true);
+        edit.name = base.name.clone();
+        edit.draft.keys[0].label = "Changed".to_string();
+        edit.request(Intent::Reload);
+        app.edit = Some(edit);
+        assert!(app.prepare_logoff(&ctx).is_err());
+        let draft = app.edit.as_mut().unwrap();
+        assert_eq!(draft.draft.keys[0].label, "Changed");
+        assert_eq!(draft.pending, Some(Intent::Reload));
+        assert!(draft.question.is_none());
+        draft.name = "Logoff copy".into();
+        app.prepare_logoff(&ctx).unwrap();
+        assert!(app.edit.is_none());
+        let path = temp.path.join(halljoy_mapping::profile_files::LAYOUTS_DIR);
+        let saved = Layout::load(&path.join("Logoff copy.ini")).unwrap();
+        assert_eq!(saved.keys[0].label, "Changed");
+        let unchanged = Layout::load(&path.join("First keyboard.ini")).unwrap();
+        assert_eq!(unchanged.keys[0].label, base.keys[0].label);
+        assert_eq!(app.catalog.items[app.layout].name, base.name);
+        // Repeated end messages must not save a new override for a clean editor.
+        let count = std::fs::read_dir(&path).unwrap().count();
+        app.edit = Some(LayoutEdit::new(app.layout, &app.catalog, false));
+        app.prepare_logoff(&ctx).unwrap();
+        app.prepare_logoff(&ctx).unwrap();
+        assert!(app.edit.is_none());
+        assert_eq!(std::fs::read_dir(path).unwrap().count(), count);
+    }
+
+    #[test]
+    fn editor_hints_follow_spacing_and_undo() {
+        let mut edit = LayoutEdit::new(0, &layout(), false);
+        edit.draft.automatic = false;
+        let manual = tr("Drag rulers: guides  |  Alt: no snapping\nWheel: zoom  |  Right-drag: pan");
+        assert_eq!(edit.draft.hint(), manual);
+        edit.begin();
+        edit.draft.automatic = true;
+        edit.finish();
+        assert_eq!(edit.draft.hint(), tr("Wheel: zoom  |  Right-drag: pan\nExact values use layout pixels."));
+        edit.history(false);
+        assert_eq!(edit.draft.hint(), manual);
+    }
+
+    #[test]
+    fn native_prompt_keeps_the_original_intent_on_repeated_close() {
+        let mut edit = LayoutEdit::new(0, &layout(), true);
+        edit.request(Intent::Reload);
+        edit.question = Some(Prompt::answered(LayoutAnswer::Cancel));
+        edit.request(Intent::Exit);
+        edit.window_close();
+        assert_eq!(edit.pending, Some(Intent::Reload));
+        assert_eq!(edit.native_question(&egui::Context::default()), Some(LayoutAnswer::Cancel));
+        assert!(edit.question.is_none());
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn editor_copy_preserves_consumers_and_factory_edits_round_trip() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let ctx = egui::Context::default();
+        let main = app.catalog.items[app.layout].name.clone();
+        let auto = automatic_layout(&app.document);
+        let source = app.catalog.index(layouts::DEFAULT).unwrap();
+        let mut edit = LayoutEdit::new(source, &app.catalog, false);
+        edit.name = "AAA Copy".into();
+        edit.draft.keys[0].label = "One".into();
+        app.edit = Some(edit);
+        app.resolve_editor(&ctx, Intent::Save, true).unwrap();
+        let copy = app.catalog.index("AAA Copy").unwrap();
+        assert_eq!(app.edit.as_ref().unwrap().source, copy);
+        assert_eq!(app.catalog.items[app.layout].name, main);
+        assert_eq!(automatic_layout(&app.document), auto);
+        app.set_overlay_layout("AAA Copy").unwrap();
+
+        let source = app.catalog.index(layouts::DEFAULT).unwrap();
+        let mut edit = LayoutEdit::new(source, &app.catalog, true);
+        assert_eq!(edit.name, layouts::DEFAULT);
+        edit.draft.keys[0].label = "Two".into();
+        app.edit = Some(edit);
+        app.resolve_editor(&ctx, Intent::Save, true).unwrap();
+        assert_eq!(app.store.read("Default").unwrap()
+            .get("InputOverlay", "LayoutPresetName"), Some("AAA Copy"));
+        let saved = Catalog::load(&app.store.root.join("layouts")).unwrap();
+        for (name, label) in [("AAA Copy", "One"), (layouts::DEFAULT, "Two")] {
+            assert_eq!(saved.items[saved.index(name).unwrap()].keys[0].label, label);
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn catalog_actions_resolve_only_the_affected_draft_and_keep_exact_identities() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let ctx = egui::Context::default();
+        let base = app.catalog.items[app.layout].clone();
+        app.install_layout(&base, "ZZ Main", false).unwrap();
+        let mut other = base.clone();
+        other.brand = "A".into();
+        other.keys[0].label = "Saved".into();
+        app.install_layout(&other, "AA Overlay", true).unwrap();
+        let source = app.catalog.index("AA Overlay").unwrap();
+        let mut edit = LayoutEdit::new(source, &app.catalog, true);
+        edit.draft.keys[0].label = "Discard".into();
+        let create = Intent::Create { name: "CC Clone".into(), brand: "Custom".into() };
+        edit.request(create.clone());
+        assert!(edit.needs_decision(&app.catalog));
+        edit.pending.take();
+        app.edit = Some(edit);
+        app.resolve_editor(&ctx, create, false).unwrap();
+        let copy = &app.catalog.items[app.edit.as_ref().unwrap().source];
+        assert_eq!((&*copy.name, &*copy.brand, &*copy.keys[0].label), ("CC Clone", "Custom", "Saved"));
+        assert_eq!(app.overlay.layout_name(), "AA Overlay");
+        assert_eq!(app.catalog.items[app.layout].name, "ZZ Main");
+
+        let path = app.store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR);
+        let file = path.join("AA Overlay.ini");
+        let saved = Layout::file_bytes(&file).unwrap();
+        let edit = app.edit.as_mut().unwrap();
+        edit.draft.keys[0].label = "Keep".into();
+        let delete = Intent::Delete("AA Overlay".into());
+        edit.request(delete.clone());
+        assert!(!edit.needs_decision(&app.catalog));
+        edit.pending.take();
+        // Keep even external changes to fields this version doesn't know.
+        let mut external = saved.clone();
+        external.extend_from_slice(b"\n;external\n");
+        store::write(&file, &external, true).unwrap();
+        assert!(app.resolve_editor(&ctx, delete.clone(), false).is_err());
+        assert_eq!(Layout::file_bytes(&file).unwrap(), external);
+        assert_eq!(app.overlay.layout_name(), "AA Overlay");
+        store::write(&file, &saved, true).unwrap();
+        app.resolve_editor(&ctx, delete, false).unwrap();
+        assert!(!file.exists());
+        assert!(path.join("backups").read_dir().unwrap()
+            .any(|entry| Layout::file_bytes(&entry.unwrap().path()).unwrap() == saved));
+        assert_eq!(app.overlay.layout_name(), "");
+        let edit = app.edit.as_mut().unwrap();
+        assert_eq!(edit.source, app.catalog.index("CC Clone").unwrap());
+        assert_eq!(edit.draft.keys[0].label, "Keep");
+        assert!(edit.dirty(&app.catalog));
+        let delete = Intent::Delete("CC Clone".into());
+        edit.request(delete.clone());
+        assert!(edit.needs_decision(&app.catalog));
+        edit.pending.take();
+        app.resolve_editor(&ctx, delete, false).unwrap();
+        let edit = app.edit.as_ref().unwrap();
+        assert!(!edit.dirty(&app.catalog));
+        assert!(app.catalog.index("CC Clone").is_none());
+        let global = app.store.read("Default").unwrap();
+        assert_eq!(global.get("KeyboardLayout", "PresetName"), Some("ZZ Main"));
+        assert_eq!(global.get("InputOverlay", "LayoutPresetName"), Some(""));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn layout_deletion_respects_live_match_fallback_and_named_profile() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let name = layouts::DEFAULT;
+        let mut doc = app.document.clone();
+        doc.set("KeyboardLayout", "Automatic", 1);
+        doc.set("KeyboardLayout", "PresetName", name);
+        app.save_layout(doc).unwrap();
+        app.live.layout = Some(name);
+        app.remember_layout(Some(name));
+        assert!(app.delete_layout(name).is_err());
+        app.live.layout = None;
+        app.store.create("Race", &ProfileDocument::default()).unwrap();
+        app.activate("Race".into()).unwrap();
+        app.remember_layout(Some(name));
+        app.set_overlay_layout(name).unwrap();
+        app.delete_layout(name).unwrap();
+        assert!(app.catalog.index(name).is_none());
+        assert!(app.observed_layout.is_none());
+        assert!(app.layout < app.catalog.items.len());
+        assert!(automatic_layout(&app.document));
+        assert_eq!(app.active, "Race");
+        let global = app.store.read("Default").unwrap();
+        assert_ne!(global.get("KeyboardLayout", "PresetName"), Some(name));
+        assert_ne!(global.get("KeyboardLayout", "LastAutomaticPreset"), Some(name));
+        assert_eq!(global.get("InputOverlay", "LayoutPresetName"), Some(""));
+        assert!(app.delete_layout(name).is_err());
+        let next = Catalog::load(&app.store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR)).unwrap();
+        assert!(next.index(name).is_some());
+        app.catalog.items.truncate(1);
+        let last = app.catalog.items[0].name.clone();
+        assert!(app.delete_layout(&last).is_err());
+    }
+
     #[test]
     fn interrupted_gestures_leave_keys_guides_and_undo_intact() {
         let catalog = layout();

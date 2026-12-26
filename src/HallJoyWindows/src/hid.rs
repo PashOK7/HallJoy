@@ -10,7 +10,7 @@ mod restore;
 pub(super) use restore::RestoreTarget;
 pub(super) use registry::{Candidate,UsbInterface,attachment,attribute,hex,inventory,xinput};
 #[cfg(feature = "desktop")]
-pub(super) use digital::ControlReader;
+pub(super) use digital::{ControlReader, PreviewReader};
 pub(super) use digital::{DigitalDevice,DigitalScans,digital_keyboards,digital_keyboards_on};
 use super::hidraw::Feature;
 use crate::rongyuan::Report;

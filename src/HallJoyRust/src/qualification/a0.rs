@@ -55,8 +55,97 @@ pub(crate) fn qualify(crit:bool)->io::Result<Receipt>{
         &{let mut a=report(26,50,350);a[2]=3;a}[..]]{
         r.refused(!apply_passive(vid,pid,p,&mut frame)&&frame==held,"unrelated A0 packet changed held keys")?;
     }
+    if !crit {
+        qualify_repair()?;
+        r.record("profile_flag", 1);
+    }
     r.record("proof_to_subscribe",1);r.record("automatic_layout",1);
     Ok(r)
+}
+
+// Reconstructed K729 reports. No OS HID handle or persistent settings.
+fn qualify_repair() -> io::Result<()> {
+    use super::otiim::{enable, notification, Outcome, Failure};
+    let refuse = |_: &[u8;64]| Err(io::Error::other("unexpected Otiim traffic"));
+    for (pid,rev) in [(0xaf08,0x103),(0xaf28,0x103),(0x9054,0x103),(0xfb3a,0x200)] {
+        ensure(enable((0x19f5,pid),rev,None,refuse,||false)==Err(Failure::Target),"Otiim target")?;
+    }
+    for pid in [0xfb3au16,0xfb52] {
+        for slot in 0..4 {
+            let mut event = [0;64];
+            event[0]=0xa1;
+            event[2]=slot;
+            ensure(slot==0 || notification(&event).is_none(),"Otiim conflicting notification")?;
+            event[10]=slot;
+            let live=notification(&event);
+            event[0]=0xa2;
+            ensure(live==Some(slot) && notification(&event)==live && notification(&event[..14]).is_none(),
+                "Otiim live selector")?;
+            for case in 0..16 {
+                let mut writes=0;
+                let mut reads=0;
+                let mut selectors=0;
+                let mut flags=if case==1 {0xae} else {0xa6};
+                let observed=if case==12 || slot==0 {None} else {live};
+                let result = enable((0x19f5,pid),0x103,observed, |tx| {
+                    let sum=|p:&[u8;64]| p[4..].iter().copied().fold(0u8,u8::wrapping_add);
+                    ensure(tx[0]==0x55 && tx[3]==sum(tx) && tx[2]==0 && tx[7]==0
+                        && tx[9..].iter().all(|v|*v==0),"Otiim framing")?;
+                    let mut rx=*tx;
+                    rx[0]=0xaa;
+                    match tx[1] {
+                        0xf1 => {
+                            selectors+=1;
+                            ensure(tx[4..7]==[8,0,4],"Otiim selector request")?;
+                            rx[8..12].copy_from_slice(&[slot,0,6,0]);
+                            if slot==0 && case!=12 {rx[8..12].copy_from_slice(&[0,4,0xaa,0xbb]);}
+                            rx[12..16].fill(0xa2);
+                            if case==2 {rx[8]=4;}
+                            if case==3 {rx[15]=0;}
+                            if case==13 && selectors==2 {rx[8..12].copy_from_slice(&[slot^1,0,6,0]);}
+                            if case==14 {rx[11]=0xfe;}
+                        }
+                        5 => {
+                            ensure(tx[4]==32 && tx[6]==0 && (tx[5]==slot*64 || tx[5]==0),"Otiim profile read")?;
+                            rx[8..12].copy_from_slice(&[0x50,4,0xaa,0xbb]);
+                            if tx[5]==slot*64 {
+                                reads+=1;
+                                rx[15]=flags;
+                                if case==4 { rx[10]=0; }
+                                if case==5 && reads==2 {rx[12]=1;}
+                                if case==6 {rx[5]^=64;}
+                                if case==8 && writes==1 {rx[17]=10;}
+                            }
+                            if case==11 {rx[8]=0x51;}
+                        }
+                        6 => {
+                            writes+=1;
+                            ensure(reads==2 && selectors==2 && writes==1 && tx[4..7]==[1,slot*64+7,0]
+                                && tx[8]==flags|8 && flags&8==0,"Otiim write boundary")?;
+                            flags=tx[8];
+                            if case==7 {return Err(io::ErrorKind::TimedOut.into());}
+                            if case==15 {rx[8]^=1;}
+                        }
+                        _ => return Err(io::Error::other("unexpected Otiim command")),
+                    }
+                    rx[3]=sum(&rx);
+                    if case==9 {rx[3]^=1;}
+                    Ok(rx)
+                },||case==10);
+                let expected=match case {
+                    0=>Ok(Outcome::Verified), 1=>Ok(Outcome::AlreadyEnabled),
+                    2|3|14=>Err(Failure::Selector), 4|11=>Err(Failure::Profile),
+                    5|13=>Err(Failure::Changed), 6|9=>Err(Failure::Reply),
+                    7|15=>Err(Failure::WriteUncertain), 8=>Err(Failure::Verify),
+                    12 if slot!=0=>Err(Failure::Unconfirmed), 12=>Ok(Outcome::Verified),
+                    _=>Err(Failure::Cancelled),
+                };
+                ensure(result==expected && writes==usize::from(matches!(case,0|7|8|15) || case==12 && slot==0),
+                    "Otiim profile persistence or refusal")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]fn passives_qualify(){qualify(false).unwrap();qualify(true).unwrap();}

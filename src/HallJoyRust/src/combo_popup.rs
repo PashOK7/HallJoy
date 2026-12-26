@@ -65,6 +65,14 @@ pub struct Row {
 impl Row {
     /// A host with a scrolling viewport can lay out just the visible rows.
     pub fn preset(width: i32, height: i32, dpi: u32, create: bool) -> Self {
+        Self::actions(width, height, dpi, if create { 0 } else { DELETE | RENAME })
+    }
+
+    pub fn layout(width: i32, height: i32, dpi: u32, confirming: bool) -> Self {
+        Self::actions(width, height, dpi, if confirming { CONFIRMING | HAS_ACTIONS } else { DELETE })
+    }
+
+    fn actions(width: i32, height: i32, dpi: u32, flags: u32) -> Self {
         let popup = Popup {
             client: Rect::new(0, 0, width, height),
             count: 1,
@@ -75,7 +83,6 @@ impl Row {
             popup_dpi: dpi,
         };
         let mut row = Row::default();
-        let flags = if create { 0 } else { DELETE | RENAME };
         halljoy_combo_popup_row_v1(&popup, 0, flags, &mut row);
         row
     }

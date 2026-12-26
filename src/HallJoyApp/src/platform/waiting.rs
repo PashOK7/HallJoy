@@ -5,12 +5,10 @@ use std::{
     sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}},
     time::{Duration, Instant},
 };
-#[cfg(target_os = "linux")]
-use evdev::{Device, EventSummary};
-#[cfg(not(target_os = "linux"))]
 use super::hid_host::DigitalDevice as Device;
 use halljoy_mapping::nuphy;
 
+#[cfg(feature = "desktop")]
 pub(crate) const UNSTABLE: &str = "Another app may be interfering. Close keyboard configuration apps and browser configurator tabs, then try again. Keep software required for analog input running. If this continues, check the USB connection.";
 pub(crate) const GAMEPAD: &str = "HallJoy is not receiving analog key travel from this keyboard. Turn off Virtual Gamepad in NuPhy IO and reconnect the keyboard.";
 pub(crate) const DRIVER: &str = "Razer detected. Press a key. HallJoy needs an active analog stream and leaves the keyboard mode unchanged.";
@@ -25,38 +23,11 @@ pub(super) enum Watch {
     },
 }
 
-#[cfg(not(target_os = "linux"))]
 fn keyboards(usb: &Path) -> Vec<Device> {
     super::hid_host::digital_keyboards_on(usb, |n| matches!(n, Some(1 | 3))).unwrap_or_default()
 }
 
-#[cfg(not(target_os = "linux"))]
 fn press_seen(input: &mut Device) -> bool { input.press_seen() }
-
-#[cfg(target_os = "linux")]
-fn keyboards(usb: &Path) -> Vec<Device> {
-    super::vendor::digital_keyboards_on(usb, |path| {
-        // Only MI_01/MI_03 of this exact USB parent qualify. Do not listen to
-        // the controller (MI_00), receivers or other attached keyboards.
-        let Some(child) = path.strip_prefix(usb).ok().and_then(|p| p.iter().next()) else {
-            return false;
-        };
-        matches!(super::hidraw::hex(&usb.join(child).join("bInterfaceNumber")), Some(1 | 3))
-    }).unwrap_or_default().into_iter()
-        .filter(|input| input.set_nonblocking(true).is_ok())
-        .collect()
-}
-
-#[cfg(target_os = "linux")]
-fn press_seen(input: &mut Device) -> bool {
-    if let Ok(mut events) = input.fetch_events()
-        && events.any(|e| matches!(e.destructure(), EventSummary::Key(_, _, 1)))
-    {
-        return true;
-    }
-    // A held key can predate our fd or be grabbed by the input filter.
-    input.get_key_state().is_ok_and(|keys| keys.iter().next().is_some())
-}
 
 impl Watch {
     pub(super) fn gamepad() -> Self {

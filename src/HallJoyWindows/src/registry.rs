@@ -110,12 +110,14 @@ impl Candidate{
     pub(super) fn active(&self,id:Id,write:bool,exclusive:bool,shape:impl FnOnce(&[u8])->bool)->io::Result<fs::File>{
         let access=GENERIC_READ | if write {GENERIC_WRITE}else{0};
         let file=if exclusive {
+            let otiim = self.number == Some(1) && halljoy_mapping::nuphy::otiim_layout(id.0,id.1).is_some();
             if !write || !crate::descriptor::reports(&self.layout.descriptor).is_some_and(|r|r.dedicated_mhub_pair()){
                 return Err(io::ErrorKind::Unsupported.into());
             }
             let claim=|share|fs::OpenOptions::new().access_mode(access).share_mode(share)
                 .custom_flags(FILE_FLAG_OVERLAPPED).open(&self.path);
-            let first=claim(0);
+            // Keep our passive Otiim reader, but exclude any other writer.
+            let first=claim(if otiim { FILE_SHARE_READ } else { 0 });
             use halljoy_mapping::vendor_hid::mhub;
             let writer=if id==mhub::NANO68_USB && first.as_ref().is_err_and(|e|e.raw_os_error()==Some(32)) {
                 mhub::with_readers(claim(FILE_SHARE_READ),||open(&self.path,GENERIC_WRITE))

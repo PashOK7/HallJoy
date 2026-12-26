@@ -482,10 +482,17 @@ function clipDamage(changed,keys,fx,stg){
   return pixels.map(([x,y,w,h])=>[(x/dpr-ox)/scale,(y/dpr-oy)/scale,
     ((x+w)/dpr-ox)/scale,((y+h)/dpr-oy)/scale]);
 }
-let lastScene=null,receivedAt=null,failures=0;
+let lastScene=null,receivedAt=null,firstChangeAt=null,failures=0;
+function changedAt(now){
+  // A noisy analog key can keep the newest packet young even if a frame
+  // has been waiting a long time. Retain the first pending change as well.
+  if(firstChangeAt===null)firstChangeAt=now;
+  else stats.coalesced++;
+  dirty=true;receivedAt=now;
+}
 let stats=newStats();
 function newStats(){return {render_peak_us:0,paint_samples:0,paint_wait_us:0,paint_peak_us:0,late_paints:0,
-  errors:0,taps:0,draws:0,full:0,late_renders:0};}
+  errors:0,taps:0,draws:0,full:0,late_renders:0,first_wait_us:0,first_peak_us:0,coalesced:0};}
 function render(){
   const start=performance.now();
   if(!liveCursor&&start>=nextPollAt)poll(start);
@@ -555,12 +562,15 @@ function render(){
       if(micros>=8000)stats.late_renders++;
       if(receivedAt!==null){
         const wait=Math.max(0,Math.round((start-receivedAt)*1000));
+        const first=Math.max(0,Math.round((start-firstChangeAt)*1000));
+        stats.first_wait_us+=first;
+        stats.first_peak_us=Math.max(stats.first_peak_us,first);
         stats.paint_samples++;stats.paint_wait_us+=wait;
         stats.paint_peak_us=Math.max(stats.paint_peak_us,wait);
         if(wait>=17000)stats.late_paints++;
       }
     }
-    receivedAt=null;
+    receivedAt=firstChangeAt=null;
   }
   const now=performance.now();
   if(now-lastPerfReport>5000){
@@ -577,6 +587,17 @@ function render(){
   }
   requestAnimationFrame(render);
 }
+// Preserve the keyboard geometry, but never interpolate through a pause,
+// a lost session or replacement of a scene that happens to use the same IDs.
+let sceneId=null,neutral=false;
+function releaseOverlay(){
+  if(!latest||neutral)return;
+  for(const key of latest.keys){
+    key.raw=key.out=key._peakRaw=key._peakOut=0;
+    key._tap=false;
+  }
+  displayed.clear();dirty=true;receivedAt=firstChangeAt=null;neutral=true;
+}
 function applyCompact(data,active,taps,now){
   const size=latest&&4*latest.keys.length;
   const tail=data.byteLength-size;
@@ -584,21 +605,22 @@ function applyCompact(data,active,taps,now){
   for(let pos=size;pos<data.byteLength;pos+=6){
     if(data.getUint16(pos,true)>=latest.keys.length)throw new Error('bad overlay index');
   }
+  if(!active){releaseOverlay();return;}
+  neutral=false;
   let changed=false;
   for(let i=0;i<latest.keys.length;i++){
     const key=latest.keys[i],raw=data.getUint16(4*i,true),out=data.getUint16(4*i+2,true);
     if(key.raw!==raw||key.out!==out){
       changed=true;
-      if(active&&raw>0){
+      if(raw>0){
         if(!key._peakRaw||raw>key._peakRaw){
           key._peakRaw=raw;key._peakOut=out;key._peakTime=now;
         }
       }
     }
-    if(!active){key._peakRaw=0;key._peakOut=0;}
     key.raw=raw;key.out=out;
   }
-  for(let pos=size;active&&pos<data.byteLength;pos+=6){
+  for(let pos=size;pos<data.byteLength;pos+=6){
     const key=latest.keys[data.getUint16(pos,true)];
     const raw=data.getUint16(pos+2,true);
     if(!key._peakRaw||raw>key._peakRaw){
@@ -606,12 +628,14 @@ function applyCompact(data,active,taps,now){
     }
     changed=true;
   }
-  if(changed){dirty=true;receivedAt=now;}
+  if(changed)changedAt(now);
 }
 // Consume a single authenticated binary response without polling on a
 // browser timeout. A transport read can split either a header or a body,
 // or contain several messages. Always bound the carry to one layout.
-let allowStream=typeof ReadableStream==='function'&&typeof AbortController==='function';
+const canAbort=typeof AbortController==='function';
+const allowStream=typeof ReadableStream==='function'&&canAbort;
+let retryStreamAt=0,streamFailures=0;
 async function streamUpdates(revision,scene){
   const abort=new AbortController();
   const url='/stream?after='+revision+'&scene='+scene;
@@ -649,6 +673,7 @@ async function streamUpdates(revision,scene){
           perfFetch+=(now-last)*1000;perfFetches++;
         }else if(needed!==5||kind>3)throw new Error('invalid overlay packet');
         else if(kind===2)return;
+        if(started)streamFailures=0;
         started=true;last=now;
         used=0;needed=4;
       }
@@ -663,9 +688,22 @@ async function poll(fetchStart){
   let resync=false;
   if(polling||(syntheticMode&&latest))return;
   polling=true;
+  // /live waits up to one second at rest. Cover headers, body and cookie
+  // refresh with one deadline, independent of the Browser Source frame rate.
+  const abort=canAbort?new AbortController():null;
+  const options={cache:'no-store'};
+  let timer;
+  if(abort){
+    options.signal=abort.signal;
+    timer=setTimeout(()=>abort.abort(),liveCursor?2600:1200);
+  }
   try{
-    const response=await fetch(liveCursor||'/state',{cache:'no-store'});
-    if(response.status===401){await fetch('/',{cache:'no-store'});throw new Error('session refreshed');}
+    const response=await fetch(liveCursor||'/state',options);
+    if(response.status===401){
+      releaseOverlay();
+      await fetch('/',options);
+      throw new Error('session refreshed');
+    }
     if(!response.ok)throw new Error('state fetch failed');
     const revision=response.headers.get('X-HallJoy-Revision');
     const scene=response.headers.get('X-HallJoy-Scene');
@@ -680,29 +718,34 @@ async function poll(fetchStart){
     }else{
       const full=await response.json();
       if(!Array.isArray(full.keys))throw new Error('invalid overlay state');
-      latest=full;dirty=true;receivedAt=performance.now();
+      if(sceneId!==scene){displayed.clear();firstChangeAt=null;}
+      sceneId=scene;
+      latest=full;changedAt(performance.now());neutral=false;
+      if(!active)releaseOverlay();
     }
+    clearTimeout(timer);
     failures=0;liveCursor=cursor;
     if(syntheticMode&&latest&&latest.settings)latest.settings.refreshMs=1;
     lastRefreshMs=Math.max(1,Math.min(250,((latest.settings||{}).refreshMs||1)));
     perfFetch+=(performance.now()-fetchStart)*1000;perfFetches++;
     nextPollAt=fetchStart+lastRefreshMs;
-    if(cursor&&taps&&allowStream&&response.headers.get('X-HallJoy-Stream')==='1'){
+    if(cursor&&taps&&allowStream&&performance.now()>=retryStreamAt&&response.headers.get('X-HallJoy-Stream')==='1'){
       try{
         await streamUpdates(revision,scene);
-        liveCursor='';resync=true;
       }catch(e){
-        // Keep the established session and use /live if this browser
-        // buffers a streaming fetch or the server closes unexpectedly.
-        allowStream=false;stats.errors++;
+        // Stream packets carry no revision. The initial /live cursor can
+        // replay a tap already painted. Take a fresh snapshot first.
+        retryStreamAt=performance.now()+Math.min(60000,1000*2**Math.min(6,streamFailures++));
+        stats.errors++;
       }
+      liveCursor='';resync=true;
       nextPollAt=performance.now();
     }
   }catch(e){
-    liveCursor='';stats.errors++;
+    releaseOverlay();liveCursor='';stats.errors++;
     // Repair a lost session quickly. Back off when the host really is gone.
     nextPollAt=performance.now()+Math.max(lastRefreshMs,Math.min(250,8*(2**Math.min(5,failures++))));
-  }finally{polling=false;}
+  }finally{clearTimeout(timer);polling=false;}
   if(resync)poll(performance.now());
   else if(liveCursor)armReceive();
 }

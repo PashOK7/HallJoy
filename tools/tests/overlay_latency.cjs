@@ -22,7 +22,17 @@ function fixture(html, query='') {
     addEventListener(){}, requestAnimationFrame(fn){frame=fn;},
     setTimeout(fn,delay){const t={fn,at:now+delay};timers.push(t);return t;},
     clearTimeout(id){const i=timers.indexOf(id);if(i>=0)timers.splice(i,1);},
-    fetch(url){return new Promise(resolve=>calls.push({url, resolve, at:now}));},
+    fetch(url,{signal}={}){
+      return new Promise((resolve,reject)=>{
+        const request={url,resolve,at:now,signal};
+        calls.push(request);
+        signal?.addEventListener('abort',()=>{
+          const i=calls.indexOf(request);
+          if(i>=0)calls.splice(i,1);
+          reject(new Error('request timeout'));
+        },{once:true});
+      });
+    },
     painted(k,value){draws.push({at:now,value,label:k.label});}
   };
   vm.runInNewContext(html.split('<script>')[1].split('</script>')[0]+'\ndrawKey=painted;',sandbox);
@@ -104,13 +114,14 @@ async function checkStream(){
     }
     return bytes;
   };
-  async function open(){
+  async function open(smooth=false){
     const f=fixture(page);
-    await f.send({stream:true,taps:true,revision:number});
+    await f.send({stream:true,taps:true,revision:number,smooth});
     f.frame(0);
     assert.equal(f.calls[0].url,'/stream?after='+number+'&scene='+number);
     let stream;
     const body=new ReadableStream({start(controller){stream=controller;}});
+    f.calls[0].signal.addEventListener('abort',()=>stream.error(new Error('aborted')));
     f.calls.shift().resolve({ok:true,headers:{get:k=>k==='X-HallJoy-Stream'?'1':'application/octet-stream'},body});
     await flush();
     return {f,stream};
@@ -148,15 +159,107 @@ async function checkStream(){
     assert.equal(f.draws.at(-1).label,'Replaced');
     assert.equal(f.draws.at(-1).value,.35);
   }
+  {
+    const {f,stream}=await open();
+    f.time(10);
+    stream.enqueue(packet(1,900,700));
+    await flush();
+    f.time(29);
+    stream.enqueue(packet(1,990,750));
+    await flush();
+    f.frame(30);
+    f.frame(5010);
+    const metrics=new URL(f.calls[0].url,'http://localhost').searchParams;
+    assert.equal(metrics.get('paint_peak_us'),'1000');
+    assert.equal(metrics.get('first_peak_us'),'20000');
+    assert.equal(metrics.get('coalesced'),'1');
+  }
+  {
+    const {f,stream}=await open();
+    stream.enqueue(packet(1,1000,900));
+    await flush();
+    f.frame(10);
+    for(const t of [1000,2000,3000]){
+      f.time(t);
+      stream.enqueue(packet(3));
+      await flush();
+      f.frame(t);
+      assert.equal(f.calls.length,0,'heartbeat keeps a healthy connection');
+      assert.equal(f.draws.at(-1).value,.9,'a steady hold never expires');
+    }
+    f.time(5601);
+    await flush();
+    assert.equal(f.calls[0].url,'/state','silent body is aborted after missed heartbeats');
+    await f.send({stream:true,taps:true,revision:'2',out:900,raw:1000});
+    f.frame(5602);
+    assert.equal(f.draws.at(-1).value,.9,'successful handover preserves a hold');
+  }
   for(const invalid of [null,Buffer.from([0,0,0,0]),Buffer.from([255,255,255,255]),
                          Buffer.from([1,0,0,0,9]),packet(1,0,0,[1,500,500])]){
     const {f,stream}=await open();
     if(invalid)stream.enqueue(invalid); else stream.close();
     await flush();
-    assert.equal(f.calls[0].url,'/live?after='+number+'&scene='+number+'&taps=1');
-    await f.send({taps:true,compact:true,raw:500,out:450,revision:'2'});
+    assert.equal(f.calls[0].url,'/state','never replay the stream opening cursor');
+    await f.send({stream:true,taps:true,raw:500,out:450,revision:'2'});
     f.frame(10);
     assert.equal(f.draws.at(-1).value,.45);
+  }
+  {
+    const {f,stream}=await open(true);
+    stream.enqueue(packet(1,1000,1000));
+    await flush();
+    f.frame(16);
+    assert(f.draws.at(-1).value>.8);
+    stream.enqueue(packet(0));
+    await flush();
+    f.frame(32);
+    assert.equal(f.draws.at(-1).value,0,'pause bypasses smoothing');
+    stream.enqueue(packet(1,1000,900));
+    await flush();
+    f.frame(48);
+    stream.enqueue(packet(1).subarray(0,6));
+    stream.close();
+    await flush();
+    assert.equal(f.calls[0].url,'/state');
+    await f.send({status:503});
+    f.frame(49);
+    assert.equal(f.draws.at(-1).value,0,'lost host clears even a smoothed key');
+    f.frame(60);
+    await f.send({stream:true,taps:true,revision:'9',out:450,raw:500});
+    f.frame(64);
+    assert.equal(f.draws.at(-1).value,.45);
+    assert.equal(f.calls[0].url,'/live?after=9&scene='+number+'&taps=1');
+    f.time(1060);
+    await f.send({stream:true,taps:true,revision:'10',compact:true});
+    assert.equal(f.calls[0].url,'/stream?after=10&scene='+number,'automatic stream recovery');
+    f.time(2270);
+    await flush();
+    assert.equal(f.calls[0].url,'/state','stalled stream connection is aborted');
+  }
+  {
+    const f=fixture(page);
+    await f.send({raw:1000,out:800,smooth:true});
+    f.frame(5);
+    await f.send({scene:'1',smooth:true});
+    f.frame(10);
+    assert.equal(f.draws.at(-1).value,0,'same geometry, different scene');
+    await f.send({scene:'1',compact:true,out:900,raw:950});
+    f.frame(26);
+    assert(f.draws.at(-1).value>.7);
+    const pending=f.calls[0];
+    f.time(2630);
+    await flush();
+    assert.equal(pending.signal.aborted,true);
+    f.frame(2631);
+    assert.equal(f.draws.at(-1).value,0,'stalled long poll releases');
+    f.frame(2650);
+    assert.equal(f.calls[0].url,'/state');
+    await f.send({status:401});
+    assert.equal(f.calls[0].url,'/');
+    f.time(3860);
+    await flush();
+    f.frame(3900);
+    assert.equal(f.calls[0].url,'/state','cookie refresh also has a deadline');
   }
   console.log('overlay stream: split packets, latest state, taps, disconnect, resync, bounded fallback PASS');
 }

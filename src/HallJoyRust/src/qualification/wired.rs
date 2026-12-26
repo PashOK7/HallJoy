@@ -8,7 +8,7 @@ use womier::{Evidence,Source};
 #[derive(Clone,Copy,Debug,PartialEq)]
 enum Case{
     Factory,DefaultScale,Missing,Sparse,Duplicate,Unbound,Malformed,Unknown,Remap,
-    Extra,Mixed,Partial,Canonical,Short,Padded,LostDeltas,Fallback,ReleaseTrace,
+    TacMatrix,TacUnused,TmrLegacy,TmrUsb,TmrRecovery,Extra,Mixed,Partial,Canonical,Short,Padded,LostDeltas,Fallback,ReleaseTrace,
     OtherBoard,Identity,Scale,NoScale,Control,InputOpen,Denied,ControlClaim,
     InputClaim,Enable,Cancel,BadTravel,
 }
@@ -19,11 +19,11 @@ const FAIL:[Case;9]=[OtherBoard,Identity,Scale,Control,InputOpen,ControlClaim,In
 fn model(board:u32)->io::Result<&'static WiredProfile>{
     let usb=match board{
         2306|2387|4226|2247|2536|2679|2949=>(0x3151,0x5030),
-        4158|4088|3779|3951|3964|4060=>(0x38ee,1),
+        4158|4088|3779|3800|3951|3964|4060=>(0x38ee,1),
         4211|4212=>(0x38ee,0x40),
         4175|4248|4325=>(0x39ab,0x9016),
         2729=>(0x3151,0x502c),2807=>(0x3151,0x502f),
-        2381=>(0x3151,0x502d),3669|3934|3719=>(0x3151,0x5029),
+        2381|2782=>(0x3151,0x502d),3669|3934|3719=>(0x3151,0x5029),
         2853|2856|2876|2919|2920=>(0x379a,0x1803),
         _=>return Err(io::ErrorKind::NotFound.into())
     };
@@ -37,6 +37,7 @@ struct Replay{
     proof:bool,controls:Vec<u8>,finished:bool,
     page:Option<u8>,requests:usize,first_pages:usize,newer:bool,
     observations:Vec<Evidence>,
+    events:Vec<WiredEvent>, queried_enum:bool,
 }
 impl Replay{
     fn new(p:&'static WiredProfile,c:Case)->Self{
@@ -45,17 +46,22 @@ impl Replay{
         if p.board==3719&&c!=Canonical{wire.vendor=0x39ab;wire.product=0x9016;}
         if matches!(p.board,2853|2856){wire.product=0x1809;}
         Self{p,c,wire,time:Duration::ZERO,ticks:0,stop:false,proof:false,controls:vec![],
-            finished:false,page:None,requests:0,first_pages:0,newer:false,observations:vec![]}
+            finished:false,page:None,requests:0,first_pages:0,newer:false,observations:vec![],events:vec![],queried_enum:false}
     }
     fn version(&self)->u16{
         match self.c{
+            Scale if self.p.board==3800=>0xffff,
+            DefaultScale if self.p.board==3800=>0x0300,
+            TmrLegacy=>0x02ff,
             Scale=>0,
             DefaultScale if self.p.vendor==0x39ab=>0x0200,
+            _ if self.p.board==2782 && self.c!=DefaultScale=>0x0504,
             _ if self.p.board==4226=>0x0400,
             _=>0x0502
         }
     }
     fn units(&self)->u32{
+        if self.c==TmrLegacy{return 10;}
         if self.c==DefaultScale{
             if self.p.vendor==0x39ab{10}
             else if self.p.board==4226||(self.p.vendor==0x38ee&&self.p.product==1&&self.p.board!=4158){100}
@@ -83,6 +89,7 @@ impl Replay{
     }
 }
 impl Transport for Replay{
+    fn wired(&mut self, event:WiredEvent){self.events.push(event);}
     fn wire(&self)->Wire{self.wire}
     fn exchange(&mut self,r:Report)->io::Result<Report>{
         ensure(r[0]==0&&r[1..9].iter().fold(0u8,|a,&b|a.wrapping_add(b))==255&&self.controls.is_empty(),"wired query framing")?;
@@ -92,14 +99,19 @@ impl Transport for Replay{
             0x8f=>{
                 let board=if self.c==OtherBoard{0xfefe0000}else{self.p.board};
                 a[2..6].copy_from_slice(&board.to_le_bytes());
-                a[8..10].copy_from_slice(&self.version().to_le_bytes());
+                let usb=if self.p.board==3800 && self.c==DefaultScale {0x0500} else {self.version()};
+                a[8..10].copy_from_slice(&usb.to_le_bytes());
                 if self.c==Identity{a[1]=0;}
                 if self.c==Cancel{self.stop=true;}
                 self.proof=true;
             }
+            0x80 if self.c==TmrUsb=>return Err(io::ErrorKind::TimedOut.into()),
             0x80=>a[2..4].copy_from_slice(&self.version().to_le_bytes()),
             0xe6=>{
+                self.queried_enum=true;
                 if matches!(self.c,DefaultScale|NoScale){return Err(io::ErrorKind::TimedOut.into());}
+                // Tester 0504: no E6 precision marker. Use version scaling.
+                if self.p.board==2782 && self.c!=Scale {return Ok(a);}
                 a[2]=0xaa;a[3]=if self.c==Scale{10}else{1};
             }
             0x84=>{
@@ -138,6 +150,10 @@ impl Transport for Replay{
         }
         self.ticks+=1;
         self.time+=Duration::from_millis(10);
+        if self.c==TacUnused {
+            self.stop=self.ticks>2;
+            return Ok(self.delta(if self.ticks==1 {10} else {75},400));
+        }
         if self.c==BadTravel{
             self.stop=self.ticks>2;
             return Ok(self.delta(14,u16::MAX));
@@ -152,8 +168,17 @@ impl Transport for Replay{
             1=>self.delta(14,0),
             2=>self.delta(14,self.max()/2),
             3=>self.delta(9,self.max()),
+            4 if self.c==TmrRecovery=>Input::Idle,
             4=>self.delta(14,0),
             5=>self.delta(9,0),
+            _ if self.c==TacMatrix=>{
+                let Some((slot,_))=self.p.keys.iter().enumerate()
+                    .filter(|&(_,key)|*key!=0).nth((n-6)/2) else {
+                    self.stop=true;
+                    return Ok(Input::Idle);
+                };
+                self.delta(slot as u8,if n%2==0 {800} else {0})
+            }
             _=>{self.stop=true;Input::Idle}
         })
     }
@@ -165,6 +190,11 @@ impl Transport for Replay{
         Ok(())
     }
     fn take_depth_page(&mut self)->Option<io::Result<Report>>{
+        if self.c==TmrRecovery && self.ticks==4 {
+            if self.page.take()!=Some(0){return None;}
+            // Page taken before A went down. Its newer event must win.
+            return Some(Ok([0;65]));
+        }
         if !matches!(self.c,LostDeltas|Fallback|ReleaseTrace){return None;}
         let page=self.page.take()?;
         if self.c==Fallback{return Some(Ok(self.wire.request(0xe5,0xfe,1,page)));}
@@ -219,6 +249,14 @@ fn exercise(board:u32,c:Case,positive:bool,r:&mut Receipt)->io::Result<()>{
     let mut independent=false;
     let mut corrected=false;
     let mut held=None;
+    let mut matrix_frames=0;
+    let mut pad=crate::Configuration {
+        sides: [[0; crate::SIDE_CAPACITY]; crate::SIDE_COUNT],
+        button_masks: [[0; crate::MASK_CHUNKS]; crate::BUTTON_COUNT],
+        snappy_joystick: 0, last_key_priority: 0, sensitivity: 1.,
+    };
+    pad.sides[9][0]=26; // Tester profile: W on RT.
+    let mut state=crate::State::default();
     let half=f32::from(wire.max()/2)/f32::from(wire.max());
     let result=drive_with_diagnostics(&mut wire,|name,board|chosen=Some((name,board)),
         |pairs|{map=Some(pairs.to_vec());true},
@@ -226,12 +264,55 @@ fn exercise(board:u32,c:Case,positive:bool,r:&mut Receipt)->io::Result<()>{
         |d|{
             if d[26]==0.&&d[4]==1.&&tr.peak>1{independent=true;}
             if held.is_none()&&d[26]==half&&d[4]==1.{held=Some(*d);}
+            if c==TacMatrix {
+                let frame=crate::build_frame(&pad,&crate::Input {
+                    filtered:d, action_filtered:[None;crate::ACTION_COUNT],
+                    button_thresholds:&[crate::DEFAULT_BUTTON_THRESHOLD;KEY_COUNT], mouse:None,
+                },&mut state);
+                let want=match tr.frames {
+                    1|2=>128,
+                    _ if tr.frames>=5 && d[26]==1.=>255,
+                    _=>0,
+                };
+                ensure(frame.triggers[1]==want, "TAC75 W to RT including chord and release")?;
+            }
+            if c==TacMatrix && tr.frames>=5 {
+                let key=p.keys.iter().filter(|&&key|key!=0).nth(matrix_frames/2)
+                    .ok_or(io::ErrorKind::InvalidData)?;
+                ensure(d.iter().enumerate().all(|(i,&v)|
+                    v==if matrix_frames%2==0 && i==*key as usize {1.} else {0.}),
+                    "TAC75 isolated switch and release")?;
+                matrix_frames+=1;
+            }
             if d[26]==0.375{corrected=true;}
             tr.frame(d)
         });
+    if matches!(board,3800|2782) {
+        if board==3800 {ensure(!wire.queried_enum, "J8 version scaling without E6")?;}
+        if board==2782 && positive {ensure(wire.queried_enum,"TAC75 E6 and version fallback")?;}
+        if c==TacMatrix {ensure(matrix_frames==166,"TAC75 all 83 switches and releases")?;}
+        if positive {
+            let expected = [
+                WiredEvent::Subscribe { board, version:wire.version().into(),
+                    units_per_mm:wire.units(), assignments:!matches!(c,Missing|Malformed|Partial) },
+                WiredEvent::FirstSample, WiredEvent::Chord, WiredEvent::Release,
+                WiredEvent::Cleanup { enabled:true, read_ok:true, stopped:true },
+            ];
+            ensure(wire.events==expected, "wired diagnostics and release")?;
+        } else {
+            ensure(match c {
+                OtherBoard|Identity|Short=>matches!(wire.events[..],[WiredEvent::IdentityRejected{..}]),
+                Scale=>matches!(wire.events[..],[WiredEvent::ScaleRejected{..}]),
+                BadTravel|TacUnused=>matches!(wire.events[..],[WiredEvent::Subscribe{..},WiredEvent::InvalidSample{..},WiredEvent::Cleanup{stopped:true,..}]),
+                Enable=>matches!(wire.events[..],[WiredEvent::Subscribe{..},WiredEvent::Cleanup{enabled:false,stopped:true,..}]),
+                Cancel=>wire.events.is_empty(),
+                _=>false,
+            }, "wired refusal evidence")?;
+        }
+    }
     if !positive{
         return r.refused(chosen.is_none()&&tr.frames==0&&match c{
-            BadTravel=>wire.finished&&wire.controls==[1,0]&&result.is_ok(),
+            BadTravel|TacUnused=>wire.finished&&wire.controls==[1,0]&&result.is_ok(),
             Enable=>wire.finished&&wire.controls==[1,0]&&result.is_err(),
             Cancel=>wire.stop&&wire.controls.is_empty(),
             _=>wire.controls.is_empty()&&result.is_err()
@@ -328,6 +409,42 @@ pub(crate) fn qualify(set:u32)->io::Result<Receipt>{
             }
             r.record("revisions",2);r.record("keys",66);
         }
+        2782=>{
+            let p=model(set)?;
+            let common=wired_profile(2335,0x3151,0x502d).ok_or(io::ErrorKind::NotFound)?;
+            ensure(crate::rongyuan::wired_usb_candidate(0x3151,0x502d)
+                && p.layout==Some("Akko TAC75 HE RongYuan ANSI") && p.range_um==4000
+                && p.keys.iter().filter(|&&k|k!=0).count()==83
+                && p.keys==common.keys && p.layout!=common.layout
+                && p.keys[65]==0x409 && p.keys[10]==0 && p.keys[75]==0,
+                "TAC75 Common83_SG9015 and board-specific preset")?;
+            cases(&mut r,set,&BASE,&FAIL)?;
+            cases(&mut r,set,&[TacMatrix,Remap,Mixed,Unknown,Extra,Partial],
+                &[BadTravel,TacUnused,Short,Denied])?;
+            collection(&mut r,false)?;
+            reject_usb(&mut r,set,0x3151,0x5030)?;
+            reject_usb(&mut r,set,0x38ee,0x0016)?;
+            r.record("keys",83);
+            r.record("rt_binding",1);
+            r.record("versions",2);
+        }
+        3800=>{
+            let p=model(set)?;
+            ensure(crate::rongyuan::wired_usb_candidate(0x38ee,1)
+                && p.layout==Some("Akko 5075 V5 TMR ANSI") && p.range_um==3400
+                && p.keys.iter().filter(|&&k|k!=0).count()==82
+                && p.keys==model(3951)?.keys && p.layout!=model(3951)?.layout,
+                "TMR matrix and preset")?;
+            cases(&mut r,set,&BASE,&FAIL)?;
+            cases(&mut r,set,&[TmrUsb,TmrLegacy,TmrRecovery,Remap,Mixed,Unknown,Extra,Partial],
+                &[BadTravel,Short,Denied])?;
+            collection(&mut r,false)?;
+            reject_usb(&mut r,set,0x3151,0x5030)?;
+            reject_usb(&mut r,3785,0x38ee,1)?;
+            r.record("keys",82);
+            r.record("version_scales",3);
+            r.record("page_recovery",1);
+        }
         2807|3779=>{
             cases(&mut r,set,&BASE,&FAIL)?;
             if set==3779{for b in [3951,3964,4060]{cases(&mut r,b,&[Factory],&[])?;}}
@@ -365,7 +482,7 @@ pub(crate) fn qualify(set:u32)->io::Result<Receipt>{
     Ok(r)
 }
 #[test]fn wired_qualification(){
-    let failures:Vec<_>=[2306,4088,4175,2729,2876,3719,2247,4226,2381,3669,2807,3779]
+    let failures:Vec<_>=[2306,4088,4175,2729,2876,3719,2247,4226,2381,3669,2807,3779,3800,2782]
         .into_iter().filter_map(|b|qualify(b).err()).collect();
     assert!(failures.is_empty(),"{failures:?}");
 }

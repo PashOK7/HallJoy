@@ -9,6 +9,49 @@ const REPORT_SIZE: usize = 65;
 pub type Report = [u8; REPORT_SIZE];
 
 type WiredIdentity = (u32, u32, u32);
+pub(crate) const AKKO_TMR_ID: WiredIdentity = (3800, 0x38ee, 1);
+pub const TAC75_RY_PRESET: &str = "Akko TAC75 HE RongYuan ANSI";
+#[cfg(any(feature = "portable-hid-catalog", test))]
+pub(crate) const TAC75_RY_ID: WiredIdentity = (2782, 0x3151, 0x502d);
+pub const AKKO_TMR_PRESET: &str = "Akko 5075 V5 TMR ANSI";
+
+// Ry5088 J8. Common82_SG9000 has 82 physical switches including Fn.
+// The encoder, layer functions and empty positions are not depth channels.
+#[cfg(any(feature = "portable-hid-catalog", test))]
+static AKKO_TMR: WiredProfile = WiredProfile {
+    board: AKKO_TMR_ID.0,
+    vendor: AKKO_TMR_ID.1,
+    product: AKKO_TMR_ID.2,
+    range_um: 3400,
+    precision_enum: false,
+    layout: Some(AKKO_TMR_PRESET),
+    keys: {
+        let mut keys = [0; 128];
+        let columns = [
+            [41, 53, 43, 57, 225, 224],
+            [58, 30, 20, 4, 0, 227],
+            [59, 31, 26, 22, 29, 226],
+            [60, 32, 8, 7, 27, 0],
+            [61, 33, 21, 9, 6, 0],
+            [62, 34, 23, 10, 25, 0],
+            [63, 35, 28, 11, 5, 44],
+            [64, 36, 24, 13, 17, 0],
+            [65, 37, 12, 14, 16, 0],
+            [66, 38, 18, 15, 54, 230],
+            [67, 39, 19, 51, 55, 0x409],
+            [68, 45, 47, 52, 56, 228],
+            [69, 46, 48, 0, 229, 80],
+            [76, 42, 49, 40, 82, 81],
+            [0, 74, 75, 78, 77, 79],
+        ];
+        let mut i = 0;
+        while i < columns.len() * 6 {
+            keys[i] = columns[i / 6][i % 6];
+            i += 1;
+        }
+        keys
+    },
+};
 
 #[cfg(any(feature = "portable-hid-catalog", test))]
 pub struct WiredProfile {
@@ -23,6 +66,21 @@ pub struct WiredProfile {
 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/rongyuan_wired_catalog.rs"));
 
+// Akko Common83_SG9015. The shared firmware matrix also carries two
+// ISO placeholders. Preserve its slot numbering and the frozen ABI catalog.
+#[cfg(any(feature = "portable-hid-catalog", test))]
+static TAC75_RY: WiredProfile = {
+    let mut i = 0;
+    while MODELS[i].board != TAC75_RY_ID.0 { i += 1; }
+    let base = &MODELS[i];
+    assert!(base.vendor == TAC75_RY_ID.1 && base.product == TAC75_RY_ID.2);
+    let mut keys = base.keys;
+    assert!(keys[10] == 100 && keys[75] == 50);
+    keys[10] = 0;
+    keys[75] = 0;
+    WiredProfile { keys, layout: Some(TAC75_RY_PRESET), ..*base }
+};
+
 fn profile_index(id: WiredIdentity) -> Option<usize> {
     INDEX
         .binary_search_by_key(&id, |(wire_id, _)| *wire_id)
@@ -32,6 +90,13 @@ fn profile_index(id: WiredIdentity) -> Option<usize> {
 
 #[cfg(any(feature = "portable-hid-catalog", test))]
 pub fn wired_profile(board: u32, vendor: u32, product: u32) -> Option<&'static WiredProfile> {
+    // Native additions have no index in the frozen C++ ABI table.
+    if (board, vendor, product) == AKKO_TMR_ID {
+        return Some(&AKKO_TMR);
+    }
+    if (board, vendor, product) == TAC75_RY_ID {
+        return Some(&TAC75_RY);
+    }
     profile_index((board, vendor, product)).map(|index| &MODELS[index])
 }
 
@@ -138,6 +203,11 @@ impl WiredTravel {
     #[cfg(feature="portable-hid-catalog")]
     pub(crate) fn pending_page(&self)->Option<(usize,u32)>{
         self.pending.as_ref().map(|p|(p.page,p.newer))
+    }
+
+    #[cfg(feature = "portable-hid-catalog")]
+    pub(crate) fn active_count(&self) -> u32 {
+        self.active.iter().map(|page| page.count_ones()).sum()
     }
 
     pub fn observe(&mut self, slot: u8, raw: u16) {
@@ -265,6 +335,15 @@ pub extern "C" fn halljoy_ry_units(
     required: bool,
     snapshot: bool,
 ) -> u32 {
+    // The J8 class inherits Ry5088 version scaling, unlike V5 HE's E6 enum.
+    if !snapshot && (board, vendor, product) == AKKO_TMR_ID {
+        return match version {
+            0xffff => 0,
+            0x500.. => 200,
+            0x300.. => 100,
+            _ => 10,
+        };
+    }
     let version_scaled = !snapshot
         && matches!(
             (board, vendor, product),
@@ -455,7 +534,17 @@ mod tests {
         }
         for &((board, vendor, product), index) in INDEX {
             let actual = wired_profile(board, vendor, product).unwrap();
-            assert!(std::ptr::eq(actual, &MODELS[index]));
+            if (board, vendor, product) == TAC75_RY_ID {
+                assert!(std::ptr::eq(actual, &TAC75_RY));
+                let base = &MODELS[index];
+                assert_eq!((base.board, base.vendor, base.product), TAC75_RY_ID);
+                let mut expected = base.keys;
+                expected[10] = 0;
+                expected[75] = 0;
+                assert_eq!(actual.keys, expected);
+            } else {
+                assert!(std::ptr::eq(actual, &MODELS[index]));
+            }
         }
         assert_eq!(wired_profile(3627, 0x379a, 0x1803).unwrap().board, 2857);
         assert_eq!(wired_profile(3629, 0x379a, 0x1803).unwrap().board, 2858);

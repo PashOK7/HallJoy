@@ -13,7 +13,6 @@ mod driver;
 #[cfg(windows)]
 #[path = "../../../HallJoyWindows/src/midi.rs"]
 mod driver;
-#[cfg(any(windows, test))]
 #[path = "midi_controls.rs"]
 pub(super) mod controls;
 pub(crate) use driver::VIRTUAL;
@@ -50,14 +49,9 @@ impl Destination {
     pub(crate) fn load(doc: &ProfileDocument) -> Self {
         match doc.get("Midi", driver::PREFERENCE) {
             None | Some("" | "virtual") if !VIRTUAL.is_empty() => Self::Virtual,
-            #[cfg(windows)]
-            Some(id) if driver::valid_id(id) => Self::Named(id.to_owned()),
-            #[cfg(not(windows))]
+            None | Some("" | "virtual") if !VIRTUAL.is_empty() => Self::Virtual,
             Some("monitor") => Self::Monitor,
-            #[cfg(not(windows))]
-            Some(id) if id.len() <= 512 && id.bytes().all(|b| b.is_ascii_hexdigit()) =>
-                Self::Named(id.to_owned()),
-            // Corrupt preferences must not redirect notes to another receiver.
+            Some(id) if super::input_host::midi_endpoint(id) => Self::Named(id.to_owned()),
             _ => Self::Monitor,
         }
     }
@@ -145,7 +139,7 @@ impl Sink for Sequencer {
     }
 
     fn close(&mut self) { self.port = None; }
-    fn retains_old_handle(&self) -> bool { cfg!(windows) }
+    fn retains_old_handle(&self) -> bool { super::input_host::MIDI_HANDLE_STABLE }
 
     fn send(&mut self, message: u32) -> bool {
         self.port.as_mut().is_some_and(|port| port.send(message))
@@ -238,7 +232,7 @@ impl Output {
             if refresh || now >= check {
                 // WinMM has no subscription state. Check the exact name even
                 // when a held note is the last event and no more data arrives.
-                let scan = cfg!(windows) && status == Status::Connected;
+                let scan = write.retains_old_handle() && status == Status::Connected;
                 let (next, ports) = write.service(refresh || scan || matches!(status, Status::Missing | Status::Opening));
                 if let Some(ports) = ports {
                     let ports = choices(ports);
@@ -264,7 +258,7 @@ impl Output {
                 if status == Status::Unavailable { write.close(); }
                 check = Instant::now() + match status {
                     Status::Missing | Status::Unavailable => Duration::from_secs(1),
-                    Status::Connected if cfg!(windows) => Duration::from_secs(1),
+                    Status::Connected if write.retains_old_handle() => Duration::from_secs(1),
                     Status::Monitor => Duration::from_secs(3600),
                     _ => Duration::from_millis(250),
                 };
@@ -425,7 +419,6 @@ impl Runner {
 
 pub(super) struct Session {
     target: Destination,
-    #[cfg(any(windows, test))]
     pub(super) digital: Option<Arc<controls::Digital>>,
     player: Player,
     start: Instant,
@@ -433,10 +426,21 @@ pub(super) struct Session {
     state: Arc<Output>,
     has_input: bool,
 }
+// Retain the matching output through a profile switch. Read its port list
+// and delivery counters only after releasing the input mixer.
+pub(super) struct Readout(Arc<Output>);
+impl Readout {
+    pub(super) fn finish(self, meter: &mut Meter) -> (u8, Arc<[Endpoint]>) {
+        self.0.meter().annotate(meter);
+        meter.output.overflows = self.0.overflows.load(Ordering::Relaxed);
+        let ports = self.0.ports.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        (self.0.status.load(Ordering::Acquire), ports)
+    }
+}
+
 impl Session {
     pub(super) fn monitor_fixture(settings: Settings) -> Self {
         Self {
-            #[cfg(any(windows, test))]
             digital: controls::Digital::new(&settings),
             target: Destination::Monitor, player: Player::new(settings),
             start: Instant::now(), output: None,
@@ -461,7 +465,6 @@ impl Session {
         }))?;
         Ok(Self {
             target,
-            #[cfg(any(windows, test))]
             digital: controls::Digital::new(&player.settings),
             player,
             start,
@@ -491,7 +494,6 @@ impl Session {
         let tick = sample.map_or_else(Instant::now, |(_, tick)| tick);
         let now = tick.saturating_duration_since(self.start).as_micros() as u64;
         if depths.is_none() {
-            #[cfg(any(windows, test))]
             if let Some(d) = &self.digital { d.reset(); }
             if self.has_input {
                 self.has_input = false;
@@ -510,7 +512,6 @@ impl Session {
             return;
         }
         self.has_input = true;
-        #[cfg(any(windows, test))]
         self.flush_controls();
         let epoch = self.state.epoch.load(Ordering::Acquire);
         let trace = self.state.trace.as_ref();
@@ -520,7 +521,6 @@ impl Session {
         });
     }
 
-    #[cfg(any(windows, test))]
     pub(super) fn flush_controls(&mut self) {
         use controls::Edge;
         let Some(digital) = self.digital.as_ref().filter(|d| d.ready()) else { return };
@@ -563,9 +563,10 @@ impl Session {
             let _ = tx.try_send(Queued { epoch: 0, tick: Instant::now(), message: 0 });
         }
     }
-    pub(super) fn ports(&self) -> Arc<[Endpoint]> {
-        self.state.ports.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    pub(super) fn readout(&self) -> (Meter, Readout) {
+        (self.player.generated(), Readout(self.state.clone()))
     }
+    #[cfg(test)]
     pub(super) fn snapshot(&self) -> (Meter, u8) {
         let mut meter = self.player.snapshot(&self.state.meter());
         meter.output.overflows = self.state.overflows.load(Ordering::Relaxed);
@@ -577,11 +578,8 @@ impl Session {
         true
     }
 
-    pub(super) fn replace(&mut self, player: &mut Player,
-        #[cfg(any(windows, test))] digital: &mut Option<Arc<controls::Digital>>,
-    ) {
+    pub(super) fn replace(&mut self, player: &mut Player, digital: &mut Option<Arc<controls::Digital>>) {
         self.sample(None);
-        #[cfg(any(windows, test))]
         std::mem::swap(&mut self.digital, digital);
         std::mem::swap(&mut self.player, player);
     }

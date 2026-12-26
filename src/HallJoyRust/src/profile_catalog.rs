@@ -26,16 +26,21 @@ pub fn stem(s: &str) -> bool {
     {
         return false;
     }
+    !reserved_device(s)
+}
+
+/// Also applies to layout files with a different length limit.
+pub fn reserved_device(s: &str) -> bool {
     let name = s
         .split('.')
         .next()
         .unwrap_or("")
         .trim_end()
         .to_ascii_uppercase();
-    !matches!(
+    matches!(
         name.as_str(),
         "CON" | "PRN" | "NUL" | "AUX" | "CONIN$" | "CONOUT$"
-    ) && !["COM", "LPT"].iter().any(|prefix| {
+    ) || ["COM", "LPT"].iter().any(|prefix| {
         name.strip_prefix(prefix).is_some_and(|n| {
             matches!(
                 n,

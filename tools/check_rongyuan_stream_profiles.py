@@ -251,6 +251,13 @@ for m in profiles:
     key = (m['board'], m['vid'], m['pid'])
     assert key not in seen
     seen.add(key)
+    if m.get('evidence') == 'akko-5075-v5-tmr-rust':
+        assert key == (3800, 0x38ee, 1)
+        native = (ROOT/'src/HallJoyRust/src/rongyuan.rs').read_text(encoding='utf8')
+        assert 'AKKO_TMR_ID: WiredIdentity = (3800, 0x38ee, 1)' in native
+        assert 'AKKO_TMR_PRESET: &str = "Akko 5075 V5 TMR ANSI"' in native
+        assert 'range_um: 3400,' in native and 'precision_enum: false,' in native
+        continue
     if m.get('evidence') in ('keydous-nj98v4s.json', 'akko-5075-v3-he.json', 'akko-5075-v5-he.json', 'urx-core75he.json', 'monsgeek-m1-v5-tmr-2536.json', m1_family_file, fun60_he_file, gamakay_file, ronin_file):
         assert header_row(m, m['matrix']) in header, key
         continue
@@ -382,6 +389,15 @@ assert 'protocol == 22 && vid == 0x3151 && (pid == 0x5030 || pid == 0x5038) && b
 assert not any(m['token'] == '8014C5D18BD9F4F0' for m in confirmed)
 assert ('gamakay', 'tk75 tmr') not in catalog_names
 catalog_names.add((gamakay_ansi['brand'].lower(), gamakay_ansi['model'].lower()))
+# The wired TMR route exists only in Rust. Other 38EE:0001 boards use
+# the same HID collections, so a product-wide exception would be wrong.
+tmr, = (m for m in profiles if m.get('evidence') == 'akko-5075-v5-tmr-rust')
+assert (tmr['brand'], tmr['model'], tmr['board']) == ('Akko', '5075 V5 TMR', 3800)
+rust_status = (ROOT / 'src/HallJoyRust/src/support_advisory.rs').read_text(encoding='utf8')
+assert '(22, 0x38ee, 1, 3951 | 3800) => flags & !RongYuanStream,' in rust_status
+assert ('akko', '5075 v5 tmr') not in catalog_names
+assert ('akko', '5075 v5 he') in catalog_names
+catalog_names.add((tmr['brand'].lower(), tmr['model'].lower()))
 assert profile_names==catalog_names, profile_names ^ catalog_names
 assert group['protocol']==22 and group['flag']==65536
 print(f'RONGYUAN_STREAM_PROFILES=PASS revisions={len(seen)} models={len(group["models"])}')

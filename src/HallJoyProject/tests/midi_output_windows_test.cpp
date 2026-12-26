@@ -197,9 +197,13 @@ int main() {
     // A slow external driver cannot block the producer. Overflow forces a reset,
     // never overwrites arbitrary note edges and never replays the queued attacks.
     slow.store(true);
-    for (unsigned i = 0; i < 14000; ++i) { input[4].milli = i % 2 ? 0 : 700; tick(); }
+    // How many edges fill the queue depends on the scheduler and timer resolution.
+    const auto overflowsBefore = Snapshot().overflows;
+    const auto overflowDeadline = GetTickCount64() + 20000;
+    while (Snapshot().overflows == overflowsBefore && GetTickCount64() < overflowDeadline)
+        for (unsigned i = 0; i < 256; ++i) { input[4].milli = i % 2 ? 0 : 700; tick(); }
     slow.store(false);
-    assert(Snapshot().overflows > 0);
+    assert(Snapshot().overflows > overflowsBefore);
     MidiOutput_Panic(); Wait([] { return Snapshot().sentActive == 0; });
     assert(MidiOutput_Stop()); assert(Snapshot().state == MidiOutputState::Paused);
     // Stop is repeatable, a missing port is explicit, and recovery needs no UI poll.

@@ -54,6 +54,35 @@ put the executable in a directory on your desktop session's `PATH` and install
 directory on its PATH, replace `Exec` in the installed entry with the absolute
 path to the executable.
 
+### Arch Linux
+
+The [PKGBUILD](../../src/HallJoyLinux/packaging/arch/PKGBUILD) builds the released
+tag it names and installs the same files as the Debian package. Run it as a
+regular user in its own folder.
+
+```sh
+cd src/HallJoyLinux/packaging/arch
+makepkg -s
+```
+
+Review the package, then install it with `sudo pacman -U` and the file name
+that makepkg printed. The package grants no device access. See
+[Device access](#device-access).
+
+The Arch package also contains an optional user service that runs HallJoy
+without a window, using your saved settings and bindings. It is disabled
+after installation. Close the HallJoy window and turn off its autostart
+option first, otherwise two copies read the same keyboard.
+
+```sh
+systemctl --user enable --now halljoy.service
+systemctl --user disable --now halljoy.service
+```
+
+Stopping the service releases its virtual gamepads. If the desktop does not
+start `graphical-session.target`, use `systemctl --user start halljoy.service`
+after login.
+
 ## Language and profiles
 
 Use **Global settings → Language** to override the initial system language.

@@ -1,0 +1,63 @@
+# Builds the released HallJoy tag:  makepkg -s
+# Build a local commit instead (uncommitted changes are not included):
+#   HALLJOY_SOURCE=/path/to/HallJoy HALLJOY_COMMIT=<full SHA> makepkg -s
+pkgname=halljoy
+pkgver=1.7.1
+pkgrel=1
+pkgdesc='Analog keyboard mapper for virtual gamepads and MIDI'
+arch=('x86_64' 'aarch64')
+url='https://github.com/PashOK7/HallJoy'
+license=('AGPL-3.0-only')
+# X11, Wayland and GL libraries are loaded at runtime, not linked.
+depends=('glibc' 'gcc-libs' 'libglvnd' 'libx11' 'libxcb' 'libxcursor' 'libxi'
+         'libxkbcommon' 'libxkbcommon-x11' 'wayland')
+makedepends=('git' 'cargo' 'python')
+optdepends=('alsa-lib: MIDI output'
+            'fontconfig: Korean, Japanese and Chinese interface fonts'
+            'polkit: device access setup from the application'
+            'xdg-desktop-portal: file dialogs'
+            'xdg-utils: open links')
+options=('!strip' '!debug') # Keep the executables the packager checked.
+
+if [[ -n ${HALLJOY_SOURCE:-} ]]; then
+  source=("halljoy::git+file://$HALLJOY_SOURCE#commit=${HALLJOY_COMMIT:?set a full commit SHA}")
+else
+  source=("halljoy::git+$url.git#tag=v$pkgver")
+fi
+source+=('halljoy.service')
+sha256sums=('SKIP'
+            '0415372ba179243ebad25ca454d5599c27b96c313d1af7ad80222f03c376d915')
+
+prepare() {
+  cd halljoy
+  local version
+  version=$(<src/HallJoyApp/VERSION)
+  if [[ $version != "$pkgver.0" ]]; then
+    echo "The source is HallJoy $version. Set pkgver to ${version%.0}." >&2
+    return 1
+  fi
+  # Dependency notices cover both architectures and are collected offline.
+  cargo fetch --locked --manifest-path src/HallJoyLinux/Cargo.toml \
+    --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
+}
+
+build() {
+  cd halljoy
+  CARGO_TARGET_DIR="$srcdir/target" cargo build --frozen --release --bins \
+    --manifest-path src/HallJoyLinux/Cargo.toml
+}
+
+check() {
+  cd halljoy
+  CARGO_TARGET_DIR="$srcdir/target" cargo test --frozen \
+    --manifest-path src/HallJoyLinux/Cargo.toml
+}
+
+package() {
+  # Reuse the tree of the Debian package so that all formats stay identical.
+  python halljoy/tools/package_linux.py target/release/halljoy-linux \
+    --output halljoy.tar.gz --deb halljoy.deb
+  bsdtar -xOf halljoy.deb data.tar.gz | bsdtar -xf - -C "$pkgdir"
+  install -Dm644 halljoy/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 halljoy.service "$pkgdir/usr/lib/systemd/user/halljoy.service"
+}

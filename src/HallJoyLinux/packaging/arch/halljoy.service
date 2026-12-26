@@ -1,0 +1,20 @@
+# Optional headless mode. Installed disabled; HallJoy never enables it.
+# Do not combine it with the HallJoy window or its autostart option: both
+# would read the same keyboard and create their own virtual gamepads.
+[Unit]
+Description=HallJoy analog keyboard to virtual gamepad (headless)
+Documentation=file:///usr/share/doc/halljoy/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+ExecStart=/usr/bin/halljoy-linux --headless
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

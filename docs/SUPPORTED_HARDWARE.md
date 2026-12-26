@@ -943,7 +943,7 @@ Wired USB; experimental, no hardware-test claim.
 | GamaKay | TK75 HE V2 | 3138 | GamaKay official TK75HEV2 US 1.29 package is ID3167 RY5088_JK_TK75V5 split from ID3138 (UK) per vendor readme; ISO package history matches 3138 (gamakay.com/pages/downloads 2026-10-23); 4mm provisional full travel as the other GamaKay TK75 boards; no hardware test. Wired USB only |
 | GamaKay | TK75 HE V2 | 3167 | GamaKay official TK75HEV2 US 1.29 package is ID3167 RY5088_JK_TK75V5 split from ID3138 (UK) per vendor readme; ISO package history matches 3138 (gamakay.com/pages/downloads 2026-10-23); 4mm provisional full travel as the other GamaKay TK75 boards; no hardware test. Wired USB only |
 
-TK75 HE V2: board 3167 (US) uses the automatic layout shared with TK75 HE ("GamaKay TK75 HE + TK75 HE V2 ANSI", same client geometry); board 3138 (UK/ISO) has no plain ANSI geometry in the client and uses a manual layout. [Details](current/GAMAKAY_2026-10-23.md)
+TK75 HE V2: board 3167 (US) uses the automatic layout shared with TK75 HE ("GamaKay TK75 HE + TK75 HE V2 ANSI", same client geometry); board 3138 (UK/ISO) has no plain ANSI geometry in the client; its built-in "GamaKay TK75 HE V2 UK ISO" layout is drawn from product photos and selected manually. [Details](current/GAMAKAY_2026-10-23.md)
 
 
 ## Local reviewed RongYuan batch

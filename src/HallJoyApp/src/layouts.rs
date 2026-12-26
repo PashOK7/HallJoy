@@ -94,7 +94,13 @@ const fn fizz_regional<const N: usize>(br: bool) -> [BuiltinKey; N] {
     assert!(out == N);
     keys
 }
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/gamakay_tk75_uk.rs"));
+const TK75_HE_V2_UK: &str = "GamaKay TK75 HE V2 UK ISO";
+
 static NATIVE: &[Builtin] = &[
+    Builtin {
+        name: TK75_HE_V2_UK, label: TK75_HE_V2_UK, brand: "GamaKay", keys: TK75_HE_V2_UK_KEYS,
+    },
     Builtin {
         name: dharma::PRESET, label: dharma::PRESET, brand: "Redragon", keys: &DHARMA_KEYS,
     },
@@ -634,6 +640,41 @@ fn catalog_budget_keeps_the_builtin_presets_when_exceeded() {
         assert!(kept.index(DEFAULT).is_some());
     }
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn tk75_uk_iso_hit_regions_and_round_trip() {
+    let dir = std::env::temp_dir().join(format!("halljoy-layout-tk75-uk-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let stock = Catalog::load(&dir).unwrap();
+    let mut board = stock.items[stock.index(TK75_HE_V2_UK).unwrap()].clone();
+
+    let at = |x: f32, y: f32| board.keys.iter()
+        .filter(|key| key.contains(x, y)).map(|key| key.hid).collect::<Vec<_>>();
+    assert_eq!(at(650., 120.), [40]); // Upper part of Enter
+    assert_eq!(at(670., 170.), [40]); // Lower part of Enter
+    assert_eq!(at(650., 170.), [50]); // # beside the cutout
+    assert!(at(657., 170.).is_empty()); // Gap between them
+
+    // Every drawn key has a channel on board 3138. Its factory map has one
+    // more usage, the ANSI backslash, which this keyboard has no key for.
+    let wired = halljoy_mapping::rongyuan::wired_profile(3138, 0x3151, 0x5030).unwrap();
+    let drawn: std::collections::BTreeSet<_> = board.keys.iter().map(|key| key.hid).collect();
+    let mut channels: std::collections::BTreeSet<_> =
+        wired.keys.iter().copied().filter(|&hid| hid != 0).collect();
+    assert_eq!(drawn.len(), board.keys.len());
+    assert!(channels.remove(&49));
+    assert_eq!(drawn, channels);
+    assert_eq!(wired.layout, None); // Automatic selection awaits a hardware check.
+
+    // A saved edit replaces the preset instead of adding a second entry.
+    board.keys[0].label = "Edited".into();
+    board.save(&dir.join(format!("{TK75_HE_V2_UK}.ini")), false).unwrap();
+    let saved = Catalog::load(&dir).unwrap();
+    assert_eq!(saved.items.len(), stock.items.len());
+    assert_eq!(saved.items[saved.index(TK75_HE_V2_UK).unwrap()].keys, board.keys);
     fs::remove_dir_all(dir).unwrap();
 }
 

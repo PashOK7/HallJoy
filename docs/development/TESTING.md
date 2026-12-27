@@ -4,6 +4,13 @@ Current workflow as of 2026-12-20. Run from HallJoy-main. Read
 [active context](../current/OWNER_CONTEXT.md) and [build guide](BUILD_README.txt).
 Scripts define current gates; old release-readiness records describe their candidates.
 
+## One command for all checks
+
+`command/Test.cmd` runs the checks of `BUILD.cmd` and continues after a failure. It does
+not replace `HallJoy.exe`. The report with every failure is copied to the clipboard and
+saved as `build/test-report.txt`. Full logs are in `build/test-logs/`.
+`command/Test.cmd quick` runs the static audits and Rust tests only.
+
 ## Keyboard tester delivery
 
 Before a tester EXE, follow [TESTER_BUILD_CONTRACT](TESTER_BUILD_CONTRACT.md).

@@ -53,7 +53,7 @@ try {
         Write-Output 'Already up to date (SHA-256 verified).'
         return
     }
-    if ($CheckOnly) { Write-Output 'Update available. Run Update.cmd to install it.'; return }
+    if ($CheckOnly) { Write-Output 'Update available. Run command/Update.cmd to install it.'; return }
     if (Get-Process -Name HallJoy -ErrorAction SilentlyContinue) { throw 'Close HallJoy before updating.' }
     New-Item -ItemType Directory -Path $directoryPath -Force | Out-Null
     $stage = Join-Path $directoryPath ('.update-' + [Guid]::NewGuid().ToString('N'))

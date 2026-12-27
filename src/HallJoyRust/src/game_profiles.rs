@@ -253,11 +253,20 @@ impl ProfileState {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForegroundWindow {
+    pub pid: u32,
+    pub path: String,
+    pub title: String,
+}
+
 /// Native Rust entry points to the same rule ranking and focus policy as the Windows host.
 #[derive(Clone, Default)]
 pub struct Tracker {
     state: ProfileState,
     manual: bool,
+    // Copy once on the shortcut, not on each frame's switch rollback checkpoint.
+    anchor: Option<std::sync::Arc<ForegroundWindow>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -313,9 +322,47 @@ impl Tracker {
     pub fn manual_selection(&mut self) {
         // The user selected a profile inside HallJoy. Resume on the next matched game.
         self.manual = true;
+        self.anchor = None;
         self.state.left_manual_context = true;
         self.state.game_pid = 0;
     }
+    /// A global shortcut can be used without giving HallJoy focus.
+    pub fn manual_selection_at(&mut self, window: &ForegroundWindow) {
+        self.manual_selection();
+        if window.pid != 0 && !window.path.is_empty() {
+            self.anchor = Some(std::sync::Arc::new(window.clone()));
+            self.state.left_manual_context = false;
+        }
+    }
+
+    pub fn update_window<'a>(
+        &mut self,
+        window: &ForegroundWindow,
+        own_window: bool,
+        rules: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+        keep_game: bool,
+        exited_pid: u32,
+    ) -> Selection {
+        let rank = |w: &ForegroundWindow| {
+            best_match(&w.path, &w.title, rules.clone())
+                .and_then(|i| i.try_into().ok()).unwrap_or(KEEP)
+        };
+        // Rank the original title against the current catalog. A changing FPS
+        // counter is the same context, a new emulator title rule may not be.
+        let anchor = self.anchor.as_ref().filter(|w| {
+            w.pid == window.pid && !own_window && !self.state.left_manual_context
+                && (w.path.eq_ignore_ascii_case(&window.path)
+                    || w.path.to_lowercase() == window.path.to_lowercase())
+        }).map(|w| rank(w));
+        let focus = Focus {
+            pid: window.pid,
+            rule: rank(window),
+            has_exe: window.pid != 0 && !window.path.is_empty(),
+            own_window,
+        };
+        self.advance(focus, anchor, keep_game, exited_pid)
+    }
+
     pub fn update(
         &mut self,
         pid: u32,
@@ -324,25 +371,39 @@ impl Tracker {
         keep_game: bool,
         exited_pid: u32,
     ) -> Selection {
+        let focus = Focus {
+            pid,
+            rule: matched.and_then(|i| i.try_into().ok()).unwrap_or(KEEP),
+            has_exe: pid != 0,
+            own_window,
+        };
+        self.advance(focus, None, keep_game, exited_pid)
+    }
+
+    fn advance(
+        &mut self,
+        focus: Focus,
+        anchor: Option<i32>,
+        keep_game: bool,
+        exited_pid: u32,
+    ) -> Selection {
         let mut event = ProfileEvent {
             kind: ON_FOCUS,
             automatic: true,
             manual: self.manual,
             keep_game,
-            focus: Focus {
-                pid,
-                rule: matched.and_then(|i| i.try_into().ok()).unwrap_or(KEEP),
-                has_exe: pid != 0,
-                own_window,
-            },
-            same_manual_process: false,
-            anchor_rule: KEEP,
+            focus,
+            same_manual_process: anchor.is_some(),
+            anchor_rule: anchor.unwrap_or(KEEP),
             exited_pid,
         };
         if self.manual {
             event.kind = RESUME_AFTER_MANUAL;
             if self.state.step(&event) == 1 {
                 self.manual = false;
+            }
+            if !self.manual || self.state.left_manual_context {
+                self.anchor = None;
             }
             event.manual = self.manual;
         }

@@ -1,6 +1,10 @@
 //! Passive A0 travel records and DrunkDeer's A1 profile reset.
 
 const VENDOR: u16 = 0x19f5;
+
+#[cfg(feature = "portable-hid-catalog")]
+#[path = "otiim.rs"]
+pub mod otiim;
 const MAX_REPORT_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +85,18 @@ impl Format {
         // Exactly the round-tripping byte-sized keys in Soup's HID Scancode table.
         matches!(code, 0x04..=0x64 | 0x68..=0x71 | 0x87 | 0x89 | 0x90..=0x91 | 0xe0..=0xe7 | 0x409)
             || (self == Self::DrunkDeer && code == 0x403)
+    }
+}
+
+/// Only advertise a raw range if every travel record uses that divisor.
+/// The legacy scale query also returns nominal values and presence markers.
+#[cfg(feature = "portable-hid-catalog")]
+pub fn fixed_travel_scale(vid: u16, pid: u16) -> Option<u16> {
+    let protocol = format(vid, pid)?;
+    match protocol {
+        Format::CritHit | Format::Otiim { .. } | Format::Air75He => None,
+        Format::NuPhy800 | Format::NuPhy1600 | Format::DrunkDeer | Format::Winmix106 =>
+            Some(protocol.full_scale()),
     }
 }
 

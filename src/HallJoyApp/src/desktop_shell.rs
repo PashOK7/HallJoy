@@ -3,7 +3,7 @@
 use super::{App, locale, tr};
 use super::egui::{self, ViewportCommand as Cmd};
 use halljoy_mapping::tray::{Action, State};
-#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(target_os = "linux", path = "../../HallJoyLinux/src/tray.rs")]
 #[cfg_attr(target_os = "macos", path = "../../HallJoyMac/src/tray.rs")]
 #[cfg_attr(windows, path = "../../HallJoyWindows/src/tray.rs")]
 mod native_tray;
@@ -13,17 +13,14 @@ pub(super) use native_tray::{activate_existing, listen, Listener};
 use native_tray::Activation;
 #[cfg(unix)]
 pub(super) use std::os::unix::net::UnixListener as Listener;
-#[cfg(target_os = "macos")]
-#[path = "../../HallJoyMac/src/ipc.rs"]
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", path = "../../HallJoyLinux/src/ipc.rs")]
+#[cfg_attr(target_os = "macos", path = "../../HallJoyMac/src/ipc.rs")]
 mod ipc;
-#[cfg(target_os = "macos")]
-use ipc::{address,local};
-#[cfg(target_os = "linux")]
-use std::{os::{linux::net::SocketAddrExt,unix::{fs::MetadataExt,net::SocketAddr}},sync::{
-    Arc,atomic::{AtomicBool, Ordering::Relaxed},
-}};
-#[cfg(target_os = "linux")]
-use ksni::{blocking::TrayMethods, menu::StandardItem};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use ipc::assert_private_bus;
+#[cfg(unix)]
+use ipc::{address, local};
 use std::{
     io,
     sync::mpsc,
@@ -35,40 +32,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(target_os = "linux")]
-fn address(root: &Path) -> io::Result<SocketAddr> {
-    let stat = root.metadata()?;
-    SocketAddr::from_abstract_name(
-        format!(
-            "halljoy-{}-{}-{}",
-            unsafe { libc::geteuid() },
-            stat.dev(),
-            stat.ino()
-        )
-        .as_bytes(),
-    )
-}
-#[cfg(target_os = "linux")]
-fn local(peer: &UnixStream) -> bool {
-    let mut credentials = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
-    // The fd is borrowed during getsockopt and the buffer has exactly size bytes.
-    unsafe {
-        libc::getsockopt(
-            peer.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut credentials as *mut libc::ucred).cast(),
-            &mut size,
-        ) == 0
-            && size as usize == size_of::<libc::ucred>()
-            && credentials.uid == libc::geteuid()
-    }
-}
 #[cfg(unix)]
 pub(super) fn activate_existing(root: &Path) -> bool {
     let Ok(addr) = address(root) else {
@@ -82,17 +45,12 @@ pub(super) fn activate_existing(root: &Path) -> bool {
     }
     false
 }
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub(super) fn listen(root: &Path) -> io::Result<UnixListener> { ipc::bind(root) }
-#[cfg(target_os = "linux")]
-pub(super) fn listen(root: &Path) -> io::Result<UnixListener> {
-    let listener = UnixListener::bind_addr(&address(root)?)?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
-}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
+    Toast(String),
     Open,
     Pause,
     Overlay,
@@ -113,58 +71,6 @@ impl Dispatch {
     }
 }
 
-#[cfg(target_os = "linux")]
-struct Tray {
-    dispatch: Dispatch,
-    online: Arc<AtomicBool>,
-    labels: [String; 4],
-    icon: ksni::Icon,
-}
-#[cfg(target_os = "linux")]
-impl ksni::Tray for Tray {
-    fn id(&self) -> String {
-        "halljoy".into()
-    }
-    fn title(&self) -> String {
-        "HallJoy".into()
-    }
-    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![self.icon.clone()]
-    }
-    fn activate(&mut self, _: i32, _: i32) {
-        self.dispatch.send(Event::Open);
-    }
-    fn secondary_activate(&mut self, _: i32, _: i32) {
-        self.dispatch.send(Event::Pause);
-    }
-    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        let item = |i: usize, action| {
-            StandardItem {
-                label: self.labels[i].clone(),
-                activate: Box::new(move |t: &mut Self| t.dispatch.send(action)),
-                ..Default::default()
-            }
-            .into()
-        };
-        vec![
-            item(0, Event::Open),
-            ksni::MenuItem::Separator,
-            item(1, Event::Pause),
-            item(2, Event::Overlay),
-            ksni::MenuItem::Separator,
-            item(3, Event::Exit),
-        ]
-    }
-    fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
-        self.online.store(false, Relaxed);
-        self.dispatch.send(Event::Online(false));
-        true
-    }
-    fn watcher_online(&self) {
-        self.online.store(true, Relaxed);
-        self.dispatch.send(Event::Online(true));
-    }
-}
 fn labels(paused: bool, overlay: bool) -> [String; 4] {
     [
         "Open HallJoy",
@@ -253,15 +159,12 @@ impl Drop for Activation {
 struct Service {
     _activation: Activation,
     events: mpsc::Receiver<Event>,
-    #[cfg(target_os = "linux")]
-    menu: mpsc::Sender<[String; 4]>,
-    #[cfg(any(target_os = "macos", windows))]
+    dispatch: Dispatch,
     menu: Option<native_tray::Tray>,
     last: (usize, bool, bool, bool),
 }
 #[derive(Default)]
 pub(super) struct Shell {
-    #[cfg(windows)]
     pub(super) owner: isize,
     service: Option<Service>,
     state: State,
@@ -280,9 +183,12 @@ impl Shell {
         !self.covered && !self.minimized && !self.state.hidden()
     }
 
-    #[cfg(windows)]
     pub(super) fn profile_notice(&self, text: &str) -> bool {
-        self.service.as_ref().and_then(|s| s.menu.as_ref()).is_some_and(|tray| tray.notice(&locale::plain(text)))
+        let Some(service) = &self.service else { return false; };
+        #[cfg(not(target_os = "macos"))]
+        if service.menu.as_ref().is_some_and(|tray| tray.notice(&locale::plain(text))) { return true; }
+        service.dispatch.send(Event::Toast(text.to_owned()));
+        true
     }
 
     pub(super) fn available(&self) -> bool {
@@ -328,74 +234,39 @@ impl App {
             sender,
             ctx: context.clone(),
         };
-        #[cfg(target_os = "linux")]
-        let (menu, changes) = mpsc::channel();
         let last = (self.language, self.live.paused, self.overlay.running(), self.live.phase.actionable());
         let initial = labels(last.1, last.2);
         // Keep D-Bus registration, wakeups and menu updates out of the paint path.
         let activation = Activation::start(listener, dispatch.clone())?;
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(target_os = "macos")]
         let menu = {
             let _ = icon;
             let tray = native_tray::Tray::new(dispatch.clone(), initial);
-            #[cfg(target_os = "macos")]
             dispatch.send(Event::Online(tray.is_some()));
-            // The Windows worker announces Online only after NIM_ADD. Dropping
-            // it on the first frame races Explorer and breaks tray recovery.
-            #[cfg(windows)]
-            if let Some(menu) = &tray {
-                menu.status(last.1, last.3, &*if last.1 { locale::plain(tr("HallJoy - Paused")) } else { "HallJoy".into() });
-            } else {
-                dispatch.send(Event::Online(false));
-            }
             tray
         };
-        #[cfg(target_os = "linux")]
-        std::thread::Builder::new()
-            .name("halljoy-tray".into())
-            .spawn(move || {
-                let mut data = icon.rgba;
-                for pixel in data.chunks_exact_mut(4) {
-                    pixel.rotate_right(1);
-                }
-                let online = Arc::new(AtomicBool::new(true));
-                let item = Tray {
-                    dispatch: dispatch.clone(),
-                    online: online.clone(),
-                    labels: initial,
-                    icon: ksni::Icon {
-                        width: icon.width as i32,
-                        height: icon.height as i32,
-                        data,
-                    },
-                };
-                let mut handle = item.assume_sni_available(true).spawn().ok();
-                dispatch.send(Event::Online(handle.is_some() && online.load(Relaxed)));
-                loop {
-                    match changes.recv_timeout(Duration::from_secs(1)) {
-                        Ok(text) => {
-                            if let Some(h) = &handle {
-                                h.update(|item| item.labels = text);
-                            }
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    }
-                    if handle.as_ref().is_some_and(|h| h.is_closed()) {
-                        handle = None;
-                        dispatch.send(Event::Online(false));
-                    }
-                }
-                if let Some(h) = handle {
-                    h.shutdown().wait();
-                }
-            })?;
+        #[cfg(not(target_os = "macos"))]
+        let menu = native_tray::Tray::attach(dispatch.clone(), initial, icon);
+        #[cfg(not(target_os = "macos"))]
+        if let Some(menu) = &menu {
+            menu.status(last.1, last.3, &*if last.1 { locale::plain(tr("HallJoy - Paused")) } else { "HallJoy".into() });
+        } else {
+            dispatch.send(Event::Online(false));
+        }
         #[cfg(windows)]
         if let Ok(handle) = window.window_handle()
             && let RawWindowHandle::Win32(win) = handle.as_raw()
         {
             self.shell.owner = win.hwnd.get();
             super::links::set_owner(context, self.shell.owner);
+        }
+        #[cfg(target_os = "linux")]
+        if let Ok(handle) = window.window_handle() {
+            self.shell.owner = match handle.as_raw() {
+                RawWindowHandle::Xlib(w) => w.window as isize,
+                RawWindowHandle::Xcb(w) => w.window.get() as isize,
+                _ => 0,
+            };
         }
         self.shell.can_hide = window.window_handle().is_ok_and(|h| {
             matches!(
@@ -406,6 +277,7 @@ impl App {
         self.shell.startup = startup && self.shell.minimize && self.shell.can_hide;
         self.shell.service = Some(Service {
             events,
+            dispatch,
             menu,
             last,
             _activation: activation,
@@ -437,6 +309,7 @@ impl App {
             .and_then(|s| s.events.try_recv().ok())
         {
             match event {
+                Event::Toast(text) => self.profile_toast(text),
                 Event::Open => self.shell.restore(ctx),
                 Event::Pause => {
                     if self.live.phase.actionable() { self.engine.set_paused(!self.live.paused); }
@@ -498,12 +371,9 @@ impl App {
             && service.last != now
         {
             service.last = now;
-            #[cfg(target_os = "linux")]
-            let _ = service.menu.send(labels(now.1, now.2));
-            #[cfg(any(target_os = "macos", windows))]
             if let Some(menu) = &service.menu {
                 menu.update(labels(now.1, now.2));
-                #[cfg(windows)]
+                #[cfg(not(target_os = "macos"))]
                 menu.status(now.1, now.3, &*if now.1 { locale::plain(tr("HallJoy - Paused")) } else { "HallJoy".into() });
             }
         }
@@ -560,85 +430,5 @@ mod tests {
         shell.can_hide = false;
         shell.state.icon_added(true);
         assert!(!shell.available());
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod bus_test {
-    use super::*;
-    use futures_lite::future;
-    struct Watcher(mpsc::Sender<String>);
-
-    #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
-    impl Watcher {
-        fn register_status_notifier_item(&self, name: String) {
-            self.0.send(name).unwrap();
-        }
-        #[zbus(property)]
-        fn is_status_notifier_host_registered(&self) -> bool {
-            true
-        }
-    }
-    #[test]
-    #[ignore = "requires an isolated session bus in QEMU"]
-    fn private_bus_tray() {
-        assert_eq!(
-            std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(),
-            "unix:path=/tmp/halljoy-qa-bus"
-        );
-        const NAME: &str = "org.kde.StatusNotifierWatcher";
-        let (notify, registered) = mpsc::channel();
-        let host = future::block_on(
-            zbus::connection::Builder::session()
-                .unwrap()
-                .serve_at("/StatusNotifierWatcher", Watcher(notify))
-                .unwrap()
-                .name(NAME)
-                .unwrap()
-                .build(),
-        )
-        .unwrap();
-        let (sender, events) = mpsc::channel();
-        let tray = Tray {
-            dispatch: Dispatch {
-                sender,
-                ctx: egui::Context::default(),
-            },
-            online: Arc::new(AtomicBool::new(true)),
-            labels: labels(false, false),
-            icon: ksni::Icon {
-                width: 1,
-                height: 1,
-                data: vec![255; 4],
-            },
-        };
-        let handle = tray.assume_sni_available(true).spawn().unwrap();
-        let timeout = Duration::from_secs(8);
-        let id = registered.recv_timeout(timeout).unwrap();
-        future::block_on(async {
-            let item = zbus::Proxy::new(
-                &host,
-                id.as_str(),
-                "/StatusNotifierItem",
-                "org.kde.StatusNotifierItem",
-            )
-            .await
-            .unwrap();
-            assert_eq!(
-                item.get_property::<String>("Title").await.unwrap(),
-                "HallJoy"
-            );
-            for method in ["Activate", "SecondaryActivate"] {
-                let _: () = item.call(method, &(0_i32, 0_i32)).await.unwrap();
-            }
-        });
-        assert_eq!(events.recv_timeout(timeout), Ok(Event::Open));
-        assert_eq!(events.recv_timeout(timeout), Ok(Event::Pause));
-        future::block_on(host.release_name(NAME)).unwrap();
-        assert_eq!(events.recv_timeout(timeout), Ok(Event::Online(false)));
-        future::block_on(host.request_name(NAME)).unwrap();
-        assert_eq!(registered.recv_timeout(timeout).unwrap(), id);
-        assert_eq!(events.recv_timeout(timeout), Ok(Event::Online(true)));
-        handle.shutdown().wait();
     }
 }

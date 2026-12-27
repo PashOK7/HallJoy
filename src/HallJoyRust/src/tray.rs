@@ -20,6 +20,23 @@ pub enum Action {
     ShowMaximized,
 }
 
+/// Shared opaque ARGB badge. Each desktop adapter owns its pixel format.
+pub fn pause_badge(size: usize, mut set: impl FnMut(usize, u32)) {
+    if !(1..=4096).contains(&size) { return; }
+    let n = (size * 3 / 4) as i32;
+    let inset = size - n as usize;
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = (2 * x + 1 - n, 2 * y + 1 - n);
+            if dx * dx + dy * dy > n * n { continue; }
+            let bar = (n / 4..n - n / 4).contains(&y) &&
+                ((n / 4..n * 5 / 12).contains(&x) || (n * 7 / 12..n * 3 / 4).contains(&x));
+            set((inset + y as usize) * size + inset + x as usize,
+                if bar { 0xff202020 } else { 0xffffc447 });
+        }
+    }
+}
+
 impl State {
     pub fn hidden(&self) -> bool { self.hidden != 0 }
     pub fn installed(&self) -> bool { self.installed != 0 }
@@ -109,6 +126,16 @@ extern "C" fn halljoy_tray_event_v1(state: &mut State, event: u32, value: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amber_badge_preserves_uncovered_pixels_at_tray_sizes() {
+        for n in [16, 20, 24, 32, 48, 64] {
+            let mut pixels = vec![0x01010101; n * n];
+            pause_badge(n, |i, argb| pixels[i] = argb);
+            assert_eq!(pixels[0], 0x01010101);
+            assert!(pixels.contains(&0xff202020) && pixels.contains(&0xffffc447));
+        }
+    }
 
     #[test]
     fn hide_requires_an_icon_and_restore_preserves_maximize() {

@@ -1,184 +1,174 @@
-pub(super) fn run(output: Output, wake: input_wake::Wake) {
-    let source = wake.install();
+// One event loop for all pointer adapters. Native readers report ordered
+// button/wheel edges and relative counts. They never integrate a stick,
+// publish values to the mixer or own the lifetime of a profile.
+#[derive(Clone, Copy)]
+struct PollRequest {
+    active: bool,
+    reset: bool,
+    held: u8,
+}
+
+#[derive(Default)]
+struct Reading {
+    counts: [i32; 2],
+    connected: bool,
+    reset: bool,
+    denied: bool,
+    failed: bool,
+}
+
+trait PointerSource {
+    // Copy only the OS registration/filter inputs. No I/O under this lock.
+    fn synchronize(&mut self, _mixer: &Mixer) {}
+    fn read(&mut self, request: PollRequest, reports: &mut Vec<(u8, i32)>) -> Reading;
+    fn wait(&mut self, timer: Option<Duration>);
+}
+
+#[derive(Default)]
+struct PointerState {
+    motion: Motion,
+    wheel: Wheel,
+    held: u8,
+    generation: Generation,
+    epoch: u32,
+}
+
+#[derive(Clone, Copy)]
+struct PointerPlan {
+    settings: MouseSettings,
+    stick: Option<halljoy_mapping::mouse_speed::MouseStickSettings>,
+    generation: Generation,
+    epoch: u32,
+    active: bool,
+}
+
+impl PointerState {
+    fn begin(&mut self, plan: PointerPlan) -> PollRequest {
+        let reset = plan.epoch != self.epoch;
+        if reset || !plan.active {
+            *self = Self { epoch: plan.epoch, ..Self::default() };
+        }
+        self.generation.synchronize(plan.generation, &mut self.motion, &mut self.wheel);
+        PollRequest { active: plan.active, reset, held: self.held }
+    }
+
+    fn process(
+        &mut self, plan: PointerPlan, reading: Reading, reports: &[(u8, i32)],
+        time: impl Fn() -> u64, mut send: impl FnMut(Sample),
+    ) -> Option<Duration> {
+        let PointerPlan { settings, stick, generation, epoch, active } = plan;
+        if reading.reset || !reading.connected {
+            self.wheel = Wheel::default();
+            self.motion = Motion::default();
+            self.held = 0;
+        }
+        let sample = Sample { epoch, generation, denied: active && reading.denied, ..Default::default() };
+        if !active || !reading.connected {
+            send(sample);
+            return None;
+        }
+        if stick.is_some() {
+            for (counter, delta) in self.motion.counts.iter_mut().zip(reading.counts) {
+                *counter = counter.saturating_add(delta);
+            }
+        }
+        let values = |mask: u8, wheel: &mut Wheel| MouseValues {
+            buttons: std::array::from_fn(|i| mask & (1 << i) != 0),
+            wheel: wheel.sample(time(), settings.decay),
+        };
+        for &(buttons, scroll) in reports {
+            self.held = buttons;
+            self.wheel.scroll(scroll, time(), settings.press_ms, settings.step, settings.decay);
+            send(Sample {
+                bindings: Some(values(buttons, &mut self.wheel)),
+                motion: self.motion.motion,
+                ..sample
+            });
+        }
+        let moving = self.motion.sample(stick, &time);
+        let value = values(self.held, &mut self.wheel);
+        let settling = value.wheel.digital.iter().any(|&v| v > 0.0)
+            || (settings.decay != 0 && value.wheel.analog.iter().any(|&v| v > 0.0));
+        send(Sample { bindings: Some(value), motion: self.motion.motion, ..sample });
+        if moving { Some(Duration::from_millis(1)) }
+        else if settling { Some(Duration::from_millis(5)) }
+        else { None }
+    }
+}
+
+fn run_source(output: Output, mut source: impl PointerSource) {
     let origin = Instant::now();
     let time = || origin.elapsed().as_micros() as u64;
-    let mut pointer: Option<Pointer> = None;
-    let mut tap: Option<Tap<Buttons>> = None;
-    let mut retry = origin;
-    let mut tap_retry = origin;
-    let mut epoch = EPOCH.load(Relaxed);
-    let mut generation = Generation::default();
-    let mut motion = Motion::default();
-    let mut wheel = Wheel::default();
+    let mut state = PointerState { epoch: EPOCH.load(Relaxed), ..Default::default() };
     let mut reports = Vec::with_capacity(256);
-    let mut held = 0u8;
     let mut previous = Sample::default();
-    let mut send = |sample| {
-        if previous != sample {
-            publish(&output, sample);
-            previous = sample;
-        }
-    };
     while !STOP.load(Relaxed) {
-        let Ok((settings, bound, stick, next, mask, last_error)) = with_mixer(&output, |m| {
+        let Ok((plan, last_error)) = with_mixer(&output, |m| {
             let state = m.desktop.as_ref().unwrap();
             let wanted = |p: &GamepadProfile| p.has_mouse_bindings() || p.mouse_stick().is_some();
-            let bound =
-                wanted(&m.profile) || state.pending.as_ref().is_some_and(|(p, _)| wanted(p));
-            // Windows resolves ownership at the instant of the native event.
-            let mask = if (!cfg!(windows) && state.filter_focus) || state.pending.is_some() {
-                0
-            } else {
-                filter::Policy::active(m).mouse
-            };
-            Ok((
-                state.mouse_settings,
-                bound,
-                m.profile.mouse_stick(),
-                state.mouse_generation,
-                mask,
-                state.mouse_filter_error,
-            ))
-        }) else {
-            break;
-        };
-        let current = EPOCH.load(Relaxed);
-        let active = !PAUSE.load(Relaxed) && (bound || settings.visible || stick.is_some());
-        if !active || current != epoch {
-            #[cfg(windows)]
-            if let Some(t) = &tap {
-                t.state().mask = 0;
-                t.state().discard();
-            }
-            pointer = None;
-            held = 0;
-            epoch = current;
-            retry = Instant::now();
-            wheel = Wheel::default();
-            motion = Motion::default();
-        }
-        generation.synchronize(next, &mut motion, &mut wheel);
-        if active && pointer.is_none() && Instant::now() >= retry {
-            pointer = Pointer::open().ok();
-            retry = Instant::now() + Duration::from_secs(2);
-        }
+            let active = !PAUSE.load(Relaxed) && (state.mouse_settings.visible || wanted(&m.profile)
+                || state.pending.as_ref().is_some_and(|(p, _)| wanted(p)));
+            source.synchronize(m);
+            Ok((PointerPlan {
+                settings: state.mouse_settings,
+                stick: m.profile.mouse_stick(),
+                generation: state.mouse_generation,
+                epoch: EPOCH.load(Relaxed),
+                active,
+            }, state.mouse_filter_error))
+        }) else { break };
         reports.clear();
-        if let Some(raw) = &mut pointer {
-            match raw.drain(&mut reports) {
-                Ok((counts, removed)) => {
-                    if removed {
-                        motion = Motion::default();
-                        wheel = Wheel::default();
-                    }
-                    if stick.is_some() {
-                        for i in 0..2 {
-                            motion.counts[i] = motion.counts[i].saturating_add(counts[i]);
-                        }
-                    }
-                }
-                Err(_) => {
-                    pointer = None;
-                    motion = Motion::default();
-                    wheel = Wheel::default();
-                    held = 0;
-                }
-            }
-        }
-        #[cfg(windows)]
-        if pointer.is_none() && let Some(t) = &tap {
-            // The raw sink goes away on pause. Keep pumping just the existing
-            // hook to finish any swallowed presses, without publishing input.
-            t.state().mask = 0;
-            raw::drain(|_| {});
-            t.state().discard();
-        }
-        // Opening an empty manager is successful too. Only filter once
-        // a real mouse report is reaching this worker.
-        let receiving = pointer.as_mut().is_some_and(Pointer::receiving);
-        let mask = if receiving { mask } else { 0 };
-        if tap.as_ref().is_some_and(|t| !t.enabled()) {
-            tap = None;
-            tap_retry = Instant::now() + Duration::from_secs(2);
-        }
-        if mask != 0 && tap.is_none() && Instant::now() >= tap_retry {
-            let down = reports.last().map_or(held, |&(buttons, _)| buttons);
-            let initial = Buttons::new(mask, down);
-            #[cfg(windows)]
-            let initial = {
-                let mut initial = initial;
-                initial.arm(wake.clone());
-                initial
-            };
-            tap = Tap::install(initial).ok();
-            tap_retry = Instant::now() + Duration::from_secs(2);
-        }
-        if let Some(t) = &tap {
-            t.state().mask = mask;
-        }
-        if mask == 0
-            && tap
-                .as_ref()
-                .is_some_and(|t| t.state().held == 0 || (!cfg!(windows) && !receiving))
-        {
-            tap = None;
-        }
-        let failed = mask != 0 && tap.is_none();
-        if failed != last_error {
+        let reading = source.read(state.begin(plan), &mut reports);
+        if reading.failed != last_error {
             let _ = with_mixer(&output, |m| {
                 let state = m.desktop.as_mut().unwrap();
-                state.mouse_filter_error = failed;
+                state.mouse_filter_error = reading.failed;
                 state.invalidate();
                 Ok(())
             });
         }
-        if pointer.is_none() {
-            send(Sample {
-                denied: active,
-                epoch,
-                generation,
-                ..Sample::default()
-            });
-            source.wait(Duration::from_millis(if active { 250 } else { 500 }));
-            continue;
-        }
-        let sample = |mask: u8, wheel: &mut Wheel| MouseValues {
-            buttons: std::array::from_fn(|i| mask & (1 << i) != 0),
-            wheel: wheel.sample(time(), settings.decay),
-        };
-        for &(buttons, scroll) in &reports {
-            held = buttons;
-            wheel.scroll(
-                scroll,
-                time(),
-                settings.press_ms,
-                settings.step,
-                settings.decay,
-            );
-            send(Sample {
-                bindings: Some(sample(held, &mut wheel)),
-                motion: motion.motion,
-                denied: false,
-                epoch,
-                generation,
-            });
-        }
-        let moving = motion.sample(stick, time);
-        let values = sample(held, &mut wheel);
-        let settling = values.wheel.digital.iter().any(|&v| v > 0.0)
-            || (settings.decay != 0 && values.wheel.analog.iter().any(|&v| v > 0.0));
-        send(Sample {
-            bindings: Some(values),
-            motion: motion.motion,
-            denied: false,
-            epoch,
-            generation,
+        let timer = state.process(plan, reading, &reports, time, |sample| {
+            if previous != sample {
+                publish(&output, sample);
+                previous = sample;
+            }
         });
-        source.wait(Duration::from_millis(if moving {
-            1
-        } else if settling {
-            5
-        } else {
-            250
-        }));
+        source.wait(timer);
+    }
+}
+
+#[cfg(test)]
+mod pointer_stream_tests {
+    use super::*;
+    #[test]
+    fn short_taps_survive_one_batch_and_old_input_cannot_survive_pause_or_unplug() {
+        let mut state = PointerState::default();
+        let mut plan = PointerPlan {
+            active: true, settings: MouseSettings { decay: 0, ..Default::default() },
+            generation: Generation::default(), epoch: 0, stick: None,
+        };
+        let attached = || Reading { connected: true, ..Default::default() };
+        state.begin(plan);
+        let mut edges = Vec::new();
+        state.process(plan, attached(), &[(1, 120), (0, 0), (2, 0)], || 100, |event| {
+            let values = event.bindings.unwrap();
+            edges.push((values.buttons[0], values.buttons[1]));
+        });
+        assert_eq!(&edges[..3], &[(true, false), (false, false), (false, true)]);
+        plan.generation.invalidate(false, true);
+        assert_eq!(state.begin(plan).held, 2);
+        state.process(plan, attached(), &[], || 200, |e| {
+            let v = e.bindings.unwrap();
+            assert!(v.buttons[1]);
+            assert_eq!(v.wheel.analog, [0.; 2]);
+        });
+        state.process(plan, Reading::default(), &[(1, 120)], || 220, |e| assert!(e.bindings.is_none()));
+        assert_eq!(state.begin(plan).held, 0);
+        state.process(plan, attached(), &[(4, -120)], || 250, |_| {});
+        plan.epoch += 1;
+        plan.active = false;
+        let request = state.begin(plan);
+        assert!(request.reset && !request.active && request.held == 0);
+        assert!(state.process(plan, attached(), &[(1, 120)], || 300, |e| assert!(e.bindings.is_none())).is_none());
     }
 }

@@ -76,42 +76,14 @@ pub(super) fn help(ui: &egui::Ui, rect: Rect, key: &'static str) {
         });
 }
 
-#[cfg(any(test, target_os = "linux"))]
-fn preferred(read: impl Fn(&str) -> Option<String>) -> String {
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .into_iter()
-        .filter_map(&read)
-        .find(|s| !s.is_empty())
-        .unwrap_or_default();
-    if matches!(locale.as_str(), "C" | "POSIX") {
-        return String::new();
-    }
-    read("LANGUAGE")
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| locale.clone(), |list| format!("{list}:{locale}"))
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn android_languages(tags: &str) -> String {
-    tags.replace(',', ":")
-}
-
 pub(super) fn initial(global: &mut ProfileDocument, store: &Store) -> io::Result<usize> {
     let saved = global.get("Window", "Language");
-    #[cfg(target_os = "linux")]
-    let system = preferred(|key| std::env::var(key).ok());
-    #[cfg(target_os = "macos")]
-    let system = {
-        let languages = objc2_foundation::NSLocale::preferredLanguages();
-        (0..languages.count()).map(|i| languages.objectAtIndex(i).to_string())
-            .collect::<Vec<_>>().join(":")
-    };
-    #[cfg(target_os = "android")]
+    // A saved choice wins even if the desktop locale subsequently changes.
     let system = if saved.is_none_or(|value| value.trim().is_empty()) {
-        android_languages(&crate::host::preferred_languages())
-    } else { String::new() };
-    #[cfg(windows)]
-    let system = crate::os::desktop::preferred_language();
+        host::languages()
+    } else {
+        String::new()
+    };
     let index = language::select(saved, &system);
     if saved.is_none_or(|s| s.is_empty()) {
         global.set("Window", "Language", LANGUAGES[index].0);
@@ -182,6 +154,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::host::{android_languages, preferred};
 
     #[test]
     fn help_waits_for_a_continuous_hover_and_tracks_the_active_language() {

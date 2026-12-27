@@ -5,6 +5,8 @@ use crate::layouts::checks;
 const WIDTH: f32 = 360.;
 /// Tall layouts are scaled down to this height.
 const MAX_HEIGHT: f32 = 160.;
+/// Room for the key count, the differences and the frame below it.
+const DETAILS_HEIGHT: f32 = 80.;
 /// Distance from the window edges.
 const MARGIN: f32 = 8.;
 /// Labels listed for one kind of difference before the list is cut.
@@ -21,17 +23,20 @@ fn names<'a>(keys: impl Iterator<Item = &'a Key>) -> Option<String> {
 
 /// Show the thumbnail at the window edge that has more room beside the list,
 /// so that it covers neither the search field nor the neighbouring rows.
-pub(super) fn hover(ui: &egui::Ui, item: &egui::Response, layout: &Layout, active: Option<&Layout>) {
-    if !item.hovered() { return; }
+pub(super) fn hover(ui: &egui::Ui, row: Rect, layout: &Layout, active: Option<&Layout>) {
+    if !ui.rect_contains_pointer(row) { return; }
     let (screen, list) = (ui.ctx().content_rect().shrink(MARGIN), ui.clip_rect());
     let above = list.top() - screen.top() >= screen.bottom() - list.bottom();
     let (pivot, y) = if above { (egui::Align2::LEFT_TOP, screen.top()) }
         else { (egui::Align2::LEFT_BOTTOM, screen.bottom()) };
+    // In a small window the thumbnail must not cover the row and its buttons.
+    let size = Vec2::new(WIDTH, MAX_HEIGHT + DETAILS_HEIGHT);
+    if pivot.anchor_size(pos(row.left(), y), size).intersects(row) { return; }
     egui::Area::new(egui::Id::new("layout-preview"))
         .order(egui::Order::Tooltip)
         .interactable(false)
         .pivot(pivot)
-        .fixed_pos(pos(item.rect.left(), y))
+        .fixed_pos(pos(row.left(), y))
         .show(ui.ctx(), |ui| {
             Frame::popup(ui.style()).show(ui, |ui| show(ui, layout, active));
         });

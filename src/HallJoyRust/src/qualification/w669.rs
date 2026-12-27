@@ -123,7 +123,7 @@ pub(crate) fn qualify_dharma() -> io::Result<crate::qualification::Receipt> {
     check_boundaries(&mut r, dharma::PRODUCT, dharma::USB_NAME)?;
     let notice = |id, preset| support_advisory::flags(7, id, Some(preset), Proof::Standard);
     ensure(notice(USB_ID, dharma::PRESET) == 0, "Dharma USB support notice")?;
-    ensure(notice(USB_ID, fizz::ABNT2) & 2048 != 0
+    ensure(notice(USB_ID, "Redragon K673WB-RGB-M ANSI") & 2048 != 0
         && notice((USB_ID.0, 0), dharma::PRESET) & 2048 != 0,
         "Dharma approval must match both layout and product")?;
     r.record("supported_no_notice", 1);
@@ -229,8 +229,9 @@ pub(crate) fn qualify_fizz() -> io::Result<crate::qualification::Receipt> {
         ensure(n == 6 + count * 2 && selected == Some(expected) && !w.streaming
             && w.writes.len() == 4 && w.writes[2] == aula::stream::mask(&m)
             && w.writes[3] == analog(3,false), "K617 subscription and layout")?;
-        ensure(support_advisory::flags(7, USB_ID, selected, Proof::Standard) & 2048 != 0,
-            "K617 experimental notice")?;
+        let notice = |id| support_advisory::flags(7, id, selected, Proof::Standard);
+        ensure(notice(USB_ID) == 0 && notice((USB_ID.0, 0)) & 2048 != 0,
+            "K617 approval requires the verified USB product and regional layout")?;
         r.sample(&trace)?;
     }
     for (id, name) in [(Some("7153USHEUNKNOWN"), "K617RGB-M"), (None, generic), (None,"K617")] {
@@ -244,6 +245,7 @@ pub(crate) fn qualify_fizz() -> io::Result<crate::qualification::Receipt> {
     r.record("physical_channels", 61);
     r.record("iso_channels", 62);
     r.record("brazil_channels", 63);
+    r.record("supported_no_notice", 1);
     r.record("proof_to_subscribe", 1);
     r.record("layout_auto", 1);
     r.record("vendor_framing", 1);

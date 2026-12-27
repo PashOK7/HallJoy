@@ -62,6 +62,7 @@ pub enum Output {
 }
 
 pub trait Transport {
+    fn rs8_event(&mut self, _stage: &'static str, _value: u32) {}
     fn revision(&self)->u16 {0}
     fn sonix(&mut self,_:&sonix::Summary,_connected:bool){}
     /// Stage a verified preset until publication. True means the host accepted
@@ -488,10 +489,28 @@ pub struct HexModel {
 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/hex80_catalog.rs"));
 
+pub const RS8_USB: (u16, u16) = (0x373b, 0x12a0);
+pub const RS8_ANSI: &str = "ATK RS8 Air ANSI";
+// Physical scan order shared by 2.10, 2.11 and 2.13. Slot 66 has
+// no matching key on the ANSI TKL, including on newer firmware. Keep the
+// empty slots, Menu, and HallJoy's physical Fn regardless of onboard remaps.
+pub const RS8_KEYS: [u16; 102] = [
+    41, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 0, 70, 71, 72,
+    53, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 45, 46, 42, 73, 74, 75,
+    43, 20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 47, 48, 49, 76, 77, 78,
+    57, 4, 22, 7, 9, 10, 11, 13, 14, 15, 51, 52, 0, 0, 40, 0, 0,
+    225, 29, 27, 6, 25, 5, 17, 16, 54, 55, 56, 0, 229, 0, 0, 82, 0,
+    224, 227, 226, 0, 0, 44, 0, 0, 0, 230, 101, 1033, 0, 228, 80, 81, 79,
+];
+static RS8: HexModel = HexModel {
+    keys: &RS8_KEYS, maximum: 0, zone: 8, fallback: 3300, recover: false, layout: RS8_ANSI,
+};
+
 pub fn hex_model((vid, pid): (u16, u16)) -> Option<&'static HexModel> {
     if vid != 0x373b {
         return None;
     }
+    if (vid, pid) == RS8_USB { return Some(&RS8); }
     let index = HEX_MODELS
         .binary_search_by_key(&pid, |&(pid, _)| pid)
         .ok()?;
@@ -499,6 +518,10 @@ pub fn hex_model((vid, pid): (u16, u16)) -> Option<&'static HexModel> {
 }
 
 impl HexModel {
+    pub fn report(&self, id: u8, size: usize) -> bool {
+        if std::ptr::eq(self, &RS8) { id == 0 && size == 384 } else { hex_report(id, size) }
+    }
+
     pub fn layout(&self) -> &'static str {
         self.layout
     }
@@ -537,17 +560,17 @@ fn hex_chunk(
     })
 }
 
-struct Rs6Link<'a, T, P, F> {
+struct MatrixLink<'a, T, P, F, const N: usize> {
     io: &'a mut T,
     model: &'a HexModel,
     maximum: u16,
     priority: P,
-    slots: [(f32, Duration); 80],
+    slots: [(f32, Duration); N],
     publisher: Publisher<F>,
 }
 
-impl<T: Transport, P: FnMut(&[u16], &mut [u8; 80]), F: FnMut(&Depths) -> io::Result<()>>
-    crate::rs6::Link for Rs6Link<'_, T, P, F>
+impl<T: Transport, P: FnMut(&[u16], &mut [u8]), F: FnMut(&Depths) -> io::Result<()>, const N: usize>
+    crate::rs6::Link<N> for MatrixLink<'_, T, P, F, N>
 {
     fn now(&self) -> Duration {
         self.io.now()
@@ -555,7 +578,7 @@ impl<T: Transport, P: FnMut(&[u16], &mut [u8; 80]), F: FnMut(&Depths) -> io::Res
     fn cancelled(&self) -> bool {
         self.io.cancelled()
     }
-    fn priorities(&mut self, keys: &mut [u8; 80]) {
+    fn priorities(&mut self, keys: &mut [u8; N]) {
         (self.priority)(self.model.keys, keys);
     }
     fn send(&mut self, offset: u8) -> io::Result<()> {
@@ -590,7 +613,11 @@ impl<T: Transport, P: FnMut(&[u16], &mut [u8; 80]), F: FnMut(&Depths) -> io::Res
     }
     fn event(&mut self, code: u32, value: u32) {
         if let Some(label) = crate::rs6::event_label(code) {
-            eprintln!("RS6 V2 {label}={value}");
+            if N == RS8_KEYS.len() {
+                self.io.rs8_event(label, value);
+            } else {
+                eprintln!("RS6 V2 {label}={value}");
+            }
         }
     }
 }
@@ -606,15 +633,19 @@ pub fn drive_hex(
 pub fn drive_hex_with_priorities(
     io: &mut impl Transport,
     model: &HexModel,
-    priority: impl FnMut(&[u16], &mut [u8; 80]),
+    priority: impl FnMut(&[u16], &mut [u8]),
     submit: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     if io.cancelled() {
         return Ok(());
     }
+    let rs8 = std::ptr::eq(model, &RS8);
+    if rs8 { io.rs8_event("probe", u32::from(io.revision())); }
     let mut maximum = model.maximum;
     if maximum == 0 {
-        io.write(&[2, 0x96, 0x24], Output::Interrupt)?;
+        io.write(&[2, 0x96, 0x24], Output::Interrupt).inspect_err(|e| {
+            if rs8 { io.rs8_event("scale_write_error", e.raw_os_error().unwrap_or(-1) as u32); }
+        })?;
         let scale = reply::<_, 4096>(io, Duration::from_millis(120), |packet, size| {
             let data = &packet[..size];
             if data.len() < 5 || !data.starts_with(&[2, 0x96, 0x24]) {
@@ -622,11 +653,16 @@ pub fn drive_hex_with_priorities(
             }
             let value = u16::from_be_bytes([data[3], data[4]]);
             Ok((256..=20000).contains(&value).then_some(value))
+        }).inspect_err(|e| {
+            if rs8 { io.rs8_event("scale_read_error", e.raw_os_error().unwrap_or(-1) as u32); }
         })?;
         if io.cancelled() {
             return Ok(());
         }
         maximum = scale.unwrap_or(model.fallback);
+        if rs8 {
+            io.rs8_event(if scale.is_some() { "scale_um" } else { "fallback_um" }, maximum.into());
+        }
         if maximum == 0 {
             return Err(error(
                 io::ErrorKind::TimedOut,
@@ -634,15 +670,30 @@ pub fn drive_hex_with_priorities(
             ));
         }
     }
-    let initial = hex_chunk(io, 0, 4, maximum, model.zone, 120)?;
+    let initial = hex_chunk(io, 0, 4, maximum, model.zone, 120).inspect_err(|e| {
+        if rs8 { io.rs8_event("matrix_io_error", e.raw_os_error().unwrap_or(-1) as u32); }
+    })?;
     if io.cancelled() {
         return Ok(());
     }
     if initial.is_none() {
+        if rs8 { io.rs8_event("matrix_proof_failed", 1); }
         return Err(error(
             io::ErrorKind::TimedOut,
             "Hex80 initial matrix chunk did not validate",
         ));
+    }
+    if rs8 {
+        io.rs8_event("matrix_ready", RS8_KEYS.len() as u32);
+        let mut link = MatrixLink {
+            io, model, maximum, priority,
+            slots: [(0.0, Duration::ZERO); RS8_KEYS.len()],
+            publisher: Publisher::new(submit),
+        };
+        let result = crate::rs6::run_rs8(&mut link, maximum, model.zone);
+        let result = result.and(link.publisher.clear());
+        link.io.rs8_event("cleanup", u32::from(result.is_ok()));
+        return result;
     }
     if model.recover {
         // Only the original Hex80 GET-proven interface may leave calibration.
@@ -651,7 +702,7 @@ pub fn drive_hex_with_priorities(
     if model.keys.len() == 80
         && hex_model((0x373b, 0x1330)).is_some_and(|rs6| std::ptr::eq(rs6, model))
     {
-        let mut link = Rs6Link {
+        let mut link = MatrixLink {
             io, model, maximum, priority,
             slots: [(0.0, Duration::ZERO); 80],
             publisher: Publisher::new(submit),

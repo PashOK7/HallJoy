@@ -13,52 +13,94 @@ pub struct Policy {
     switches: [u8; 2],
     keep_alt_tab: [bool; 2],
 }
-impl Policy {
+
+// Compile bindings on profile changes, never inside a native hook. Keep
+// individual slots here so an attaching or failed pad cannot swallow its
+// bindings or expose a different player's keys.
+#[derive(Clone, Copy, Default)]
+struct PadMask {
+    keys: [u64; 4],
+    switches: u8,
+    mouse: u8,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Plan {
+    pads: [PadMask; 4],
+    base: Policy,
+}
+
+fn bound_keys(bound: impl Fn(u16) -> bool, keep_alt_tab: bool) -> ([u64; 4], u8) {
+    use halljoy_mapping::{verified_layout::O3C_SWITCHES, wooting::{LEFT_SPACE, RIGHT_SPACE}};
+    let mut switches = 0;
+    for (i, key) in O3C_SWITCHES.into_iter().enumerate() {
+        if bound(key) { switches |= 1 << i; }
+    }
+    // Both independently sampled halves send an ordinary digital Space.
+    let split = bound(LEFT_SPACE) || bound(RIGHT_SPACE);
+    let mut keys = [0; 4];
+    for hid in 4u16..=231 {
+        if keep_alt_tab && matches!(hid, 43 | 226 | 230) { continue; }
+        if bound(hid) || (hid == 44 && split) {
+            keys[hid as usize / 64] |= 1u64 << (hid % 64);
+        }
+    }
+    (keys, switches)
+}
+
+impl Plan {
     pub fn from_profile(
         doc: &ProfileDocument,
         configs: &[ActionIndex],
         midi: Option<&Settings>,
         keep: [bool; 3],
     ) -> Self {
-        let mut policy = Self::default();
-        let pads = doc.active_gamepads() != 0;
-        let gamepad = pads && doc.get("Input", "BlockBoundKeys") == Some("1");
-        let music = doc.get("Midi", "BlockBoundKeys") == Some("1");
-        let pointer = pads && doc.get("Input", "BlockBoundMouseButtons") == Some("1");
-        if !(gamepad || music || pointer) {
-            return policy;
-        }
-        use halljoy_mapping::{verified_layout::O3C_SWITCHES, wooting::{LEFT_SPACE, RIGHT_SPACE}};
-        let bound = |hid| configs.iter().any(|pad| pad.mask(hid) != 0);
-        let note = |hid| midi.is_some_and(|s| s.binding(hid) != 0);
-        for (i, key) in O3C_SWITCHES.into_iter().enumerate() {
-            if gamepad && bound(key) { policy.switches[0] |= 1 << i; }
-            if music && note(key) { policy.switches[1] |= 1 << i; }
-        }
-        policy.keep_alt_tab = [keep[0], keep[1]];
-        // Both independently sampled halves send an ordinary digital Space.
-        let split_pad = gamepad && (bound(LEFT_SPACE) || bound(RIGHT_SPACE));
-        let split_midi = music && (note(LEFT_SPACE) || note(RIGHT_SPACE));
-        for hid in 4u16..=231 {
-            let i = hid as usize / 64;
-            let mask = 1u64 << (hid % 64);
-            let alt_tab = matches!(hid, 43 | 226 | 230);
-            if gamepad && !(alt_tab && keep[0]) && (bound(hid) || (hid == 44 && split_pad)) {
-                policy.keys[i] |= mask;
-            }
-            if music && !(alt_tab && keep[1]) && (note(hid) || (hid == 44 && split_midi)) {
-                policy.midi[i] |= mask;
-            }
-        }
-        if pointer {
-            for i in u16::from(keep[2])..7 {
-                if bound(halljoy_mapping::mouse_preview::FIRST_HID + i) {
-                    policy.mouse |= 1 << i;
+        let mut plan = Self::default();
+        let pads = doc.active_gamepads();
+        let gamepad = pads != 0 && doc.get("Input", "BlockBoundKeys") == Some("1");
+        let pointer = pads != 0 && doc.get("Input", "BlockBoundMouseButtons") == Some("1");
+        if gamepad || pointer {
+            plan.base.keep_alt_tab[0] = keep[0];
+            for (slot, pad) in plan.pads.iter_mut().zip(configs).take(pads) {
+                if gamepad {
+                    (slot.keys, slot.switches) = bound_keys(|hid| pad.mask(hid) != 0, keep[0]);
+                }
+                if pointer {
+                    for i in u16::from(keep[2])..7 {
+                        if pad.mask(halljoy_mapping::mouse_preview::FIRST_HID + i) != 0 {
+                            slot.mouse |= 1 << i;
+                        }
+                    }
                 }
             }
         }
+        if let Some(settings) = midi && doc.get("Midi", "BlockBoundKeys") == Some("1") {
+            plan.base.keep_alt_tab[1] = keep[1];
+            (plan.base.midi, plan.base.switches[1]) =
+                bound_keys(|hid| settings.binding(hid) != 0, keep[1]);
+        }
+        plan
+    }
+
+    fn for_slots(&self, live: u8) -> Policy {
+        let mut policy = self.base;
+        for (i, slot) in self.pads.iter().enumerate() {
+            if live & (1 << i) == 0 { continue; }
+            for (keys, other) in policy.keys.iter_mut().zip(slot.keys) {
+                *keys |= other;
+            }
+            policy.mouse |= slot.mouse;
+            policy.switches[0] |= slot.switches;
+        }
         policy
     }
+
+    pub(super) fn keyboard_enabled(&self) -> bool {
+        self.for_slots(0b1111).keyboard_enabled()
+    }
+}
+
+impl Policy {
     pub(super) fn keyboard_enabled(&self) -> bool {
         self.keys != [0; 4] || self.midi != [0; 4] || self.switches != [0; 2]
     }
@@ -81,13 +123,13 @@ impl Policy {
         if PAUSE.load(Relaxed) || state.failure.is_some() {
             return Self::default();
         }
-        let mut policy = state.filter;
+        let live = if mixer.onboard.reserved { 0 } else {
+            mixer.pads.iter().take(mixer.profile.pad_count()).enumerate()
+                .fold(0u8, |mask, (i, pad)| mask | (u8::from(pad.is_some()) << i))
+        };
+        let mut policy = state.filter.for_slots(live);
         if policy.switches != [0; 2] {
             policy.resolve_switches(mixer.active_assignments().map_or(&[], |map| map.as_ref()));
-        }
-        if mixer.output_error.is_some() || !mixer.pads.iter().any(Option::is_some) {
-            policy.keys = [0; 4];
-            policy.mouse = 0;
         }
         if policy.midi != [0; 4] && state.midi.as_ref().is_some_and(|m| m.connected()) {
             for i in 0..4 {
@@ -121,7 +163,35 @@ mod physical_alias_tests {
         doc.drop_binding(0, 0, 0, game, false, false).unwrap();
         let music = Settings::from_profile(&doc).unwrap();
         let (_, _, configs) = doc.prepare_bundle().unwrap();
-        Policy::from_profile(&doc, &[ActionIndex::new(&configs[0])], Some(&music), keep)
+        Plan::from_profile(&doc, &[ActionIndex::new(&configs[0])], Some(&music), keep).for_slots(1)
+    }
+
+    #[test]
+    fn only_ready_players_contribute_and_shared_keys_stay_blocked() {
+        let doc = ProfileDocument::parse(
+            b"[Main]\nVirtualGamepads=4\nVirtualGamepadsEnabled=1\n[Input]\nBlockBoundKeys=1\nBlockBoundMouseButtons=1\n[Midi]\nEnabled=1\nBlockBoundKeys=1\nK18=60"
+        ).unwrap();
+        let music = Settings::from_profile(&doc).unwrap();
+        let mut configs = doc.configurations().unwrap();
+        for (i, cfg) in configs.iter_mut().enumerate() {
+            cfg.sides[0][..3].copy_from_slice(&[4 + i as u16, FIRST_HID + i as u16, 8]);
+        }
+        configs[2].sides[0][3] = 0x470;
+        configs[3].sides[0][3] = LEFT_SPACE;
+        let indexes: Vec<_> = configs.iter().map(ActionIndex::new).collect();
+        let plan = Plan::from_profile(&doc, &indexes, Some(&music), [false; 3]);
+        for live in 0u8..16 {
+            let mut active = plan.for_slots(live);
+            active.resolve_switches(&[(0x470, 21), (0x471, 0), (0x472, 0)]);
+            for i in 0..4 {
+                assert_eq!(active.blocked(4 + i), live & (1 << i) != 0);
+            }
+            assert_eq!(active.mouse, live);
+            assert_eq!(active.blocked(8), live != 0);
+            assert_eq!(active.blocked(21), live & 4 != 0);
+            assert_eq!(active.blocked(44), live & 8 != 0);
+            assert_ne!(active.midi[0] & (1 << 18), 0);
+        }
     }
 
     #[test]

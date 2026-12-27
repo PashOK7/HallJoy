@@ -1,3 +1,7 @@
+#[path = "desktop_host.rs"]
+mod host;
+#[path = "desktop_prompts.rs"]
+pub(crate) mod prompts;
 #[path = "desktop_viewport.rs"]
 mod viewport;
 #[path = "desktop_blur.rs"]
@@ -37,11 +41,15 @@ pub(crate) mod legal;
 #[cfg(not(target_os = "android"))]
 #[path="desktop_isolated.rs"]
 pub(crate) mod isolated;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "desktop_parity_checks.rs"]
+mod parity_checks;
 #[cfg(not(target_os = "android"))]
 #[path = "desktop_support_checks.rs"]
 pub(crate) mod support_checks;
-#[cfg(windows)]
-#[path="desktop_driver.rs"]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(windows, path = "desktop_driver.rs")]
+#[cfg_attr(target_os = "linux", path = "../../HallJoyLinux/src/desktop_access.rs")]
 mod driver;
 #[path = "desktop_fields.rs"]
 mod fields;
@@ -53,6 +61,8 @@ mod layout_preview;
 mod themes;
 #[path = "desktop_window_actions.rs"]
 mod window_actions;
+#[path = "desktop_layout_catalog.rs"]
+mod layout_catalog;
 #[path = "desktop_widgets.rs"]
 mod widgets;
 #[path = "desktop_plot.rs"]
@@ -90,10 +100,7 @@ use crate::{
     platform::{Engine, MouseSettings, Phase, Snapshot, Source, midi::Destination as MidiDestination},
     store::{self, Store, invalid},
 };
-#[cfg(not(any(windows, target_os = "android")))]
-use eframe::egui;
-#[cfg(any(windows, target_os = "android"))]
-use ::egui;
+use crate::platform::egui;
 use egui::{Color32, CursorIcon, Frame, Pos2, Rect, Sense, Stroke, Vec2};
 use halljoy_mapping::gamepad_profile::{GAMEPAD_ACTIONS, GamepadProfile, ProfileDocument};
 use halljoy_mapping::remap_drop::{self, DragPose};
@@ -402,6 +409,8 @@ struct App {
     dismissed_banner: bool,
     focus_block: bool,
     live: Snapshot,
+    #[cfg(not(target_os = "android"))]
+    observed_layout: Option<&'static str>,
     tester: crate::platform::diagnostics::Tester,
     active: String,
     names: Vec<String>,
@@ -442,7 +451,7 @@ struct App {
     layout_picker: layout_picker::Picker,
     layout_path: String,
     browser: games::Browser,
-    #[cfg(windows)]
+    #[cfg(not(target_os = "android"))]
     file_dialog: Option<games::FileDialog>,
     automatic: games::Automatic,
     #[cfg(not(target_os = "android"))]
@@ -450,7 +459,7 @@ struct App {
     shell: shell::Shell,
     licenses:legal::Viewer,
     settings_dialogs: factory::SettingsDialogs,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     driver:driver::Setup,
     #[cfg(not(target_os = "android"))]
     placement: placement::Placement,
@@ -541,41 +550,12 @@ fn configure_context(ctx: &egui::Context) {
 #[cfg(not(target_os = "android"))]
 pub(crate) const DESKTOP_ICON:&[u8]=include_bytes!("../catalog/desktop_icon.png");
 
-#[cfg(windows)]
-#[path = "../../HallJoyWindows/src/window.rs"]
+#[cfg(not(target_os = "android"))]
+#[cfg_attr(windows, path = "../../HallJoyWindows/src/window.rs")]
+#[cfg_attr(not(windows), path = "desktop_eframe.rs")]
 mod window;
-#[cfg(windows)]
+#[cfg(not(target_os = "android"))]
 use window::run_window;
-
-#[cfg(not(any(windows, target_os = "android")))]
-fn run_window(mut app: App, listener: shell::Listener, startup: bool) -> io::Result<()> {
-    let icon = eframe::icon_data::from_png_bytes(DESKTOP_ICON)
-    .map_err(|error| invalid(error.to_string()))?;
-    let options = eframe::NativeOptions {
-        // Waiting for a Wayland frame callback inside EGL swap can stall the
-        // UI thread indefinitely on a suspended/hidden surface. Let the event
-        // loop schedule work and keep processing close and activation requests.
-        vsync: !crate::native_wayland(),
-        // Shared raster assets already encode final 8-bit colors.
-        dithering: false,
-        viewport: app.placement.viewport()
-            .with_icon(icon.clone())
-            .with_app_id("halljoy"),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "HallJoy",
-        options,
-        Box::new(move |creation| {
-            configure_context(&creation.egui_ctx);
-            if let Some(gl) = &creation.gl { blur::gl::warmup(gl); }
-            app.attach_shell(&creation.egui_ctx, creation, listener, icon, startup)?;
-            app.engine.set_repaint(creation.egui_ctx.clone())?;
-            Ok(Box::new(app))
-        }),
-    )
-    .map_err(|error| io::Error::other(error.to_string()))
-}
 
 fn open_app(store: Store, source: Source, active: String, names: Vec<String>) -> io::Result<App> {
     workspace(store,source,active,names,false)
@@ -586,7 +566,8 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
     let language = locale::initial(&mut global, &store)?;
     let mut document = if active == "Default" { global.clone() } else { store.read(&active)? };
     if active != "Default" && (global.get("KeyboardLayout", "Automatic").is_some()
-        || global.get("KeyboardLayout", "PresetName").is_some()) {
+        || global.get("KeyboardLayout", "PresetName").is_some()
+        || global.get("KeyboardLayout", "LastAutomaticPreset").is_some()) {
         document.use_layout_from(&global);
     }
     let catalog = Catalog::load(&store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR))?;
@@ -626,7 +607,7 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         assigned: None,
         shell: shell::Shell::preferences(&global),
         licenses:Default::default(),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         driver:Default::default(),
         #[cfg(not(target_os = "android"))]
         placement: placement::Placement::read(&global),
@@ -667,6 +648,8 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         dismissed_banner: false,
         focus_block: false,
         live,
+        #[cfg(not(target_os = "android"))]
+        observed_layout: None,
         tester: Default::default(),
         active,
         names,
@@ -702,13 +685,14 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         layout_picker: layout_picker::Picker::default(),
         layout_path: String::new(),
         browser: Default::default(),
-        #[cfg(windows)]
+        #[cfg(not(target_os = "android"))]
         file_dialog: None,
         #[cfg(not(target_os = "android"))]
         autostart,
         typing: Vec::new(),
         overlay: overlay_panel::OverlayPanel::new(&global),
     };
+    app.remember_layout(app.live.layout);
     app.refresh_assignments();
     if !isolated && let Err(error) = app.restore_overlay() {
         app.result(Err(error));
@@ -734,7 +718,7 @@ fn layout_for(catalog: &Catalog, doc: &ProfileDocument, matched: Option<&str>, w
         automatic, live,
         if waiting && automatic { index(doc.get("KeyboardLayout", "LastAutomaticPreset")) } else { -1 },
         index(doc.get("KeyboardLayout", "PresetName")),
-        catalog.index(layouts::DEFAULT).expect("generic layout") as i32,
+        catalog.index(layouts::DEFAULT).unwrap_or(0) as i32,
     ) as usize
 }
 
@@ -880,6 +864,9 @@ impl App {
         self.key_motion.clear();
         self.drop_hover.clear();
         self.key = None;
+        self.curve_action = None;
+        self.keyboard_curve.cancel();
+        self.threshold.cancel();
         self.drag = None;
         self.hint = None;
         self.landings = [None; 2];
@@ -903,11 +890,31 @@ impl App {
         Ok(())
     }
 
+    // A cached name is geometry only. Record live matches in memory, never
+    // assignments or ownership. Reuse the normal shutdown write for the INI.
+    fn remember_layout(&mut self, matched: Option<&'static str>) {
+        if automatic_layout(&self.document)
+            && let Some(index) = matched.and_then(|name| self.catalog.index(name))
+        {
+            self.document.set("KeyboardLayout", "LastAutomaticPreset", &self.catalog.items[index].name);
+            #[cfg(not(target_os = "android"))]
+            { self.observed_layout = matched; }
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn save_session(&self) -> io::Result<()> {
+        let last = self.observed_layout.and_then(|name| self.catalog.index(name))
+            .map(|index| self.catalog.items[index].name.as_str());
+        self.placement.save(&self.store, last)
+    }
+
     fn save_layout(&mut self, doc: ProfileDocument) -> io::Result<()> {
         self.edit_preferences(|global| global.use_layout_from(&doc))?;
         if self.active != "Default" {
             self.document.use_layout_from(&doc);
         }
+        self.remember_layout(self.live.layout);
         let next = layout_for(&self.catalog, &self.document, self.live.layout, self.live.depths.is_none());
         if self.layout != next { self.key_motion.clear(); }
         self.layout = next;
@@ -1208,7 +1215,10 @@ impl App {
             let drag = self.drag?;
             pointer.and_then(|pos| hit_at(pos, ui_scene::scale(dpi, 42), drag.source == 0))
         });
-        let started_at = ui.input(|input| input.pointer.press_origin());
+        let started_at = ui.input(|i| {
+            (i.focused && i.pointer.primary_pressed() && i.pointer.primary_down())
+                .then(|| i.pointer.press_origin()).flatten()
+        });
         let mut select = None;
         let mut unbind = None;
         let mut new_drag = None;
@@ -1233,15 +1243,21 @@ impl App {
             if hid == 0x1a { self.hint_target = Some(rect.center()); }
             let id = ui.id().with(("key", index));
             // egui resolves presses using the previous frame's widget geometry.
-            // Keep rectangular keys interactive before the pointer moves onto them.
-            let sense = if hid != 0 && index < target_count
-                && (region.notch_x == 0 || hit == Some(index) || ui.ctx().is_being_dragged(id))
-            {
+            // Keep both pieces of ISO Enter live even before the first move.
+            // A rectangular widget over the notch would steal its neighbour.
+            let sense = if hid != 0 && index < target_count {
                 Sense::click_and_drag()
             } else {
                 Sense::hover()
             };
-            let response = ui.interact(rect, id, sense);
+            let response = if region.notch_x != 0 {
+                let split = rect.min + Vec2::new(region.notch_x as f32, region.notch_y as f32) / pixels;
+                let top = Rect::from_min_max(rect.min, pos(rect.right(), split.y));
+                let stem = Rect::from_min_max(split, rect.max);
+                ui.interact(top, id, sense).union(ui.interact(stem, id.with("stem"), sense))
+            } else {
+                ui.interact(rect, id, sense)
+            };
             let masks = remap_index::masks(indexes, hid);
             let held = self.drag.filter(|d| d.source == hid
                 && remap_scene::halljoy_remap_hide_source_v1(d.action as u32, mods.ctrl));
@@ -1334,8 +1350,11 @@ impl App {
             let mut grab = -1;
             let mut hover = -1;
             if self.tab == Tab::Remap && count != 0 {
-                if response.drag_started_by(egui::PointerButton::Primary)
-                    && let Some(origin) = started_at
+                // Match StartKeyDragFromButton on button-down. Motion and up
+                // can arrive together before egui crosses its drag threshold.
+                if let Some(origin) = started_at
+                    && response.is_pointer_button_down_on()
+                    && self.drag.is_none()
                     && hit_at(origin, -1, false) == Some(index)
                 {
                     grab = pick(origin, false).slot;
@@ -1402,6 +1421,15 @@ impl App {
                 }
             }
             if key.is_some() {
+                // The assigned usage, including an unbound key, is independent
+                // of analog travel. Paint over the badge and below the gear.
+                if (1..256).contains(&hid)
+                    && self.live.digital_preview[usize::from(hid / 64)] & (1u64 << (hid % 64)) != 0
+                {
+                    let mut inner = plan.inner;
+                    inner.left += notch_x;
+                    paint_digital_indicator(painter, to_screen(inner), dpi, pixels);
+                }
                 let enabled = cache.overrides[index];
                 let (previous, since) = &mut cache.gears[index];
                 if *previous != enabled {
@@ -1416,12 +1444,33 @@ impl App {
                         if enabled { 1 } else { 2 }, elapsed,
                         if cache.spin.hid == hid { cache.spin.angle } else { 0. },
                     );
+                    if enabled && self.tab == Tab::Configuration && hit == Some(index)
+                        && response.hovered() && let Some(at) = pointer
+                    {
+                        let d = ui_scene::scale(dpi, 11).clamp(7, 24);
+                        let left = (inner.right - d).max(inner.left + 1);
+                        let top = inner.top + 1;
+                        if to_screen(ui_scene::Rect::new(left, top, left + d, top + d)).contains(at) {
+                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                    }
                     paint_override(painter, rect.min, pixels, selected, gear);
                     if elapsed < (if enabled { 1000 } else { 160 }) { ui.ctx().request_repaint(); }
                 }
             }
-            if hit == Some(index) && key.is_some() && response.clicked() {
-                select = Some((index, hid));
+            if hit == Some(index) && key.is_some() {
+                // An overridden key takes focus and starts spinning on press,
+                // even if the pointer subsequently leaves the key.
+                let on_press = self.tab == Tab::Configuration && cache.overrides[index];
+                let clicked = if on_press {
+                    started_at.is_some() && response.is_pointer_button_down_on()
+                        || (response.clicked() && ui.input(|i| i.pointer.primary_pressed()))
+                } else {
+                    response.clicked()
+                };
+                if clicked {
+                    select = Some((index, hid));
+                }
             }
         }
         let target = target_index.map_or(0, |index| {
@@ -1433,6 +1482,9 @@ impl App {
         if self.tab == Tab::Configuration {
             if let Some((index, hid)) = select {
                 self.key = (hid != 0).then_some(hid);
+                self.curve_action = None;
+                self.threshold.cancel();
+                self.keyboard_curve.change_key(ui);
                 if cache.overrides[index] {
                     cache.spin_key = index;
                     remap_scene::halljoy_remap_spin_v1(&mut cache.spin, 1, hid, now);
@@ -1441,7 +1493,11 @@ impl App {
             } else if hit.is_none() && pointer.is_some_and(|p| space.contains(p))
                 && ui.rect_contains_pointer(space) && ui.input(|i| i.pointer.primary_pressed())
             {
-                self.key = None;
+                if self.key.take().is_some() {
+                    self.curve_action = None;
+                    self.threshold.cancel();
+                    self.keyboard_curve.change_key(ui);
+                }
             }
         }
         if select.is_some() && self.tab == Tab::Remap && self.hint.is_none()
@@ -1624,40 +1680,50 @@ impl App {
             );
         }
         chrome.paint_foreground(None, ui_palette::colorref(ui_palette::ACCENT), border, fill);
-        let mut profile = None;
-        let mut selector = placement.bounds;
-        let inset = ((selector.height() - scale(18)) / 2).max(0);
-        selector.top += inset;
-        selector.bottom -= inset;
-        let side = selector.height();
-        selector.right += extension;
+        let icon = placement.icon_button(dpi);
+        let compact = placement.compact();
         #[cfg(not(target_os = "android"))]
-        let label = self.automatic.label();
+        let (label, ink) = self.automatic.badge(compact);
         #[cfg(target_os = "android")]
-        let label = "USB";
-        let desired = (caption_width(ui.painter(), label, 13.0) + scale(16)).max(scale(76));
-        let width = if selector.width() >= desired + scale(100) { desired } else { side + extension };
+        let (label, ink) = ("USB", ACCENT);
+        let mut selector = placement.bounds;
+        selector.right += extension;
+        let width = if icon.is_some() {
+            selector.height() + extension
+        } else {
+            let inset = scale(2);
+            selector.top += inset;
+            selector.bottom -= inset;
+            selector.left += inset;
+            selector.right -= inset;
+            // Keep the compact chip a labelled button even when two rows
+            // of tabs or a translated caption reduce the available width.
+            (caption_width(ui.painter(), label, 13.0) + scale(20))
+                .max(scale(if compact { 56 } else { 74 }))
+                .min((selector.width() - scale(44)).max(1))
+        };
         let auto = at(ui_scene::Rect::new(selector.right - width, selector.top, selector.right, selector.bottom));
         selector.right -= width + scale(6);
         let state = ui.interact(auto, ui.id().with("profile-automatic"), Sense::click());
         paint_remap_texture(ui.painter(), auto, GamepadTexture::Button {
             hot: state.hovered(), pressed: state.is_pointer_button_down_on(), enabled: true,
         });
-        let ink = if label == tr("Auto off") { Color32::from_gray(170) }
-            else if label == tr("Auto edit") { Color32::from_rgb(214, 150, 62) }
-            else { ACCENT };
-        if width == side && !cfg!(target_os = "android") {
+        if icon.is_some() && !cfg!(target_os = "android") {
             ui.painter().circle_filled(auto.center(), 4.0, ink);
         } else {
             paint_caption(ui.painter(), auto, label, 13.0, ink, CENTER_CAPTION);
         }
-        if state.on_hover_text(label).clicked() {
+        #[cfg(not(target_os = "android"))]
+        let hint = self.automatic.description();
+        #[cfg(target_os = "android")]
+        let hint = label;
+        if state.on_hover_text(hint).clicked() {
             #[cfg(not(target_os = "android"))]
             self.toggle_auto();
             #[cfg(target_os = "android")]
             { self.shell.usb = true; }
         }
-        let button = if let Some(bounds) = placement.icon_button(dpi) {
+        let button = if let Some(bounds) = icon {
             let rect = at(bounds);
             let button = ui.interact(rect, ui.id().with("active-profile"), Sense::click());
             button.widget_info(|| {
@@ -1691,23 +1757,14 @@ impl App {
         } else {
             combo_face(ui, at(selector), "active-profile", &self.active)
         };
-        combo_popup(&button, 130.0, |ui, row_height| {
-            egui::ScrollArea::vertical()
-                .max_height(280.0)
-                .show(ui, |ui| {
-                    for name in &self.names {
-                        if combo_item(ui, row_height, name == &self.active, name).clicked() {
-                            profile = Some(name.clone());
-                            ui.close();
-                        }
-                    }
-                });
-            if combo_item(ui, row_height, false, tr("Manage profiles...")).clicked() {
-                self.tab = Tab::Profiles;
-                ui.close();
-            }
-        });
+        let profile = self.profile_menu(&button, icon.is_some());
         if previous != self.tab {
+            if previous == Tab::Configuration {
+                self.key = None;
+                self.curve_action = None;
+                self.keyboard_curve.cancel();
+                self.threshold.cancel();
+            }
             self.pages.scroll[previous as usize].stop();
             self.pages.selected = self.tab as usize;
             self.tab_indicator.position(ui.input(|i| i.time), self.tab_index(), self.order().len());
@@ -1723,21 +1780,6 @@ impl App {
             if result.is_ok() { self.automatic.manual(); }
             self.result(result);
         }
-    }
-}
-
-#[cfg(not(any(windows, target_os = "android")))]
-impl eframe::App for App {
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        if let Some(gl) = gl { blur::gl::destroy(gl); }
-        if let Err(error) = self.placement.save(&self.store) {
-            eprintln!("HallJoy window placement: {error}");
-        }
-    }
-
-    fn update(&mut self, context: &egui::Context, frame: &mut eframe::Frame) {
-        if let Some(gl) = frame.gl() { blur::gl::trim(gl); }
-        self.update_frame(context);
     }
 }
 
@@ -1781,9 +1823,15 @@ impl App {
         #[cfg(not(target_os = "android"))]
         self.placement.observe(context);
         let visible = self.shell.visible();
+        // A host with no readable digital channel can still show real window
+        // key events. A detached native owner must never seed the fallback.
+        let digital = if self.live.native_preview { [0; 4] } else {
+            context.input(|i| focused_digital_preview(self.live.digital_preview, visible && i.focused, &i.events))
+        };
         let tester = (visible && self.tab == Tab::Tester).then_some(&mut self.tester);
-        match self.engine.snapshot_for_ui(visible, tester) {
-            Ok(live) => {
+        match self.engine.read_snapshot(visible, tester, false) {
+            Ok(None) => context.request_repaint_after(std::time::Duration::from_millis(2)),
+            Ok(Some(live)) => {
                 let previous_layout = self.layout;
                 let changed = self.live.layout != live.layout
                     || self.live.depths.is_some() != live.depths.is_some()
@@ -1793,11 +1841,7 @@ impl App {
                         _ => true,
                     };
                 if changed {
-                    if automatic_layout(&self.document)
-                        && let Some(index) = live.layout.and_then(|name| self.catalog.index(name))
-                    {
-                        self.document.set("KeyboardLayout", "LastAutomaticPreset", &self.catalog.items[index].name);
-                    }
+                    self.remember_layout(live.layout);
                     let layout = layout_for(&self.catalog, &self.document, live.layout, live.depths.is_none());
                     self.layout = layout;
                 }
@@ -1808,14 +1852,21 @@ impl App {
             }
             Err(error) => self.notice = Some((true, error.to_string())),
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "android"))]
         self.poll_file_dialog(context);
+        if !self.live.native_preview { self.live.digital_preview = digital; }
         if let Some(reason) = links::take_feedback(context) {
             self.notice = Some((true, reason));
         }
         self.shell_frame(context);
-        self.update_support(false);
+        self.update_support(context, false);
         if self.live.stopping {
+            // Console termination and Unix session shutdown have no save
+            // prompt. Use the same transaction as the native session query.
+            #[cfg(not(target_os = "android"))]
+            if !self.shell.discard_on_exit && let Err(error) = self.prepare_logoff(context) {
+                eprintln!("HallJoy could not save the session: {error}");
+            }
             context.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -1826,8 +1877,8 @@ impl App {
         }
         self.draw(context);
         let _ = self.licenses.draw(context);
-        #[cfg(windows)]
-        if let Err(e)=self.driver.draw(context,self.shell.owner,self.live.missing_bus,
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Err(e)=self.driver.draw(context,self.shell.owner,self.live.setup_needed,
             self.shell.visible() && self.edit.is_none() && !self.secondary_dialog() && !self.browser.busy()) {
             self.result(Err(e));
         }
@@ -1839,7 +1890,7 @@ impl App {
         #[cfg(not(target_os = "android"))]
         if self.filter_dirty || self.filter_focus != focused
             || self.retry_filter_at.is_some_and(|at| std::time::Instant::now() >= at) {
-            let policy = crate::platform::filter::Policy::from_profile(&self.document,
+            let policy = crate::platform::filter::Plan::from_profile(&self.document,
                 &self.action_indexes[..pad_count(&self.document)], self.midi.as_ref(), self.keep);
             let result = self.engine.set_filter(policy, focused);
             self.filter_dirty = false;
@@ -1887,7 +1938,7 @@ fn paint_pause(ui: &egui::Ui, card: Rect, now: u32, phase: Phase) -> bool {
     let (heading, detail_text) = match phase {
         Phase::Retrying => ("Input could not start", "Retrying automatically"),
         Phase::Manual => ("Input could not start", "Click Resume to try again"),
-        Phase::Restart => ("Input could not start", "Restart required"),
+        Phase::Restart => ("Restart required", "Devices could not be restored"),
         Phase::Starting | Phase::Resuming | Phase::Pausing => (phase.label(), ""),
         _ => ("HallJoy is paused", "Input processing is stopped"),
     };
@@ -1941,16 +1992,16 @@ impl Snapshot {
 impl App {
     fn draw_body(&mut self, ui: &mut egui::Ui) {
         if !self.live.pause_visible() && (self.live.depths.is_none() || self.live.banner_notice().is_some() || self.live.advisory != 0) {
-            use halljoy_mapping::support_advisory::{close_state, dismissible};
+            use halljoy_mapping::{support_advisory::dismissible, support_banner_layout::close_state};
             let dismissible = dismissible(self.live.advisory, self.live.depths.is_some(), self.live.banner_notice().is_some());
             if !self.dismissed_banner || !dismissible {
                 let (ready, wait) = close_state(self.banner_started.elapsed(), dismissible);
                 // Show the close button on time even in an idle window.
                 if let Some(wait) = wait { ui.ctx().request_repaint_after(wait); }
                 let (close, open) = Self::support_banner(
-                    ui, self.live.banner_notice(), self.live.advisory, dismissible, ready);
+                    ui, &self.live, dismissible, ready);
                 if close { self.dismissed_banner = true; }
-                if open { self.update_support(true); }
+                if open { self.update_support(ui.ctx(), true); }
             }
         }
         self.navigation(ui);
@@ -2046,8 +2097,10 @@ impl App {
     }
 
     fn secondary_dialog(&self)->bool{
-        #[cfg(windows)]
-        if self.driver.active() || self.file_dialog.is_some() {return true;}
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.driver.active() {return true;}
+        #[cfg(not(target_os = "android"))]
+        if self.file_dialog.is_some() {return true;}
         self.licenses.visible()||self.shell.failed_close||self.settings_dialogs.active()
     }
     fn draw(&mut self, context: &egui::Context) {
@@ -2533,13 +2586,19 @@ fn combo_item(ui: &mut egui::Ui, height: f32, selected: bool, label: &str) -> eg
 fn paint_combo_item(
     ui: &egui::Ui, rect: Rect, label_bounds: Rect, label: &str, hot: bool, selected: bool,
 ) {
+    paint_combo_row(ui, rect, label_bounds, label, hot, selected, false);
+}
+
+fn paint_combo_row(
+    ui: &egui::Ui, rect: Rect, label_bounds: Rect, label: &str, hot: bool, selected: bool, confirming: bool,
+) {
     use halljoy_mapping::{combo_popup::row_colors, ui_palette};
     let (fill, ink) = row_colors(
         ui_palette::colorref(ui_palette::ACCENT),
         ui_palette::colorref(ui_palette::TEXT),
         hot,
         selected,
-        false,
+        confirming,
     );
     let color = |value: u32| {
         let [red, green, blue, _] = value.to_le_bytes();
@@ -2898,6 +2957,38 @@ fn paint_keyboard_case(painter: &egui::Painter, bounds: Rect, radius: f32, glow:
     painter.add(egui::Shape::mesh(mesh));
 }
 
+// On hosts without a global Raw Input sink, consume only key identities
+// already delivered to the main window. Never infer a switch from travel.
+fn focused_digital_preview(mut held: [u64; 4], focused: bool, events: &[egui::Event]) -> [u64; 4] {
+    if !focused { return [0; 4]; }
+    for event in events {
+        if matches!(event, egui::Event::WindowFocused(false)) { held = [0; 4]; }
+        let egui::Event::Key { key, physical_key, pressed, .. } = event else { continue };
+        let key = physical_key.unwrap_or(*key);
+        let hid = match key {
+            egui::Key::Escape => 41,
+            _ => match halljoy_mapping::settings_pages::shortcut_code(key.name()) {
+                Some(code @ 1..=255) => code as usize,
+                _ => continue,
+            },
+        };
+        let mask = 1u64 << (hid % 64);
+        if *pressed { held[hid / 64] |= mask; } else { held[hid / 64] &= !mask; }
+    }
+    held
+}
+
+fn paint_digital_indicator(painter: &egui::Painter, inner: Rect, dpi: u32, pixels: f32) {
+    use halljoy_mapping::ui_scene::scale;
+    let radius = scale(dpi, 7).clamp(5, 12) as f32 * 0.5 / pixels;
+    let inset = scale(dpi, 3).clamp(1, 8) as f32 / pixels + radius;
+    painter.with_clip_rect(inner).circle(
+        inner.left_bottom() + Vec2::new(inset, -inset), radius,
+        Color32::from_rgba_unmultiplied(120, 210, 140, 230),
+        Stroke::new(1.2 / pixels, Color32::from_rgba_unmultiplied(10, 10, 10, 220)),
+    );
+}
+
 fn paint_override(painter: &egui::Painter, origin: Pos2, pixels: f32, selected: bool,
     gear: halljoy_mapping::remap_scene::Gear) {
     if gear.hole <= 0. { return; }
@@ -3092,6 +3183,64 @@ mod tests {
             assert!(!frame(vec![Event::PointerMoved(point), press(true)]));
             assert!(frame(vec![press(false)]));
         }
+    }
+
+    #[test]
+    fn digital_preview_dot_preserves_physical_dpi_limits() {
+        let ctx = egui::Context::default();
+        for (dpi, diameter, pad) in [(48, 5., 2.), (96, 7., 3.), (144, 11., 5.), (192, 12., 6.), (384, 12., 8.)] {
+            let pixels = dpi as f32 / 96.;
+            let inner = Rect::from_min_size(pos(20., 15.), Vec2::splat(60.));
+            let shapes = ctx.run(Default::default(), |ctx| {
+                paint_digital_indicator(&ctx.debug_painter(), inner, dpi, pixels);
+            });
+            assert!(shapes.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+                if (c.radius * pixels * 2. - diameter).abs() < 0.001
+                && ((c.center.x - inner.left() - c.radius) * pixels - pad).abs() < 0.001
+                && ((inner.bottom() - c.center.y - c.radius) * pixels - pad).abs() < 0.001
+                && (c.stroke.width * pixels - 1.2).abs() < 0.001)));
+        }
+    }
+
+    #[test]
+    fn digital_preview_uses_physical_keys_and_clears_on_focus_loss() {
+        let event = |pressed| Event::Key { key: egui::Key::Z, physical_key: Some(egui::Key::W),
+            pressed, repeat: false, modifiers: Modifiers::NONE };
+        let held = focused_digital_preview([0; 4], true, &[event(true)]);
+        assert_eq!(held, [1 << 26, 0, 0, 0]);
+        assert_eq!(focused_digital_preview(held, true, &[event(false)]), [0; 4]);
+        assert_eq!(focused_digital_preview(held, false, &[]), [0; 4]);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn digital_preview_green_dot_is_independent_of_blue_depth() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let ctx = egui::Context::default();
+        let draw = |app: &mut App| ctx.run(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(940., 870.))),
+            ..Default::default()
+        }, |context| app.draw(context));
+        let dot = |out: &egui::FullOutput| out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.fill == Color32::from_rgba_unmultiplied(120, 210, 140, 230) =>
+                Some((s.clip_rect, c.center, c.radius, c.stroke.width)),
+            _ => None,
+        });
+        app.live.depths = None;
+        app.live.digital_preview[0] = 1 << 26;
+        let (inner, center, radius, width) = dot(&draw(&mut app)).unwrap();
+        assert_eq!(center, inner.left_bottom() + Vec2::new(6.5, -6.5));
+        assert_eq!((radius, width), (3.5, 1.2));
+        app.live.depths = Some([0.; halljoy_mapping::KEY_COUNT]);
+        app.live.depths.as_mut().unwrap()[26] = 0.85;
+        let both = draw(&mut app);
+        let has_fill = |out: &egui::FullOutput| out.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.fill == ACCENT && r.rect.contains(center)));
+        assert!(dot(&both).is_some() && has_fill(&both));
+        app.live.digital_preview = [0; 4];
+        let analog = draw(&mut app);
+        assert!(dot(&analog).is_none() && has_fill(&analog));
     }
 
     #[test]
@@ -3292,6 +3441,54 @@ mod tests {
                 .iter()
                 .any(|(texture, _)| *texture == id)
         );
+    }
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn detected_layout_survives_exit_without_edits_on_default_and_named_profiles() {
+        for active in ["Default", "Race", "Unconfigured"] {
+            let temp = isolated::Directory::new().unwrap();
+            let mut app = temp.window().unwrap();
+            let manual = layouts::DEFAULT;
+            let matched = "GravaStar Mercury V75 Pro ANSI";
+            let mut preferences = app.document.clone();
+            let explicit = active != "Unconfigured";
+            if explicit {
+                preferences.set("KeyboardLayout", "PresetName", manual);
+                preferences.set("KeyboardLayout", "Automatic", 1);
+            }
+            app.save_layout(preferences).unwrap();
+            if active != "Default" {
+                app.store.create(active, &ProfileDocument::default()).unwrap();
+                app.activate(active.into()).unwrap();
+            }
+            app.store.flush().unwrap();
+            app.remember_layout(Some(matched));
+            app.remember_layout(None);
+            app.remember_layout(Some("Unknown layout"));
+            let expected = app.catalog.index(matched).unwrap();
+            let canonical = app.catalog.items[expected].name.clone();
+            assert_eq!(layout_for(&app.catalog, &app.document, None, true), expected);
+            assert!(!app.edited);
+            assert_eq!(app.store.read("Default").unwrap().get("KeyboardLayout", "LastAutomaticPreset"), None);
+            app.save_session().unwrap();
+            drop(app);
+
+            let store = Store::at(temp.path.clone()).unwrap();
+            let saved = store.read("Default").unwrap();
+            assert_eq!(saved.get("KeyboardLayout", "LastAutomaticPreset"), Some(canonical.as_str()));
+            assert_eq!(saved.get("KeyboardLayout", "PresetName"), explicit.then_some(manual));
+            assert_eq!(saved.get("Main", "ActiveGlobalProfile"), Some(active));
+            let mut app = workspace(store, Source::Auto, active.into(), vec![active.into()], true).unwrap();
+            assert_eq!(app.layout, expected);
+            assert!(app.live.layout.is_none() && app.assigned.is_none());
+            app.layout_choice(manual).unwrap();
+            app.remember_layout(Some(manual));
+            app.save_session().unwrap();
+            let saved = app.store.read("Default").unwrap();
+            assert_eq!(saved.get("KeyboardLayout", "LastAutomaticPreset"), Some(canonical.as_str()));
+            assert_eq!(saved.get("KeyboardLayout", "Automatic"), Some("0"));
+        }
     }
 
     #[test]
@@ -4095,11 +4292,11 @@ mod tests {
         let index = app.catalog.index("AA Overlay").unwrap();
         let mut modified = app.catalog.items[index].clone();
         modified.keys[0].label = "Revised".into();
-        app.replace_custom_layout(index, &modified, true).unwrap();
+        app.replace_layout(index, &modified).unwrap();
         let path = app.store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR).join("AA Overlay.ini");
         assert_eq!(Layout::load(&path).unwrap().keys, modified.keys);
         separate.save(&path, true).unwrap();
-        assert!(app.replace_custom_layout(index, &modified, true).is_err());
+        assert!(app.replace_layout(index, &modified).is_err());
         assert_eq!(Layout::load(&path).unwrap().keys, separate.keys);
         let reopened = Catalog::load(&app.store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR)).unwrap();
         assert_eq!(reopened.index("ZZ Main"), Some(app.layout));

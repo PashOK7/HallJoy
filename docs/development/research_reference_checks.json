@@ -169,7 +169,7 @@
       },
       {
         "path": "docs/development/keyboard_support_notices.json",
-        "sha256": "2509bbd76edec464daa3567eefb7606030b4726303ffb471cfb224f5d5025f96",
+        "sha256": "230ac0dbb72d08d115a648414d774081c599137ff205715a6651fc0ef9e4f6be",
         "private": false
       },
       {
@@ -1539,22 +1539,27 @@
       },
       {
         "path": "src/HallJoyRust/src/rongyuan.rs",
-        "sha256": "eeef75eaa1d3176c0ae531d62a714895babe1c2e137e00ddc38a291ce6efafe1",
+        "sha256": "348c5d8c35bd74964818655d092f277af9d131a7b94dfcc7291291125b29a3d0",
         "private": false
       },
       {
         "path": "src/HallJoyRust/src/rongyuan_receiver.rs",
-        "sha256": "8ff9be87002730752931626098bf9800ef3f4375e88bd53205d89451bd7d1d84",
+        "sha256": "630f6939c778a57c9c3a8d39f42c8bc67ac63e5ef82e07a5a535f142470dc364",
+        "private": false
+      },
+      {
+        "path": "src/HallJoyRust/src/support_advisory.rs",
+        "sha256": "c7f4219fa26ca6217e081bf786806e5b342d197c8d2e296dedea58ca310bd69f",
         "private": false
       },
       {
         "path": "tools/akko_5075_v5_profiles.py",
-        "sha256": "6bda1f754c893f3007170bc1d90620892e5b56682a9e5336ce4b085085ada3b3",
+        "sha256": "623157848df764580287c22ceef2eeff783198361d7ec73b62fb38c180831c19",
         "private": false
       },
       {
         "path": "tools/check_rongyuan_stream_profiles.py",
-        "sha256": "13835f3d89cdaf0e7b8308c5832d1c5904a7926bd674c4396aa3d0c8380a0b88",
+        "sha256": "8e65e06201f13d25d15bc8e61459924fd0b5f2b9bb306cf2ec70b330a75505c4",
         "private": false
       },
       {

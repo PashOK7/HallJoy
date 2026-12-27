@@ -77,6 +77,16 @@ pub fn drive_observed(
     transport: &mut impl Transport,
     model: Model,
     mut on_stock: impl FnMut(bool),
+    publish: impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
+    drive_measured(transport, model, |stock, _| on_stock(stock), publish)
+}
+
+/// Report the actual decoder saturation point, including negotiated wide travel.
+pub fn drive_measured(
+    transport: &mut impl Transport,
+    model: Model,
+    mut on_format: impl FnMut(bool, u16),
     mut publish: impl FnMut(&Depths) -> io::Result<()>,
 ) -> io::Result<()> {
     let matrix =
@@ -122,7 +132,11 @@ pub fn drive_observed(
                 }
             }
             if !published || output != previous {
-                if !published { on_stock(stock.is_some()); }
+                if !published {
+                    let full = stock.map(|s| s.maximum).filter(|&v| v != 0)
+                        .unwrap_or(crate::keychron::BYTE_FULL);
+                    on_format(stock.is_some(), full);
+                }
                 published = true;
                 publish(&output)?;
                 previous = output;
@@ -253,13 +267,13 @@ mod tests {
         wire.frames = vec![sample(235, 0), sample(0, 235), sample(0, 0)[..1].to_vec()];
         let mut frames = vec![];
         let mut proof = Vec::new();
-        let err = drive_observed(&mut wire, model, |stock| proof.push(stock), |d| {
+        let err = drive_measured(&mut wire, model, |stock, full| proof.push((stock, full)), |d| {
             frames.push((d[4], d[7]));
             Ok(())
         })
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-        assert_eq!(proof, [false]);
+        assert_eq!(proof, [(false, 235)]);
         assert_eq!(frames, [(1.0, 0.0), (0.0, 1.0), (0.0, 0.0)]);
     }
 

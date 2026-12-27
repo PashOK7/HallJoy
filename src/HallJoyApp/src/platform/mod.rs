@@ -4,7 +4,13 @@
 #[cfg_attr(windows, path = "../../../HallJoyWindows/src/access.rs")]
 mod access;
 #[cfg(target_os = "linux")]
-#[cfg_attr(target_os = "linux", path = "../../../HallJoyLinux/src/platform/hid_rules.rs")]
+#[path = "../../../HallJoyLinux/src/access_rules.rs"]
+mod access_rules;
+#[cfg(target_os = "linux")]
+#[path = "../../../HallJoyLinux/src/platform/access_setup.rs"]
+pub(crate) mod access_setup;
+#[cfg(target_os = "linux")]
+#[path = "../../../HallJoyLinux/src/platform/hid_rules.rs"]
 mod hid_rules;
 #[cfg(target_os = "linux")]
 pub use hid_rules::print_rule;
@@ -17,6 +23,7 @@ mod usb_fixture_timing;
 #[cfg(not(target_os = "android"))]
 pub use access::diagnose;
 mod hidraw;
+mod otiim;
 #[cfg_attr(target_os = "linux", path = "../../../HallJoyLinux/src/platform/hid_host_linux.rs")]
 #[cfg_attr(target_os = "macos", path = "../../../HallJoyMac/src/hid.rs")]
 #[cfg_attr(target_os = "android", path = "../../../HallJoyAndroid/src/hid.rs")]
@@ -26,7 +33,9 @@ mod hid_host;
 mod typing;
 #[cfg(not(target_os="android"))]
 pub(crate) use typing::{typing_child, fixture_peer as typing_fixture_peer,qualify as qualify_typing_guard};
-#[cfg_attr(target_os = "linux", path = "../../../HallJoyLinux/src/platform/logitech.rs")]
+#[cfg(target_os = "linux")]
+#[path = "../../../HallJoyLinux/src/platform/logitech.rs"]
+mod evdev_input;
 mod logitech;
 mod onboard;
 #[cfg(feature = "desktop")]
@@ -111,75 +120,48 @@ impl Source {
     }
 }
 
-#[cfg(target_os = "linux")]
-const PAD_BACKEND: &str = "/dev/uinput";
-#[cfg(target_os = "macos")]
-const PAD_BACKEND: &str = "macOS virtual HID";
-
-#[cfg(windows)]
-const PAD_BACKEND: &str = "ViGEmBus";
-#[cfg(windows)]
-use crate::os::sleep_offset_ms;
-#[cfg(windows)]
-fn register_control_signals() -> io::Result<()> {
-    // A GUI process may have no console at all. Console launches can still
-    // unwind their device workers and release the driver session on Ctrl+C.
-    unsafe extern "system" fn request_stop(signal: u32) -> i32 {
-        use windows_sys::Win32::System::Console::*;
-        if matches!(signal, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT) {
-            STOP.store(true, Relaxed);
-            return 1;
-        }
-        0
-    }
-    if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(request_stop), 1) } == 0 {
-        let e = io::Error::last_os_error();
-        if e.raw_os_error() != Some(6) { return Err(e); }
-    }
-    Ok(())
-}
+mod host;
+use host::sleep_offset_ms;
+#[cfg(not(target_os = "android"))]
+use host::PAD_BACKEND;
+#[cfg(feature = "desktop")]
+use host::input as input_host;
+#[cfg(feature = "desktop")]
+pub(crate) use input_host::egui;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static PAUSE: AtomicBool = AtomicBool::new(false);
 static EPOCH: AtomicU32 = AtomicU32::new(0);
 
-#[cfg(all(unix, not(target_os = "android")))]
-extern "C" fn control(signal: libc::c_int) {
-    match signal {
-        libc::SIGUSR1 => {
-            PAUSE.store(true, Relaxed);
-            EPOCH.fetch_add(1, Relaxed);
+// Signals and native input hooks belong to one live engine in this process.
+// A new session may clear stop/pause only after the previous readers, relay,
+// mouse, controller and MIDI workers have all been joined and released.
+struct ServiceOwner;
+static SERVICE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+impl ServiceOwner {
+    fn acquire() -> io::Result<Self> {
+        use std::sync::{OnceLock, atomic::Ordering::Acquire};
+        static HANDLERS: OnceLock<()> = OnceLock::new();
+        if SERVICE_ACTIVE.swap(true, Acquire) {
+            return Err(io::ErrorKind::WouldBlock.into());
         }
-        libc::SIGUSR2 => PAUSE.store(false, Relaxed),
-        _ => STOP.store(true, Relaxed),
+        let owner = Self;
+        STOP.store(false, Relaxed);
+        PAUSE.store(false, Relaxed);
+        EPOCH.fetch_add(1, Relaxed);
+        if HANDLERS.get().is_none() {
+            host::register_control_signals()?;
+            let _ = HANDLERS.set(());
+        }
+        Ok(owner)
     }
 }
 
-#[cfg(target_os = "android")]
-fn register_control_signals() -> io::Result<()> {
-    // Android owns the process and its signals. A fresh activity can start
-    // after the previous engine and all its workers have been dropped.
-    STOP.store(false, Relaxed);
-    PAUSE.store(false, Relaxed);
-    EPOCH.fetch_add(1, Relaxed);
-    Ok(())
-}
-
-#[cfg(all(unix, not(target_os = "android")))]
-fn register_control_signals() -> io::Result<()> {
-    // SAFETY: sigaction is initialized before registration; the handler only
-    // updates atomic state and the kernel retains no pointer to the struct.
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = control as *const () as libc::sighandler_t;
-        libc::sigemptyset(&mut action.sa_mask);
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGUSR1, libc::SIGUSR2] {
-            if libc::sigaction(signal, &action, std::ptr::null_mut()) == -1 {
-                return Err(io::Error::last_os_error());
-            }
-        }
+impl Drop for ServiceOwner {
+    fn drop(&mut self) {
+        SERVICE_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
     }
-    Ok(())
 }
 
 fn report(last: &mut String, message: &str) {
@@ -349,6 +331,7 @@ impl Device {
         self,
         cancelled: impl Fn() -> bool,
         on_k4: impl FnOnce(Option<onboard::Firmware>),
+        keychron_full: &std::cell::Cell<Option<u16>>,
         proof: &std::cell::Cell<Proof>,
         mut select_layout: impl FnMut(&'static str),
         mut on_map: impl FnMut(&[(u16, u16)]) -> bool,
@@ -357,7 +340,8 @@ impl Device {
         observe_hero: impl FnMut(&[halljoy_mapping::vendor_hid::hero::Reading]),
         mut update: impl FnMut(&Depths) -> io::Result<()>,
     ) -> io::Result<()> {
-        let on_stock = |stock| {
+        let on_stock = |stock, full| {
+            keychron_full.set(Some(full));
             if stock { proof.set(Proof::StockTravel); }
         };
         let mut stage = |preset: &'static str, pairs: &[(u16, u16)]| {
@@ -404,7 +388,7 @@ impl Device {
             Self::Passive(device) => {
                 let mut keyboard = device.open()?;
                 while !cancelled() {
-                    if let Some(frame) = keyboard.read()?
+                    if let Some(frame) = keyboard.read(&cancelled)?
                         && !cancelled()
                     {
                         update(&frame)?;
@@ -434,6 +418,19 @@ struct InputFrame {
 }
 
 impl InputFrame {
+    // All slots matter, including the extended HIDs, unbound keys and overlay.
+    // Compare the common keyboard block first. A bitwise reduction lets LLVM
+    // vectorize the long tail without unsafe casts or an approximate threshold.
+    #[cfg(feature = "desktop")]
+    fn repeats(&self, incoming: &Depths) -> bool {
+        fn equal(a: &[f32], b: &[f32]) -> bool {
+            a.iter().zip(b).fold(0u32, |diff, (a, b)| diff | (a.to_bits() ^ b.to_bits())) == 0
+        }
+        let (a, rest) = self.depths.split_at(64);
+        let (b, tail) = incoming.split_at(64);
+        equal(a, b) && equal(rest, tail)
+    }
+
     fn new(depths: Depths) -> Self {
         use std::sync::atomic::AtomicU64;
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -477,13 +474,29 @@ impl Mixer {
 
     #[cfg(test)]
     fn update(&mut self, device: &PathBuf, depths: &Depths) -> io::Result<()> {
-        self.acquired(device, depths, Instant::now()).map(|_| ())
+        self.acquired(device, depths, Instant::now(), false).map(|_| ())
     }
 
-    fn acquired(&mut self, device: &PathBuf, depths: &Depths, tick: Instant) -> io::Result<Option<u64>> {
+    fn acquired(&mut self, device: &PathBuf, depths: &Depths, tick: Instant,
+        _layout_changed: bool) -> io::Result<Option<u64>> {
         if let Some(input) = self.inputs.get_mut(device) {
             let id = match input {
                 Some(frame) => {
+                    // A bound, non-moving key is still a live input sample. The
+                    // reader accounts for it after we return. MIDI needs each
+                    // timestamp and the onboard pad can move independently.
+                    // Mouse, profile, topology and auto-layout changes have
+                    // independent refresh paths, including held-key edits.
+                    #[cfg(feature = "desktop")]
+                    if !_layout_changed && !self.onboard.reserved
+                        && let Some(state) = &mut self.desktop
+                        && state.midi.is_none() && state.depths.is_some()
+                        && !PAUSE.load(Relaxed) && frame.repeats(depths)
+                    {
+                        // A prior change may still be waiting for its trace interval.
+                        state.observe_pad(&self.profile, false, false, false);
+                        return Ok(Some(frame.id));
+                    }
                     frame.depths = *depths;
                     frame.id
                 }
@@ -590,11 +603,11 @@ impl Mixer {
         // Submit the pad before capture, player evaluation, history and UI.
         // On desktop an output failure still lets the other routes run.
         #[cfg(not(target_os = "android"))]
-        self.submit_frames(next)?;
+        self.submit_frames(next, _sample.map(|(_, at)| at))?;
         #[cfg(feature = "desktop")]
         if let Some(state) = &mut self.desktop {
             if depths_changed {
-                state.wake_overlay();
+                state.wake_overlay_at(_sample.map(|(_, at)| at));
                 state.commands.observe(state.depths.as_ref());
             }
             // The strongest depth can stay unchanged while another keyboard
@@ -614,14 +627,15 @@ impl Mixer {
     }
 
     #[cfg(not(target_os = "android"))]
-    fn submit_frames(&mut self, next: [Frame; 4]) -> io::Result<()> {
+    fn submit_frames(&mut self, next: [Frame; 4], _sampled: Option<Instant>) -> io::Result<()> {
         let mut failure = None;
         let changed = halljoy_mapping::output_plan::changed_mask(&next[..self.pads.len()],
             |index| self.pads[index].as_ref().map(|pad| &pad.last));
         for (index, (slot, frame)) in self.pads.iter_mut().zip(next).enumerate() {
             let Some(pad) = slot else { continue; };
             if changed & (1 << index) != 0 {
-                match pad.device.submit(&pad.last, &frame) {
+                let sent = host::submit(&mut pad.device, &pad.last, &frame, _sampled);
+                match sent {
                     Ok(()) => pad.last = frame,
                     Err(error) => {
                         failure.get_or_insert(error);
@@ -650,27 +664,6 @@ impl Mixer {
 
 use halljoy_mapping::hid_registry::{merge_depths, recover};
 
-// BOOTTIME includes suspend. A long scheduler stall advances both clocks and
-// must not discard a live keyboard. Ignore measurements spanning a preemption.
-#[cfg(unix)]
-fn sleep_offset_ms() -> Option<i64> {
-    fn millis(clock: libc::clockid_t) -> Option<i64> {
-        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-        if unsafe { libc::clock_gettime(clock, &mut t) } != 0 {
-            return None;
-        }
-        Some(t.tv_sec as i64 * 1000 + t.tv_nsec as i64 / 1_000_000)
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    let (active, continuous) = (libc::CLOCK_MONOTONIC, libc::CLOCK_BOOTTIME);
-    #[cfg(target_os = "macos")]
-    let (active, continuous) = (libc::CLOCK_UPTIME_RAW, libc::CLOCK_MONOTONIC_RAW);
-    let before = millis(active)?;
-    let boot = millis(continuous)?;
-    let after = millis(active)?;
-    (after - before <= 5).then_some(boot - after)
-}
-
 fn resumed(last: &mut Option<i64>, now: Option<i64>) -> bool {
     let Some(offset) = now else { return false };
     last.replace(offset).is_some_and(|old| offset - old > 20)
@@ -692,21 +685,6 @@ fn with_mixer<T>(output: &Output, call: impl FnOnce(&mut Mixer) -> io::Result<T>
 struct Attachment {
     inode: u64,
     address: u8,
-}
-
-impl Attachment {
-    #[cfg(not(target_os = "linux"))]
-    fn at(port: &std::path::Path) -> Option<Self> {
-        hid_host::attachment(port).map(|inode| Self { inode, address: 0 })
-    }
-
-    #[cfg(target_os = "linux")]
-    fn at(port: &std::path::Path) -> Option<Self> {
-        use std::{fs, os::unix::fs::MetadataExt};
-        let inode = fs::metadata(port).ok()?.ino();
-        let address = fs::read_to_string(port.join("devnum")).ok()?.trim().parse().ok()?;
-        Some(Self { inode, address })
-    }
 }
 
 fn replaced_ports(
@@ -774,7 +752,7 @@ impl Session {
         #[cfg(feature = "desktop")]
         let protocol_id = device.advisory_protocol();
         let proof = std::cell::Cell::new(Proof::Standard);
-        let exclusive_interface = matches!(&device, Device::Vendor(vendor) if vendor.uses_usbfs());
+        let exclusive_interface = matches!(&device, Device::Vendor(vendor) if vendor.uses_control_interface());
         let cancelled = Arc::new(AtomicBool::new(false));
         let proved = Arc::new(AtomicBool::new(false));
         let progress = Arc::clone(&proved);
@@ -783,9 +761,8 @@ impl Session {
         let worker = thread::Builder::new()
             .name("halljoy-hid".into())
             .spawn(move || {
-                #[cfg(windows)]
-                let _scheduling = crate::os::prioritize_input();
-                #[cfg(all(windows, feature = "desktop"))]
+                let _scheduling = host::prioritize_input();
+                #[cfg(feature = "desktop")]
                 observation.scheduling(_scheduling);
                 let stop = || {
                     STOP.load(Relaxed)
@@ -841,17 +818,18 @@ impl Session {
                 };
                 #[cfg(feature = "desktop")]
                 let _transport_scope = observation.monitor();
-                let run = device.drive(stop, on_k4, &proof, select_layout, on_map, priority, spark.as_deref(), observe_hero, |depths| {
+                let keychron_full = std::cell::Cell::new(None);
+                let run = device.drive(stop, on_k4, &keychron_full, &proof, select_layout, on_map, priority, spark.as_deref(), observe_hero, |depths| {
                     if !stop() {
                         let acquired = Instant::now();
-                        #[cfg(all(windows, feature = "desktop"))]
+                        #[cfg(feature = "desktop")]
                         let mut waited = Duration::ZERO;
                         let accepted = with_mixer(&output, |mixer| {
-                            #[cfg(all(windows, feature = "desktop"))]
+                            #[cfg(feature = "desktop")]
                             { waited = acquired.elapsed(); }
                             if stop() || !mixer.inputs.contains_key(&key) { return Ok(None); }
                             #[cfg(feature = "desktop")]
-                            if let Some(state) = &mut mixer.desktop {
+                            let layout_changed = if let Some(state) = &mut mixer.desktop {
                                 if !active && let Some(live) = &spark {
                                     live.store(mixer.profile.spark_polling.packed(), Relaxed);
                                     state.spark.insert(key.clone(), Arc::clone(live));
@@ -861,22 +839,27 @@ impl Session {
                                     let flags = halljoy_mapping::support_advisory::flags(
                                         protocol_id, observation.usb(), selected, proof.get(),
                                     );
-                                    if flags != 0 { state.advisories.insert(key.clone(), flags); }
-                                    else { state.advisories.remove(&key); }
+                                    if state.advisories.get(&key).copied().unwrap_or(0) != flags {
+                                        if flags != 0 { state.advisories.insert(key.clone(), flags); }
+                                        else { state.advisories.remove(&key); }
+                                        if active { state.invalidate(); }
+                                    }
                                 }
-                                if let Some(layout) = selected {
-                                    state.layouts.insert(key.clone(), layout);
+                                let update = pending.take();
+                                let changed = (selected.is_some() || update.is_some())
+                                    && state.commit_layout(&key, selected, update);
+                                if changed && active {
+                                    state.refresh_filters();
+                                    state.invalidate();
                                 }
-                                match pending.take() {
-                                    Some(Some(map)) => { state.assignments.insert(key.clone(), map); }
-                                    Some(None) => { state.assignments.remove(&key); }
-                                    None => {}
-                                }
-                            }
-                            mixer.acquired(&key, depths, acquired)
+                                changed
+                            } else { false };
+                            #[cfg(not(feature = "desktop"))]
+                            let layout_changed = false;
+                            mixer.acquired(&key, depths, acquired, layout_changed)
                         })?;
                         let Some(_id) = accepted else { return Ok(()) };
-                        #[cfg(all(windows, feature = "desktop"))]
+                        #[cfg(feature = "desktop")]
                         observation.timing(waited, acquired.elapsed());
                         if let Some(flag) = &observe_travel
                             && depths.iter().any(|&v| v > 0.0)
@@ -885,7 +868,7 @@ impl Session {
                             observe_travel = None;
                         }
                         #[cfg(feature = "desktop")]
-                        observation.sample(_id, hjo1.get());
+                        observation.sample_with_scale(_id, hjo1.get(), keychron_full.get());
                         if !active {
                             eprintln!("{protocol} analog active");
                             progress.store(true, Relaxed);
@@ -927,16 +910,14 @@ impl Session {
 struct InputFailure {
     since: Instant,
     message: String,
-    #[cfg(all(feature = "desktop", target_os = "linux"))]
-    permission: bool,
+    #[cfg(feature = "desktop")]
+    hint: Option<&'static str>,
 }
 
 impl InputFailure {
     #[cfg(feature = "desktop")]
     fn notice(&self) -> String {
-        #[cfg(target_os = "linux")]
-        if self.permission { return access::INPUT_DENIED.to_owned(); }
-        self.message.clone()
+        self.hint.map(str::to_owned).unwrap_or_else(|| self.message.clone())
     }
 }
 
@@ -1147,8 +1128,8 @@ fn supervise(
                 errors.insert(key, InputFailure {
                     since: Instant::now(),
                     message,
-                    #[cfg(all(feature = "desktop", target_os = "linux"))]
-                    permission: matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM)),
+                    #[cfg(feature = "desktop")]
+                    hint: host::access_notice(&error),
                 });
             }
         }
@@ -1239,7 +1220,7 @@ fn supervise(
 
 #[cfg(not(target_os = "android"))]
 pub fn run(source: Source, profile: GamepadProfile) -> io::Result<()> {
-    register_control_signals()?;
+    let _owner = ServiceOwner::acquire()?;
     let native = source.onboard();
     let count = if native { 0 } else { profile.pad_count() };
     let pads = (0..count).map(|index| {
@@ -1287,6 +1268,8 @@ mod lifecycle;
 pub(crate) use lifecycle::Phase;
 #[cfg(feature = "desktop")]
 mod commands;
+#[cfg(feature = "desktop")]
+mod digital_preview;
 #[cfg(feature = "desktop")]
 mod communication;
 #[cfg(feature = "desktop")]

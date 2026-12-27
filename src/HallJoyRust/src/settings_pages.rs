@@ -31,6 +31,17 @@ pub struct GlobalMetrics {
 pub const TRAY: u32 = 1;
 pub const LOGGING: u32 = 2;
 pub const RESET: u32 = 4;
+pub const DEVICE_ACCESS: u32 = 8;
+
+// Optional session services consume a row without changing the existing C layout.
+impl Global {
+    pub fn access_button(&self, m: &GlobalMetrics) -> Option<Rect> {
+        if m.flags & DEVICE_ACCESS == 0 { return None; }
+        let y = self.start.bottom + scale(m.dpi, 6);
+        Some(Rect::new(0, y, m.width.max(1), y + scale(m.dpi, 28)))
+    }
+}
+
 #[repr(C)]
 #[derive(Default, Debug)]
 pub struct Global {
@@ -167,6 +178,7 @@ pub extern "C" fn halljoy_global_layout_v1(m: &GlobalMetrics, out: &mut Global) 
     }
     out.start = check(y, m.start_text);
     y = out.start.bottom + p(6);
+    if let Some(button) = out.access_button(m) { y = button.bottom + p(6); }
     if m.flags & TRAY != 0 {
         out.close = row(y, 28);
         y += p(34);
@@ -485,6 +497,25 @@ pub extern "C" fn halljoy_settings_language_v1(current: u32, requested: u32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn permission_row_leaves_existing_layout_unchanged_unless_requested() {
+        for dpi in [96, 120, 144, 192, 240] {
+            for flags in [LOGGING | RESET, LOGGING | RESET | TRAY] {
+                let mut m = GlobalMetrics { width: scale(dpi, 220), dpi, flags, ..Default::default() };
+                let (mut original, mut with) = (Global::default(), Global::default());
+                halljoy_global_layout_v1(&m, &mut original);
+                assert!(original.access_button(&m).is_none());
+                m.flags |= DEVICE_ACCESS;
+                halljoy_global_layout_v1(&m, &mut with);
+                let access = with.access_button(&m).unwrap();
+                assert_eq!(original.start.bottom, with.start.bottom);
+                assert!(access.top > with.start.bottom);
+                assert!(access.bottom < if flags & TRAY != 0 { with.close.top } else { with.logging.top });
+                assert_eq!(with.height - original.height, scale(dpi, 28) + scale(dpi, 6));
+            }
+        }
+    }
+
     #[test]
     fn narrow_translated_global() {
         for dpi in [96, 120, 144, 192, 240] {

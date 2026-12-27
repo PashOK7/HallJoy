@@ -203,3 +203,24 @@ pub fn qr_cells(tile: Rect) -> impl Iterator<Item = Rect> {
         })
     })
 }
+
+/// Whether the close button is available, and if not, how long until it is.
+pub fn close_state(elapsed: std::time::Duration, dismissible: bool)
+    -> (bool, Option<std::time::Duration>) {
+    if !dismissible { return (false, None); }
+    let delay = std::time::Duration::from_secs(crate::support_advisory::DISMISS_DELAY_SECS);
+    let left = delay.saturating_sub(elapsed);
+    (left.is_zero(), (!left.is_zero()).then_some(left))
+}
+
+#[test]
+fn close_button_appears_after_a_minute_and_never_on_warnings() {
+    use crate::support_advisory::{KeyboardBusy, dismissible};
+    let ms = std::time::Duration::from_millis;
+    assert_eq!(close_state(ms(59_999), dismissible(0, false, false)), (false, Some(ms(1))));
+    for elapsed in [60_000, 60_001, 75_000] {
+        assert_eq!(close_state(ms(elapsed), dismissible(0, false, false)), (true, None));
+        assert_eq!(close_state(ms(elapsed), dismissible(KeyboardBusy, true, false)), (false, None));
+        assert_eq!(close_state(ms(elapsed), dismissible(0, false, true)), (false, None));
+    }
+}

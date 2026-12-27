@@ -10,7 +10,8 @@ pub const MAX_POSITION: i32 = 4000;
 /// interactive minimum for conventional keys.
 pub const COMPACT_MIN: i32 = 8;
 pub fn resize_minimum(size:i32)->i32{
-    if size < 18 {COMPACT_MIN} else {18}
+    // Accept existing narrow parts without letting a resize collapse them.
+    size.clamp(COMPACT_MIN, 18)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -185,6 +186,11 @@ fn compact_switch_movement_preserves_factory_width(){
         let g=Geometry{rect:[4,49,w,h],row:1,notch:[0,0]};
         assert_eq!(g.nudge(1,2,0,false).rect,[6,95,w,h]);
         assert_eq!(g.drag([15,10],0,EXACT|BYPASS,1.,&[]).rect,[15,10,w,h]);
+    }
+    for initial in COMPACT_MIN..=40 {
+        let g = Geometry { rect: [4,49,initial,40], row: 1, notch: [0,0] };
+        assert_eq!(g.nudge(0,0,-100,true).rect[2], initial.min(18));
+        assert_eq!(g.nudge(0,0,1,true).rect[2], initial + 1);
     }
     assert_eq!(resize_minimum(40),18);
 }

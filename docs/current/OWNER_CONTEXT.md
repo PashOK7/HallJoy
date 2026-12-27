@@ -144,7 +144,7 @@ Wired ANSI 1.19.7. Обратный отклик после кривой; Roblox
 Рабочий порядок: [AGENT_WORKFLOW](../development/AGENT_WORKFLOW.md).
 
 [R98 HE](ATTACK_SHARK_R98HE_2026-12-05.md): 3743 USB ANSI Supported.
-[5075 V3 HE](AKKO_5075_V3_HE_2026-12-05.md): 2807 USB ANSI Experimental.
+[ATK RS8 Air](ATK_RS8_AIR_2026-12-26.md) USB 373B:12A0 ANSI Supported.
 
 [R82 HE](ATTACK_SHARK_R82HE_LOG27_2026-10-31.md): Experimental, discovery rev2, ретест pending. [Redragon](REDRAGON_TESTER_FEEDBACK_2026-10-31.md): K552-M ISO/K686BG-RGB Supported, Sheet/build PASS.
 
@@ -165,7 +165,7 @@ board 2466 ждёт проверки.
 автовыбор после board+live proof, общий пункт меню и legacy names сохранены.
 Физические каналы сохраняются при remap. V1 Supported, V2 Experimental.
 
-2026-11-16 [NJ98 RF rev8](KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md): late pages applied; vendor10ms command handoff restored. RF retest pending; USB confirmed.
+2026-12-26 [NJ98 RF](KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md) USB подтверждён, RF Experimental. Rust повторяет E5 после 8F, нужен тест.
 
 [IPI Flash 75 PRO / Gemini Seven-Star](IPI_FLASH75PRO_TESTER_FEEDBACK_2026-11-03.md):
 Supported USB 1CA6:1A10, board 001A0010, 82-key ANSI auto-layout.
@@ -175,7 +175,7 @@ trial replaces lossy events. Tester confirmed operation 11-15. ANSI auto-layout
 and no manual calibration. Depth scale remains provisional; Main!C61 yellow.
 
 [Akko 5087 V3 HE](AKKO_5087_V3_HE_2026-11-13.md): Experimental, exact 3131/3151:5029, read-only E5/FE, ANSI auto. Image replay PASS, hardware pending. C35 yellow.
-[Akko 5075 V5 HE](AKKO_5075_V5_HE_2026-11-24.md): USB HE-B board 3951 Supported. Boards 3779, 3964 and 4060 Experimental.
+[5075 V5](AKKO_5075_V5_HE_2026-11-24.md) USB HE-B 3951, TMR 3800 Supported. HE 3779/3964/4060 Experimental.
 2026-11-16 [F75 HE](AULA_F75_HE_2026-11-13.md): red; stock trials off, research retained.
 [Akko MOD007 V5 HE](AKKO_MOD007_V5_HE_2026-11-16.md): log63 analog confirmed; E5 fix/retest pending; yellow.
 2026-11-14 [BOOM68-USB](BOOM68_USB_2026-11-14.md): Supported USB stock1.10 ANSI.
@@ -208,13 +208,13 @@ mode and restore only owned changes. Yellow, tester log pending.
 
 [Magcore 87](EPOMAKER_MAGCORE_87_2026-12-09.md): USB ANSI Supported.
 
-[5075 V3](AKKO_5075_V3_HE_2026-12-05.md) 2807 USB Supported, RF trial.
+[5075 V3 HE](AKKO_5075_V3_HE_2026-12-05.md) 2807 USB ANSI Supported, RF trial.
 [FUN60 Pro](FUN60_PRO_2304_2026-10-07.md) USB Supported, RF trial 3151:5026 + 2785 ANSI.
 ALU87B Gamma + HATOR Skyfall 80 MAG Ultra 8K ANSI USB Supported.
-[Otiim](REDRAGON_OTIIM_K729_2026-12-14.md) USB Supported, ANSI tested. [HS65](EVOFOX_RONIN_HS65_3934_2026-12-16.md) USB Experimental.
+[Otiim](REDRAGON_OTIIM_K729_2026-12-14.md) USB Supported, ANSI tested. Auto, byte 7 mask 08 only. [HS65](EVOFOX_RONIN_HS65_3934_2026-12-16.md) USB Experimental.
 2026-12-14 Fire Phoenix BK-X68 USB No firmware, [ATK RS6 V2](ATK_RS6_V2_2026-12-12.md) USB ANSI Supported, [TK75 TMR](GAMAKAY_2026-10-23.md) 4226 ANSI USB + 2.4 GHz Supported.
 
 [IPI Cloud98](IPI_CLOUD98_2026-12-17.md) USB ANSI Supported.
 
-Redragon USB [K556RGB-M](REDRAGON_K556RGB_M_2026-12-22.md) ABNT2 Supported, [K617 HE](REDRAGON_K617_HE_2026-12-22.md) ANSI/ISO/ABNT2 Experimental.
+Redragon USB [K556RGB-M](REDRAGON_K556RGB_M_2026-12-22.md) ABNT2 Supported, [K617 HE](REDRAGON_K617_HE_2026-12-22.md) ANSI/ISO/ABNT2 Supported.
 [Frame 83 Grim/Fable](DARK_PROJECT_FRAME83_2026-12-22.md) USB 1.19/1.21 red.

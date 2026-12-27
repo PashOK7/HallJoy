@@ -85,7 +85,9 @@ def archive(args, path: Path, model: str) -> None:
             stream.write(data)
             stream.write(b"\0" * (-stream.tell() % 4))
 
-        for folder in "bin etc lib dev sys proc tmp qa qa/glibc".split():
+        # Some kernels default the initial RAM disk root to 0777. Use
+        # normal system directory permissions on the guest root as well.
+        for folder in ". bin etc lib dev sys proc tmp qa qa/glibc".split():
             add(folder, mode=0o40755)
         init = Path(__file__).with_name("linux_device_guest.sh").read_text(encoding="utf-8")
         add("init", init.encode("utf-8"))
@@ -99,6 +101,8 @@ def archive(args, path: Path, model: str) -> None:
             # Optional guest-only copy of udevadm and its matching loader dependencies.
             # Nothing here executes the supplied binaries on the host.
             add("qa/udevadm", (args.udev_tools / "udevadm").read_bytes())
+            if args.access_helper:
+                add("qa/halljoy-access", args.access_helper.read_bytes())
             for lib in sorted(args.udev_tools.glob("lib*.so*")):
                 if lib.name in LIBS or not lib.is_file():
                     continue
@@ -169,6 +173,8 @@ def launch(args, path, model):
             markers.append("ACCESS_RECOVERY_CHECK=grants")
         if args.udev_tools:
             markers.append("UDEV_RULE_CHECK=PASS")
+        if args.access_helper:
+            markers.append("ACCESS_HELPER_CHECK=PASS")
     if (proc.returncode or not all(mark in output.splitlines() for mark in markers)
             or output.count("test result: ok. 1 passed") != expected):
         raise SystemExit(f"{model} kernel tests did not complete successfully")
@@ -189,6 +195,8 @@ def main():
     parser.add_argument("--model", choices=DEVICES, help="limit to one synthetic device")
     parser.add_argument("--udev-tools", type=Path,
                         help="optional directory containing udevadm and shared libraries for the K4 guest")
+    parser.add_argument("--access-helper", type=Path,
+                        help="exercise the packaged helper against the disposable K4 guest and systemd udevadm")
     parser.add_argument("--android-usb", action="store_true",
                         help="run the Android native transport test on the K4 fixture")
     parser.add_argument("--suspend-cycle", action="store_true",
@@ -196,6 +204,9 @@ def main():
     parser.add_argument("--input-timing", action="store_true",
                         help="report guest-side HID to evdev timing and verify a burst of 128 transitions")
     args = parser.parse_args()
+    if args.access_helper and (not args.udev_tools or args.model not in (None, "K4")
+                               or args.android_usb or args.suspend_cycle or args.input_timing):
+        parser.error("--access-helper needs --udev-tools and the Linux K4 fixture")
     if args.input_timing:
         if args.model not in (None, "CritHit") or args.android_usb:
             parser.error("--input-timing needs the CritHit guest")

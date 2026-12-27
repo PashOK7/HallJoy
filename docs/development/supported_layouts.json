@@ -34,6 +34,13 @@
   },
   {
    "brand": "Akko",
+   "model": "5075 V5 TMR",
+   "presets": [
+    "Akko 5075 V5 TMR ANSI"
+   ]
+  },
+  {
+   "brand": "Akko",
    "model": "MOD68 HE",
    "presets": [
     "Akko MOD68 HE ANSI"
@@ -58,6 +65,13 @@
    "model": "RS6 V2",
    "presets": [
     "ATK RS6 + RS6 Ultra + RS6 Air ANSI"
+   ]
+  },
+  {
+   "brand": "ATK",
+   "model": "RS8 Air",
+   "presets": [
+    "ATK RS8 Air ANSI"
    ]
   },
   {
@@ -678,6 +692,15 @@
    "model": "K556RGB-M",
    "presets": [
     "Redragon K556RGB-M ABNT2"
+   ]
+  },
+  {
+   "brand": "Redragon",
+   "model": "K617 HE",
+   "presets": [
+    "Redragon K617 HE ANSI",
+    "Redragon K617 HE ISO",
+    "Redragon K617 HE ABNT2"
    ]
   },
   {

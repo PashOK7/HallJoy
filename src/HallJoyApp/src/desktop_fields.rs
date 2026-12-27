@@ -56,7 +56,6 @@ pub(super) fn editor(
     );
     child.set_clip_rect(ui.clip_rect().intersect(inner));
     // Keep one layout for idle, focus, selection, caret and composition.
-    #[cfg(windows)]
     if focused && ui.is_enabled() {
         menu::protect_cut(ui, id, text);
     }

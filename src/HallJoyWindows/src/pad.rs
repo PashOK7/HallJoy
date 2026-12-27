@@ -17,7 +17,7 @@ const ATTACH:u32=1;
 const DETACH:u32=2;
 const UPDATE:u32=3;
 const READY:u32=u32::MAX;
-const MAGIC:u32=0x484a_0202;
+const MAGIC:u32=0x484a_0205;
 const STARTUP_MS:u32=4200;
 
 fn encode(frame:&Frame)->[u8;12]{
@@ -50,6 +50,9 @@ struct Delivery {
     late_queue: AtomicU32,
     late_driver: AtomicU32,
     skipped: AtomicU32,
+    input_us: AtomicU32,
+    timed: AtomicU32,
+    late_input: AtomicU32,
 }
 
 fn peak(counter: &AtomicU32, value: u32) {
@@ -84,14 +87,24 @@ struct Ring {
     version:AtomicU32,
     stop:AtomicU32,
     status:[AtomicU32;4],
+    attach_stage:[AtomicU32;4],
+    control_done:AtomicU32,
+    #[cfg(test)]
+    hold_control:AtomicU32,
+    #[cfg(test)]
+    delivered:[AtomicU32;4],
     write:AtomicU32,
     read:AtomicU32,
     delivery:Delivery,
-    slots:[[AtomicU32;5];SIZE],
+    slots:[[AtomicU32;6];SIZE],
 }
 
 impl Ring {
+    #[cfg(test)]
     fn push(&self,slot:usize,op:u32,report:[u8;12])->io::Result<u32>{
+        self.push_at(slot, op, report, None)
+    }
+    fn push_at(&self,slot:usize,op:u32,report:[u8;12],sample:Option<Instant>)->io::Result<u32>{
         if slot>=4 || self.stop.load(Acquire)!=0{return Err(io::ErrorKind::BrokenPipe.into());}
         let n=self.write.load(Relaxed);
         if n.wrapping_sub(self.read.load(Acquire))>=SIZE as u32{
@@ -104,7 +117,10 @@ impl Ring {
         for (cell,part) in row[1..].iter().zip(report.chunks_exact(4)){
             cell.store(u32::from_le_bytes(part.try_into().unwrap()),Relaxed);
         }
+        // Zero marks updates without a sensor clock (profile changes, reset, mouse).
+        let age = sample.map_or(0, |at| 1 + at.elapsed().as_micros().min(u32::MAX as u128 - 1) as u32);
         row[4].store(now_us(), Relaxed);
+        row[5].store(age, Relaxed);
         let next=n.wrapping_add(1);
         self.write.store(next,Release);
         Ok(next)
@@ -119,14 +135,21 @@ impl Ring {
         bytes
     }
 
-    fn consume(&self, deliver:impl FnMut(usize,u32,[u8;12])->io::Result<bool>,
-        ack:impl FnMut())->io::Result<()>{
-        self.consume_at(now_us, deliver, ack)
+    fn publish_status(&self, slot:usize, result:io::Result<bool>) {
+        let status=match result{
+            Ok(true)=>READY,
+            Ok(false)=>0,
+            Err(e)=>e.raw_os_error().unwrap_or(ERROR_GEN_FAILURE as i32).max(1) as u32,
+        };
+        self.status[slot].store(status,Release);
+    }
+
+    fn consume(&self, deliver:impl FnMut(usize,u32,[u8;12])->io::Result<bool>)->io::Result<()>{
+        self.consume_at(now_us, deliver)
     }
 
     fn consume_at(&self, clock: impl Fn() -> u32,
-        mut deliver:impl FnMut(usize,u32,[u8;12])->io::Result<bool>,
-        mut ack:impl FnMut())->io::Result<()>{
+        mut deliver:impl FnMut(usize,u32,[u8;12])->io::Result<bool>)->io::Result<()>{
         let mut n=self.read.load(Relaxed);
         let mut previous = None;
         loop{
@@ -149,10 +172,11 @@ impl Ring {
                 if age >= LATE_US {
                     d.late_queue.fetch_add(1, Relaxed);
                     // Scan only already published rows, never wait for another
-                    // sample. No producer slot is released until delivery.
+                    // sample. Stop at the first fresh update, even after a stall.
                     if let Some((last, before)) = &previous && *last == header {
                         let first = n;
                         while n.wrapping_add(1) != end {
+                            if start.wrapping_sub(self.slots[n as usize % SIZE][4].load(Relaxed)) < LATE_US { break; }
                             let next = n.wrapping_add(1);
                             if self.slots[next as usize % SIZE][0].load(Relaxed) != header { break; }
                             let after = self.report(next);
@@ -160,26 +184,40 @@ impl Ring {
                             report = after;
                             n = next;
                         }
-                        d.skipped.fetch_add(n.wrapping_sub(first), Relaxed);
+                        if n != first {
+                            d.skipped.fetch_add(n.wrapping_sub(first), Relaxed);
+                            // Return skipped capacity before calling the driver. Keep
+                            // the selected row reserved until it is acknowledged.
+                            self.read.store(n, Release);
+                        }
                     }
                 }
             }
             let result=deliver(slot,op,report);
             previous = if op == UPDATE {
-                let elapsed = clock().wrapping_sub(start);
+                let done = clock();
+                let elapsed = done.wrapping_sub(start);
+                let selected = &self.slots[n as usize % SIZE];
+                let age = selected[5].load(Relaxed);
+                if age != 0 && matches!(&result, Ok(true)) {
+                    let total = (age - 1).saturating_add(done.wrapping_sub(selected[4].load(Relaxed)));
+                    peak(&d.input_us, total);
+                    d.timed.fetch_add(1, Relaxed);
+                    if total >= LATE_US { d.late_input.fetch_add(1, Relaxed); }
+                }
                 peak(&d.driver_us, elapsed);
                 if elapsed >= LATE_US { d.late_driver.fetch_add(1, Relaxed); }
                 result.as_ref().is_ok_and(|ready| *ready).then_some((header, report))
             } else { None };
-            let status=match result{
-                Ok(true)=>READY,
-                Ok(false)=>0,
-                Err(e)=>e.raw_os_error().unwrap_or(ERROR_GEN_FAILURE as i32).max(1) as u32,
-            };
-            self.status[slot].store(status,Release);
+            if op==UPDATE {
+                self.publish_status(slot,result);
+            } else {
+                // A control row frees FIFO capacity once dispatched. Only
+                // the control worker can acknowledge actual driver completion.
+                result?;
+            }
             n=n.wrapping_add(1);
             self.read.store(n,Release);
-            if op!=UPDATE{ack();}
         }
     }
 }
@@ -267,20 +305,23 @@ impl Session {
         self.view.ring().stop.load(Acquire)==0 &&
             unsafe{WaitForSingleObject(self.process.as_raw_handle(),0)}==WAIT_TIMEOUT
     }
-    fn push(&self,slot:usize,op:u32,report:[u8;12])->io::Result<u32>{
+    fn push_at(&self,slot:usize,op:u32,report:[u8;12],sample:Option<Instant>)->io::Result<u32>{
         let _writer=self.submit.lock().map_err(|_|io::ErrorKind::Other)?;
-        let next=self.view.ring().push(slot,op,report)?;
+        let next=self.view.ring().push_at(slot,op,report,sample)?;
         if unsafe{SetEvent(self.pending.get())}==0{return Err(io::Error::last_os_error());}
         Ok(next)
     }
     fn transact(&self,slot:usize,op:u32)->io::Result<()>{
         let _control=self.control.lock().map_err(|_|io::ErrorKind::Other)?;
-        let goal=self.push(slot,op,[0;12])?;
+        // control serializes the four slots. An old signalled event cannot
+        // acknowledge a new operation, nor can the queue cursor advancing.
+        let ring=self.view.ring();
+        ring.control_done.store(0,Release);
+        self.push_at(slot,op,[0;12],None)?;
         let wait=[self.done.get(),self.process.as_raw_handle()];
         let deadline=Instant::now()+Duration::from_millis(if op==ATTACH{STARTUP_MS as u64}else{500});
-        let ring=self.view.ring();
         loop{
-            if ring.read.load(Acquire).wrapping_sub(goal)<(1<<31){
+            if ring.control_done.load(Acquire)!=0{
                 return match ring.status[slot].load(Acquire){
                     READY if op==ATTACH=>Ok(()),
                     0 if op==DETACH=>Ok(()),
@@ -312,37 +353,75 @@ static BUS:LazyLock<Mutex<Weak<Session>>>=LazyLock::new(||Mutex::new(Weak::new()
 
 #[cfg(feature="desktop")]
 pub(super) fn write_timing(out: &mut Vec<u8>, time: u128) {
+    if let Ok(last) = LAST_ATTACH.try_lock() {
+        for (index, attempt) in last.iter().enumerate() {
+            if let Some(attempt) = attempt { attempt.write(out, time, index); }
+        }
+    }
     let Some(bus) = BUS.try_lock().ok().and_then(|b| b.upgrade()) else { return; };
     let ring = bus.view.ring();
     let d = &ring.delivery;
     let flags = d.scheduling.load(Relaxed);
     let read = ring.read.load(Acquire);
     let pending = ring.write.load(Acquire).wrapping_sub(read).min(SIZE as u32);
-    writeln!(out, "uptime_ms={time} output.vigem priority={} high_qos={} pending={pending} peak_pending={} max_queue_us={} max_delivery_us={} late_queue={} late_delivery={} coalesced={} late_us={LATE_US}",
+    writeln!(out, "uptime_ms={time} output.vigem priority={} high_qos={} pending={pending} peak_pending={} max_queue_us={} max_delivery_us={} late_queue={} late_delivery={} coalesced={} late_us={LATE_US} sensor_updates={} max_sensor_to_driver_us={} late_sensor={}",
         flags & 1, (flags >> 1) & 1, d.peak_pending.load(Relaxed),
         d.queue_us.load(Relaxed), d.driver_us.load(Relaxed), d.late_queue.load(Relaxed),
-        d.late_driver.load(Relaxed), d.skipped.load(Relaxed)).unwrap();
+        d.late_driver.load(Relaxed), d.skipped.load(Relaxed), d.timed.load(Relaxed),
+        d.input_us.load(Relaxed), d.late_input.load(Relaxed)).unwrap();
 }
+
+// Unlike the session, this bounded record survives a failed first attach.
+// No work is added to frame submission. Only the last attempt per pad is kept.
+#[derive(Clone, Copy)]
+struct AttachResult {
+    stage: u32,
+    error: Option<io::ErrorKind>,
+    code: i32,
+}
+impl AttachResult {
+    fn new(stage:u32, error:Option<&io::Error>) -> Self {
+        Self { stage, error:error.map(io::Error::kind), code:error.and_then(io::Error::raw_os_error).unwrap_or(0) }
+    }
+    #[cfg(feature="desktop")]
+    fn write(self, out:&mut Vec<u8>, time:u128, index:usize) {
+        writeln!(out,"uptime_ms={time} output.vigem_attach pad={} stage={} success={} error={} kind={:?}",
+            index+1, vigem::stage_name(self.stage), u8::from(self.error.is_none()), self.code, self.error).unwrap();
+    }
+}
+static LAST_ATTACH:Mutex<[Option<AttachResult>;4]>=Mutex::new([None;4]);
 
 pub struct Pad{session:Arc<Session>,slot:usize}
 impl Pad {
     pub fn new(slot:usize)->io::Result<Self>{
         if slot>=4{return Err(io::ErrorKind::InvalidInput.into());}
+        let mut stage=0;
+        let result=Self::open(slot,&mut stage);
+        if let Ok(mut last)=LAST_ATTACH.lock() {
+            last[slot]=Some(AttachResult::new(stage,result.as_ref().err()));
+        }
+        result
+    }
+    fn open(slot:usize,stage:&mut u32)->io::Result<Self>{
         let mut latest=BUS.lock().map_err(|_|io::ErrorKind::Other)?;
         let session=if let Some(current)=latest.upgrade().filter(|s|s.alive()){current}
         else{
             #[cfg(not(test))]
-            if !present(){return Err(io::ErrorKind::NotFound.into());}
+            if !present(){*stage=vigem::ENUMERATE;return Err(io::ErrorKind::NotFound.into());}
             let current=Arc::new(Session::start()?);
             *latest=Arc::downgrade(&current);
             current
         };
-        session.transact(slot,ATTACH)?;
+        let progress = &session.view.ring().attach_stage[slot];
+        progress.store(0,Release);
+        let result = session.transact(slot,ATTACH);
+        *stage = progress.load(Acquire);
+        result?;
         Ok(Self{session,slot})
     }
-    pub fn submit(&mut self,_previous:&Frame,frame:&Frame)->io::Result<()>{
+    pub fn submit_at(&mut self,frame:&Frame,sample:Option<Instant>)->io::Result<()>{
         if self.session.view.ring().status[self.slot].load(Acquire)!=READY{return Err(io::ErrorKind::NotConnected.into());}
-        self.session.push(self.slot,UPDATE,encode(frame))?;
+        self.session.push_at(self.slot,UPDATE,encode(frame),sample)?;
         Ok(())
     }
     #[cfg(feature="desktop")]
@@ -373,52 +452,196 @@ pub(crate) fn pad_child()->io::Result<()>{
     let view=View::open(&section)?;
     let ring=view.ring();
     if ring.version.load(Acquire)!=MAGIC{return Err(io::ErrorKind::InvalidData.into());}
+    // Plug and unplug can block on PnP. They must never serialize input
+    // for the pads already in use. The parent holds the control lock until
+    // the driver finishes, and cannot submit for a slot until ATTACH returns.
     #[cfg(not(test))]
-    let mut pads:[Option<vigem::Target>;4]=std::array::from_fn(|_|None);
+    type Target=vigem::Target;
     #[cfg(test)]
-    let mut attached=[false;4];
-    ring.delivery.scheduling.store(crate::os::prioritize_input(), Release);
-    while ring.stop.load(Acquire)==0{
-        if unsafe{WaitForSingleObject(pending.get(),INFINITE)}!=WAIT_OBJECT_0{return Err(io::Error::last_os_error());}
-        ring.consume(|index,op,frame|{
-            #[cfg(not(test))]
-            {
-                let pad=&mut pads[index];
-                match op{
-                    ATTACH if pad.is_none()=>*pad=Some(vigem::Target::new()?),
-                    DETACH=>*pad=None,
-                    UPDATE=>{
-                        if let Err(error)=pad.as_mut().ok_or(io::ErrorKind::NotConnected)?.send(frame){
-                            *pad=None;
-                            return Err(error);
-                        }
-                    }
-                    _=>return Err(io::ErrorKind::InvalidInput.into()),
-                }
-                Ok(pad.is_some())
-            }
-            #[cfg(test)]
-            {
-                match op{ATTACH=>attached[index]=true,DETACH=>attached[index]=false,
-                    UPDATE=>assert!(attached[index] && frame[0]==0x10),_=>unreachable!()}
-                Ok(attached[index])
-            }
-        },||{unsafe{SetEvent(done.get());}})?;
+    struct Target;
+    let pads:[Mutex<Option<Target>>;4]=std::array::from_fn(|_|Mutex::new(None));
+    enum Work {
+        Request(u32),
+        Retire(Target),
     }
-    Ok(())
+    // One serialized parent request plus at most one failed target per
+    // slot. Reattaching the slot goes through this same ordered queue.
+    let (control, jobs) = std::sync::mpsc::sync_channel::<(usize, Work)>(1 + pads.len());
+    ring.delivery.scheduling.store(crate::os::prioritize_input(), Release);
+    std::thread::scope(|scope| {
+        let slots=&pads;
+        let done=&done;
+        std::thread::Builder::new().name("halljoy-pad-control".into()).spawn_scoped(scope, move || {
+            for (index,job) in jobs {
+                let op = match job {
+                    Work::Request(op) => op,
+                    Work::Retire(_failed) => {
+                        // Only the destructor sends the final neutral/unplug.
+                        // Do not touch the status or signal a parent request.
+                        #[cfg(test)]
+                        hold_test_control(ring,index);
+                        continue;
+                    }
+                };
+                let result = (|| {
+                    let mut pad=slots[index].lock().map_err(|_|io::ErrorKind::Other)?;
+                    #[cfg(test)]
+                    hold_test_control(ring,index);
+                    match op {
+                        ATTACH if pad.is_none() => {
+                            #[cfg(not(test))]
+                            let target=vigem::Target::new(&ring.attach_stage[index])?;
+                            #[cfg(test)]
+                            let target=Target;
+                            *pad=Some(target);
+                        }
+                        DETACH=>*pad=None,
+                        _=>return Err(io::ErrorKind::InvalidInput.into()),
+                    }
+                    Ok(pad.is_some())
+                })();
+                ring.publish_status(index,result);
+                ring.control_done.store(1,Release);
+                unsafe{SetEvent(done.get());}
+            }
+        })?;
+        // Drop the sender before the scoped join, including on an error.
+        let control=control;
+        while ring.stop.load(Acquire)==0 {
+            if unsafe{WaitForSingleObject(pending.get(),INFINITE)}!=WAIT_OBJECT_0{return Err(io::Error::last_os_error());}
+            ring.consume(|index,op,frame|{
+                if op!=UPDATE {
+                    control.try_send((index,Work::Request(op))).map_err(|_|io::ErrorKind::BrokenPipe)?;
+                    return Ok(false);
+                }
+                // A slot cannot be attached/detached during its own update.
+                // Never wait on driver lifecycle work in the update path.
+                let mut pad=pads[index].try_lock().map_err(|_|io::ErrorKind::WouldBlock)?;
+                let target=pad.as_mut().ok_or(io::ErrorKind::NotConnected)?;
+                #[cfg(not(test))]
+                let result = target.send(frame);
+                #[cfg(test)]
+                let result = {
+                    let _=target;
+                    if frame[0] == 0xff {
+                        Err(io::Error::from_raw_os_error(ERROR_GEN_FAILURE as i32))
+                    } else {
+                        assert!(frame[0]==0x10 || frame==[0;12]);
+                        ring.delivered[index].fetch_add(1,Release);
+                        Ok(())
+                    }
+                };
+                if let Err(error) = result {
+                    let failed = pad.take().ok_or(io::ErrorKind::NotConnected)?;
+                    // Dropping here would run up to two more driver waits
+                    // in the delivery path for all four virtual gamepads.
+                    control.try_send((index, Work::Retire(failed)))
+                        .map_err(|_| io::ErrorKind::BrokenPipe)?;
+                    return Err(error);
+                }
+                Ok(true)
+            })?;
+        }
+        Ok(())
+    })
 }
+
+#[cfg(test)]
+fn hold_test_control(ring:&Ring,index:usize) {
+    if ring.hold_control.compare_exchange(index as u32+1, 100, Release, Relaxed).is_ok() {
+        let until = Instant::now()+Duration::from_secs(3);
+        while ring.hold_control.load(Acquire)==100 && Instant::now()<until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    fn wait_for(value:&AtomicU32, expected:u32) -> bool {
+        let until = Instant::now()+Duration::from_secs(1);
+        while Instant::now()<until && value.load(Acquire)!=expected {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        value.load(Acquire)==expected
+    }
+
+    #[test]
+    fn failed_pad_cleanup_cannot_hold_another_stick() -> io::Result<()> {
+        let session = Session::start()?;
+        let ring = session.view.ring();
+        session.transact(0, ATTACH)?;
+        session.transact(1, ATTACH)?;
+        let mut active = [0;12];
+        active[0] = 0x10;
+        session.push_at(0, UPDATE, active, None)?;
+        assert!(wait_for(&ring.delivered[0], 1));
+        ring.hold_control.store(2, Release);
+        session.push_at(1, UPDATE, [0xff;12], None)?;
+        assert!(wait_for(&ring.hold_control, 100));
+        session.push_at(0, UPDATE, [0;12], None)?;
+        let released = wait_for(&ring.delivered[0], 2);
+        let failed = ring.status[1].load(Acquire);
+        ring.hold_control.store(0, Release);
+        assert!(released, "neutral update waited for the other target destructor");
+        assert_eq!(failed, ERROR_GEN_FAILURE);
+        // Detach remains a barrier before the next attach of this same slot.
+        session.transact(1, DETACH)?;
+        session.transact(1, ATTACH)?;
+        session.push_at(1, UPDATE, active, None)?;
+        assert!(wait_for(&ring.delivered[1], 1));
+        session.transact(1, DETACH)?;
+        session.transact(0, DETACH)
+    }
+
+    #[test]
+    fn another_pad_waiting_on_the_driver_cannot_delay_a_release() -> io::Result<()> {
+        let session=Session::start()?;
+        let ring=session.view.ring();
+        session.transact(0,ATTACH)?;
+        for (i,op) in [ATTACH,DETACH].into_iter().enumerate() {
+            let mut active=[0u8;12];active[0]=0x10;
+            session.push_at(0,UPDATE,active,None)?;
+            let count=i as u32*2+1;
+            assert!(wait_for(&ring.delivered[0],count));
+            ring.hold_control.store(2,Release);
+            std::thread::scope(|scope| -> io::Result<()> {
+                let pending = scope.spawn(||session.transact(1,op));
+                assert!(wait_for(&ring.hold_control,100));
+                session.push_at(0,UPDATE,[0;12],None)?;
+                let released=wait_for(&ring.delivered[0],count+1);
+                let still_waiting=!pending.is_finished();
+                ring.hold_control.store(0,Release);
+                assert!(released,"release queued behind control {op}");
+                assert!(still_waiting,"control returned before driver completion");
+                pending.join().unwrap()
+            })?;
+        }
+        session.transact(0,DETACH)?;
+        Ok(())
+    }
+
     #[test]
     #[ignore="invoked by ipc_uses_one_child_for_four_pads"]
     fn child_process(){pad_child().unwrap();}
+    #[cfg(feature="desktop")]
+    #[test]
+    fn attach_error_record_is_independent_of_the_session() {
+        let error=io::Error::from_raw_os_error(87);
+        let mut out=Vec::new();
+        AttachResult::new(0,Some(&error)).write(&mut out,7442,0);
+        let line=String::from_utf8(out).unwrap();
+        assert!(line.contains("output.vigem_attach pad=1 stage=ipc success=0 error=87"));
+        assert!(!line.contains("serial"));
+    }
     #[test]
     fn ipc_uses_one_child_for_four_pads()->io::Result<()>{
         let mut pads=(0..4).map(Pad::new).collect::<io::Result<Vec<_>>>()?;
         for pad in &mut pads{
             let mut frame=Frame::default();frame.buttons=1<<7;
-            pad.submit(&Frame::default(),&frame)?;
+            pad.submit_at(&frame,Some(Instant::now()))?;
         }
         let session=pads[0].session.clone();
         assert!(pads.iter().all(|p|Arc::ptr_eq(&session,&p.session)));
@@ -430,7 +653,11 @@ mod tests{
         {
             let mut log = Vec::new();
             write_timing(&mut log, 17);
-            assert!(String::from_utf8(log).unwrap().contains(&format!("output.vigem priority={priority}")));
+            let log = String::from_utf8(log).unwrap();
+            assert!(log.contains(&format!("output.vigem priority={priority}")));
+            for index in 1..=4 {
+                assert!(log.contains(&format!("output.vigem_attach pad={index} stage=ipc success=1 error=0")));
+            }
         }
         assert!(session.view.ring().status.iter().all(|v|v.load(Acquire)==0));
         Ok(())
@@ -440,6 +667,35 @@ mod tests{
         let frame=Frame{buttons:1|4,axes:[i16::MIN,i16::MAX,-1,1],triggers:[0,255]};
         assert_eq!(encode(&frame),[0,0x50,0,255,0,128,255,127,255,255,1,0]);
     }
+    #[test]
+    fn stalled_queue_returns_capacity_and_retains_every_fresh_sample() {
+        for slot in 0..4 {
+            let q: Ring = unsafe { std::mem::zeroed() };
+            for i in 0..SIZE {
+                let frame = Frame { axes:[(i+1) as i16,0,0,0], ..Default::default() };
+                q.push(slot,UPDATE,encode(&frame)).unwrap();
+                let old = i < SIZE - 3;
+                q.slots[i][4].store(5u32.wrapping_sub(if old { LATE_US } else { 2 }), Relaxed);
+                q.slots[i][5].store(if old { 0 } else { 11 }, Relaxed);
+            }
+            let mut seen = Vec::new();
+            q.consume_at(|| 5, |id,_,f| {
+                assert_eq!(id,slot);
+                seen.push(i16::from_le_bytes([f[4],f[5]]));
+                if seen.len() == 2 {
+                    assert_eq!(q.read.load(Acquire), SIZE as u32 - 3);
+                    q.push(slot,UPDATE,[0;12]).unwrap();
+                    q.push(slot,UPDATE,[0;12]).unwrap();
+                }
+                Ok(true)
+            }).unwrap();
+            let last = SIZE as i16;
+            assert_eq!(seen, [1,last-2,last-1,last,0,0]);
+            assert_eq!(q.delivery.timed.load(Relaxed), 3);
+            assert_eq!(q.delivery.input_us.load(Relaxed), 12);
+        }
+    }
+
     #[test]
     fn delayed_stick_preserves_extrema_releases_and_short_taps() {
         let q: Ring = unsafe { std::mem::zeroed() };
@@ -456,7 +712,7 @@ mod tests{
             q.consume_at(|| 3, |_,_,f| {
                 seen.push(i16::from_le_bytes([f[4],f[5]]));
                 Ok(true)
-            }, || panic!()).unwrap();
+            }).unwrap();
             if age < LATE_US { assert_eq!(seen, input); }
             else { assert_eq!(seen, [1,300,0,-1,-100,0,500,0]); }
             assert_eq!(q.delivery.queue_us.load(Relaxed), age);
@@ -475,17 +731,18 @@ mod tests{
             q.slots[i][4].store(0, Relaxed);
         }
         let mut seen = Vec::new();
-        let mut acks = 0;
+        let mut dispatched = 0;
         let time = std::cell::Cell::new(0u32);
         q.consume_at(|| time.get(), |slot,op,f| {
+            if op!=UPDATE { dispatched+=1; }
             seen.push((slot,op,f[2]));
             if seen.len() == 1 { time.set(32_000); }
             Ok(true)
-        }, || acks += 1).unwrap();
+        }).unwrap();
         let mut expected = rows.to_vec();
         expected.remove(1);
         assert_eq!(seen, expected);
-        assert_eq!(acks, 2);
+        assert_eq!(dispatched, 2);
         assert_eq!(q.delivery.driver_us.load(Relaxed), 32_000);
         assert_eq!(q.delivery.late_driver.load(Relaxed), 1);
         assert_eq!(q.delivery.peak_pending.load(Relaxed), rows.len() as u32);
@@ -508,7 +765,7 @@ mod tests{
         q.write.store(u32::MAX-1,Relaxed);q.read.store(u32::MAX-1,Relaxed);
         for n in 0..SIZE{q.push(0,UPDATE,[n as u8;12]).unwrap();}
         let mut seen=0;
-        q.consume(|_,_,frame|{assert_eq!(frame,[seen as u8;12]);seen+=1;Ok(true)},||{}).unwrap();
+        q.consume(|_,_,frame|{assert_eq!(frame,[seen as u8;12]);seen+=1;Ok(true)}).unwrap();
         assert_eq!(seen,SIZE);
         for n in 0..SIZE{q.push(0,UPDATE,[n as u8;12]).unwrap();}
         assert_eq!(q.push(0,UPDATE,[0;12]).unwrap_err().kind(),io::ErrorKind::WouldBlock);

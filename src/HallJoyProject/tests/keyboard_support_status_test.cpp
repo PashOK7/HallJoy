@@ -297,7 +297,11 @@ int main()
     // User-confirmed K686 HE and K552-M retain their exact profiles without a testing notice.
     for(auto token:{0xBB4DA08AE1DC0AE0ull,0x500507220128AACFull,0x76353BB82B7776D5ull})assert(NativeNotice(7,token,true)==0);
     for(auto token:{0xD988B92AA4840F4Full,0x6E32689D201FB707ull,0x95F1F656F9C94774ull})assert(NativeNotice(7,token,true)==0);
-    for(auto token:{0x4B36313700000001ull,0x4B36313700000002ull})assert(NativeNotice(7,token,true)==Redragon);
+    for(auto token:{0x4B36313700000001ull,0x4B36313700000002ull,0x4B36313700000003ull}){
+        assert(NativeNotice(7,token,true,0xC365)==0);
+        assert(NativeNotice(7,token,true)==Redragon);
+    }
+    assert(NativeNotice(7,0xF3B7ECFB2D628746ull,true,0xC365)==Redragon);
     assert(NativeNotice(7,0x2479523793C06E66ull,true)==0);
     assert(NativeNotice(6,0x57494E363850524Full,false)==0);
     assert(NativeNotice(6,0x57494E363850524Full,true)==AulaRm);

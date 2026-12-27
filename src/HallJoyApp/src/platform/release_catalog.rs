@@ -60,7 +60,7 @@ pub(crate) fn full()->io::Result<()>{
         (0x0416,0x7372,"Witmod"),(0x0c45,0x80a2,"Mini60"),
         (0x0c45,0x8032,"Mini60"),(0x0c45,0x80a1,"Mini60"),
         (0x28e9,0x3265,"Mad68Dual"),(0x373b,0x1109,"Mad68ProR"),
-        (0x373b,0x1330,"Hex"),(0x352d,0x2387,"DrunkDeer"),
+        (0x373b,0x1330,"Hex"),(0x373b,0x12a0,"Hex"),(0x352d,0x2387,"DrunkDeer"),
         (0x046d,0xc364,"LogitechRapid"),(0x0416,0x0114,"MelGeek"),
         (0x3837,0x300d,"MHub"),(0x3837,0x3003,"MHub"),(0x373b,0x106d,"Nano68"),
         (0x3837,0x302d,"Gt75"),(0x3837,0x3007,"Ace68Gt"),(0x41e4,0x2101,"Ace60"),
@@ -94,6 +94,50 @@ pub(crate) fn full()->io::Result<()>{
     let stock = crate::layouts::Catalog {
         items: crate::layouts::Catalog::stock().collect(), warnings: Vec::new(),
     };
+    let mut rs8_desc = [0x06,0x60,0xff,9,0x61,0xa1,1,9,0x62,0x15,0,0x26,0xff,0,
+        0x96,0x80,1,0x75,8,0x81,2,9,0x63,0x15,0,0x26,0xff,0,0x96,0x80,1,0x75,8,0x91,2,0xc0];
+    let rs8 = vendor::rs8_layout(&rs8_desc);
+    require(rs8 == Some("ATK RS8 Air ANSI")
+        && rs8 == halljoy_mapping::verified_layout::find("hex80","ATK-RS8AIR")
+        && rs8.and_then(|name| stock.index(name)).is_some_and(|i| {
+            let item = &stock.items[i];
+            item.keys.len() == 87 && item.keys.iter().map(|k| k.hid)
+                .eq(vendor_hid::RS8_KEYS.into_iter().filter(|&k| k != 0))
+                && item.keys.iter().any(|k| k.hid == 101 && k.label == "Menu")
+        })
+        && advisory::flags(2, vendor_hid::RS8_USB, rs8, advisory::Proof::Standard) == 0
+        && advisory::flags(2, (0x373b, 0x12a1), rs8, advisory::Proof::Standard)
+            == advisory::AtkHex80Family, "RS8 Air verified USB layout and exact notice scope")?;
+    for index in [4,15,29] {
+        rs8_desc[index] ^= 1;
+        require(vendor::rs8_layout(&rs8_desc).is_none(),"RS8 foreign descriptor")?;
+        rs8_desc[index] ^= 1;
+    }
+    let tac = halljoy_mapping::rongyuan::wired_profile(2782, 0x3151, 0x502d)
+        .ok_or_else(|| io::Error::other("Missing TAC75 HE RongYuan"))?;
+    require(tac.layout == Some("Akko TAC75 HE RongYuan ANSI")
+        && tac.layout == halljoy_mapping::verified_layout::find("rongyuan-stream", "RY1B-2782")
+        && tac.layout.and_then(|name| stock.index(name)).is_some_and(|i| {
+            let item = &stock.items[i];
+            item.keys.len() == 83 && item.keys.iter().all(|k|
+                k.hid != 0 && tac.keys.iter().filter(|&&key| key == k.hid).count() == 1)
+        })
+        && advisory::flags(22, (0x3151, 0x502d), tac.layout, advisory::Proof::Stream(2782))
+            == advisory::RongYuanStream, "TAC75 HE RongYuan wired layout and notice")?;
+    let tmr = halljoy_mapping::rongyuan::wired_profile(3800, 0x38ee, 1)
+        .ok_or_else(|| io::Error::other("Missing Akko 5075 V5 TMR"))?;
+    require(tmr.layout == Some("Akko 5075 V5 TMR ANSI")
+        && tmr.layout == halljoy_mapping::verified_layout::find("rongyuan-stream", "RY1B-3800")
+        && tmr.layout.and_then(|name| stock.index(name)).is_some_and(|i| {
+            let item = &stock.items[i];
+            item.label.contains("5075 V5 TMR") && item.keys.len() == 83
+                && tmr.keys.iter().filter(|&&key| key != 0).all(|key|
+                    item.keys.iter().any(|k| k.hid == *key))
+        })
+        && advisory::flags(22, (0x38ee, 1), tmr.layout, advisory::Proof::Stream(3800))
+            == 0
+        && advisory::flags(22, (0x38ee, 1), tmr.layout, advisory::Proof::Stream(3779))
+            == advisory::RongYuanStream, "Akko 5075 V5 TMR wired layout and scoped confirmation")?;
     require(stock.index("MonsGeek FUN60 Pro ANSI").is_some_and(|i| {
         let layout = &stock.items[i];
         layout.name == "MonsGeek FUN60 Pro + FUN60 Ultra TMR ANSI" && layout.keys.len() == 61

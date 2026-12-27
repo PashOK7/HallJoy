@@ -12,7 +12,7 @@ release body). Each check runs once:
      local-only files stay out), keeping main's line-ending style for modified files;
   4. private-data scan of added lines and check_publication_inputs.py in the clone;
   5. native suite once (test cache is valid), build_release.ps1 once, package_release.ps1;
-  6. --publish: commit, tag, push, GitHub release with four assets, server-side SHA-256
+  6. --publish: commit, tag, push, GitHub release with reviewed assets, server-side SHA-256
      check, publication record committed with [skip ci]. CI on GitHub (Windows) is the
      clean-checkout run, so the suite is not repeated locally in the clone.
 Nothing is pushed without --publish. Commits carry no attribution trailers.
@@ -28,6 +28,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+if __package__:
+    from . import linux_artifacts
+    from .package_common import publish as write_asset
+else:
+    import linux_artifacts
+    from package_common import publish as write_asset
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = 'PashOK7/HallJoy'
@@ -280,7 +287,32 @@ def publication_context(original, version, today, record_name, exe):
     return result
 
 
-def publish(clone, version, title, package, exe, transfer_counts):
+def linux_directory(version, requested):
+    if requested is not None:
+        return requested
+    major, minor = map(int, version.split('.')[:2])
+    return ROOT / 'build/packages' if (major, minor) >= (1, 8) else None
+
+
+def release_files(package, linux):
+    assets = [package / name for name in ASSETS]
+    if not linux:
+        return assets
+    # Keep the Windows portable archive and its own checksum unchanged.
+    # Publish one combined list alongside the individual downloadable assets.
+    assets = [p for p in assets if p.name != 'SHA256SUMS.txt'] + list(linux)
+    checksums = []
+    for path in assets:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if path in linux and digest != linux[path]:
+            raise SystemExit(f'Package changed during preparation: {path.name}')
+        checksums.append(f'{digest}  {path.name}\n')
+    output = package.parent / 'multiplatform/SHA256SUMS.txt'
+    assets.append(write_asset(output, ''.join(checksums).encode('ascii')))
+    return assets
+
+
+def publish(clone, version, title, files, exe, transfer_counts):
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date().isoformat()
     record = ROOT / f'docs/current/RELEASE_{version}_PUBLICATION_{today}.md'
     if record.exists():
@@ -298,11 +330,12 @@ def publish(clone, version, title, package, exe, transfer_counts):
     git(clone, 'push', '-q', 'origin', f'v{version}')
     notes = ROOT / f'docs/releases/RELEASE_NOTES_v{version}.md'
     run('gh', 'release', 'create', f'v{version}', '--repo', REPO, '--title', title,
-        '--notes-file', notes, '--latest', *[package / a for a in ASSETS])
+        '--notes-file', notes, '--latest', *files)
     remote = json.loads(run('gh', 'api', f'repos/{REPO}/releases/tags/v{version}', capture=True))
     digests = {a['name']: a.get('digest', '') for a in remote['assets']}
-    for name in ASSETS:
-        local = 'sha256:' + hashlib.sha256((package / name).read_bytes()).hexdigest()
+    for file in files:
+        name = file.name
+        local = 'sha256:' + hashlib.sha256(file.read_bytes()).hexdigest()
         if digests.get(name) != local:
             raise SystemExit(f'Uploaded {name} differs from the package ({digests.get(name)} != {local})')
     record_data = f'''# HallJoy {version} publication — {today}
@@ -313,7 +346,7 @@ Title: {title}. Published with `tools/release.py`.
 - Transfer: {transfer_counts[0]} files written, {transfer_counts[1]} normalised to main's line endings;
   denied, local and local-only paths skipped. Private-data scan and check_publication_inputs: PASS.
 - Native suite and build_release.ps1: PASS. Workspace = clone for every tracked file.
-- EXE SHA-256 `{exe}`, version {full_version(version)}. Server-side SHA-256 of {", ".join(ASSETS)} equals the package.
+- EXE SHA-256 `{exe}`, version {full_version(version)}. Server-side SHA-256 of {", ".join(file.name for file in files)} equals the package.
 - Clean-checkout tests: GitHub CI (Windows and Linux) on {commit}.
 '''.encode('utf8')
     if record.exists() or context.read_bytes() != context_before:
@@ -345,7 +378,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('version')
     parser.add_argument('title')
-    parser.add_argument('--publish', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--publish', action='store_true')
+    mode.add_argument('--prepare-linux', action='store_true',
+                      help='Prepare the version for Linux builds and stop before cloning or publishing')
+    parser.add_argument('--linux-packages', type=Path, help='Directory with both Linux release sets (default from 1.8 onwards: build/packages)')
     parser.add_argument('--expected-exe-sha256', help='Require this exact reviewed Windows binary before publishing')
     args = parser.parse_args()
     if not re.fullmatch(r'\d+\.\d+\.\d+(\.[1-9]\d*)?', args.version):
@@ -354,6 +391,15 @@ def main():
     if not notes.is_file():
         raise SystemExit(f'Write {notes.relative_to(ROOT)} first (public patch notes).')
     bump_version(args.version)
+    directory = linux_directory(args.version, args.linux_packages)
+    if args.prepare_linux:
+        print(f'Version {full_version(args.version)} ready for Linux. Build both architectures before publishing.')
+        return 0
+    if directory is not None:
+        try:
+            linux_artifacts.verify(directory)
+        except (ValueError, OSError) as exc:
+            raise SystemExit(f'Build both Linux release sets from these sources first: {exc}') from exc
     clone, head = fresh_clone(args.version)
     written, normalized = transfer(clone)
     scan_private(clone)
@@ -362,12 +408,17 @@ def main():
     package, exe = build_and_package(args.version)
     if args.expected_exe_sha256 and exe != args.expected_exe_sha256.lower():
         raise SystemExit(f'Packaged EXE differs from the reviewed build ({exe}). Nothing pushed.')
+    linux = {}
+    if directory is not None:
+        windows = ROOT / 'build/obj/HallJoyWindows/x86_64-pc-windows-msvc/release/HallJoy.d'
+        linux = linux_artifacts.verify(directory, windows=windows)
+    files = release_files(package, linux)
     same_as_clone(clone)  # the build must not have changed a published file
     print(f'READY {args.version}: {len(written)} files, EXE {exe}, clone {clone.relative_to(ROOT)}')
     if not args.publish:
         print('Not published (no --publish). Review `git -C <clone> diff --cached --stat`, then rerun with --publish.')
         return 0
-    commit = publish(clone, args.version, args.title, package, exe, (len(written), len(normalized)))
+    commit = publish(clone, args.version, args.title, files, exe, (len(written), len(normalized)))
     print(f'PUBLISHED {args.version}: commit {commit}, EXE {exe}')
     return 0
 

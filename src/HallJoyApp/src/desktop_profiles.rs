@@ -1,9 +1,9 @@
 #[path = "desktop_shortcuts.rs"]
 pub(super) mod shortcuts;
-#[cfg(windows)]
+#[cfg(not(target_os = "android"))]
 #[path = "desktop_dialogs.rs"]
 mod dialogs;
-#[cfg(windows)]
+#[cfg(not(target_os = "android"))]
 pub(super) use dialogs::FileDialog;
 #[cfg(not(target_os = "android"))]
 use super::focus_host::{Watch, Window};
@@ -59,10 +59,11 @@ impl Rules {
     }
 
     fn add(&mut self, rule: Rule) -> io::Result<()> {
-        if !rule.valid() || self.games.len() >= profile_catalog::MAX_RULES {
-            return Err(invalid(tr(
-                "Choose the game's executable (not its launcher)",
-            )));
+        if !rule.valid() {
+            return Err(invalid(tr("This game rule is not valid.")));
+        }
+        if self.games.len() >= profile_catalog::MAX_RULES {
+            return Err(invalid(tr("Too many game assignments.")));
         }
         if let Some(other) = self.games.iter().find(|g| g.same_target(&rule)) {
             let message = tr("{0} is already assigned to “{1}”. Remove it there first.")
@@ -114,21 +115,15 @@ impl Rules {
 
     #[cfg(not(target_os = "android"))]
     fn choice(&self, state: &mut Tracker, focus: &Window, exited: u32) -> Option<String> {
-        if exited != 0 && state.tracked() == exited && focus.pid == 0 {
+        let own = focus.pid == std::process::id();
+        if exited != 0 && state.tracked() == exited && !own && (focus.pid == 0 || focus.path.is_empty()) {
             *state = Tracker::default();
             return Some("Default".into());
         }
-        let matched = best_match(
-            &focus.path,
-            &focus.title,
-            self.games
-                .iter()
-                .map(|r| (r.exe.as_str(), r.title.as_str())),
-        );
-        match state.update(
-            focus.pid,
-            focus.pid == std::process::id(),
-            matched,
+        match state.update_window(
+            focus,
+            own,
+            self.games.iter().map(|r| (r.exe.as_str(), r.title.as_str())),
             !self.follow,
             exited,
         ) {
@@ -215,13 +210,27 @@ impl Automatic {
         }
         store::write(&path, &bytes, self.original.is_some())?;
         self.original = Some(bytes);
+        let mode_changed = self.rules.enabled != rules.enabled;
+        let targets_changed = self.rules.games != rules.games || self.rules.follow != rules.follow;
         self.undo = Some(std::mem::replace(&mut self.rules, rules));
-        self.reset();
+        // Notification and shortcut edits do not change the game or end Auto edit.
+        if mode_changed {
+            self.reset();
+        } else if targets_changed {
+            if !self.tracker.editing() {
+                self.tracker = Tracker::default();
+            }
+            self.reset_watch();
+        }
         Ok(())
     }
 
     fn reset(&mut self) {
         self.tracker = Tracker::default();
+        self.reset_watch();
+    }
+
+    fn reset_watch(&mut self) {
         #[cfg(not(target_os = "android"))]
         {
             self.watch = None;
@@ -237,18 +246,29 @@ impl Automatic {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
-    pub fn label(&self) -> &'static str {
-        if !self.rules.enabled || self.unavailable {
-            tr("Auto off")
-        } else if self.tracker.editing() {
-            tr("Auto edit")
-        } else {
-            tr("Auto")
+    fn manual_shortcut(&mut self) {
+        #[cfg(not(target_os = "android"))]
+        if self.rules.enabled {
+            if self.focus.pid == std::process::id() {
+                self.manual();
+            } else {
+                self.tracker.manual_selection_at(&self.focus);
+            }
         }
     }
 
-    fn description(&self) -> &'static str {
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn badge(&self, compact: bool) -> (&'static str, Color32) {
+        if !self.rules.enabled || self.unavailable {
+            (tr(if compact { "Off" } else { "Auto off" }), Color32::from_gray(170))
+        } else if self.tracker.editing() {
+            (tr(if compact { "Auto" } else { "Auto edit" }), Color32::from_rgb(214, 150, 62))
+        } else {
+            (tr("Auto"), ACCENT)
+        }
+    }
+
+    pub(super) fn description(&self) -> &'static str {
         tr(if cfg!(target_os = "android") || !self.rules.enabled || self.unavailable {
             "Automatic switching is off"
         } else if self.tracker.editing() {
@@ -323,7 +343,90 @@ impl Automatic {
     }
 }
 
+fn profile_menu_row(
+    ui: &mut egui::Ui, height: f32, selected: bool, label: &str, detail: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(
+        egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, format!("{label} {detail}"),
+    ));
+    let mut left = rect.shrink2(Vec2::new(9., 0.));
+    let mut right = left;
+    let width = caption_width(ui.painter(), detail, 13.) as f32 / ui.ctx().pixels_per_point();
+    right.min.x = (right.right() - width).max(right.left());
+    left.max.x = right.left() - 12.;
+    paint_combo_item(ui, rect, left, label, response.hovered(), selected);
+    paint_caption(ui.painter(), right, detail, 13., widgets::MUTED, LEFT_CAPTION);
+    response
+}
+
 impl App {
+    pub(super) fn profile_menu(
+        &mut self, button: &egui::Response, icon: bool,
+    ) -> Option<String> {
+        let mut selected = None;
+        if !button.clicked() && !egui::Popup::is_id_open(&button.ctx, egui::Popup::default_response_id(button)) {
+            return None;
+        }
+        let mut min_width = 130.0f32;
+        // Only the two-button icon selector had the additional commands.
+        // Leave the full and compact dropdowns as a list plus Manage.
+        let commands = icon && !cfg!(target_os = "android");
+        let enabled = self.automatic.rules.enabled;
+        let editing = enabled && self.automatic.tracker.editing();
+        let switching = tr("Automatic switching");
+        let detail = tr(if enabled { "on" } else { "off" });
+        let resume = tr("Return to automatic");
+        let manage = tr("Manage profiles...");
+        if commands {
+            let painter = button.ctx.layer_painter(button.layer_id);
+            let measure = |s: &str| caption_width(&painter, s, 13.) as f32 / button.ctx.pixels_per_point();
+            min_width = (measure(switching) + measure(detail) + 52.)
+                .max(measure(resume) + 28.).max(measure(manage) + 28.)
+                .min((button.ctx.content_rect().width() - 12.).max(130.));
+        }
+        combo_popup(button, min_width, |ui, row_height| {
+            let actions = if commands { 2 + i32::from(editing) } else { 1 };
+            let room = (ui.ctx().content_rect().height() - 20. - row_height * actions as f32)
+                .clamp(row_height, row_height * 12.);
+            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+                for name in &self.names {
+                    let active = name == &self.active;
+                    let response = if commands && active {
+                        profile_menu_row(ui, row_height, true, name, tr("Active"))
+                    } else {
+                        combo_item(ui, row_height, active, name)
+                    };
+                    if response.clicked() {
+                        selected = Some(name.clone());
+                        ui.close();
+                    }
+                }
+            });
+            if commands {
+                ui.separator();
+                if profile_menu_row(ui, row_height, false, switching, detail).clicked() {
+                    // This is an explicit on/off switch even in Auto edit.
+                    // Clicking the separate mode button would just end the hold.
+                    let mut rules = self.automatic.rules.clone();
+                    rules.enabled = !enabled;
+                    let result = self.automatic.commit(&self.store, rules);
+                    self.result(result);
+                    ui.close();
+                }
+                if editing && combo_item(ui, row_height, false, resume).clicked() {
+                    self.automatic.reset();
+                    ui.close();
+                }
+            }
+            if combo_item(ui, row_height, false, manage).clicked() {
+                self.tab = Tab::Profiles;
+                ui.close();
+            }
+        });
+        selected
+    }
+
     pub(super) fn profile_notification(&mut self) {
         if self.automatic.rules.shortcuts.notify {
             self.profile_message(tr("HallJoy profile: {0}").replace("{0}", &self.active));
@@ -331,11 +434,15 @@ impl App {
     }
 
     fn profile_message(&mut self, text: String) {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "android"))]
         if self.shell.profile_notice(&text) {
             self.automatic.shortcuts.toast = None;
             return;
         }
+        self.profile_toast(text);
+    }
+
+    pub(super) fn profile_toast(&mut self, text: String) {
         self.automatic.shortcuts.toast = Some((Instant::now(), text));
     }
 
@@ -557,7 +664,7 @@ impl App {
             } else {
                 &game.path
             };
-            paint_app_icon(ui, icon, path, #[cfg(windows)] &mut self.browser.icons);
+            paint_app_icon(ui, icon, path, &mut self.browser.icons);
             let mut first = p.at(plan.text);
             let mut second = first;
             first.max.y = first.center().y;
@@ -608,13 +715,7 @@ impl App {
             Some(1) => {
                 self.browser.running = None;
                 self.browser.browse = false;
-                #[cfg(windows)]
                 self.pick_native(ui.ctx(), Pick::Program, selected);
-                #[cfg(not(windows))]
-                {
-                    self.browser.browse = true;
-                    self.browser.picker = Some(FilePicker::new(ui.ctx(), Pick::Program, None));
-                }
                 self.browser.rule = None;
                 self.automatic.exe.clear();
                 self.automatic.title.clear();
@@ -638,7 +739,7 @@ impl App {
                     None => { ui.spinner(); }
                     Some([]) => widgets::label(ui, tr("No accessible applications are running")),
                     Some(apps) => {
-                        egui::ScrollArea::vertical()
+                        let _list = egui::ScrollArea::vertical()
                             .max_height((ui.ctx().content_rect().height() - 120.).clamp(64., 280.))
                             .show_rows(ui, 46., apps.len(), |ui, range| {
                                 for i in range {
@@ -651,7 +752,7 @@ impl App {
                                     let icon = Rect::from_center_size(
                                         pos(row.left()+21., row.center().y), Vec2::splat(30.));
                                     paint_app_icon(ui, icon, &app.path,
-                                        #[cfg(windows)] &mut self.browser.icons);
+                                        &mut self.browser.icons);
                                     let name = leaf_name(&app.path);
                                     let (heading, detail) = if app.title.is_empty() {
                                         (name, app.path.as_str())
@@ -669,6 +770,9 @@ impl App {
                                     }
                                 }
                             });
+                        #[cfg(test)]
+                        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-running-list"),
+                            (_list.inner_rect, _list.state.offset.y)));
                     }
                 }
                 ui.add_space(6.);
@@ -874,9 +978,8 @@ impl Edit {
     }
 }
 #[cfg(not(target_os = "android"))]
-fn paint_app_icon(ui: &egui::Ui, rect: Rect, path: &str, #[cfg(windows)] icons: &mut crate::os::icons::Cache) {
+fn paint_app_icon(ui: &egui::Ui, rect: Rect, path: &str, icons: &mut host::AppIcons) {
     if !ui.is_rect_visible(rect) { return; }
-    #[cfg(windows)]
     if let Some(texture) = icons.lookup(ui.ctx(), path) {
         ui.painter().image(texture, rect, Rect::from_min_max(pos(0.,0.),pos(1.,1.)), Color32::WHITE);
         return;
@@ -915,14 +1018,14 @@ pub(super) struct Browser {
     #[cfg(not(target_os = "android"))]
     browse: bool,
     copy_active: bool,
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(target_os = "macos")]
     picker: Option<FilePicker>,
     #[cfg(not(target_os = "android"))]
     running: Option<std::sync::mpsc::Receiver<Vec<Window>>>,
     #[cfg(not(target_os = "android"))]
     apps: Option<Vec<Window>>,
-    #[cfg(windows)]
-    icons: crate::os::icons::Cache,
+    #[cfg(not(target_os = "android"))]
+    icons: host::AppIcons,
     selected: Option<String>,
     edit: Option<Edit>,
     rename_focus: bool,
@@ -961,7 +1064,7 @@ enum Pick {
     Export,
 }
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(target_os = "macos")]
 struct FilePicker {
     kind: Pick,
     dir: PathBuf,
@@ -970,7 +1073,7 @@ struct FilePicker {
     error: Option<String>,
 }
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(target_os = "macos")]
 impl FilePicker {
     fn new(ctx: &egui::Context, kind: Pick, dir: Option<PathBuf>) -> Self {
         let dir = dir
@@ -1083,12 +1186,25 @@ impl Browser {
         self.confirm_undo = false;
         self.edit = None;
         self.rename_focus = false;
-        #[cfg(not(any(windows, target_os = "android")))]
+        #[cfg(not(target_os = "android"))]
+        {
+            self.running = None;
+            self.apps = None;
+        }
+        #[cfg(target_os = "macos")]
         { self.picker = None; }
     }
 
+    pub(super) fn modal(&self) -> bool {
+        #[cfg(not(target_os = "android"))]
+        if self.running.is_some() { return true; }
+        #[cfg(target_os = "macos")]
+        if self.picker.is_some() { return true; }
+        self.confirm_undo || self.edit == Some(Edit::Delete)
+    }
+
     pub(super) fn busy(&self) -> bool {
-        self.confirm_undo || self.edit.is_some()
+        self.modal() || self.edit.is_some()
     }
 
     fn begin(&mut self, mode: Edit, profile: &str) {
@@ -1315,7 +1431,7 @@ impl App {
     }
 
     fn begin_profile_edit(&mut self, _ctx: &egui::Context, mode: Edit, profile: &str) {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "android"))]
         if matches!(mode, Edit::Import | Edit::Export) {
             let kind = if mode == Edit::Export { Pick::Export } else { Pick::Import };
             self.pick_native(_ctx, kind, profile);
@@ -1335,7 +1451,7 @@ impl App {
             .selected
             .clone()
             .unwrap_or_else(|| self.active.clone());
-        #[cfg(not(any(windows, target_os = "android")))]
+        #[cfg(target_os = "macos")]
         if let Some(picker) = &mut self.browser.picker
             && let Some(result) = picker.show(ui.ctx(), &selected)
         {
@@ -1394,19 +1510,19 @@ impl App {
         if self.browser.edit == Some(Edit::Delete) {
             self.confirm_profile_delete(ui.ctx(), &selected);
         }
-        #[cfg(not(windows))]
         if let Some(action @ (Edit::Import | Edit::Export)) = self.browser.edit {
             if !matches!(action, Edit::Delete | Edit::Export) {
                 Self::field(ui, &mut self.typing, &mut self.browser.name, "Profile name");
             }
-            #[cfg(not(any(windows, target_os = "android")))]
-            if matches!(action, Edit::Export | Edit::Import) {
+            #[cfg(not(target_os = "android"))]
+            {
                 Self::field(
                     ui,
                     &mut self.typing,
                     &mut self.browser.path,
                     "Profile .ini file path",
                 );
+                #[cfg(target_os = "macos")]
                 if ui.halljoy_button("…").clicked() {
                     let kind = if action == Edit::Export {
                         Pick::Export
@@ -1652,8 +1768,10 @@ impl App {
             Edit::Create => ProfileDocument::default(),
         };
         let mut name = self.browser.name.trim().to_owned();
-        let before = self.automatic.rules.clone();
-        let mut next = before.clone();
+        let mut next = self.automatic.rules.clone();
+        let previous_count = next.games.len();
+        let mut conflicts = 0usize;
+        let mut full = false;
         if edit == Edit::Import {
             if name.is_empty() {
                 let base = doc
@@ -1667,34 +1785,45 @@ impl App {
                     .unwrap_or("Imported profile");
                 name = self.store.unique_name(base, "")?;
             }
-            let mut skipped = 0;
             for rule in profile_catalog::imported(&mut doc, &name)? {
-                if next.games.len() >= profile_catalog::MAX_RULES
-                    || next.games.iter().any(|r| r.same_target(&rule))
-                {
-                    skipped += 1;
+                if next.games.iter().any(|r| r.same_target(&rule)) {
+                    conflicts += 1;
+                } else if next.games.len() >= profile_catalog::MAX_RULES {
+                    full = true;
                 } else {
                     next.add(rule)?;
                 }
-            }
-            if skipped != 0 {
-                self.notice = Some((
-                    false,
-                    tr("Games skipped because another profile already uses them: {0}.")
-                        .replace("{0}", &skipped.to_string()),
-                ));
             }
         } else {
             profile_catalog::strip_global(&mut doc);
         }
         let name = self.store.create(&name, &doc)?;
-        let changed = before.games != next.games;
-        if changed && let Err(error) = self.automatic.commit(&self.store, next) {
+        let added = next.games.len() - previous_count;
+        if added != 0 && let Err(error) = self.automatic.commit(&self.store, next) {
             self.store.delete(&name)?;
             return Err(error);
         }
         // A newly imported/duplicated profile is only selected for browsing.
         self.names = self.store.names()?;
+        if edit == Edit::Import {
+            // Include the actual unique name. No success text may survive a
+            // rejected file, failed association update or rollback.
+            let mut message = tr("Imported profile “{0}”.").replace("{0}", &name);
+            if added > 0 {
+                message.push(' ');
+                message.push_str(&tr("Games assigned: {0}.").replace("{0}", &added.to_string()));
+            }
+            if conflicts > 0 {
+                message.push(' ');
+                message.push_str(&tr("Games skipped because another profile already uses them: {0}.")
+                    .replace("{0}", &conflicts.to_string()));
+            }
+            if full {
+                message.push(' ');
+                message.push_str(tr("Too many game assignments."));
+            }
+            self.notice = Some((false, message));
+        }
         self.browser.selected = Some(name);
         Ok(())
     }
@@ -1965,6 +2094,278 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn import_reports_the_final_name_only_after_commit_and_counts_assignments() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let source = |exe: &str| Rule {
+            exe: exe.into(), profile: "Road".into(), ..Default::default()
+        };
+        let games = [source("City.exe"), source("Track.exe")];
+        let bytes = profile_catalog::export(app.document.clone(), "Road", &games).unwrap();
+        let mut initial = app.automatic.rules.clone();
+        initial.add(Rule { profile: app.active.clone(), ..source("city.exe") }).unwrap();
+        app.automatic.commit(&app.store, initial).unwrap();
+        // Exercise the data passed in from the native picker, not just parsing.
+        for duplicate in [false, true] {
+            app.notice = None;
+            app.commit_profile(Edit::Import, "", Some(("Road.hjprofile".into(), bytes.clone()))).unwrap();
+            let selected = app.browser.selected.as_deref().unwrap();
+            assert_eq!(selected != "Road", duplicate);
+            let mut expected = tr("Imported profile “{0}”.").replace("{0}", selected);
+            if !duplicate {
+                expected += " ";
+                expected += &tr("Games assigned: {0}.").replace("{0}", "1");
+            }
+            expected += " ";
+            expected += &tr("Games skipped because another profile already uses them: {0}.")
+                .replace("{0}", if duplicate { "2" } else { "1" });
+            assert_eq!(app.notice, Some((false, expected)));
+            assert_eq!(app.active, "Default");
+            assert_eq!(app.automatic.rules.games.len(), 2);
+            assert_eq!(app.automatic.rules.games[1].profile, "Road");
+        }
+        app.notice = None;
+        app.browser.name = "Road".into();
+        assert!(app.commit_profile(Edit::Import, "", Some(("Road.hjprofile".into(), bytes))).is_err());
+        assert!(app.notice.is_none());
+    }
+
+    #[test]
+    fn capacity_and_invalid_rules_have_separate_messages() {
+        let mut rules = Rules::default();
+        assert_eq!(rules.add(Rule::default()).unwrap_err().to_string(), tr("This game rule is not valid."));
+        rules.games.resize(profile_catalog::MAX_RULES, Rule::default());
+        let valid = Rule { exe: "game.exe".into(), profile: "Race".into(), ..Default::default() };
+        assert_eq!(rules.add(valid).unwrap_err().to_string(), tr("Too many game assignments."));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn small_profile_selector_keeps_menu_commands_and_compact_mode_button() {
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        app.automatic.rules.enabled = false;
+        assert_eq!(app.automatic.badge(true).0, tr("Off"));
+        app.automatic.rules.enabled = true;
+        app.automatic.manual();
+        let full = app.automatic.badge(false);
+        assert_eq!(full.0, tr("Auto edit"));
+        assert_eq!(app.automatic.badge(true), (tr("Auto"), full.1));
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, extra: f32, events| {
+            let mut out = None;
+            let _ = ctx.run(RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(2048., 480.))),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let tabs: i32 = app.order().iter().map(|(_, title)|
+                        caption_width(ui.painter(), tr(title), 14.) + 12).sum();
+                    let area = Rect::from_min_size(ui.min_rect().min, Vec2::new(tabs as f32 + extra, 48.));
+                    let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                    app.navigation(&mut bar);
+                    let button = ctx.read_response(bar.id().with("active-profile")).unwrap();
+                    let mode = ctx.read_response(bar.id().with("profile-automatic")).unwrap();
+                    let id = egui::Popup::default_response_id(&button);
+                    out = Some((button.rect, mode.rect, id));
+                });
+            });
+            out.unwrap()
+        };
+        let click = |app: &mut App, at| {
+            for pressed in [true, false] {
+                frame(app, 85., vec![Event::PointerMoved(at), Event::PointerButton {
+                    pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                }]);
+            }
+        };
+        let open = |app: &mut App, count| {
+            let (button, mode, popup) = frame(app, 85., vec![]);
+            assert_eq!(button.height(), button.width());
+            assert!(button.right() < mode.left());
+            click(app, button.center());
+            for _ in 0..3 { frame(app, 85., vec![]); }
+            assert!(egui::Popup::is_id_open(&ctx, popup));
+            let bounds = ctx.memory(|m| m.area_rect(popup)).unwrap();
+            assert!(bounds.height() >= count as f32 * button.height(),
+                "{count} menu rows expected, got {bounds:?}");
+            let row = bounds.height() / count as f32;
+            (pos(bounds.center().x, bounds.top() + 1.5 * row),
+             pos(bounds.center().x, bounds.top() + 2.5 * row))
+        };
+        // One active profile, the explicit switch, return from Auto edit and Manage.
+        assert_eq!(app.names.len(), 1);
+        let (_, resume) = open(&mut app, 4);
+        click(&mut app, resume);
+        assert!(app.automatic.rules.enabled && !app.automatic.tracker.editing());
+        assert!(!app.store.root.join("GameProfiles.ini").exists());
+        app.automatic.manual();
+        let (toggle, _) = open(&mut app, 4);
+        click(&mut app, toggle);
+        assert!(!app.automatic.rules.enabled && !app.automatic.tracker.editing());
+        assert!(!Automatic::load(&app.store).rules.enabled);
+        let (toggle, _) = open(&mut app, 3);
+        click(&mut app, toggle);
+        assert!(Automatic::load(&app.store).rules.enabled);
+        let (combo, mode, _) = frame(&mut app, 148., vec![]);
+        assert!(mode.width() >= 56. && combo.width() > 36. && combo.right() < mode.left());
+        let (_, full, _) = frame(&mut app, 310., vec![]);
+        assert!(full.width() >= 74.);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn running_app_wheel_scrolls_only_the_modal_even_at_the_edges() {
+        use egui::{Event, Modifiers, MouseWheelUnit, RawInput};
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        app.tab = Tab::Profiles;
+        app.names.push("Race".into());
+        app.browser.selected = Some("Race".into());
+        let (send, receive) = std::sync::mpsc::channel();
+        send.send((0..32).map(|i| Window {
+            pid: i + 1, title: format!("Window {i}"), path: String::new(),
+        }).collect()).unwrap();
+        app.browser.running = Some(receive);
+        let ctx = egui::Context::default();
+        let mut now = 0.0;
+        let mut frame = |app: &mut App, events| {
+            now += 1. / 60.;
+            let _ = ctx.run(RawInput {
+                time: Some(now), events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(845., 315.))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.viewport(ui));
+            });
+            let list = ctx.data(|d| d.get_temp::<(Rect, f32)>(egui::Id::new("test-running-list"))).unwrap();
+            (list, app.pages.scroll[Tab::Profiles as usize].offset(now))
+        };
+        let wheel = |delta| Event::MouseWheel {
+            unit: MouseWheelUnit::Line, delta: egui::vec2(0., delta), modifiers: Modifiers::NONE,
+        };
+        for _ in 0..4 { frame(&mut app, vec![]); }
+        let ((rect, initial), start) = frame(&mut app, vec![]);
+        let center = rect.center();
+        frame(&mut app, vec![Event::PointerMoved(center)]);
+        frame(&mut app, vec![wheel(-2.)]);
+        let ((_, inside), outside) = frame(&mut app, vec![]);
+        assert!(inside > initial, "the running list must still scroll");
+        assert_eq!(outside, start, "Profiles moved through Add running app");
+        assert!(!app.pages.scroll[Tab::Profiles as usize].moving());
+        for delta in [-32., -32., 24., 24.] {
+            frame(&mut app, vec![wheel(delta)]);
+            for _ in 0..8 {
+                assert_eq!(frame(&mut app, vec![]).1, start);
+            }
+        }
+        let upper = frame(&mut app, vec![]).0.1;
+        assert!(upper < inside);
+        frame(&mut app, vec![Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+        }, wheel(-2.)]);
+        assert!(app.browser.running.is_none());
+        for _ in 0..4 { assert_eq!(frame(&mut app, vec![]).1, start); }
+        frame(&mut app, vec![wheel(-2.)]);
+        let visible = frame(&mut app, vec![]).1;
+        assert!(visible > start, "Profiles resumes after close");
+        assert!(app.pages.scroll[Tab::Profiles as usize].moving());
+
+        // Reopen while the outer 120 ms wheel animation is still running.
+        // Neither the loading spinner nor an empty list may pass input on.
+        let (send, receive) = std::sync::mpsc::channel();
+        app.browser.running = Some(receive);
+        assert!(app.browser.busy());
+        let background = pos(20., center.y);
+        assert_eq!(frame(&mut app, vec![Event::PointerMoved(background), wheel(-2.)]).1, visible);
+        assert!(!app.pages.scroll[Tab::Profiles as usize].moving());
+        send.send(Vec::new()).unwrap();
+        for _ in 0..4 {
+            assert_eq!(frame(&mut app, vec![Event::PointerMoved(center), wheel(-4.)]).1, visible);
+        }
+        app.browser.leave();
+        assert!(!app.browser.busy() && app.browser.apps.is_none());
+        app.browser.edit = Some(Edit::Rename);
+        assert!(app.browser.busy() && !app.browser.modal(), "inline editing leaves page scrolling enabled");
+    }
+
+    fn focused_game() -> Automatic {
+        let mut auto = Automatic::default();
+        auto.rules.enabled = true;
+        auto.rules.follow = true;
+        auto.focus = Window { pid: 41, path: "/games/Emu".into(), title: "Race 1".into() };
+        for name in ["Race", "Flight"] {
+            auto.rules.add(Rule {
+                profile: name.into(),
+                exe: "emu".into(),
+                title: name.into(),
+                ..Default::default()
+            }).unwrap();
+        }
+        auto
+    }
+
+    #[test]
+    fn unreadable_foreground_does_not_replace_the_game_profile() {
+        let mut auto = focused_game();
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &auto.focus, 0).as_deref(), Some("Race"));
+        let blocked = Window { pid: 51, ..Default::default() };
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &blocked, 0), None);
+        assert_eq!(auto.tracker.tracked(), 41);
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &blocked, 41).as_deref(), Some("Default"));
+        assert_eq!(auto.tracker.tracked(), 0);
+    }
+
+    #[test]
+    fn manual_shortcut_survives_title_noise_but_not_a_different_game() {
+        let mut auto = focused_game();
+        let mut noisy = auto.focus.clone();
+        noisy.path = "/games/EMU".into();
+        noisy.title = "Race 1 - 72 fps".into();
+        auto.manual_shortcut();
+        assert!(auto.tracker.editing());
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &noisy, 0), None);
+        assert!(auto.tracker.editing());
+        let mut other = noisy.clone();
+        other.title = "Flight sim".into();
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &other, 0).as_deref(), Some("Flight"));
+        assert!(!auto.tracker.editing());
+
+        auto.manual_shortcut();
+        let outside = Window { pid: 99, path: "/work".into(), title: "Work".into() };
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &outside, 0), None);
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &noisy, 0).as_deref(), Some("Race"));
+        auto.manual_shortcut();
+        noisy.pid += 1;
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &noisy, 0).as_deref(), Some("Race"));
+
+        // A click originates inside HallJoy even if the foreground event is pending.
+        auto.manual();
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &auto.focus, 0).as_deref(), Some("Race"));
+    }
+
+    #[test]
+    fn changing_notifications_does_not_release_a_manual_profile_or_forget_an_active_game() {
+        let temp = super::super::isolated::Directory::new().unwrap();
+        let store = Store::at(temp.path.clone()).unwrap();
+        let mut auto = focused_game();
+        auto.manual();
+        let mut rules = auto.rules.clone();
+        rules.shortcuts.notify = true;
+        auto.commit(&store, rules.clone()).unwrap();
+        assert!(auto.tracker.editing());
+        auto.reset();
+        auto.focus = focused_game().focus;
+        assert_eq!(auto.rules.choice(&mut auto.tracker, &auto.focus, 0).as_deref(), Some("Race"));
+        rules.shortcuts.notify = false;
+        auto.commit(&store, rules).unwrap();
+        assert_eq!(auto.tracker.tracked(), 41);
+    }
+
     #[test]
     fn windows_shortcuts_and_alt_tab_round_trip() {
         let mut doc = ProfileDocument::default();

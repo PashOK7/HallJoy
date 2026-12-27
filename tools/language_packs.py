@@ -48,8 +48,8 @@ def catalog_errors(native: list[list[str]], shared: list[list[str]]) -> list[str
     if [row[0] for row in shared] != sorted((row[0] for row in shared), key=str.encode):
         errors.append("ui_catalog.rs: keys are not sorted")
     left, right = {row[0]: row for row in native}, {row[0]: row for row in shared}
-    errors += [f"catalogs differ: {key!r}" for key in sorted(left.keys() | right.keys())
-               if left.get(key) != right.get(key)]
+    # Strings of the Rust application may be absent from the C++ reference host.
+    errors += [f"catalogs differ: {key!r}" for key in sorted(left) if left[key] != right.get(key)]
     return errors
 
 

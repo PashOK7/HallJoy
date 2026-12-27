@@ -48,7 +48,7 @@ use halljoy_mapping::output_plan::hid::invert_y;
 
 const MAX_EVENTS: usize = AXES.len() + BUTTONS.len();
 
-fn changes<'a>(previous: &Frame, frame: &Frame, events: &'a mut [InputEvent; MAX_EVENTS]) -> &'a [InputEvent] {
+fn changes<'a>(previous: &Frame, frame: &Frame, events: &'a mut [InputEvent]) -> &'a [InputEvent] {
     let mut count = 0;
     for ((code, old), new) in AXES.into_iter().zip(axes(previous)).zip(axes(frame)) {
         if old != new {
@@ -88,14 +88,86 @@ impl Pad {
         builder.build().map(Self)
     }
 
-    pub fn submit(&mut self, previous: &Frame, frame: &Frame) -> io::Result<()> {
-        let mut batch = [InputEvent::new(0, 0, 0); MAX_EVENTS];
-        let changed = changes(previous, frame, &mut batch);
-        if changed.is_empty() { return Ok(()); }
+    pub(super) fn deliver(&mut self, previous: &Frame, frame: &Frame, _sample: Option<std::time::Instant>) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let mut batch = [InputEvent::new(0, 0, 0); MAX_EVENTS + 1];
+        let packet = report(previous, frame, &mut batch);
+        if packet.is_empty() { return Ok(()); }
         #[cfg(all(test, feature = "desktop"))]
         super::usb_fixture_timing::submitting();
-        self.0.emit(changed)
+        #[cfg(feature = "desktop")]
+        let start = std::time::Instant::now();
+        write_packet(packet, |events| {
+            // SAFETY: evdev's InputEvent is repr(transparent) over input_event.
+            // These initialized events and the owned fd live across this call.
+            let written = unsafe {
+                libc::write(self.0.as_raw_fd(), events.as_ptr().cast(), std::mem::size_of_val(events))
+            };
+            if written < 0 { Err(io::Error::last_os_error()) } else { Ok(written as usize) }
+        })?;
+        #[cfg(feature = "desktop")]
+        timing::sample(start, _sample);
+        Ok(())
     }
+}
+
+// One write for changed events AND the terminal sync. An empty diff must
+// never produce a standalone sync, even if a different slot just changed.
+fn report<'a>(previous: &Frame, frame: &Frame, batch: &'a mut [InputEvent; MAX_EVENTS + 1]) -> &'a [InputEvent] {
+    let n = changes(previous, frame, batch).len();
+    if n == 0 { return &[]; }
+    batch[n] = InputEvent::new(EventType::SYNCHRONIZATION.0, evdev::SynchronizationCode::SYN_REPORT.0, 0);
+    &batch[..=n]
+}
+
+fn write_packet(mut events: &[InputEvent], mut send: impl FnMut(&[InputEvent]) -> io::Result<usize>) -> io::Result<()> {
+    while !events.is_empty() {
+        let n = match send(events) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => other?,
+        };
+        if n == 0 { return Err(io::ErrorKind::WriteZero.into()); }
+        let size = std::mem::size_of::<InputEvent>();
+        if n > std::mem::size_of_val(events) || n % size != 0 { return Err(io::ErrorKind::InvalidData.into()); }
+        events = &events[n / size..];
+    }
+    Ok(())
+}
+
+#[cfg(feature = "desktop")]
+pub(super) use timing::write_timing;
+
+#[cfg(feature = "desktop")]
+mod timing {
+    use std::{io::Write, sync::atomic::{AtomicU64, Ordering::Relaxed}, time::Instant};
+
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    static MAX_WRITE: AtomicU64 = AtomicU64::new(0);
+    static LATE_WRITE: AtomicU64 = AtomicU64::new(0);
+    static SENSOR: AtomicU64 = AtomicU64::new(0);
+    static MAX_SENSOR: AtomicU64 = AtomicU64::new(0);
+    static LATE_SENSOR: AtomicU64 = AtomicU64::new(0);
+
+    fn record(total: &AtomicU64, peak: &AtomicU64, late: &AtomicU64, us: u64) {
+        total.fetch_add(1, Relaxed);
+        if us > peak.load(Relaxed) { peak.fetch_max(us, Relaxed); }
+        if us >= 8_000 { late.fetch_add(1, Relaxed); }
+    }
+
+    pub(super) fn sample(start: Instant, sensor: Option<Instant>) {
+        let end = Instant::now();
+        record(&WRITES, &MAX_WRITE, &LATE_WRITE, end.duration_since(start).as_micros() as u64);
+        if let Some(t) = sensor {
+            record(&SENSOR, &MAX_SENSOR, &LATE_SENSOR, end.saturating_duration_since(t).as_micros() as u64);
+        }
+    }
+
+    pub(in crate::platform) fn write_timing(out: &mut Vec<u8>, time: u128) {
+        writeln!(out, "uptime_ms={time} output.uinput reports={} max_delivery_us={} late_delivery={} sensor_updates={} max_sensor_to_driver_us={} late_sensor={} late_us=8000",
+            WRITES.load(Relaxed), MAX_WRITE.load(Relaxed), LATE_WRITE.load(Relaxed),
+            SENSOR.load(Relaxed), MAX_SENSOR.load(Relaxed), LATE_SENSOR.load(Relaxed)).unwrap();
+    }
+
 }
 
 #[cfg(test)]
@@ -109,6 +181,30 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn one_packet_per_change_with_one_final_sync_and_bounded_short_writes() {
+        let mut batch = [InputEvent::new(1, 1, 1); MAX_EVENTS + 1];
+        let zero = Frame::default();
+        assert!(report(&zero, &zero, &mut batch).is_empty());
+        for (old, new) in [(zero.clone(), press()), (press(), zero)] {
+            let frame = report(&old, &new, &mut batch);
+            assert_eq!(frame.last(), Some(&InputEvent::new(0, 0, 0)));
+            assert_eq!(frame.iter().filter(|e| e.event_type() == EventType::SYNCHRONIZATION).count(), 1);
+            let mut count = 0;
+            write_packet(frame, |part| { count += 1; Ok(std::mem::size_of_val(part)) }).unwrap();
+            assert_eq!(count, 1);
+            let mut copy = Vec::new();
+            write_packet(frame, |part| {
+                count += 1;
+                if count == 2 { return Err(io::ErrorKind::Interrupted.into()); }
+                copy.push(part[0]);
+                Ok(std::mem::size_of::<InputEvent>())
+            }).unwrap();
+            assert_eq!(copy, frame);
+            for bad in [0, 1, usize::MAX] { assert!(write_packet(frame, |_| Ok(bad)).is_err()); }
+        }
+    }
 
     fn events(frame: &Frame) -> Vec<InputEvent> {
         let mut batch = [InputEvent::new(0, 0, 0); MAX_EVENTS];

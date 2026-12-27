@@ -222,7 +222,8 @@
         "physical_channels": 61,
         "vendor_framing": 1,
         "iso_channels": 62,
-        "brazil_channels": 63
+        "brazil_channels": 63,
+        "supported_no_notice": 1
       },
       "files": [
         "src/HallJoyRust/src/w669/fizz.rs",
@@ -748,6 +749,142 @@
         "src/HallJoyRust/src/rongyuan_stream.rs",
         "src/HallJoyRust/src/qualification/wired.rs",
         "src/HallJoyRust/src/qualification.rs"
+      ]
+    },
+    {
+      "id": "akko-tac75-ry-2782",
+      "model": "Akko TAC75 HE RongYuan USB ANSI",
+      "argument": "--halljoy-akko-tac75-ry-self-test",
+      "marker": "TAC75_RY_SELF_TEST",
+      "positive_cases": [
+        "factory_0504",
+        "version_0502",
+        "missing_profile",
+        "sparse",
+        "duplicates",
+        "unbound",
+        "malformed_map",
+        "all_83_positions",
+        "remaps",
+        "mixed",
+        "unknown",
+        "extra_slots",
+        "partial_map"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "wrong_collection",
+        "wrong_board",
+        "bad_identity",
+        "bad_scale",
+        "control_open",
+        "input_open",
+        "control_claim",
+        "input_claim",
+        "enable_failed",
+        "cancel",
+        "invalid_travel",
+        "unused_slots",
+        "alternate_input",
+        "access_denied",
+        "by_revision"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "Board 2782 is verified on 3151:502D. A different RongYuan PID does not establish this matrix."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "The interrupt consumer requires a report containing a position and depth and the reviewed 32-byte envelope."
+        },
+        {
+          "condition": "wrong_board",
+          "basis": "Other boards on the same USB pair need their own reviewed physical matrix before a stream request."
+        },
+        {
+          "condition": "bad_identity",
+          "basis": "A valid 8F response is required before attempting any stream command."
+        },
+        {
+          "condition": "bad_scale",
+          "basis": "An unrecognized explicit E6 precision cannot be used to normalize physical depth."
+        },
+        {
+          "condition": "control_open",
+          "basis": "The HID control handle must be available before identity proof."
+        },
+        {
+          "condition": "input_open",
+          "basis": "The HID input collection must be readable before attempting to turn the stream on."
+        },
+        {
+          "condition": "control_claim",
+          "basis": "Control writes must have single ownership on the exact control collection."
+        },
+        {
+          "condition": "input_claim",
+          "basis": "The interrupt reader must own its collection before stream activation."
+        },
+        {
+          "condition": "enable_failed",
+          "basis": "A failed start may have reached the keyboard, so the session attempts to restore the stream flag on exit."
+        },
+        {
+          "condition": "cancel",
+          "basis": "The worker must still be active before subscribing to the HID stream."
+        },
+        {
+          "condition": "invalid_travel",
+          "basis": "Length, slot and range bounds are needed to reject malformed input without publishing key data."
+        },
+        {
+          "condition": "unused_slots",
+          "basis": "ISO slots 10 and 75 are absent from this 83-key ANSI geometry and cannot establish a live switch."
+        },
+        {
+          "condition": "alternate_input",
+          "basis": "The short JEDEL envelope is not valid on this control and interrupt pair."
+        },
+        {
+          "condition": "access_denied",
+          "basis": "An inaccessible control handle prevents a verified identity transaction."
+        },
+        {
+          "condition": "by_revision",
+          "basis": "38EE:0016 requires the separate BY protocol and UUID proof."
+        }
+      ],
+      "metadata_only": [
+        "profile_assignments",
+        "layout_cache",
+        "duplicates",
+        "unbound_positions",
+        "remaps"
+      ],
+      "required_receipt": {
+        "scenarios": 13,
+        "negatives": 16,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "layout_auto": 1,
+        "hardware_opened": 0,
+        "keys": 83,
+        "versions": 2
+      },
+      "files": [
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/verified_layout.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyApp/src/layouts.rs",
+        "src/HallJoyApp/src/platform/release_catalog.rs",
+        "src/HallJoyApp/src/platform/hidraw.rs",
+        "src/HallJoyApp/src/platform/diagnostics.rs"
       ]
     },
     {
@@ -1793,7 +1930,9 @@
         "late_page_preserves_newer_stream",
         "late_all97_release",
         "mailbox_overwrite_counterexample_and_handoff",
-        "progress_fields_retained"
+        "progress_fields_retained",
+        "lost_page_recovered_after_board_proof",
+        "late_page_during_board_proof"
       ],
       "negative_cases": [
         "foreign_board",
@@ -1806,7 +1945,10 @@
         "pending_page_precision_changed",
         "cancel_during_dispatch_cleanup",
         "cancel_during_late_resume",
-        "malformed_late_page"
+        "malformed_late_page",
+        "changed_remote_during_recovery",
+        "lost_retry_while_online",
+        "busy_mailbox_while_online"
       ],
       "hard_refusals": [
         {
@@ -1852,6 +1994,18 @@
         {
           "condition": "malformed_late_page",
           "basis": "A resumed reply has the same bounds/units requirements as an immediate reply."
+        },
+        {
+          "condition": "changed_remote_during_recovery",
+          "basis": "A different board cannot authorize another depth query or stream change."
+        },
+        {
+          "condition": "lost_retry_while_online",
+          "basis": "A second missing page cannot leave the matrix waiting indefinitely on status alone."
+        },
+        {
+          "condition": "busy_mailbox_while_online",
+          "basis": "An online receiver without send permission cannot accept a recovery command."
         }
       ],
       "metadata_only": [
@@ -1864,8 +2018,8 @@
         "unsupported_optional_marker_stream_path"
       ],
       "required_receipt": {
-        "scenarios": 26,
-        "negatives": 11,
+        "scenarios": 28,
+        "negatives": 14,
         "proof_to_subscribe": 1,
         "first_sample": 1,
         "multikey": 1,
@@ -1875,7 +2029,8 @@
         "sync_scenarios": 22,
         "sync_negatives": 8,
         "late_page_publication": 1,
-        "mailbox_handoff": 1
+        "mailbox_handoff": 1,
+        "lost_page_recovery": 1
       },
       "files": [
         "src/HallJoyProject/HallJoy/keydous_rf_release_trace.h",
@@ -3905,6 +4060,110 @@
       ]
     },
     {
+      "id": "atk-rs8-air",
+      "model": "ATK RS8 Air wired ANSI",
+      "argument": "--halljoy-atk-rs8-air-self-test",
+      "marker": "ATK_RS8_AIR_SELF_TEST",
+      "positive_cases": [
+        "stock",
+        "missing_scale",
+        "malformed_scale",
+        "lost_tail_reply"
+      ],
+      "negative_cases": [
+        "wrong_usb",
+        "bootloader",
+        "wrong_collection",
+        "short_reports",
+        "foreign_claim",
+        "busy",
+        "wrong_address",
+        "truncated",
+        "cancelled",
+        "iso",
+        "numbered",
+        "wrong_count"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "wrong_usb",
+          "basis": "Only the vendor and product ID declared for the wired BITYUAN interface may enter."
+        },
+        {
+          "condition": "bootloader",
+          "basis": "The update bootloader has a separate PID and no analog stream."
+        },
+        {
+          "condition": "wrong_collection",
+          "basis": "Only FF60:0061 carries the reviewed BITYUAN commands."
+        },
+        {
+          "condition": "short_reports",
+          "basis": "Both directions must fit the complete checked matrix report."
+        },
+        {
+          "condition": "foreign_claim",
+          "basis": "A collection already owned by a different backend cannot be probed."
+        },
+        {
+          "condition": "busy",
+          "basis": "The analog handle must open before any command can be sent."
+        },
+        {
+          "condition": "wrong_address",
+          "basis": "The first matrix response must echo the requested slot offset and count."
+        },
+        {
+          "condition": "truncated",
+          "basis": "The first matrix response must contain all four five-byte records."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "Cancellation prevents further control or matrix requests."
+        },
+        {
+          "condition": "iso",
+          "basis": "The ISO PID has different physical geometry and is outside this exact 12A0 route."
+        },
+        {
+          "condition": "numbered",
+          "basis": "The three reviewed stock descriptors require unnumbered 384-byte reports."
+        },
+        {
+          "condition": "wrong_count",
+          "basis": "The echoed count must match the requested number of sensor records."
+        }
+      ],
+      "metadata_only": [
+        "scale_reply",
+        "firmware_version",
+        "layout_cache",
+        "key_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 4,
+        "negatives": 12,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "priority_tail": 1,
+        "read_only": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/vendor_hid.rs",
+        "src/HallJoyRust/src/rs6.rs",
+        "src/HallJoyRust/src/qualification/matrix.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyApp/src/platform/vendor.rs",
+        "src/HallJoyApp/src/platform/release_catalog.rs",
+        "src/HallJoyApp/src/layouts.rs"
+      ]
+    },
+    {
       "id": "atk-rs6-v2",
       "model": "ATK RS6 V2 wired ANSI",
       "argument": "--halljoy-atk-rs6-v2-self-test",
@@ -4454,6 +4713,140 @@
         "src/HallJoyRust/src/rongyuan_stream.rs",
         "src/HallJoyRust/src/qualification/wired.rs",
         "src/HallJoyRust/src/qualification.rs"
+      ]
+    },
+    {
+      "id": "akko-5075-v5-tmr",
+      "model": "Akko 5075 V5 TMR USB ANSI board 3800",
+      "argument": "--halljoy-akko-5075-v5-tmr-self-test",
+      "marker": "AKKO_5075_TMR_SELF_TEST",
+      "positive_cases": [
+        "factory",
+        "rf_version_precedence",
+        "missing",
+        "sparse",
+        "duplicate",
+        "unbound",
+        "malformed",
+        "usb_fallback",
+        "legacy_scale",
+        "recover_lost_release",
+        "remap",
+        "mixed",
+        "unknown",
+        "extra",
+        "partial"
+      ],
+      "negative_cases": [
+        "foreign_board",
+        "bad_identity",
+        "invalid_version",
+        "control_open",
+        "input_open",
+        "control_claim",
+        "input_claim",
+        "enable",
+        "cancel",
+        "bad_travel",
+        "alternate_input",
+        "access_denied",
+        "wrong_usage",
+        "catalog_usb",
+        "uk_board"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_board",
+          "basis": "The shared VID/PID cannot distinguish this model from other Akko devices."
+        },
+        {
+          "condition": "bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "invalid_version",
+          "basis": "A reserved USB version of FFFF without a valid RF version gives no reliable depth scale."
+        },
+        {
+          "condition": "control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "input_open",
+          "basis": "The paired HID input collection must be readable to receive live samples."
+        },
+        {
+          "condition": "control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "bad_travel",
+          "basis": "Reject impossible travel above 6 mm and clean up without publishing."
+        },
+        {
+          "condition": "alternate_input",
+          "basis": "J8 has a 32-byte input report. Alternate report lengths are scoped to KL166."
+        },
+        {
+          "condition": "access_denied",
+          "basis": "An inaccessible control cannot identify or subscribe."
+        },
+        {
+          "condition": "wrong_usage",
+          "basis": "Only the travel collection may deliver live samples."
+        },
+        {
+          "condition": "catalog_usb",
+          "basis": "The catalog USB tuple is not observed for this revision."
+        },
+        {
+          "condition": "uk_board",
+          "basis": "The UK matrix and physical ANSI layout differ."
+        }
+      ],
+      "metadata_only": [
+        "assignments",
+        "duplicates",
+        "unbound",
+        "layout_cache",
+        "extra_slots"
+      ],
+      "required_receipt": {
+        "scenarios": 15,
+        "negatives": 15,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "keys": 82,
+        "version_scales": 3,
+        "page_recovery": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyRust/src/verified_layout.rs",
+        "src/HallJoyApp/src/platform/hidraw.rs",
+        "src/HallJoyApp/src/platform/diagnostics.rs",
+        "src/HallJoyApp/src/layouts.rs",
+        "src/HallJoyApp/src/platform/release_catalog.rs"
       ]
     },
     {
@@ -5199,9 +5592,15 @@
         "release": 1,
         "cleanup": 1,
         "automatic_layout": 1,
+        "profile_flag": 1,
         "hardware_opened": 0
       },
       "files": [
+        "src/HallJoyRust/src/otiim.rs",
+        "src/HallJoyApp/src/platform/otiim.rs",
+        "src/HallJoyApp/src/platform/waiting.rs",
+        "src/HallJoyApp/src/desktop_panels.rs",
+        "src/HallJoyWindows/src/registry.rs",
         "src/HallJoyProject/HallJoy/otiim_test.inc",
         "src/HallJoyProject/HallJoy/nuphy_rust_backend.cpp",
         "src/HallJoyProject/HallJoy/main.cpp",

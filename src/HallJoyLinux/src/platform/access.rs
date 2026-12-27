@@ -109,8 +109,20 @@ pub fn diagnose() -> io::Result<()> {
             d.vid, d.pid, d.number, d.access.label(), u8::from(d.descriptor))?;
     }
     if devices.len() <= 256 {
-        for (key, _) in super::hid_rules::suggestions(&usb) {
-            writeln!(out, "Review optional active-user HID rule with: halljoy-linux --print-hid-rule {key}")?;
+        use super::access_setup::{self, Rule};
+        match access_setup::from_inventory(&usb, pad) {
+            Ok(plan) => {
+                let keyboard = plan.available.iter().filter(|r| matches!(r, Rule::Keyboard(..))).count();
+                let mouse = plan.available.iter().filter(|r| matches!(r, Rule::Mouse(..))).count();
+                writeln!(out, "device_setup={} managed_rules={} suggested={} optional_keyboard={} optional_mouse={}",
+                    u8::from(plan.authorized_tool), plan.installed.len(), plan.defaults().len(), keyboard, mouse)?;
+                for rule in plan.available {
+                    if let Rule::Vendor(key, _) = rule {
+                        writeln!(out, "Review optional active-user HID rule with: halljoy-linux --print-hid-rule {key}")?;
+                    }
+                }
+            }
+            Err(_) => writeln!(out, "device_setup=unavailable Check existing HallJoy rules.")?,
         }
     }
     writeln!(out, "This checks permissions only. It does not open devices or test analog support.")

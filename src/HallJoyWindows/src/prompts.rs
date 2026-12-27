@@ -49,7 +49,8 @@ fn menu_guard_is_limited_to_keyboard_messages_of_the_modal_loop() {
     }
 }
 
-pub(crate) struct Prompt<T>(mpsc::Receiver<io::Result<T>>);
+use crate::desktop::prompts::LayoutAnswer;
+pub(crate) use crate::desktop::prompts::Prompt;
 impl<T: Send + 'static> Prompt<T> {
     fn start(ctx: &egui::Context, owner: isize,
         show: impl FnOnce(HWND) -> io::Result<T> + Send + 'static) -> io::Result<Self>
@@ -70,19 +71,6 @@ impl<T: Send + 'static> Prompt<T> {
             wake.request_repaint();
         })?;
         Ok(Self(receive))
-    }
-    #[cfg(test)]
-    pub(crate) fn answered(value: T) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        sender.send(Ok(value)).ok().unwrap();
-        Self(receiver)
-    }
-    pub(crate) fn poll(&self) -> Option<io::Result<T>> {
-        match self.0.try_recv() {
-            Ok(answer) => Some(answer),
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err(io::ErrorKind::BrokenPipe.into())),
-            Err(mpsc::TryRecvError::Empty) => None,
-        }
     }
 }
 
@@ -127,6 +115,52 @@ fn task_dialog(config: &TASKDIALOGCONFIG) -> Option<i32> {
         FreeLibrary(library);
         shown.then_some(button)
     }
+}
+
+fn layout_choice(id: i32, replace: bool) -> LayoutAnswer {
+    match id {
+        1001 => LayoutAnswer::Save,
+        1002 if !replace => LayoutAnswer::Discard,
+        _ => LayoutAnswer::Cancel,
+    }
+}
+
+#[test]
+fn layout_requires_explicit_choice_and_overwrite_never_discards() {
+    for id in [0, -1, IDCANCEL, IDOK, 1003] {
+        assert_eq!(layout_choice(id, false), LayoutAnswer::Cancel);
+    }
+    assert_eq!(layout_choice(1002, true), LayoutAnswer::Cancel);
+    assert_eq!(layout_choice(1002, false), LayoutAnswer::Discard);
+    assert_eq!(layout_choice(1001, true), LayoutAnswer::Save);
+}
+
+pub(crate) fn layout(ctx: &egui::Context, owner: isize, replace: bool,
+    labels: [&str; 6]) -> io::Result<Prompt<LayoutAnswer>>
+{
+    let text: Vec<_> = labels.into_iter().map(wide).collect::<io::Result<_>>()?;
+    Prompt::start(ctx, owner, move |hwnd| {
+        let buttons = [
+            TASKDIALOG_BUTTON { nButtonID: 1001, pszButtonText: text[3].as_ptr() },
+            TASKDIALOG_BUTTON { nButtonID: 1002, pszButtonText: text[4].as_ptr() },
+            TASKDIALOG_BUTTON { nButtonID: IDCANCEL, pszButtonText: text[5].as_ptr() },
+        ];
+        let visible = if replace { vec![buttons[0], buttons[2]] } else { buttons.to_vec() };
+        let config = TASKDIALOGCONFIG {
+            cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+            hwndParent: hwnd,
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
+            pszWindowTitle: text[0].as_ptr(),
+            pszMainInstruction: text[1].as_ptr(),
+            pszContent: text[2].as_ptr(),
+            cButtons: visible.len() as u32,
+            pButtons: visible.as_ptr(),
+            nDefaultButton: IDCANCEL,
+            ..Default::default()
+        };
+        task_dialog(&config).map(|id| layout_choice(id, replace))
+            .ok_or_else(|| io::ErrorKind::Unsupported.into())
+    })
 }
 
 pub(crate) fn driver(ctx: &egui::Context, owner: isize, text: [&str; 8]) -> io::Result<Prompt<Driver>> {

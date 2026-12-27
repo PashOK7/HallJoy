@@ -149,3 +149,12 @@ Local evidence and backups are in `.local/backups/dharma-supported-20261222/`.
 The pre-change archive before.zip has SHA-256
 `1c956da68603020ba7c8f7b0d16ebf764318be8606427544f86a050b316655e3`.
 The original profile gate scripts are in gate-before.zip.
+
+## Status recheck, 2026-12-26
+
+Both downloaded logs match the SHA-256 values above. The yellow notice
+belongs to the 1.7.0.0 trial. The local 1.7.1.0 Windows image with hash
+c6451dc7565936cd3015ff6aa7f1157d93e094bbef999e23fc3ca909a31dbed6
+has a passing redragon-dharma-usb receipt with 106 physical channels,
+layout_auto=1 and supported_no_notice=1. The K729 profile repair does
+not apply to this W669 model. No new hardware run or status change.

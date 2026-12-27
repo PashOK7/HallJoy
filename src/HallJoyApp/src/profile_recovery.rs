@@ -1,15 +1,7 @@
 //! Probe settings and bindings together. Never replace an unreadable original
 //! unless a byte-for-byte recovery copy has been published and checked.
-use super::*;
+use super::{host::recovery_directory, *};
 use halljoy_mapping::profile_storage::{RecoveryProbe, SaveStep, recover_profile};
-
-fn recovery_directory(base: &Path) -> PathBuf {
-    if cfg!(windows) {
-        base.join(".internal").join("ProfileRecovery")
-    } else {
-        base.join("recovery")
-    }
-}
 
 fn ensure_directory(path: &Path) -> io::Result<()> {
     match fs::create_dir(path) {
@@ -27,8 +19,8 @@ impl Store {
         let mut hash = DefaultHasher::new();
         items.hash(&mut hash);
         let root = recovery_directory(&self.root);
-        if cfg!(windows) {
-            ensure_directory(&self.root.join(".internal"))?;
+        if let Some(parent) = root.parent().filter(|p| *p != self.root) {
+            ensure_directory(parent)?;
         }
         ensure_directory(&root)?;
         let folder = root.join(format!("startup-{:016x}", hash.finish()));
@@ -47,13 +39,8 @@ impl Store {
                 }
             }
         }
-        // File data was already synchronized by publish. Windows does not
-        // support FlushFileBuffers on a directory opened by File::open.
-        #[cfg(unix)]
-        {
-            fs::File::open(&folder)?.sync_all()?;
-            fs::File::open(&root)?.sync_all()?;
-        }
+        host::sync_directory(&folder)?;
+        host::sync_directory(&root)?;
         for (name, data) in items {
             if read_profile(&self.root.join(name), false)?.as_deref() != *data {
                 return Err(invalid("Profile changed during recovery"));

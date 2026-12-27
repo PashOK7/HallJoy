@@ -7,12 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 pub(super) const RECENT: usize = 12;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Window {
-    pub pid: u32,
-    pub path: String,
-    pub title: String,
-}
+pub(super) use halljoy_mapping::game_profiles::ForegroundWindow as Window;
 
 #[derive(Default)]
 struct Pending {

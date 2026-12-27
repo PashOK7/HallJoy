@@ -67,7 +67,7 @@ fn sdl2_receives_xbox_controls() {
         // A button in the same report confirms SDL consumed this first
         // sample even on versions that discard it as startup jitter.
         let mut previous = Frame { buttons: 1, triggers: [1, 0], ..Default::default() };
-        pad.submit(&Frame::default(), &previous).unwrap();
+        pad.deliver(&Frame::default(), &previous, None).unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
         while button(controller, 0) == 0 {
             update();
@@ -77,7 +77,7 @@ fn sdl2_receives_xbox_controls() {
         let initial_tiny = axis(controller, 4);
         assert!(initial_tiny == 0 || initial_tiny.abs_diff(scaled(1)) <= 1);
         let mut check = |frame: Frame, pressed: Option<usize>, sticks: [i16; 6]| {
-            pad.submit(&previous, &frame).unwrap();
+            pad.deliver(&previous, &frame, None).unwrap();
             previous = frame.clone();
             let end = Instant::now() + Duration::from_secs(1);
             let expected: [u8; 15] = std::array::from_fn(|i| u8::from(pressed == Some(i)));

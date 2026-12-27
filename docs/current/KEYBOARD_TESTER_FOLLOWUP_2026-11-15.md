@@ -9,7 +9,7 @@ not checked. Dates below describe the build or review, not the posting date.
 | --- | --- | --- |
 | HATOR Skyfall 80 MAG Ultima 8K Wireless, 2.4 GHz | November 9 intake report 42 predates the dedicated receiver build. | Result from the receiver build with exact ANSI/ISO presets. |
 | Akko 5087 V3 HE, wired board 3131 | November 13 intake shows identity, then old admission stops before depth reads. | Result from the E5/FE matrix build, hash 9d55f0fd. |
-| Keydous NJ98-CP V4S, 2.4 GHz | Revision7 report59 received November16: three-key behavior better,4+ still stick. Synchronization passes; a pending remote reply blocks the table for41s. Wired confirmation retained. | Revision8 EXE a3f93418 now applies late pages and restores manufacturer command handoff pacing. Targeted RF multikey retest pending; see KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md. |
+| Keydous NJ98-CP V4S, 2.4 GHz | [Revision 8 retest, November 21](KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md) shows a 61 s table wait and residual stick output. USB confirmed. | RF remains Experimental. Test Rust recovery with a four-key chord, independent releases and a held key. Check ordinary Open log for Resync, Reissued, Completed or TableStalled. |
 | ATTACK SHARK R82 HE | October 31 report 27 saw the USB collection, but exclusive access stopped identity and analog. | Result from the updated discovery build with revision 2 telemetry. |
 
 Evidence for these four branches is in [the unreleased notes](../releases/RELEASE_NOTES_NEXT.md),

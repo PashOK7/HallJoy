@@ -23,6 +23,9 @@ use crate::{layouts::Layout, platform::{OverlayUpdates, OVERLAY_WINDOW, diagnost
 
 #[path = "overlay_stream.rs"]
 mod stream;
+#[cfg_attr(windows, path = "../../HallJoyWindows/src/overlay_accept.rs")]
+#[cfg_attr(unix, path = "overlay_accept_unix.rs")]
+mod accept;
 
 const HTML: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/input_overlay.html"));
 const MAX_CLIENTS: usize = overlay_http::CLIENT_LIMIT;
@@ -245,6 +248,7 @@ impl Scene {
 
 struct Shared {
     stop: AtomicBool,
+    gate: accept::Gate,
     scene: Mutex<(u64, Arc<Scene>)>,
     updates: Arc<OverlayUpdates>,
     token: String,
@@ -266,12 +270,10 @@ impl Server {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
         let mut token = [0u8; 32];
-        #[cfg(unix)]
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut token)?;
-        #[cfg(windows)]
-        crate::os::desktop::random(&mut token)?;
+        accept::random(&mut token)?;
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
+            gate: accept::Gate::new(&listener)?,
             // The public scene nonce is independent of the private session
             // token. It also invalidates old layouts across server restarts.
             scene: Mutex::new((u64::from_le_bytes(token[24..].try_into().unwrap()), Arc::new(scene))),
@@ -320,7 +322,7 @@ impl Server {
     fn shutdown(&mut self) -> io::Result<()> {
         self.shared.stop.store(true, Relaxed);
         if let Some(worker) = self.worker.take() {
-            worker.thread().unpark();
+            self.shared.gate.interrupt()?;
             worker
                 .join()
                 .map_err(|_| io::Error::other("Overlay worker failed."))??;
@@ -333,6 +335,12 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.shutdown();
     }
+}
+
+// A client that vanished from the backlog must not tear down other streams.
+fn transient_accept(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::ConnectionReset)
 }
 
 fn serve(listener: TcpListener, shared: &Arc<Shared>) -> io::Result<()> {
@@ -353,6 +361,7 @@ fn serve(listener: TcpListener, shared: &Arc<Shared>) -> io::Result<()> {
                 }
                 let index = overlay_http::halljoy_overlay_slot_v1(occupied, shared.stop.load(Relaxed).into());
                 let Some(slot) = clients.get_mut(index as usize) else { continue };
+                if accept::detach(&socket).is_err() { continue; }
                 let Ok(control) = socket.try_clone() else { continue };
                 let state = Arc::clone(shared);
                 if let Ok(job) = thread::Builder::new()
@@ -367,9 +376,16 @@ fn serve(listener: TcpListener, shared: &Arc<Shared>) -> io::Result<()> {
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                thread::park_timeout(Duration::from_millis(16))
+                // Drain bursts without sleeping between clients. When the
+                // backlog is empty, wait for a connection or explicit stop.
+                match shared.gate.wait(&listener) {
+                    Ok(true) => {}
+                    Ok(false) => break Ok(()),
+                    Err(error) if transient_accept(&error) => {}
+                    Err(error) => break Err(error),
+                }
             }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if transient_accept(&error) => {}
             Err(error) => break Err(error),
         }
     };
@@ -681,6 +697,57 @@ mod tests {
         assert_eq!(config.layout, "Generic 100% ANSI");
         config.write(&mut doc);
         assert!(config == Config::from_document(&doc));
+    }
+
+    #[test]
+    fn listener_tolerates_peer_loss_and_wakes_for_connections_and_shutdown() {
+        for kind in [io::ErrorKind::ConnectionAborted, io::ErrorKind::ConnectionReset,
+            io::ErrorKind::Interrupted] {
+            assert!(transient_accept(&kind.into()));
+        }
+        assert!(!transient_accept(&io::ErrorKind::PermissionDenied.into()));
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let gate = Arc::new(accept::Gate::new(&listener).unwrap());
+        let address = listener.local_addr().unwrap();
+        let waiter = gate.clone();
+        let (ready, done) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            for _ in 0..3 {
+                while waiter.wait(&listener).unwrap() {
+                    let stream = match listener.accept() {
+                        Ok((stream, _)) => stream,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                        Err(e) => panic!("accept failed: {e}"),
+                    };
+                    accept::detach(&stream).unwrap();
+                    stream.set_nonblocking(false).unwrap();
+                    ready.send(true).unwrap();
+                    break;
+                }
+            }
+            // FD_ACCEPT can be signaled after a burst was already drained.
+            // Stop must still take precedence over a stale notification.
+            while waiter.wait(&listener).unwrap() {
+                assert_eq!(listener.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+            }
+            ready.send(false).unwrap();
+        });
+        for _ in 0..3 {
+            let _peer = TcpStream::connect_timeout(&address, Duration::from_secs(2)).unwrap();
+            assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
+        }
+        gate.interrupt().unwrap();
+        assert!(!done.recv_timeout(Duration::from_secs(2)).unwrap());
+        worker.join().unwrap();
+
+        // Stop may also arrive before the first wait.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let gate = accept::Gate::new(&listener).unwrap();
+        gate.interrupt().unwrap();
+        assert!(!gate.wait(&listener).unwrap());
     }
 
     #[test]

@@ -12,6 +12,8 @@
 
 > 2026-11-24 **ASUS ROG Falcata — No usable analog found** on stock M703 8.00.24 over USB or SpeedNova. The regular monitor exposes one key and the service acquisition can return stale or invalid readings without a timeout indicator. The app shows a named red notice on the dedicated wired USB identity. [Firmware review](current/ROG_FALCATA_M703_2026-11-24.md).
 
+> 2026-12-26 **Akko 5075 V5 TMR — Supported** in the local Rust build. Wired ANSI board 3800 on USB 38EE:0001 has automatic layout selection. The tester confirmed in-game movement with Block Bound Keys enabled. [Implementation and evidence](current/AKKO_5075_V5_HE_2026-11-24.md#wired-tmr-confirmed-2026-12-26).
+
 > 2026-11-27 **Akko 5075 V5 HE-B — Supported** over USB 38EE:0001 for board 3951, with automatic ANSI layout. Fen4xz verified analog travel, simultaneous keys, releases and gameplay on firmware 5.01. Boards 3779 (ANSI), 3964 and 4060 (ISO) retain Experimental status. [Hardware evidence](current/AKKO_5075_V5_HE_2026-11-24.md).
 
 > 2026-11-28 **MonsGeek FUN87 HE — Supported** for board 4088 over USB 38EE:0001 with automatic 88-key ANSI layout. Stock firmware 5.03 was confirmed by the tester, including variable depth, simultaneous keys, releases and left-stick gamepad output. [Hardware evidence](current/MONSGEEK_FUN87_HE_4088_2026-11-28.md).
@@ -123,10 +125,11 @@ to synthesize analogue depth.
 | MonsGeek (experimental, wired USB) | **M1 V5 HE** | Exact HE board admission; native read-only depth snapshots,82 keys including Fn, automatic ANSI layout and base assignments. Default3.6mm scale; hardware/switch validation pending. TMR and wireless receivers are not included. |
 | Irok | **MG75 Max**, **MG75 Pro (experimental)**, **NA87** | NA87 support added in 1.5.3, with tester feedback and logs. **NA87 Pro is a different model; exact JingTai V1 USB revisions now have local experimental support (see below).** MG75 Pro uses native SparkLink V1 travel reads with automatic layout and base-layer remaps; hardware testing is pending and an amber Discord testing notice is shown. |
 | Redragon | **K673RGB-M**, **K673WB-RGB-M** | Exact W669 profiles exist for K673RGB-M BR/UK and K673WB-RGB-M US. BR has physical evidence; UK/US have source-profile and automated evidence. Other compatible magnetic models may work but are untested. |
-| MADLIONS | **MAD 68 Pro R**, **MAD60HE**, **MAD68HE**, **MAD68R** | The local build includes [MAD68 HE Lightless USB 373B:1057](current/MAD68HE_LIGHTLESS_2026-12-15.md), missing from 1.6.19.1. Physical confirmation pending. |
+| MADLIONS | **MAD 68 Pro R**, **MAD60HE**, **MAD68HE**, **MAD68R** | The tester confirmed that [MAD68 HE Lightless USB 373B:1057](current/MAD68HE_LIGHTLESS_2026-12-15.md) worked after the detection fix. Version 1.6.19.1 lacked this USB ID. |
 | MADLIONS (wired USB) | **NANO68 Pro** | Supported on 373B:106D for stock 1.08 (Nov 8 2024) and 1.10 (Apr 8 2025). HallJoy selects the built-in 68-key ANSI layout after a valid A0 report. It can start the stream with shared readers when Windows grants sole writer access. Read-only sessions can listen to an already active stream. [Firmware review and tester scope](current/MADLIONS_NANO68_PRO_2026-11-25.md). |
 | ATK | **Hex80** | — |
 | ATK (wired USB) | **RS6 V2** | Supported. Exact `373B:1330`, BITYUAN read-only analog, 5x16 sensor matrix and automatic 68-key ANSI layout. Wired analog and stick output confirmed on Windows. The tested profile averaged about 100 Hz for priority analog groups. Uniform polling averaged about 25 scans/s. [Details](current/ATK_RS6_V2_2026-12-12.md). |
+| ATK (wired USB) | **RS8 Air** | Supported. Stock BITYUAN `373B:12A0`, automatic 87-key ANSI layout. Windows USB operation confirmed. Adaptive polling prioritizes axes and triggers. No ISO or wireless claim. [Details](current/ATK_RS8_AIR_2026-12-26.md). |
 | ATK (experimental, wired USB) | **EDGE 60 HE**, **60 RX**, **EDGE 63 HE**, **RS63 Air**, **RS6**, **RS6 Ultra**, **RS6+**, **RS6 Ultra+**, **RS6 Cube**, **68 V3**, **68 RX**, **RS6 Air**, **EDGE 75 HE**, **RS7 V2**, **RS7 V2 Ultra**, **RS7 Air**, **RS7 Turbo**, **RS7**, **68 V2 Pro** | Same `02 96 1C` travel buffer as Hex80 (ATK hub: BITYUAN and DUCKBREAD controllers), read-only; exact PIDs from the ATK hub; matrix size from the hub device filter; automatic layouts. Yellow notice; no tester yet. 75% boards: one top-row key without a reliable identity is not mapped. Not included: 68, 68 V2 (different controller), 68 V2 S, 75, RS7 Pro. [Details](current/ATK_HEX80_FAMILY_2026-10-01.md). |
 | MCHOSE (wired USB) | **Jet 75 II** | Supported after tester confirmation (2026-10-02, "works perfectly", firmware 1.17). Exact `41E4:211A`; any firmware version whose protocol data checks pass (version is logged). Same M HUB analog report and saved analog-mode flag as Mix 87 III: enabled automatically at start/resume, disabled at pause/exit; 79 keys plus Fn, automatic ANSI layout; no testing notice. If the keyboard was just flashed or factory reset, it restarts once when the mode changes. [Details](current/MCHOSE_JET75_2026-10-02.md) |
 | MCHOSE (wired USB) | **Ace 68 Air III** | Supported after tester confirmation (2026-10-05, HallJoy 1.6.7: connected, 67 keys, 0 failures). Exact `41E4:2132`; any firmware version whose protocol data checks pass (version is logged; tester firmware 1.16). Mix 87 III analog report and saved analog-mode flag: enabled automatically at start/resume, disabled at pause/exit; 67 keys plus Fn, automatic Ace 68 ANSI layout; no testing notice. Ace 68 Air II and Air 2 remain experimental. [Details](current/MCHOSE_ARM_FAMILY_2026-10-02.md) |
@@ -162,7 +165,7 @@ are implemented. No physical testing of these models is claimed.
 | Brand | Models | Exact reviewed boards |
 |---|---|---|
 | Akko | **MOD68 HE** (USB ANSI, board 3163, `3151:5029`) | Supported on the confirmed wired board. Built-in ANSI auto-layout and read-only depth polling. The tester confirmed gameplay, varying depth and releases. [Hardware evidence](current/AKKO_MOD68_3163_2026-12-02.md#physical-confirmation-on-board-3163). |
-| Akko (experimental) | TAC75 HE (RongYuan) | Board 2782 on 3151:502D retains hardware testing. [Research](current/AKKO_TAC75_HE_BY_2026-11-24.md). |
+| Akko (experimental) | TAC75 HE (RongYuan) | USB board 2782 on `3151:502D` has a dedicated 83-key ANSI preset with automatic selection in the local Rust build. The 0504 report confirms stream activity. Bound gamepad output awaits hardware retest. [Implementation and evidence](current/AKKO_TAC75_RY_2026-12-26.md). |
 | GamaKay | TK75 TMR | 3590 ANSI and 3591 ISO. See above for 4226. [Revision notes](current/GAMAKAY_2026-10-23.md#tk75-tmr-ansi-board-4226) |
 | Keydous | NJ80-CP V3 HE, NJ81-CP V3 HE, NJ98-CP V4 HE | 3466, 3459, 3496 respectively |
 | MonsGeek | FUN60 Pro | USB Supported on 2600, 2785 and 2304. The experimental 2.4 GHz mode in 1.7.1 requires receiver `3151:5026` and remote board 2785 (61-key ANSI, factory mapping). [Wireless test](current/FUN60_PRO_2304_2026-10-07.md#wireless-trial-2026-12-22). |
@@ -328,19 +331,24 @@ confirmed simultaneous keyboard and gamepad input in a Windows game.
 is supported over wired USB on Windows and Linux. The first valid travel event
 selects ANSI (19F5:FB3A) or ABNT2 (19F5:FB52). A Windows tester confirmed
 ANSI input. ABNT2 coverage is based on firmware 103 and protocol replay.
-Connect directly over USB and press a key to start. Ordinary keyboard input
-and the firmware are left unchanged.
+The local test build checks for missing travel automatically. If it can
+identify the active keyboard profile, it saves only the travel reporting
+flag in that profile when necessary. It never prompts for a profile.
+A nonzero saved selection may be stale after power loss, so recovery waits
+for a matching keyboard event in that case. Ordinary analog input remains
+available regardless of the check. Automatic recovery needs hardware testing.
 
 [Redragon Dharma K556RGB-M](current/REDRAGON_K556RGB_M_2026-12-22.md)
 is Supported over USB (2E3C:C365) with the 106-key ABNT2 layout.
 The local build received W669 travel, release and simultaneous input.
 This fix is included in 1.7.1.
 
-Experimental Redragon K617 HE (Fizz Magnetic) uses USB W669. Version 1.7.1
+Redragon K617 HE (Fizz Magnetic) is Supported over USB (W669). Version 1.7.1
 recognizes the M and MP variants and selects ANSI (61 keys), ISO (62)
 or ABNT2 (63) on the first live event. Travel follows physical positions
 even if digital assignments are missing, remapped or disabled. The original
-1.7.0 release can miss newer revisions. Hardware validation is pending.
+1.7.0 release can miss newer revisions. A tester confirmed mapping, dead zones
+and gamepad detection in games and online controller testers.
 [Revision and test details](current/REDRAGON_K617_HE_2026-12-22.md)
 
 Experimental Logitech G PRO X2 RAPID (`046D:C364`): HID++ feature `0x1B08` v2
@@ -524,8 +532,13 @@ saved received zeros are applied. RF remains Experimental; USB confirmation reta
 [Revision8](current/KEYDOUS_NJ98_V4S_COMMAND_HANDOFF_2026-11-16.md) applies late
 pages under their original stream-order ticket and restores the manufacturer10ms
 remote-command handoff interval after reproducing a single-mailbox overwrite.
-Independent interrupt input remains unpaced. Physical RF retest is pending;
-this is not proof that genuine RF loss or source-cache residuals are fixed.
+Independent interrupt input remains unpaced. In the November 21 retest,
+the table stalled for about 61 seconds while stream input continued.
+A residual 9.1% stick output was visible after a digital release. Wired USB
+remains confirmed and 2.4 GHz remains Experimental.
+The shared Rust driver now checks board 3793 again before retrying a
+missing page once. A persistent failure ends the session. Hardware
+validation of this recovery is pending.
 See [wired implementation](current/KEYDOUS_NJ98_V4S_2026-11-05.md),
 [initial receiver](current/KEYDOUS_NJ98_V4S_WIRELESS_2026-11-05.md) and
 [gaming correction/evidence](current/KEYDOUS_NJ98_V4S_GAMING_2026-11-05.md).

@@ -15,7 +15,6 @@ fn id(name: &str) -> String {
     output
 }
 
-pub(super) use halljoy_mapping::gamepad_profile::valid_winmm_id as valid_id;
 
 #[derive(Default)]
 pub(super) struct Port {

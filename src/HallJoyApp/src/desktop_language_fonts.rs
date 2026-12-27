@@ -64,6 +64,69 @@ pub(super) fn fontconfig_matches(lang: &str) -> Vec<(std::path::PathBuf, u32)> {
     files
 }
 
+// Installed fonts to try for a script that `scripts` has to shape.
+#[cfg(windows)]
+pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
+    let names: &[&str] = match tag {
+        "Arab" => &["segoeui.ttf", "tahoma.ttf", "arial.ttf"],
+        "Thai" => &["LeelawUI.ttf", "leelawad.ttf", "tahoma.ttf"],
+        "Mymr" => &["mmrtext.ttf"],
+        "Ethi" => &["ebrima.ttf", "nyala.ttf"],
+        // Nirmala UI covers every Indian script used here.
+        _ => &["Nirmala.ttc", "Nirmala.ttf", "NirmalaUI.ttf", "mangal.ttf", "vrinda.ttf", "gautami.ttf",
+            "latha.ttf", "shruti.ttf", "tunga.ttf", "kalinga.ttf", "kartika.ttf", "raavi.ttf"],
+    };
+    crate::os::desktop::font_files(names).map(|path| (path, 0)).collect()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
+    let language = match tag {
+        "Arab" => "ar", "Deva" => "hi", "Beng" => "bn", "Telu" => "te", "Taml" => "ta", "Gujr" => "gu",
+        "Knda" => "kn", "Orya" => "or", "Mlym" => "ml", "Guru" => "pa", "Thai" => "th", "Mymr" => "my",
+        _ => "am",
+    };
+    fontconfig_matches(language)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
+    let names: &[&str] = match tag {
+        "Arab" => &["GeezaPro", "ArialMT", "TimesNewRomanPSMT"],
+        "Deva" => &["KohinoorDevanagari-Regular", "DevanagariSangamMN"],
+        "Beng" => &["KohinoorBangla-Regular", "BanglaSangamMN"],
+        "Telu" => &["KohinoorTelugu-Regular", "TeluguSangamMN"],
+        "Taml" => &["TamilSangamMN"],
+        "Gujr" => &["KohinoorGujarati-Regular", "GujaratiSangamMN"],
+        "Knda" => &["NotoSansKannada-Regular", "KannadaSangamMN"],
+        "Orya" => &["NotoSansOriya", "OriyaSangamMN"],
+        "Mlym" => &["MalayalamSangamMN"],
+        "Guru" => &["GurmukhiMN", "GurmukhiSangamMN"],
+        "Thai" => &["Thonburi", "Ayuthaya"],
+        "Mymr" => &["NotoSansMyanmar-Regular", "MyanmarSangamMN"],
+        _ => &["Kefa-Regular"],
+    };
+    use super::super::fonts::apple;
+    names.iter().filter_map(|name| {
+        let path = apple::font_file(name)?;
+        let index = apple::face_index(&read_file(&path)?, name)?;
+        Some((path, index))
+    }).collect()
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
+    let name = match tag {
+        "Arab" => "NotoNaskhArabic", "Deva" => "NotoSansDevanagari", "Beng" => "NotoSansBengali",
+        "Telu" => "NotoSansTelugu", "Taml" => "NotoSansTamil", "Gujr" => "NotoSansGujarati",
+        "Knda" => "NotoSansKannada", "Orya" => "NotoSansOriya", "Mlym" => "NotoSansMalayalam",
+        "Guru" => "NotoSansGurmukhi", "Thai" => "NotoSansThai", "Mymr" => "NotoSansMyanmar",
+        _ => "NotoSansEthiopic",
+    };
+    ["-VF.ttf", "UI-VF.ttf", "UI-Regular.ttf", "-Regular.ttf", "UI-Regular.otf", "-Regular.otf"].into_iter()
+        .map(|end| (PathBuf::from("/system/fonts").join(format!("{name}{end}")), 0)).collect()
+}
+
 pub(super) fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
     const LIMIT: u64 = 128 * 1024 * 1024;
     let font = std::fs::File::open(path).ok()?;

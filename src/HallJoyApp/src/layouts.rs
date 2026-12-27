@@ -1,7 +1,9 @@
 use crate::{
     profiles::{read_profile, read_profile_within},
-    store::{self, invalid},
+    store::invalid,
 };
+#[cfg(test)]
+use crate::store;
 #[path = "layout_checks.rs"]
 pub(crate) mod checks;
 
@@ -30,6 +32,22 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/desktop_var
 // Keep the migration reference immutable. New native layouts register
 // once for the selector, profile resolver and catalog audit.
 use halljoy_mapping::w669::{dharma, fizz};
+use halljoy_mapping::rongyuan::AKKO_TMR_PRESET;
+
+// Keep existing profile names stable. Only the combined caption changes.
+const AKKO_75_GROUP: &str = "Akko 5075 V3 HE + 5075 V5 HE ANSI";
+const AKKO_75_LABEL: &str = "Akko 5075 V3 HE / 5075 V5 HE / 5075 V5 TMR ANSI";
+
+fn aliases() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ALIASES.iter().copied().chain([
+        (AKKO_TMR_PRESET, AKKO_75_GROUP),
+        (AKKO_75_LABEL, AKKO_75_GROUP),
+    ])
+}
+
+fn variants() -> impl Iterator<Item = (&'static str, &'static str, &'static [BuiltinKey])> {
+    VARIANTS.iter().copied().chain([(AKKO_TMR_PRESET, "Akko", G_AKKO_5075_V3_HE_ANSI)])
+}
 
 static DHARMA_KEYS: [BuiltinKey; dharma::KEYS.len()] = {
     let mut keys = [const { BuiltinKey {
@@ -101,7 +119,44 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/gamakay_tk7
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/manual_layouts.rs"));
 const TK75_HE_V2_UK: &str = "GamaKay TK75 HE V2 UK ISO";
 
+// ATK Hub 3.2.35 rs8_air.json. Rows below the function keys share
+// Hex80 coordinates, with Menu between right Alt and Fn. RS8 has
+// separate F-key groups and no Hex80 media key after F12.
+// Do not change the original Hex80 preset or any persisted edits to it.
+const fn rs8_ansi() -> [BuiltinKey; 87] {
+    let mut keys = [const { BuiltinKey { label: "", hid: 0, row: 0, rect: [0; 4], notch: [0; 2] } }; 87];
+    let mut i = 0;
+    const FUNCTION_ROW: [[i32; 2]; 16] = [
+        [0, 42], [92, 43], [138, 42], [184, 42],
+        [229, 43], [296, 43], [342, 42], [388, 42],
+        [433, 43], [500, 43], [546, 42], [592, 42],
+        [637, 43], [694, 42], [739, 43], [785, 42],
+    ];
+    while i < keys.len() {
+        let src = &G_ATK_HEX80_ANSI[i];
+        keys[i] = if i < FUNCTION_ROW.len() {
+            let [x, w] = FUNCTION_ROW[i];
+            BuiltinKey { rect: [x, 0, w, 42], ..*src }
+        } else if src.hid == 231 {
+            BuiltinKey { label: "Menu", hid: 101, ..*src }
+        } else {
+            BuiltinKey { ..*src }
+        };
+        i += 1;
+    }
+    keys
+}
 static NATIVE: &[Builtin] = &[
+    // Same Common83_SG9015 geometry as board 2335, distinct from Akko BY.
+    Builtin {
+        name: halljoy_mapping::rongyuan::TAC75_RY_PRESET,
+        label: halljoy_mapping::rongyuan::TAC75_RY_PRESET,
+        brand: "Akko", keys: G_RY_LAYOUT_2335,
+    },
+    Builtin {
+        name: halljoy_mapping::vendor_hid::RS8_ANSI, label: halljoy_mapping::vendor_hid::RS8_ANSI,
+        brand: "ATK", keys: &rs8_ansi(),
+    },
     Builtin {
         name: TK75_HE_V2_UK, label: TK75_HE_V2_UK, brand: "GamaKay", keys: TK75_HE_V2_UK_KEYS,
     },
@@ -129,6 +184,9 @@ const MAX_CATALOG_ENTRIES: usize = 2048;
 const MAX_CATALOG_MIB: u64 = 64;
 
 fn display_name(name:&str,brand:&str)->String{
+    if brand == "Akko" && name.eq_ignore_ascii_case(AKKO_75_GROUP) {
+        return AKKO_75_LABEL.into();
+    }
     let display=if brand=="Keychron" { name.strip_suffix(" - Imported").unwrap_or(name) } else {name};
     display.replace(" + "," / ")
 }
@@ -263,7 +321,7 @@ impl Catalog {
                 disk: None,
                 options: Options::default(),
                 name: builtin.name.into(),
-                label: display_name(builtin.label,builtin.brand),
+                label: if builtin.name == AKKO_75_GROUP { AKKO_75_LABEL.into() } else { display_name(builtin.label,builtin.brand) },
                 brand: builtin.brand.into(),
                 keys: builtin.keys.iter().map(Key::from).collect(),
             })
@@ -338,7 +396,7 @@ impl Catalog {
         // A saved edit only applies to its exact variant. An unedited legacy
         // copy was filtered at load time and resolves to its shared preset.
         exact(name).or_else(|| {
-            let (_,canonical)=ALIASES.iter().find(|(alias,_)|alias.eq_ignore_ascii_case(name))?;
+            let (_,canonical)=aliases().find(|(alias,_)|alias.eq_ignore_ascii_case(name))?;
             exact(canonical)
         })
     }
@@ -347,11 +405,11 @@ impl Catalog {
 impl Layout {
     fn unedited_merged_source(&self) -> bool {
         if self.options.automatic || self.options.gap!=8 ||
-            !ALIASES.iter().any(|(a,canonical)|a.eq_ignore_ascii_case(&self.name)
+            !aliases().any(|(a,canonical)|a.eq_ignore_ascii_case(&self.name)
                 && !canonical.eq_ignore_ascii_case(a)) {
             return false;
         }
-        let Some(&(_,brand,keys))=VARIANTS.iter().find(|(n,_,_)|n.eq_ignore_ascii_case(&self.name))
+        let Some((_,brand,keys))=variants().find(|(n,_,_)|n.eq_ignore_ascii_case(&self.name))
             else {return false;};
         self.brand==brand && self.keys.len()==keys.len() &&
             self.keys.iter().zip(keys).all(|(a,b)|a.hid==b.hid && a.row==b.row &&
@@ -397,6 +455,9 @@ impl Layout {
             .to_owned();
         let brand = doc
             .get("LayoutPreset", "Brand")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| builtins().find(|b| b.name.eq_ignore_ascii_case(&name)).map(|b| b.brand))
+            .or_else(|| variants().find(|(n, _, _)| n.eq_ignore_ascii_case(&name)).map(|(_, b, _)| b))
             .unwrap_or("Custom")
             .to_owned();
         let field = |key: &str| doc.get("LayoutPreset", key);
@@ -486,11 +547,12 @@ impl Layout {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn save(&self, path: &Path, replace: bool) -> io::Result<()> {
         store::write(path, &self.encode()?, replace)
     }
 
-    fn encode(&self) -> io::Result<Vec<u8>> {
+    pub(crate) fn encode(&self) -> io::Result<Vec<u8>> {
         self.validate()?;
         let mut doc = ProfileDocument::default();
         doc.set("HallJoyPersistence", "SchemaVersion", 1);
@@ -520,6 +582,21 @@ impl Layout {
         }
         Ok(doc.serialize())
     }
+}
+
+#[test]
+fn legacy_layout_brand_uses_only_exact_catalog_identity() {
+    let model = Catalog::stock().find(|l| l.name == AKKO_75_GROUP).unwrap();
+    let mut doc = ProfileDocument::parse(&model.encode().unwrap()).unwrap();
+    doc.remove("LayoutPreset", "Brand");
+    let bytes = doc.serialize();
+    let path = std::path::PathBuf::from(format!("{}.ini", model.name));
+    let restored = Layout::decode(&path, &bytes).unwrap();
+    assert_eq!(restored.brand, model.brand);
+    assert_eq!(restored.label, model.label);
+    assert_eq!(Layout::decode(Path::new("Akko Unknown ISO.ini"), &bytes).unwrap().brand, "Custom");
+    doc.set("LayoutPreset", "Brand", "Personal");
+    assert_eq!(Layout::decode(&path, &doc.serialize()).unwrap().brand, "Personal");
 }
 
 #[test]
@@ -733,7 +810,7 @@ pub(crate) fn inventory(out:&mut impl io::Write)->io::Result<()>{
     let resolve=|name:&str|catalog.index(name).ok_or_else(||invalid(format!("Unknown preset {name}")));
     if resolve(RETIRED_K4)?!=resolve(REPLACEMENT_K4)? {return Err(invalid("K4 layout migration"));}
     let native = NATIVE.iter().chain(MANUAL).map(|item| (item.name, item.brand, item.keys));
-    for (name,brand,keys) in VARIANTS.iter().copied().chain(native) {
+    for (name,brand,keys) in variants().chain(native) {
         let i=resolve(name)?;
         let preset=&catalog.items[i];
         if !names.insert(name) || preset.brand!=brand || keys.is_empty() || keys.len()!=preset.keys.len(){

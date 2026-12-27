@@ -1,4 +1,4 @@
-#[cfg(target_os = "linux")]
+#[cfg(all(test, feature = "desktop", target_os = "linux"))]
 use std::fs;
 use super::hidraw::DigitalScans;
 use super::hid_host::{File, attribute, lock};
@@ -246,8 +246,8 @@ impl Protocol {
                 desc.bidirectional_with_feature(vendor_hid::steelseries::COLLECTION, io, feature)
                     .then_some((io, io))
             }
-            Self::Hex(_) => {
-                let valid = |r: InputReport| vendor_hid::hex_report(r.id,r.bytes);
+            Self::Hex(model) => {
+                let valid = |r: InputReport| model.report(r.id, r.bytes);
                 desc.match_io(vendor_hid::HEX_USAGE, valid, valid)
             }
             Self::Rm6x21(_) => {
@@ -294,7 +294,7 @@ type Control=std::sync::Arc<std::sync::Mutex<vendor_hid::mhub::Activation>>;
 pub(super) struct ActivationHistory(BTreeMap<PathBuf,(super::Attachment,(u16,u16),Control)>);
 impl ActivationHistory {
     pub(super) fn bind(&mut self,device:&mut VendorDevice,attachment:Option<super::Attachment>,generation:u32){
-        if !device.uses_usbfs() && !matches!(device.protocol,Protocol::MHub(_)){return;}
+        if !device.uses_control_interface() && !matches!(device.protocol,Protocol::MHub(_)){return;}
         let Some(identity)=attachment else {return;};
         let slot=self.0.entry(device.usb.clone()).or_insert_with(||(identity,device.id,Control::default()));
         if (slot.0,slot.1)!=(identity,device.id){
@@ -311,6 +311,28 @@ impl ActivationHistory {
     }
 }
 
+impl Protocol {
+    // All native transports, including a claimed usbfs interface, call
+    // this same dispatcher. The OS reports whether the writer is exclusive.
+    fn control(
+        self, io: &mut impl Transport, active: &mut vendor_hid::mhub::Activation,
+        exclusive: bool, id: (u16, u16), update: impl FnMut(&Depths) -> io::Result<()>,
+    ) -> io::Result<()> {
+        match self {
+            Self::MHub(model) => vendor_hid::mhub::drive(io, active, model, update),
+            Self::Nano68 => vendor_hid::mhub::drive_nano68(io, active, exclusive, update),
+            Self::FuryM30 if exclusive => vendor_hid::fury_m30::drive(io, active, update),
+            Self::FuryM30 => Err(io::Error::new(io::ErrorKind::PermissionDenied, "FuryCube M30HE requires exclusive USB access")),
+            Self::Gt75 | Self::Ace68Gt | Self::Ace60 =>
+                vendor_hid::mhub::drive_extended(io, active, exclusive, id, update),
+            _ => Err(io::ErrorKind::Unsupported.into()),
+        }
+    }
+}
+
+#[path = "vendor_transport.rs"]
+mod transport;
+
 pub struct VendorDevice {
     control:Option<(Control,u32)>,
     pub usb: PathBuf,
@@ -318,8 +340,7 @@ pub struct VendorDevice {
     id: (u16, u16),
     protocol: Protocol,
     mad_control: bool,
-    #[cfg(target_os = "linux")]
-    interface: PathBuf,
+    endpoint: transport::Endpoint,
     auxiliary: Option<Candidate>,
     input: InputReport,
     output: InputReport,
@@ -346,6 +367,13 @@ impl Protocol {
         }
     }
 
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn rs8_layout(descriptor: &[u8]) -> Option<&'static str> {
+    let route = Protocol::identify_by((0x373b, 0x12a0), || None)?;
+    route.reports(descriptor)?;
+    route.layout()
 }
 
 #[cfg(feature = "desktop")]
@@ -443,7 +471,18 @@ impl VendorDevice {
 
     pub(super) fn observation_only(&self) -> bool { matches!(self.protocol,Protocol::Yotei104) }
 
-    pub fn uses_usbfs(&self) -> bool {
+    fn drive_control(
+        &self, io: &mut impl Transport, exclusive: bool,
+        update: impl FnMut(&Depths) -> io::Result<()>,
+    ) -> io::Result<()> {
+        // Discovery and the UI never wait for the control session.
+        let (guard, generation) = self.control.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        let mut active = guard.try_lock().map_err(|_| io::ErrorKind::WouldBlock)?;
+        active.generation(*generation);
+        self.protocol.control(io, &mut active, exclusive, self.id, update)
+    }
+
+    pub fn uses_control_interface(&self) -> bool {
         matches!(self.protocol, Protocol::Nano68 | Protocol::Gt75 | Protocol::Ace68Gt | Protocol::Ace60 | Protocol::FuryM30)
     }
 
@@ -544,8 +583,7 @@ impl VendorDevice {
                 protocol,
                 mad_control: matches!(protocol, Protocol::Mad68ProR) && candidate.number() == Some(1)
                     && !cfg!(target_os = "android"),
-                #[cfg(target_os = "linux")]
-                interface: candidate.interface.clone(),
+                endpoint: transport::Endpoint::from(candidate),
                 auxiliary: if matches!(protocol, Protocol::Mad68Dual) {
                     let mut paths = inventory.iter().filter(|item| item.usb == candidate.usb
                         && item.descriptor().is_some_and(dual_stream));
@@ -558,6 +596,26 @@ impl VendorDevice {
             };
             // Ambiguous vendor paths under the same USB device stay unclaimed.
             vendor_hid::unique_candidate(&mut devices, candidate.usb.clone(), device);
+        }
+        #[cfg(feature = "desktop")]
+        {
+            // Additional controller collections can have the same VID/PID
+            // under a different parent. Count once per group. Only the
+            // normal descriptor and ownership checks above admit a route.
+            let mut scan = super::diagnostics::Rs8Scan::default();
+            for (i, candidate) in inventory.iter().enumerate() {
+                if candidate.id != vendor_hid::RS8_USB || inventory[..i].iter()
+                    .any(|c| c.id == candidate.id && c.usb == candidate.usb)
+                {
+                    continue;
+                }
+                match devices.get(&candidate.usb) {
+                    Some(Some(d)) if d.id == candidate.id => scan.ready += 1,
+                    Some(None) => scan.ambiguous += 1,
+                    _ => scan.unmatched += 1,
+                }
+            }
+            super::diagnostics::rs8_inventory(scan);
         }
         // Multiple matching Yotei collections (even across USB ports) are ambiguous.
         if inventory.iter().filter(|item|item.id==vendor_hid::alumix104::USB &&
@@ -579,15 +637,6 @@ impl VendorDevice {
             .collect()
     }
 
-    /// Only the dedicated command channel is always opened read/write.
-    /// USBFS routes and MAD68 Pro R have a passive or conditional path.
-    #[cfg(target_os = "linux")]
-    pub(super) fn required_writer(&self) -> Option<&Candidate> {
-        let optional = self.optional_logitech()
-            || matches!(self.protocol, Protocol::Sayo(pid) if pid != vendor_hid::SAYO_O3C);
-        (!self.uses_usbfs() && !optional && !matches!(self.protocol, Protocol::Mad68ProR))
-            .then_some(&self.node)
-    }
 
     pub(super) fn is_spark(&self) -> bool {
         matches!(self.protocol, Protocol::SparkLink)
@@ -601,56 +650,16 @@ impl VendorDevice {
         mut priority: impl FnMut(PollPolicy, &[u16], &mut [u8]),
         spark: Option<&std::sync::atomic::AtomicU16>,
         observe_hero: impl FnMut(&[vendor_hid::hero::Reading]),
-        update: impl FnMut(&Depths) -> io::Result<()>,
+        mut update: impl FnMut(&Depths) -> io::Result<()>,
     ) -> io::Result<()> {
         if cancelled() {
             return Ok(());
         }
-        // Only control sessions acquire this mutex. The discovery and UI
-        // threads never wait for it or retain a pointer to device settings.
-        let activation=||->io::Result<_>{
-            let (guard,generation)=self.control.as_ref().ok_or(io::ErrorKind::NotConnected)?;
-            let mut value=guard.try_lock().map_err(|_|io::ErrorKind::WouldBlock)?;
-            value.generation(*generation);
-            Ok(value)
-        };
         let shape = |bytes: &[u8]| self.protocol.reports(bytes) == Some((self.input, self.output));
-        #[cfg(target_os = "linux")]
-        if self.uses_usbfs() {
-            let proof = self.node.open(self.id, false, shape)?;
-            drop(proof);
-            match super::usbfs::Keyboard::claim(&self.usb, &self.interface, self.id, &cancelled) {
-                Ok(mut keyboard) => {
-                    let result = match self.protocol {
-                        Protocol::Nano68 => vendor_hid::mhub::drive_nano68(&mut keyboard, &mut *activation()?, true, update),
-                        Protocol::FuryM30 => vendor_hid::fury_m30::drive(&mut keyboard, &mut *activation()?, update),
-                        Protocol::Gt75 | Protocol::Ace68Gt | Protocol::Ace60 => vendor_hid::mhub::drive_extended(&mut keyboard, &mut *activation()?, true, self.id, update),
-                        _ => unreachable!("only exclusive M HUB routes claim USBFS"),
-                    };
-                    return result.and(keyboard.release());
-                }
-                Err(failure) if matches!(failure.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::WouldBlock | io::ErrorKind::Unsupported | io::ErrorKind::NotFound) => (),
-                Err(failure) => return Err(failure),
-            }
+        if self.uses_control_interface() && self.drive_claimed(&cancelled, shape, &mut update)? {
+            return Ok(());
         }
-        // Android already owns its USB host interface exclusively. Active
-        // M HUB needs the same endpoint proof as the Linux USBFS backend.
-        #[cfg(target_os = "android")]
-        let exclusive = self.uses_usbfs() && self.node.exclusive_pair();
-        #[cfg(any(windows,target_os="macos"))]
-        let control = if self.uses_usbfs() {
-            match self.node.open_control(self.id,shape) {
-                Ok(owned)=>Some(owned),
-                Err(denied) if matches!(denied.kind(),io::ErrorKind::PermissionDenied | io::ErrorKind::WouldBlock | io::ErrorKind::Unsupported) => None,
-                Err(error)=>return Err(error),
-            }
-        }else{None};
-        #[cfg(any(windows,target_os="macos"))]
-        let exclusive = control.is_some();
-        #[cfg(any(target_os="android",target_os="linux"))]
-        let control:Option<File>=None;
-        #[cfg(target_os="linux")]
-        let exclusive = false;
+        let (control, exclusive) = super::host::control_mode(&self.node, self.id, shape, self.uses_control_interface())?;
         // The reviewed firmware can suppress typing and rebase sensors.
         // Leave the passive stream available if control is not established.
         let mad = matches!(self.protocol, Protocol::Mad68ProR);
@@ -658,20 +667,14 @@ impl VendorDevice {
             DigitalScans::open(&self.usb)
         } else { Vec::new() };
         let mut mad_revision = 0;
-        if self.mad_control && !digital.is_empty() {
-            #[cfg(target_os = "linux")]
-            let pair = super::usbfs::endpoints(&self.interface) == Some((0x82, 0x04));
-            #[cfg(not(target_os = "linux"))]
-            let pair = true;
-            if pair {
-                mad_revision = super::hidraw::hex(&self.usb.join("bcdDevice")).unwrap_or(0);
-            }
+        if self.mad_control && !digital.is_empty() && self.endpoint.paired(0x82, 0x04) {
+            mad_revision = super::hidraw::hex(&self.usb.join("bcdDevice")).unwrap_or(0);
         }
-        let shared_nano=cfg!(windows) && matches!(self.protocol,Protocol::Nano68) && !exclusive;
+        let shared_nano=super::host::SHARED_CONTROL && matches!(self.protocol,Protocol::Nano68) && !exclusive;
         let mut writer = if mad {
             mad_revision == vendor_hid::mad68pr::REVIEWED
         } else {
-            !self.uses_usbfs() || exclusive || shared_nano
+            !self.uses_control_interface() || exclusive || shared_nano
         };
         let file = match control.map_or_else(||self.node.open(self.id, writer, shape), Ok) {
             Err(denied) if mad && writer && denied.kind() == io::ErrorKind::PermissionDenied => {
@@ -683,7 +686,12 @@ impl VendorDevice {
                 writer=false;
                 self.node.open(self.id,false,shape)?
             }
-            result => result?,
+            result => result.inspect_err(|_e| {
+                #[cfg(feature="desktop")]
+                if self.id == vendor_hid::RS8_USB {
+                    super::diagnostics::rs8("open_or_revalidate_error", _e.raw_os_error().unwrap_or(-1) as u32);
+                }
+            })?,
         };
         if !self.protocol.matches_product(self.id, &self.usb) {
             return Err(io::Error::new(
@@ -691,7 +699,14 @@ impl VendorDevice {
                 "USB product changed before opening the vendor session",
             ));
         }
-        if writer { lock(&file)?; }
+        if writer {
+            lock(&file).inspect_err(|_e| {
+                #[cfg(feature="desktop")]
+                if self.id == vendor_hid::RS8_USB {
+                    super::diagnostics::rs8("lock_error", _e.raw_os_error().unwrap_or(-1) as u32);
+                }
+            })?;
+        }
         #[cfg(not(target_os="android"))]
         let restore = match self.protocol {
             Protocol::Mad68ProR if writer => {
@@ -716,14 +731,16 @@ impl VendorDevice {
             restore,
             stage: &mut stage,
             file,
-            revision: if matches!(self.protocol,Protocol::Boom68) {
+            revision: if matches!(self.protocol,Protocol::Boom68) || self.id == vendor_hid::RS8_USB {
                 super::hidraw::hex(&self.usb.join("bcdDevice")).unwrap_or(0)
             }else{0},
-            auxiliary: self.auxiliary.map(|node| node.open(self.id, false, dual_stream)).transpose()?,
+            auxiliary: self.auxiliary.as_ref().map(|node| node.open(self.id, false, dual_stream)).transpose()?,
             digital,
             started: Instant::now(),
             input: self.input,
             output: self.output,
+            #[cfg(feature="desktop")]
+            rs8_probe: self.id == vendor_hid::RS8_USB,
             allow_hidpp_short: matches!(self.protocol, Protocol::LogitechRapid(_)),
             read_buffer: vec![0; self.input.bytes + 1],
             write_buffer: vec![0; self.output.bytes + usize::from(self.output.id == 0)],
@@ -765,11 +782,9 @@ impl VendorDevice {
                 &mut io, self.id, self.output.id == 9,
                 |keys, classes| priority(PollPolicy::BoundKeys, keys, classes), update,
             ),
-            Protocol::MHub(model) => vendor_hid::mhub::drive(&mut io, &mut *activation()?, model, update),
-            Protocol::Nano68 => vendor_hid::mhub::drive_nano68(&mut io, &mut *activation()?, exclusive, update),
-            Protocol::FuryM30 if exclusive => vendor_hid::fury_m30::drive(&mut io, &mut *activation()?, update),
-            Protocol::FuryM30 => Err(io::Error::new(io::ErrorKind::PermissionDenied, "FuryCube M30HE requires exclusive USB access")),
-            Protocol::Gt75 | Protocol::Ace68Gt | Protocol::Ace60 => vendor_hid::mhub::drive_extended(&mut io, &mut *activation()?, exclusive, self.id, update),
+            Protocol::MHub(_) | Protocol::Nano68 | Protocol::FuryM30
+                | Protocol::Gt75 | Protocol::Ace68Gt | Protocol::Ace60 =>
+                self.drive_control(&mut io, exclusive, update),
             Protocol::Mad68ProR => vendor_hid::mad68pr::drive(&mut io, mad_revision, update),
             Protocol::Mad68Dual => {
                 eprintln!("MADLIONS MAD 68 V2 Dual firmware suspends typing while analog mode is active.");
@@ -788,45 +803,37 @@ impl VendorDevice {
                     .is_ok_and(|name| vendor_hid::mini60::pro_name(&name));
                 vendor_hid::mini60::drive(&mut io, product, named_pro, update)
             }
-            Protocol::Hex(model) => vendor_hid::drive_hex_with_priorities(
-                &mut io, model, |keys, classes| priority(PollPolicy::Rs6, keys, classes), update,
-            ),
+            Protocol::Hex(model) => {
+                let mut update = update;
+                #[cfg(feature="desktop")]
+                let (mut chord, mut rs8_done) = (false, false);
+                vendor_hid::drive_hex_with_priorities(
+                    &mut io, model, |keys, classes| priority(PollPolicy::Rs6, keys, classes),
+                    |depths| {
+                        update(depths)?;
+                        // Once per connection, on changed frames only. The last
+                        // neutral frame can also be the driver's cleanup frame.
+                        #[cfg(feature="desktop")]
+                        if self.id == vendor_hid::RS8_USB && !rs8_done {
+                            let active = vendor_hid::RS8_KEYS.iter()
+                                .filter(|&&key| key != 0 && depths[key as usize] > 0.0).take(2).count();
+                            if !chord && active == 2 {
+                                chord = true;
+                                super::diagnostics::rs8("simultaneous", 1);
+                            } else if chord && active == 0 {
+                                rs8_done = true;
+                                super::diagnostics::rs8("neutral_after_chord", 1);
+                            }
+                        }
+                        Ok(())
+                    },
+                )
+            }
             Protocol::Rm6x21(board) => vendor_hid::rm6x21::drive(&mut io, board, update),
             Protocol::Sayo(pid) => vendor_hid::drive_sayo(&mut io, pid, update),
             Protocol::JingTai(profile) => vendor_hid::jingtai::drive(&mut io, profile, update),
         }
     }
-}
-
-#[cfg(target_os = "linux")]
-pub(super) fn digital_keyboards(usb: &Path) -> io::Result<Vec<evdev::Device>> {
-    digital_keyboards_on(usb, |_| true)
-}
-
-// A USB port name and an event number can both be reused. Verify that
-// the read-only fd still names this sysfs device after the open.
-#[cfg(target_os = "linux")]
-pub(super) fn digital_keyboards_on(
-    usb: &Path,
-    accepts: impl Fn(&Path) -> bool,
-) -> io::Result<Vec<evdev::Device>> {
-    use std::os::unix::fs::MetadataExt;
-    let mut devices = Vec::new();
-    for entry in fs::read_dir("/sys/class/input")?.filter_map(Result::ok) {
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-        if !name.starts_with("event") { continue; }
-        let Ok(path) = entry.path().canonicalize() else { continue };
-        if !path.starts_with(usb) || !accepts(&path) { continue; }
-        let fd = File::open(Path::new("/dev/input").join(name))?;
-        let id = fd.metadata()?.rdev();
-        let sys = format!("/sys/dev/char/{}:{}", libc::major(id), libc::minor(id));
-        if fs::canonicalize(sys)? != path { return Err(io::ErrorKind::NotConnected.into()); }
-        let device = evdev::Device::from_fd(fd.into())?;
-        if device.supported_keys().is_some_and(|keys| keys.contains(evdev::KeyCode::KEY_A)) {
-            devices.push(device);
-        }
-    }
-    Ok(devices)
 }
 
 fn dual_stream(bytes: &[u8]) -> bool {
@@ -846,6 +853,8 @@ struct Keyboard<'a, C> {
     output: InputReport,
     read_buffer: Vec<u8>,
     write_buffer: Vec<u8>,
+    #[cfg(feature="desktop")]
+    rs8_probe: bool,
     allow_hidpp_short: bool,
     cancelled: C,
 }
@@ -862,6 +871,22 @@ impl<C: Fn() -> bool> Keyboard<'_, C> {
             let expected = size == self.input.bytes
                 && (self.input.id == 0 || self.read_buffer[0] == self.input.id);
             let short = self.allow_hidpp_short && size == 7 && self.read_buffer[0] == 0x10;
+            #[cfg(feature="desktop")]
+            if self.rs8_probe {
+                // Capture only framing, once, before the first live matrix.
+                // A scale reply may arrive before the first matrix response.
+                let data = &self.read_buffer[..size.min(self.read_buffer.len())];
+                if !expected || !data.starts_with(&[2,0x96,0x24]) {
+                    self.rs8_probe = false;
+                    super::diagnostics::rs8("first_reply_bytes", size as u32);
+                    super::diagnostics::rs8("matrix_header_valid",
+                        u32::from(data.starts_with(&[2,0x96,0x1c])));
+                    if data.starts_with(&[2,0x96,0x1c]) && data.len() >= 8 {
+                        super::diagnostics::rs8("first_offset", u16::from_be_bytes([data[5],data[6]]).into());
+                        super::diagnostics::rs8("first_count", data[7].into());
+                    }
+                }
+            }
             if !expected && !short {
                 continue;
             }
@@ -884,6 +909,10 @@ impl<C: Fn() -> bool> Transport for Keyboard<'_, C> {
         self.restore.as_mut().ok_or(io::ErrorKind::NotConnected)?.set(pending)
     }
     fn revision(&self)->u16 {self.revision}
+    fn rs8_event(&mut self, _stage: &'static str, _value: u32) {
+        #[cfg(feature="desktop")]
+        super::diagnostics::rs8(_stage, _value);
+    }
     fn sonix(&mut self,_data:&vendor_hid::sonix::Summary,_connected:bool){
         #[cfg(feature="desktop")]
         super::diagnostics::sonix(_data,_connected);

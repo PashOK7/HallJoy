@@ -4,9 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::profiles::{default_directory, read_profile};
-#[cfg(unix)]
-use std::os::fd::AsRawFd;
+use crate::profiles::{default_directory, host, read_profile};
 
 pub fn invalid(error: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
@@ -62,38 +60,13 @@ impl Store {
     pub fn open() -> io::Result<Self> {
         let root = default_directory()
             .ok_or_else(|| invalid("Could not locate the HallJoy settings folder."))?;
-        #[cfg(windows)]
-        crate::os::migrate_settings(&root)?;
+        host::migrate(&root)?;
         Self::at(root)
     }
 
     pub(super) fn at(root: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
-        let mut options = fs::OpenOptions::new();
-        #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
-        let lock = options
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.join(".desktop.lock"))
-            .map_err(|error| {
-                #[cfg(windows)]
-                if error.raw_os_error() == Some(32) {
-                    return io::Error::new(io::ErrorKind::WouldBlock, error);
-                }
-                error
-            })?;
-        #[cfg(unix)]
-        // SAFETY: the live file descriptor is retained for the lifetime of the desktop.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            let error = io::Error::last_os_error();
-            return Err(io::Error::new(
-                error.kind(),
-                format!("Could not lock HallJoy profiles: {error}"),
-            ));
-        }
+        let lock = host::acquire(&root)?;
         profile_files::apply_reset(&root)?;
         Ok(Self {
             root,
@@ -472,6 +445,18 @@ mod tests {
             Polling::new(1, 3)
         );
         drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn one_profile_writer_per_store_until_drop() {
+        let root = std::env::temp_dir().join(format!("halljoy-store-owner-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let owner = Store::at(root.clone()).unwrap();
+        let other = Store::at(root.clone()).err().expect("concurrent writer");
+        assert_eq!(other.kind(), io::ErrorKind::WouldBlock);
+        drop(owner);
+        drop(Store::at(root.clone()).unwrap());
         fs::remove_dir_all(root).unwrap();
     }
 

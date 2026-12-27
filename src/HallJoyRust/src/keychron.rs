@@ -255,11 +255,14 @@ pub unsafe extern "C" fn halljoy_keychron_stock_sample_v1(
     1
 }
 
+// Saturation point shared by FAR and the original byte format.
+pub const BYTE_FULL: u16 = 235;
+
 fn normalize(travel: u8) -> f32 {
     if travel < 5 {
         0.0
     } else {
-        (f32::from(travel) / 235.0).min(1.0)
+        (f32::from(travel) / f32::from(BYTE_FULL)).min(1.0)
     }
 }
 

@@ -24,6 +24,41 @@ the current version during development and collect changes in the
 [unreleased notes](RELEASE_NOTES_NEXT.md). Assign the next number when
 preparing that release. A roadmap entry does not indicate availability.
 
+## Preparing the Linux and Windows packages
+
+For a release with Linux downloads, prepare the release notes first.
+`tools/release.py VERSION TITLE --prepare-linux` updates the shared version
+and release index locally. It stops before the clone and publication steps.
+Use the same prepared sources on both Linux architectures. See the [build
+instructions](../development/LINUX_DESKTOP.md#build-and-package) for the
+toolchain and locked targets.
+
+On each Linux runner, build **both** release binaries, run the native tests
+and use the Cargo target directory from the build. With RPM build tools
+installed, run
+
+```sh
+python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux" --release-set build/packages
+python3 tools/linux_artifacts.py build/packages --arch "$(uname -m)"
+```
+
+Keep the three packages and JSON receipt from each trusted build together
+in `build/packages` or pass their shared directory to `--linux-packages`.
+The receipt catches stale or mixed inputs. It does not authenticate a
+download. Use only locally built packages or outputs of the trusted workflow.
+After the Windows build the offline comparison is
+
+```sh
+python tools/linux_artifacts.py build/packages --windows build/obj/HallJoyWindows/x86_64-pc-windows-msvc/release/HallJoy.d
+```
+
+Starting with 1.8, the release command requires both Linux sets. For 1.7.x
+the default remains Windows only. A multi-platform release keeps the same
+Windows downloads and adds the six Linux packages. The combined
+`SHA256SUMS.txt` covers the executable, license, notices and Linux downloads.
+The Windows portable ZIP retains its own checksum. Build receipts stay local.
+The ordinary dry run omits `--publish`.
+
 ## Published releases
 
 - [1.7.1](RELEASE_NOTES_v1.7.1.md)

@@ -7,10 +7,7 @@ pub mod womier;
 #[path="qualification/wired.rs"]
 pub(crate) mod fixture;
 
-pub fn busy(error:&io::Error)->bool{
-    matches!(error.kind(),io::ErrorKind::PermissionDenied|io::ErrorKind::WouldBlock|io::ErrorKind::ResourceBusy)
-    ||cfg!(windows)&&matches!(error.raw_os_error(),Some(32|33))
-}
+pub use crate::io_status::busy;
 
 use crate::{
     Depths, KEY_COUNT,
@@ -85,7 +82,24 @@ pub fn open_pair<T>(
     Ok((control,input))
 }
 
+/// Bounded, structural evidence only. No raw reports, key identities or travel values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WiredEvent {
+    Collections { controls: usize, inputs: usize },
+    OpenFailed { stage: &'static str, kind: io::ErrorKind },
+    IdentityFailed(io::ErrorKind),
+    IdentityRejected { board: u32, opcode: u8, alternate: bool },
+    ScaleRejected { board: u32, version: u32 },
+    Subscribe { board: u32, version: u32, units_per_mm: u32, assignments: bool },
+    InvalidSample { bytes: usize, reason: &'static str },
+    FirstSample,
+    Chord,
+    Release,
+    Cleanup { enabled: bool, read_ok: bool, stopped: bool },
+}
+
 pub trait Transport {
+    fn wired(&mut self, _event: WiredEvent) {}
     fn womier(&mut self,_event:womier::Evidence){}
     fn wireless(&mut self,_event:receiver::Progress){}
     fn reference(&mut self,_down:&mut [bool;KEY_COUNT])->bool{false}
@@ -157,12 +171,20 @@ pub fn drive_with_diagnostics(
     if receiver::candidate((wire.vendor, wire.product)) {
         return receiver::drive(transport, select_layout, on_map, submit);
     }
-    let response = transport.exchange(wire.request(0x8f, 0, 0, 0))?;
+    let akko_usb = matches!((wire.vendor, wire.product), (0x38ee, 1) | (0x3151, 0x502d));
+    let response = transport.exchange(wire.request(0x8f, 0, 0, 0)).inspect_err(|e| {
+        if akko_usb { transport.wired(WiredEvent::IdentityFailed(e.kind())); }
+    })?;
     let board = halljoy_ry_board(&response);
     let version = u32::from(u16::from_le_bytes([response[8], response[9]]));
     let profile = wired_profile(board, wire.vendor.into(), wire.product.into())
         .filter(|_| !wire.alternate_input || board == 2729)
         .ok_or_else(|| {
+            if akko_usb {
+                transport.wired(WiredEvent::IdentityRejected {
+                    board, opcode: response[1], alternate: wire.alternate_input,
+                });
+            }
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("RongYuan board {board} is not admitted on {:04x}:{:04x} with this report shape", wire.vendor, wire.product),
@@ -182,9 +204,14 @@ pub fn drive_with_diagnostics(
     if transport.cancelled() {
         return Ok(());
     }
-    let features = transport
-        .exchange(wire.request(0xe6, 0, 0, 0))
-        .unwrap_or([0; 65]);
+    let tmr = (board, profile.vendor, profile.product) == crate::rongyuan::AKKO_TMR_ID;
+    let trace = tmr || (board, profile.vendor, profile.product) == crate::rongyuan::TAC75_RY_ID;
+    let features = if tmr {
+        // J8 does not implement E6. Its RF version takes precedence over USB.
+        [0; 65]
+    } else {
+        transport.exchange(wire.request(0xe6, 0, 0, 0)).unwrap_or([0; 65])
+    };
     let units = halljoy_ry_units(
         version,
         &features,
@@ -195,6 +222,7 @@ pub fn drive_with_diagnostics(
         false,
     );
     if units == 0 {
+        if trace { transport.wired(WiredEvent::ScaleRejected { board, version }); }
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "RongYuan travel scale unverified",
@@ -209,6 +237,7 @@ pub fn drive_with_diagnostics(
         transport.exchange(wire.request(op, a, b, page)).ok()
     });
     let reference_keys=if board==3719{Some(table.as_ref().map_or(profile.keys,|t|assignments::channels(profile,t)))}else{None};
+    let assignments = table.is_some();
     let keys = channel_map(profile, table, &mut on_map);
     if transport.cancelled() {
         return Ok(());
@@ -217,7 +246,12 @@ pub fn drive_with_diagnostics(
     let mut output_active = false;
     let mut layout = profile.layout;
     let mut monitor=reference_keys.map(|keys|Box::new(womier::Monitor::new(keys)));
-    let active = transport.send(subscription.start()).and_then(|()| {
+    if trace {
+        transport.wired(WiredEvent::Subscribe { board, version, units_per_mm: units, assignments });
+    }
+    let enable = transport.send(subscription.start());
+    let enabled = enable.is_ok();
+    let active = enable.and_then(|()| {
         pump(
             transport,
             Stream::new(keys, units, profile, wire),
@@ -255,6 +289,11 @@ pub fn drive_with_diagnostics(
             first
         }
     });
+    if trace {
+        transport.wired(WiredEvent::Cleanup {
+            enabled, read_ok: active.is_ok() && reader.is_ok(), stopped: stop.is_ok(),
+        });
+    }
     active.and(neutral).and(reader).and(stop)
 }
 
@@ -327,6 +366,7 @@ fn pump(
                     m.page(transport,answer,page,&raw);
                 }else if queue_empty{m.failure(transport);}
             }
+            if changed && input.trace { input.milestones(transport); }
             if changed || (valid && input.table_source && !published) {
                 submit(&input.depths)?;
                 published = true;
@@ -378,6 +418,12 @@ struct Stream {
     range_um: u32,
     alternate_input: bool,
     table_source: bool,
+    trace: bool,
+    first: bool,
+    chord: bool,
+    released: bool,
+    previous: u32,
+    rejected: bool,
     depths: Depths,
     travel: WiredTravel,
 }
@@ -405,6 +451,9 @@ impl Stream {
             range_um: profile.range_um,
             alternate_input: wire.alternate_input,
             table_source,
+            trace: matches!((profile.board, profile.vendor, profile.product),
+                crate::rongyuan::AKKO_TMR_ID | crate::rongyuan::TAC75_RY_ID),
+            first: false, chord: false, released: false, previous: 0, rejected: false,
             depths: [0.0; KEY_COUNT],
             travel: WiredTravel::for_stream(wire.snapshot_tail(), scan_all),
         }
@@ -412,12 +461,43 @@ impl Stream {
 
     fn consume(&mut self,io:&mut impl Transport,packet:&[u8],size:usize,monitor:Option<&mut womier::Monitor>)->bool{
         let Some(report)=packet.get(..size) else{return false};
-        if !self.interrupt(report){return false;}
+        if !self.interrupt(report) {
+            if self.trace && !self.rejected {
+                let reason = match stream_sample(report, false) {
+                    None => "expected 32-byte 05/1B report and slot below 128",
+                    Some((slot, _)) if self.physical[slot as usize] == 0 => "non-switch slot",
+                    Some(_) => "depth exceeds 6 mm",
+                };
+                io.wired(WiredEvent::InvalidSample { bytes: size, reason });
+                self.rejected = true;
+            }
+            return false;
+        }
+        self.milestones(io);
         if let Some(m)=monitor{
             let slot=report[4] as usize;
             m.interrupt(io,slot,self.raw[slot]);
         }
         true
+    }
+
+    fn milestones(&mut self, io: &mut impl Transport) {
+        if self.trace && !(self.chord && self.released) {
+            let held = self.travel.active_count();
+            if !self.first {
+                self.first = true;
+                io.wired(WiredEvent::FirstSample);
+            }
+            if !self.chord && held > 1 {
+                self.chord = true;
+                io.wired(WiredEvent::Chord);
+            }
+            if !self.released && held < self.previous {
+                self.released = true;
+                io.wired(WiredEvent::Release);
+            }
+            self.previous = held;
+        }
     }
     fn interrupt(&mut self, packet: &[u8]) -> bool {
         let Some((slot, raw)) = stream_sample(packet, self.alternate_input) else {

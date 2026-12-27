@@ -1,9 +1,10 @@
-//! Windows restricts the host interaction to a shell picker. Profile decoding,
+//! The native host returns only a local path. Profile decoding,
 //! game matching and transactions are the same ones used on other systems.
 use super::*;
 use std::sync::mpsc::{self, TryRecvError};
 
 enum Selection {
+    Manual(Pick),
     Game(String),
     Import(String, Vec<u8>),
     Exported,
@@ -17,7 +18,7 @@ pub(in crate::desktop) struct FileDialog {
 fn valid_extension(kind: Pick, path: &std::path::Path) -> bool {
     let ext = path.extension().unwrap_or_default();
     match kind {
-        Pick::Program => ext.eq_ignore_ascii_case("exe"),
+        Pick::Program => ext.eq_ignore_ascii_case("exe") || host::native_program(path),
         Pick::Export => ext.eq_ignore_ascii_case("hjprofile"),
         Pick::Import => true, // Includes legacy INI and All files.
     }
@@ -51,8 +52,11 @@ impl App {
             let filters: Vec<_> = filters.iter().map(|(label, pattern)| (label.as_str(), *pattern)).collect();
             let select = || -> io::Result<Option<Selection>> {
                 let suggested = data.as_ref().map(|_| name.as_str());
-                let Some(path) = crate::os::dialogs::choose(owner, &title, &filters, suggested)? else {
-                    return Ok(None);
+                let path = match host::choose(owner, &title, &filters, suggested) {
+                    Ok(Some(path)) => path,
+                    Ok(None) => return Ok(None),
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported => return Ok(Some(Selection::Manual(kind))),
+                    Err(e) => return Err(e),
                 };
                 if !valid_extension(kind, &path) {
                     return Err(invalid(expected));
@@ -67,7 +71,7 @@ impl App {
                         Selection::Import(leaf.into(), bytes)
                     }
                     Pick::Export => {
-                        // Only the system Save dialog with OFN_OVERWRITEPROMPT can
+                        // Only a path returned by the native Save dialog can
                         // authorize replacement. The typed path API is create-only.
                         store::write(&path, data.as_deref().ok_or(io::ErrorKind::InvalidData)?, true)?;
                         Selection::Exported
@@ -94,6 +98,17 @@ impl App {
         let profile = self.file_dialog.take().unwrap().profile;
         let result = match outcome {
             Ok(None) => return,
+            Ok(Some(Selection::Manual(kind))) => {
+                match kind {
+                    Pick::Program => self.browser.browse = true,
+                    Pick::Import => self.browser.begin(Edit::Import, &profile),
+                    Pick::Export => self.browser.begin(Edit::Export, &profile),
+                }
+                #[cfg(target_os = "macos")]
+                if kind == Pick::Program { self.browser.picker = Some(FilePicker::new(ctx, kind, None)); }
+                ctx.request_repaint();
+                return;
+            }
             Ok(Some(Selection::Game(path))) => {
                 self.notice = None;
                 self.assign_game(&profile, path, None, "")

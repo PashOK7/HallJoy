@@ -12,6 +12,7 @@ enum Case{
     Early,Short,Invalid,Zero,Repair,Hold,Newer,SlowF7,SlowFc,
     SlowMark,Version,Precision,Identical,LikeF7,LikeF0,Blank,Late,
     Stale,NoEcho,Pending,Echo,ReadyZero,FcZero,NewerLate,AllLate,Mailbox,ProgressFields,
+    LostPage,RacingPage,ChangedBoard,LostAgain,BusyPage,
     NoReady,Corrupt,NoFc,ControlIo,CancelSend,CancelLate,LateBad,MissingVersion,Legacy,
 }
 use Case::*;
@@ -21,7 +22,7 @@ struct Receiver{
     input:VecDeque<Input>,progress:Vec<Progress>,history:Vec<u8>,next:Duration,
     reading:u8,stop:bool,reads:usize,gets:usize,first:bool,opened:bool,closed:bool,
     enabled_at:Option<usize>,delayed:bool,overwrite:bool,
-    pending_status:usize,first_tags:Vec<u8>
+    pending_status:usize,first_tags:Vec<u8>,pages:Vec<u8>,racing:Option<Report>
 }
 impl Receiver{
     fn new(b:u32,c:Case)->io::Result<Self>{
@@ -33,7 +34,7 @@ impl Receiver{
            queued:None,input:Default::default(),progress:vec![],history:vec![],next:Duration::ZERO,reading:0,
            stop:c==Early,reads:0,gets:0,first:true,opened:false,closed:false,
            enabled_at:None,delayed:false,overwrite:false,pending_status:0,
-           first_tags:vec![]})
+           first_tags:vec![],pages:vec![],racing:None})
     }
     fn delta(&mut self,key:u8,depth:u16){
         let [l,h]=depth.to_le_bytes();
@@ -58,6 +59,7 @@ impl Receiver{
     }
     fn table(&mut self,r:&Report)->io::Result<Report>{
         self.reads+=1;
+        self.pages.push(r[4]);
         ensure(r[2..4]==[0xfe,1]&&r[4]<4,"RF page framing")?;
         let mut a=[0;65];
         let page=r[4] as usize;
@@ -120,7 +122,7 @@ impl Receiver{
                     a[1]=0;self.pending_status-=1;
                     if self.c==NoReady&&self.elapsed()>=Duration::from_millis(400){self.stop=true;}
                 }
-                a[6]=1;
+                a[6]=u8::from(!(self.c==BusyPage&&self.reads==7));
                 a[7]=match self.c{Offline=>2,BadStatus=>7,_=>1};
                 a[9]=u8::from(self.c==Boot);
                 let lag=if matches!(self.c,Restart|SlowF7)&&!self.delayed{24}else{0};
@@ -129,10 +131,14 @@ impl Receiver{
             }
             0xf6=>ensure(r[2]==10,"RF link selection")?,
             0xfc=>{
-                a=self.inbox.take().ok_or(io::ErrorKind::InvalidData)?;
+                a=match self.racing.take() {
+                    Some(late)=>late,
+                    None=>self.inbox.take().ok_or(io::ErrorKind::InvalidData)?,
+                };
                 let lag=match (self.c,self.reading,self.reads){
                     (SlowFc,0x8f,_)=>12,(Delayed,0xe5,1)=>215,
-                    (Late|FcZero|NewerLate|AllLate|CancelLate,0xe5,5)=>220,
+                    (NewerLate,0xe5,5)=>620, // FC remains GET-only beyond recovery age.
+                    (Late|FcZero|AllLate|CancelLate,0xe5,5)=>220,
                     (LateBad,0xe5,1)=>215,
                     (NoFc,0xe5,1)=>2300,
                     (Drain,0xe5,1)=>30,
@@ -160,7 +166,17 @@ impl Receiver{
                 match cmd{
                     0x8f=>{
                         if self.c==ControlIo{return Err(io::ErrorKind::BrokenPipe.into());}
-                        let id=if self.c==Foreign{0x7fff}else{self.board};
+                        if self.opened && matches!(self.c,LostPage|RacingPage) {
+                            // Newer stream value on page 2 must survive its reissue.
+                            self.delta(66,self.maximum()/2);
+                        }
+                        if self.opened && self.c==RacingPage {
+                            // Late page arrives just before the proof.
+                            let mut stale=[0;65];
+                            stale[1..3].copy_from_slice(&self.maximum().to_le_bytes());
+                            self.racing=Some(stale);
+                        }
+                        let id=if self.c==Foreign || (self.opened && self.c==ChangedBoard){0x7fff}else{self.board};
                         a[2..6].copy_from_slice(&id.to_le_bytes());
                         if self.c!=MissingVersion {
                             a[8..10].copy_from_slice(&0x0501u16.to_le_bytes());
@@ -181,7 +197,24 @@ impl Receiver{
                             if key==0x409{k[..2].copy_from_slice(&[10,1]);}else{k[2]=key as u8;}
                         }
                     }
-                    0xe5=>{a=self.table(&r)?;}
+                    0xe5=>{
+                        a=self.table(&r)?;
+                        if self.reads==7 && matches!(self.c,LostPage|RacingPage|ChangedBoard|LostAgain|BusyPage) {
+                            ensure(r[4]==2&&self.opened,"expected page 2 during stream")?;
+                            // Missing release on page 0 while page 2 is lost.
+                            let m=self.maximum();
+                            for slot in [9,14,15,21] { self.delta(slot,m); }
+                            for slot in [9,14,15] { self.delta(slot,0); }
+                            self.delta(21,65);
+                            return Ok(());
+                        }
+                        if self.c==LostAgain&&self.reads==8{return Ok(());}
+                        if matches!(self.c,LostPage|RacingPage) && self.reads==10 {
+                            // A real held key in the same table reply distinguishes
+                            // the repair from a synthetic neutral on shutdown.
+                            a[19..21].copy_from_slice(&self.maximum().to_le_bytes());
+                        }
+                    }
                     _=>return Err(io::ErrorKind::Unsupported.into())
                 }
                 self.inbox=Some(a);self.reading=cmd;
@@ -229,13 +262,44 @@ fn session(io:&mut Receiver,positive:bool)->io::Result<Trace>{
     let mut newer=false;
     let mut chord=false;
     let mut released_w=false;
+    let mut residual=false;
+    let mut corrected=false;
+    let mut phantom=false;
     let result=super::super::drive_with_layout(io,|n,b|layout=Some((n,b)),|_|true,|frame|{
         newer|=frame[26]==0.25;
+        residual|=frame[7]>0.16 && frame[7]<0.17;
+        corrected|=residual && frame[7]==0.0 && frame[4]==1.0 && frame[68]==0.5;
+        phantom|=frame[41]>0.0 || frame[55]>0.0;
         released_w|=chord && frame[26]==0.0 && frame[4]==1.0;
         chord|=frame[26]>0.0&&frame[4]>0.0;
         tr.frame(frame)
     });
     ensure(!io.overwrite&&io.gets<30000&&io.elapsed()<Duration::from_secs(5),"RF mailbox overwritten or stuck")?;
+    let probes=io.history.iter().filter(|&&op|op==0x8f).count();
+    if c==NewerLate {
+        ensure(probes==1 && !io.progress.iter().any(|e|matches!(e,Progress::Resync{..})),
+            "RF recovery crossed a dispatched FC")?;
+    }
+    if matches!(c,LostPage|RacingPage) {
+        ensure(probes==2 && !io.overwrite && io.pages.starts_with(&[0,1,2,3,0,1,2,2,3,0]),
+            "RF recovery must prove identity before repeating the original page")?;
+        ensure(io.progress.iter().any(|e|matches!(e,Progress::Reissued{page:2,discarded} if *discarded==(c==RacingPage)))
+            && !phantom && tr.peak==4 && corrected && io.elapsed()<FRESH,
+            "RF four-key residual recovery")?;
+    }
+    if matches!(c,ChangedBoard|LostAgain|BusyPage) {
+        ensure(result.is_err() && io.opened && tr.final_neutral && !io.overwrite
+            && probes==if c==BusyPage{1}else{2},"RF bounded failure")?;
+        // OFF is only possible on the original peer with a writable mailbox.
+        ensure(io.closed==(c==LostAgain) && io.reads==if c==LostAgain{8}else{7}
+            && io.progress.iter().any(|e|matches!(e,Progress::Stopped{restored,..} if *restored==(c==LostAgain))),
+            "RF foreign or unavailable peer")?;
+        if c!=ChangedBoard {
+            ensure(io.progress.iter().any(|e|matches!(e,Progress::TableStalled{page:2,..})),
+                "RF lost-page timeout missing")?;
+        }
+        return Ok(tr);
+    }
     if !positive{
         ensure(!io.opened||matches!(c,CancelLate),"unverified RF stream")?;
         if c==Early{ensure(io.history.is_empty(),"RF cancellation before proof")?;}
@@ -339,14 +403,16 @@ fn run_suite(b:u32)->io::Result<Receipt>{
     }else if b==3793{
         for c in [Zero,Repair,Hold,Newer,Standard,SlowF7,SlowFc,SlowMark,Version,Precision,Identical,
             LikeF7,LikeF0,Blank,NoMark,Late,Stale,NoEcho,Pending,Echo,ReadyZero,FcZero,NewerLate,
-            AllLate,Mailbox,ProgressFields]{exercise(&mut r,b,c,true)?;}
-        for c in [Foreign,NoReady,Invalid,Corrupt,NoFc,ControlIo,Early,CancelSend,CancelLate,LateBad]{
+            AllLate,Mailbox,ProgressFields,LostPage,RacingPage]{exercise(&mut r,b,c,true)?;}
+        for c in [Foreign,NoReady,Invalid,Corrupt,NoFc,ControlIo,Early,CancelSend,CancelLate,LateBad,
+            ChangedBoard,LostAgain,BusyPage]{
             exercise(&mut r,b,c,false)?;
         }
         let seq=Order::default();
         let proof=Ticket{page:0,units:100,sequence:seq.before(0),started:Duration::ZERO,reported:false};
         r.refused(proof.accept(0,200,&seq).is_err(),"RF in-flight scale changed")?;
         r.record("sync_scenarios",22);r.record("sync_negatives",8);
+        r.record("lost_page_recovery",1);
         r.record("late_page_publication",1);r.record("mailbox_handoff",1);
     }else{
         for c in [Standard,NoMark,Malformed,Delayed,Table,Optional,Full]{exercise(&mut r,b,c,true)?;}

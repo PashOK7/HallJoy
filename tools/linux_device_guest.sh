@@ -111,6 +111,49 @@ elif [ "$model" = K4 ]; then
         cp /tmp/k4.rules "$rule"
         check_tag 1 yes
         echo UDEV_RULE_CHECK=PASS
+        if [ -x /qa/halljoy-access ]; then
+            # This initramfs has no host mounts or real USB devices. Test a
+            # transaction with the actual daemon, not a mock success code.
+            rm "$rule"
+            mkdir -p /usr/bin /lib64 /run/udev
+            for lib in /qa/glibc/*; do ln -s "$lib" "/lib/$(basename "$lib")"; done
+            if [ "$(uname -m)" = x86_64 ]; then ln -s "/qa/glibc/$loader" "/lib64/$loader"; fi
+            ln -s /qa/udevadm /usr/bin/udevadm
+            ln -s /qa/udevadm /usr/bin/systemd-udevd
+            # Same input_id builtin used by the distribution's input rules.
+            printf '%s\n' 'SUBSYSTEM=="input", IMPORT{builtin}="input_id"' >/etc/udev/rules.d/60-input-id.rules
+            /usr/bin/systemd-udevd --daemon --resolve-names=never
+            helper=/qa/halljoy-access
+            if su -s /bin/sh nobody -c "$helper allow uinput"; then exit 1; fi
+            if "$helper" allow uinput hid:3434:0E40:01:1213; then exit 1; fi
+            if "$helper" allow hid:3434:0E40:00:1212; then exit 1; fi
+            [ -z "$("$helper" --list)" ]
+            set -- uinput hid:3434:0E40:01:1212 keyboard:3434:0E40:00:1212
+            "$helper" allow "$@"
+            "$helper" --list >/tmp/managed
+            for grant do grep -Fxq "$grant" /tmp/managed; done
+            [ "$(wc -l </tmp/managed)" -eq "$#" ]
+            check_tag 0 no
+            check_tag 1 yes
+            checked_keyboard=0
+            for device in /sys/class/misc/uinput /sys/class/input/event*; do
+                if [ "$device" != /sys/class/misc/uinput ]; then
+                    # The input device version is the HID version. Check
+                    # bcdDevice separately through the USB rule above.
+                    grep -Eiq '^PRODUCT=3/3434/0?e40/[0-9a-f]+$' "$device/device/uevent" || continue
+                    checked_keyboard=1
+                fi
+                $ld /qa/udevadm test --action=add "$device" >/tmp/device.log 2>&1
+                grep -Eq '^(CURRENT_)?TAGS=.*:uaccess:' /tmp/device.log || {
+                    tail -n 40 /tmp/device.log; exit 1;
+                }
+            done
+            [ "$checked_keyboard" = 1 ]
+            "$helper" remove "$@"
+            [ -z "$("$helper" --list)" ]
+            [ -f /etc/udev/rules.d/60-input-id.rules ]
+            echo ACCESS_HELPER_CHECK=PASS
+        fi
     fi
 fi
 if [ "$model" = Rapid ] || [ "$model" = K4 ] || [ "$model" = HERO84 ] || [ "$model" = MAD68Dual ]; then

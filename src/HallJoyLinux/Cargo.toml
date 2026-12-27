@@ -5,10 +5,16 @@ edition = "2024"
 publish = false
 build = "../HallJoyApp/build.rs"
 autobins = false
+default-run = "halljoy-linux"
 
 [[bin]]
 name = "halljoy-linux"
 path = "../HallJoyApp/src/main.rs"
+
+# Separate, non-setuid command for administrator-approved device rules.
+[[bin]]
+name = "halljoy-access"
+path = "src/access_helper.rs"
 
 [features]
 default = ["desktop"]

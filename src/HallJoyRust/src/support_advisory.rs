@@ -70,6 +70,7 @@ pub enum Proof {
 
 pub fn token(preset: &str) -> u64 {
     match preset {
+        crate::vendor_hid::RS8_ANSI => 0x373b12a000000001,
         // Original IDs from attackshark_pro_layout_identity.h, aula_rm_family.h
         // and the regional K617 overrides in the Windows W669 backend.
         "ATTACK SHARK X65 Pro HE ANSI" => 0x5348583635414e53,
@@ -78,6 +79,8 @@ pub fn token(preset: &str) -> u64 {
         "Aula WIN 60 HE PRO ANSI" => 0x57494e363050524f,
         "Aula WIN 68 HE PRO / MAX ANSI" => 0x57494e363850524f,
         "Aula HERO 68 HE PRO ANSI" => 0x484552363850524f,
+        crate::rongyuan::TAC75_RY_PRESET => 0xbeb7e73a34ddd700,
+        crate::rongyuan::AKKO_TMR_PRESET => 0x3fc3a3f11d062cc4,
         crate::w669::dharma::PRESET => 0x4b35353600000001,
         "Redragon K617 HE ANSI" => 0x4b36313700000001,
         "Redragon K617 HE ABNT2" => 0x4b36313700000002,
@@ -118,7 +121,7 @@ pub fn flags(protocol: u8, id: (u16, u16), preset: Option<&str>, proof: Proof) -
     // for the whole family after one successful hardware test.
     match (protocol, vid, pid, board) {
         (17, 0x3151, 0x5029, 3743) => flags & !AttackShark,
-        (22, 0x3151, 0x5030 | 0x5038, 4226) | (22, 0x38ee, 1, 3951) => flags & !RongYuanStream,
+        (22, 0x3151, 0x5030 | 0x5038, 4226) | (22, 0x38ee, 1, 3951 | 3800) => flags & !RongYuanStream,
         _ => flags,
     }
 }
@@ -126,15 +129,7 @@ pub fn flags(protocol: u8, id: (u16, u16), preset: Option<&str>, proof: Proof) -
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Severity { Limited, Review, Unverified }
 
-pub const DISMISS_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Whether the close button is available, and if not, how long until it is.
-pub fn close_state(elapsed: std::time::Duration, dismissible: bool)
-    -> (bool, Option<std::time::Duration>) {
-    if !dismissible { return (false, None); }
-    let left = DISMISS_DELAY.saturating_sub(elapsed);
-    (left.is_zero(), (!left.is_zero()).then_some(left))
-}
+pub const DISMISS_DELAY_SECS: u64 = 60;
 
 /// Only the invitation and informational hardware review may be hidden.
 /// Closing them never silences failures or warnings about typing side effects.
@@ -160,6 +155,26 @@ pub struct Notice {
     pub model: &'static str,
     pub details: &'static str,
     pub severity: Severity,
+}
+
+// Only plain hardware review notices may become a testing invitation.
+// A matching USB identity alone cannot establish that travel is arriving.
+const REVIEW_ONLY: u64 = AttackShark | Hero84 | AulaRm | GravaStar | Ipi | Mg75Pro
+    | Redragon | Slice75 | RongYuan | RongYuanStream | TartarusPro | Neo65
+    | SparkLinkV2 | SteelSeriesApex | AtkHex80Family | MchoseFamily | LogitechRapid
+    | MelGeekMade68Air | FirePhoenixBkX68 | EpomakerHe80 | EpomakerMagcore87
+    | DarkProjectGamma | CritHit;
+
+pub fn display_notice(mask: u64, has_travel: bool) -> Option<Notice> {
+    if has_travel && mask != 0 && mask & !REVIEW_ONLY == 0 {
+        return Some(Notice {
+            title: "Help test your keyboard",
+            details: "HallJoy is receiving key travel data. Map a key to a gamepad control and try pressing it. Then click “Open log”, share HallJoy.log on Discord and tell us about any input lag and how consistently presses register.",
+            model: "",
+            severity: Severity::Review,
+        });
+    }
+    notice(mask)
 }
 
 /// Prefer actionable firmware limitations when several devices are connected.
@@ -238,6 +253,51 @@ mod tests {
     use crate::verified_layout::find;
 
     #[test]
+    fn akko_5075_tmr_confirmation_requires_the_wired_board_proof() {
+        let preset = Some(crate::rongyuan::AKKO_TMR_PRESET);
+        let id = (0x38ee, 1);
+        assert_eq!(flags(22, id, preset, Proof::Stream(3800)), 0);
+        assert_eq!(flags(22, id, preset, Proof::Standard), RongYuanStream);
+        assert_eq!(flags(22, (0x3151, 0x5030), preset, Proof::Stream(3800)), RongYuanStream);
+        for board in [3779, 3964, 4060] {
+            let other = crate::rongyuan::wired_profile(board, id.0.into(), id.1.into()).unwrap();
+            assert_eq!(flags(22, id, other.layout, Proof::Stream(board)), RongYuanStream);
+        }
+    }
+
+    #[test]
+    fn review_invitation_requires_live_travel_and_preserves_specific_warnings() {
+        let mask = flags(22, (0x3151, 0x502d), Some(crate::rongyuan::TAC75_RY_PRESET), Proof::Stream(2782));
+        assert_eq!(mask, RongYuanStream);
+        let invite = display_notice(mask, true).unwrap();
+        assert_eq!(invite.title, "Help test your keyboard");
+        assert!(invite.severity == Severity::Review);
+        assert!(display_notice(0, true).is_none());
+        assert_eq!(display_notice(YOTEI_SELECTED_ONLY, false).unwrap().details,
+            notice(YOTEI_SELECTED_ONLY).unwrap().details);
+        assert_ne!(display_notice(mask, false).unwrap().title, invite.title);
+        assert_eq!(display_notice(mask | Redragon, true).unwrap().title, invite.title);
+        for special in [KeyboardBusy, KeychronStock, FamilyCandidate, Mad68DualLimited,
+            CorsairVanguard, CorsairK70TklPending, CorsairVanguardPending, BoomTrial,
+            NuPhy, GenericProtocol, FuryCubeM30, MadlionsNano68Pro, AulaWin68Standard] {
+            for flags in [special, special | mask] {
+                let current = display_notice(flags, true).unwrap();
+                let original = notice(flags).unwrap();
+                assert_eq!((current.title, current.details), (original.title, original.details));
+            }
+        }
+        use crate::language::{LANGUAGES, translate};
+        for i in 1..LANGUAGES.len() {
+            assert_ne!(translate(i, invite.title), invite.title);
+            assert_ne!(translate(i, invite.details), invite.details);
+            let text = translate(i, invite.details);
+            assert!(text.contains("Discord") && text.contains("HallJoy.log"));
+            assert!(text.contains(translate(i, "Open log")));
+        }
+        assert_eq!(translate(3, invite.title), "Помогите проверить клавиатуру");
+    }
+
+    #[test]
     fn a_dismissed_invitation_cannot_hide_a_limited_device_or_error() {
         assert!(dismissible(0, false, false));
         assert!(dismissible(RongYuanStream | Hero84, true, false));
@@ -295,16 +355,4 @@ fn exact_inventory_does_not_claim_a_shared_pid() {
     assert_eq!(excluded((0x0c45,0x80a2),||unreachable!()),0);
     assert_eq!(notice(excluded((0x0b05,0x1c2f),||unreachable!())).unwrap().model,"ASUS ROG Falcata");
     assert!(notice(YOTEI_SELECTED_ONLY).unwrap().details.contains("selected sensor"));
-}
-
-#[test]
-fn close_button_appears_after_a_minute_and_never_on_warnings() {
-    use std::time::Duration;
-    let ms = Duration::from_millis;
-    assert_eq!(close_state(ms(59_999), dismissible(0, false, false)), (false, Some(ms(1))));
-    for elapsed in [60_000, 60_001, 75_000] {
-        assert_eq!(close_state(ms(elapsed), dismissible(0, false, false)), (true, None));
-        assert_eq!(close_state(ms(elapsed), dismissible(KeyboardBusy, true, false)), (false, None));
-        assert_eq!(close_state(ms(elapsed), dismissible(0, false, true)), (false, None));
-    }
 }

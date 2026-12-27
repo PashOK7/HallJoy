@@ -5,7 +5,7 @@
 //! interface stays in English instead of showing empty boxes.
 use super::{LANGUAGES, egui, faces, language};
 use halljoy_mapping::script_shaping::{self as shaping, Face, WordFont};
-use std::{borrow::Cow, cell::Cell, collections::HashMap, path::PathBuf, sync::{Arc, Mutex, OnceLock}};
+use std::{borrow::Cow, cell::Cell, collections::HashMap, sync::{Arc, Mutex, OnceLock}};
 
 /// Script tag of a language that needs preparation, and its direction.
 fn script(code: &str) -> Option<(&'static str, bool)> {
@@ -52,71 +52,9 @@ thread_local! {
     static ACTIVE: Cell<Option<&'static Pack>> = const { Cell::new(None) };
 }
 
-#[cfg(windows)]
-fn candidates(tag: &str) -> Vec<(PathBuf, u32)> {
-    let names: &[&str] = match tag {
-        "Arab" => &["segoeui.ttf", "tahoma.ttf", "arial.ttf"],
-        "Thai" => &["LeelawUI.ttf", "leelawad.ttf", "tahoma.ttf"],
-        "Mymr" => &["mmrtext.ttf"],
-        "Ethi" => &["ebrima.ttf", "nyala.ttf"],
-        // Nirmala UI covers every Indian script used here.
-        _ => &["Nirmala.ttc", "Nirmala.ttf", "NirmalaUI.ttf", "mangal.ttf", "vrinda.ttf", "gautami.ttf",
-            "latha.ttf", "shruti.ttf", "tunga.ttf", "kalinga.ttf", "kartika.ttf", "raavi.ttf"],
-    };
-    crate::os::desktop::font_files(names).map(|path| (path, 0)).collect()
-}
-
-#[cfg(target_os = "linux")]
-fn candidates(tag: &str) -> Vec<(PathBuf, u32)> {
-    let language = match tag {
-        "Arab" => "ar", "Deva" => "hi", "Beng" => "bn", "Telu" => "te", "Taml" => "ta", "Gujr" => "gu",
-        "Knda" => "kn", "Orya" => "or", "Mlym" => "ml", "Guru" => "pa", "Thai" => "th", "Mymr" => "my",
-        _ => "am",
-    };
-    faces::fontconfig_matches(language)
-}
-
-#[cfg(target_os = "macos")]
-fn candidates(tag: &str) -> Vec<(PathBuf, u32)> {
-    let names: &[&str] = match tag {
-        "Arab" => &["GeezaPro", "ArialMT", "TimesNewRomanPSMT"],
-        "Deva" => &["KohinoorDevanagari-Regular", "DevanagariSangamMN"],
-        "Beng" => &["KohinoorBangla-Regular", "BanglaSangamMN"],
-        "Telu" => &["KohinoorTelugu-Regular", "TeluguSangamMN"],
-        "Taml" => &["TamilSangamMN"],
-        "Gujr" => &["KohinoorGujarati-Regular", "GujaratiSangamMN"],
-        "Knda" => &["NotoSansKannada-Regular", "KannadaSangamMN"],
-        "Orya" => &["NotoSansOriya", "OriyaSangamMN"],
-        "Mlym" => &["MalayalamSangamMN"],
-        "Guru" => &["GurmukhiMN", "GurmukhiSangamMN"],
-        "Thai" => &["Thonburi", "Ayuthaya"],
-        "Mymr" => &["NotoSansMyanmar-Regular", "MyanmarSangamMN"],
-        _ => &["Kefa-Regular"],
-    };
-    use super::super::fonts::apple;
-    names.iter().filter_map(|name| {
-        let path = apple::font_file(name)?;
-        let index = apple::face_index(&faces::read_file(&path)?, name)?;
-        Some((path, index))
-    }).collect()
-}
-
-#[cfg(target_os = "android")]
-fn candidates(tag: &str) -> Vec<(PathBuf, u32)> {
-    let name = match tag {
-        "Arab" => "NotoNaskhArabic", "Deva" => "NotoSansDevanagari", "Beng" => "NotoSansBengali",
-        "Telu" => "NotoSansTelugu", "Taml" => "NotoSansTamil", "Gujr" => "NotoSansGujarati",
-        "Knda" => "NotoSansKannada", "Orya" => "NotoSansOriya", "Mlym" => "NotoSansMalayalam",
-        "Guru" => "NotoSansGurmukhi", "Thai" => "NotoSansThai", "Mymr" => "NotoSansMyanmar",
-        _ => "NotoSansEthiopic",
-    };
-    ["-VF.ttf", "UI-VF.ttf", "UI-Regular.ttf", "-Regular.ttf", "UI-Regular.otf", "-Regular.otf"].into_iter()
-        .map(|end| (PathBuf::from("/system/fonts").join(format!("{name}{end}")), 0)).collect()
-}
-
 /// Run `use_face` with installed fonts of the script until one succeeds.
 fn with_face<T>(tag: &str, mut use_face: impl FnMut(&Face) -> Option<T>) -> Option<T> {
-    candidates(tag).into_iter().find_map(|(path, index)| {
+    faces::script_fonts(tag).into_iter().find_map(|(path, index)| {
         let bytes = faces::read_file(&path)?;
         use_face(&Face::from_slice(&bytes, index)?)
     })

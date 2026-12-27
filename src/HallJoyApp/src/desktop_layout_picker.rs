@@ -2,6 +2,18 @@
 //! explicit follow selection changes the saved layout.
 use super::*;
 
+#[path = "desktop_layout_actions.rs"]
+mod actions;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Select(String),
+    Create { name: String, brand: String },
+    Delete(String),
+}
+
+struct Editor { locked: Option<usize> }
+
 struct Model {
     title: String,
     brand: String,
@@ -39,6 +51,41 @@ fn split_form(item: &Layout) -> (&str, &str) {
     }
     (&item.label, "")
 }
+fn brand_caption(brand: &str) -> &str {
+    match brand {
+        "All" => tr("All brands"),
+        "Custom" => tr("Custom layouts"),
+        "Other" => tr("Other brands"),
+        "" => tr("Choose brand"),
+        name => name,
+    }
+}
+
+// Compare digit runs as strings. Model numbers and custom labels can
+// exceed the machine integer range. Sort the menu only, never preset IDs.
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    fn number(input: &[u8]) -> (&[u8], &[u8]) {
+        let n = input.iter().take_while(|c| c.is_ascii_digit()).count();
+        let (digits, rest) = input.split_at(n);
+        let zeros = digits.iter().take_while(|c| **c == b'0').count();
+        (&digits[zeros..], rest)
+    }
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    while let (Some(x), Some(y)) = (a.first(), b.first()) {
+        let order = if x.is_ascii_digit() && y.is_ascii_digit() {
+            let (left, next_a) = number(a);
+            let (right, next_b) = number(b);
+            (a, b) = (next_a, next_b);
+            left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+        } else {
+            (a, b) = (&a[1..], &b[1..]);
+            x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase())
+        };
+        if !order.is_eq() { return order; }
+    }
+    a.len().cmp(&b.len())
+}
+
 #[derive(Default)]
 pub(super) struct Picker {
     selected: Option<String>,
@@ -47,6 +94,7 @@ pub(super) struct Picker {
     brands: Vec<String>,
     rows: Vec<Model>,
     search: String,
+    menu: actions::Menu,
 }
 impl Picker {
     fn refresh(&mut self, catalog: &Catalog, current: Option<usize>) {
@@ -58,14 +106,23 @@ impl Picker {
         }
         self.total = catalog.items.len();
         self.selected = active.map(|l| l.name.clone());
-        self.brands = catalog.items.iter().map(|l| l.brand.clone()).collect();
+        self.brands = catalog.items.iter()
+            .filter(|l| !matches!(l.brand.as_str(), "All" | "Custom" | "Other" | ""))
+            .map(|l| l.brand.clone()).collect();
         self.brands.sort_by_cached_key(|b| b.to_lowercase());
         self.brands.dedup();
         self.brands.insert(0, "All".into());
-        self.browse(catalog, active.map_or("", |l| &l.brand).to_owned());
+        self.brands.extend(["Other".into(), "Custom".into()]);
+        let brand = if active.is_some() && self.browsing == "All" {
+            "All"
+        } else {
+            active.map_or("", |l| &l.brand)
+        };
+        self.browse(catalog, brand.to_owned());
     }
     fn browse(&mut self, catalog: &Catalog, brand: String) {
         self.search.clear();
+        self.menu = Default::default();
         self.browsing = brand;
         self.rows.clear();
         if self.browsing.is_empty() {
@@ -112,7 +169,21 @@ impl Picker {
         for row in &mut self.rows {
             row.variants.sort_by_key(|&i| split(&catalog.items[i]).1);
         }
-        self.rows.sort_by_cached_key(|row| row.title.to_lowercase());
+        self.rows.sort_by(|a, b| natural(&a.title, &b.title));
+    }
+
+    fn search_field(&mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, opening: bool) {
+        // Like PremiumCombo, begin a fresh type search on each open. Do
+        // not steal focus on later frames or carry undo into a new query.
+        let id = ui.id().with("model-search");
+        if opening {
+            self.search.clear();
+            egui::text_edit::TextEditState::default().store(ui.ctx(), id);
+        }
+        let field = fields::text_field(ui, typing, id, &mut self.search,
+            tr("Find a keyboard layout"), 230.);
+        if opening { field.request_focus(); }
+        if opening || field.changed() { self.menu = Default::default(); }
     }
 
     pub(super) fn has_variants(&mut self, catalog: &Catalog, index: usize) -> bool {
@@ -127,7 +198,25 @@ impl Picker {
         active: Option<usize>,
         follow: bool,
     ) -> Option<String> {
+        match self.show_inner(ui, typing, catalog, active, follow, None) {
+            Some(Action::Select(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    pub(super) fn editor(
+        &mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, catalog: &Catalog,
+        active: usize, locked: Option<usize>,
+    ) -> Option<Action> {
+        self.show_inner(ui, typing, catalog, Some(active), false, Some(Editor { locked }))
+    }
+
+    fn show_inner(
+        &mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, catalog: &Catalog,
+        active: Option<usize>, follow: bool, editor: Option<Editor>,
+    ) -> Option<Action> {
         self.refresh(catalog, active);
+        let deletable = |index| catalog.items.len() > 1 && editor.as_ref().is_some_and(|e| e.locked != Some(index));
         let model = self
             .rows
             .iter()
@@ -159,10 +248,8 @@ impl Picker {
         let sentinel = tr("Same as main layout");
         let caption = if following {
             sentinel
-        } else if self.browsing == "All" {
-            tr("All")
         } else {
-            &self.browsing
+            brand_caption(&self.browsing)
         };
         let brand = combo_face(ui, group("Brand", 0., 0., brand_width), id, caption);
         let mut browse = None;
@@ -182,7 +269,7 @@ impl Picker {
                             ui,
                             h,
                             b == &self.browsing,
-                            if index == 0 { tr("All") } else { b },
+                            brand_caption(b),
                         )
                         .clicked()
                         {
@@ -195,19 +282,26 @@ impl Picker {
         });
         let mut change = None;
         // Hovering draws the stock geometry only. Nothing is saved until a click.
-        let preview = |ui: &egui::Ui, item: &egui::Response, index: usize| {
-            layout_preview::hover(ui, item, &catalog.items[index], active.map(|i| &catalog.items[i]));
+        let preview = |ui: &egui::Ui, row: Rect, index: usize| {
+            layout_preview::hover(ui, row, &catalog.items[index], active.map(|i| &catalog.items[i]));
         };
+        // The delete button of a row belongs to the pointer alone.
+        let next_row = |ui: &egui::Ui, height: f32, actions: bool| {
+            let width = ui.available_width() - if actions { 2. * height } else { 0. };
+            Rect::from_min_size(ui.cursor().min, Vec2::new(width, height))
+        };
+        let mut open = false;
         if !following {
             let (x, y) = (plan.model.left as f32 / page.pixels, model_y);
             let face = combo_face(
                 ui,
                 group("Model", x, y, model_width),
                 "layout-choice",
-                model.map_or("", |row| &self.rows[row].title),
+                model.map_or_else(|| tr("Choose model"), |row| self.rows[row].title.as_str()),
             );
             combo_popup(&face, model_width.max(245.), |ui, h| {
-                App::field(ui, typing, &mut self.search, "Find a keyboard layout");
+                open = true;
+                self.search_field(ui, typing, face.clicked());
                 let query = normalized_model(&self.search);
                 let rows: Vec<_> = self
                     .rows
@@ -224,50 +318,59 @@ impl Picker {
                 egui::ScrollArea::vertical()
                     .id_salt(&query)
                     .max_height(h * 10.)
-                    .show_rows(ui, h, rows.len(), |ui, visible| {
+                    .show_rows(ui, h, rows.len() + usize::from(editor.is_some()), |ui, visible| {
                         for index in visible {
-                            let (idx, row) = rows[index];
-                            let item = combo_item(ui, h, model == Some(idx), &row.title);
-                            let prev = active.map(|i| split(&catalog.items[i]).1);
-                            let i = row
-                                .variants
-                                .iter()
-                                .copied()
-                                .find(|&i| {
-                                    Some(i) == active
-                                        || Some(split(&catalog.items[i]).1) == prev
-                                })
-                                .unwrap_or(row.variants[0]);
-                            preview(ui, &item, i);
-                            if item.clicked() {
-                                change = Some(catalog.items[i].name.clone());
+                            let action = if let Some(&(idx, row)) = rows.get(index) {
+                                let prev = active.map(|i| split(&catalog.items[i]).1);
+                                let i = row.variants.iter().copied().find(|&i| {
+                                    Some(i) == active || Some(split(&catalog.items[i]).1) == prev
+                                }).unwrap_or(row.variants[0]);
+                                let actions = row.variants.len() == 1 && deletable(i);
+                                let place = next_row(ui, h, actions);
+                                let action = self.menu.item(ui, h, model == Some(idx), &row.title, &catalog.items[i].name, actions);
+                                preview(ui, place, i);
+                                action
+                            } else {
+                                self.menu.create(ui, h, typing, &self.browsing)
+                            };
+                            if action.is_some() {
+                                change = action;
                                 ui.close();
+                                break;
                             }
                         }
                     });
             });
-            if has_variant && let Some(i) = active {
+            if has_variant && let (Some(i), Some(row)) = (active, model) {
+                let variants = &self.rows[row].variants;
                 let face = combo_face(
                     ui,
                     group("Variant", width - variant_width, y, variant_width),
                     "layout-variant",
                     split(&catalog.items[i]).1,
                 );
-                combo_popup(&face, variant_width, |ui, h| {
+                let popup_width = if editor.is_some() { variant_width.max(220.) } else { variant_width };
+                combo_popup(&face, popup_width, |ui, h| {
+                    open = true;
+                    if face.clicked() { self.menu = Default::default(); }
                     for &v in variants {
-                        let item = combo_item(ui, h, i == v, split(&catalog.items[v]).1);
-                        preview(ui, &item, v);
-                        if item.clicked() {
-                            change = Some(catalog.items[v].name.clone());
+                        let item = &catalog.items[v];
+                        let place = next_row(ui, h, deletable(v));
+                        let action = self.menu.item(ui, h, i == v, split(item).1, &item.name, deletable(v));
+                        preview(ui, place, v);
+                        if action.is_some() {
+                            change = action;
                             ui.close();
+                            break;
                         }
                     }
                 });
             }
         }
+        if !open || change.is_some() { self.menu = Default::default(); }
         if let Some(b) = browse {
             if b.is_empty() {
-                change = Some(String::new());
+                change = Some(Action::Select(String::new()));
             }
             self.browse(catalog, b);
         }
@@ -277,6 +380,125 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_search_focus_is_requested_only_when_opened_and_reopening_resets_it() {
+        let mut picker = Picker::default();
+        let ctx = egui::Context::default();
+        let draw = |picker: &mut Picker, opening: bool, blur: bool| {
+            let mut typing = Vec::new();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let id = ui.id().with("model-search");
+                    if blur { ui.memory_mut(|m| m.surrender_focus(id)); }
+                    picker.search_field(ui, &mut typing, opening);
+                    assert_eq!(typing.last(), Some(&id));
+                    assert_eq!(ui.memory(|m| m.has_focus(id)), opening || !blur);
+                });
+            });
+        };
+        draw(&mut picker, true, false);
+        picker.search.push_str("K4");
+        draw(&mut picker, false, false);
+        draw(&mut picker, false, true);
+        assert_eq!(picker.search, "K4");
+        draw(&mut picker, true, true);
+        assert!(picker.search.is_empty());
+    }
+    #[test]
+    fn layout_menu_matches_natural_model_order_and_keeps_all_brands() {
+        let catalog = Catalog {
+            items: ["Q12 HE ANSI", "Q1 HE 8K ISO", "Q3 HE ANSI", "Q1 HE ISO",
+                "Q1 HE ANSI", "Q5 HE ANSI", "Q20 HE ANSI", "Q100000000000000000001 HE ANSI"]
+                .into_iter().map(|name| Layout {
+                    disk: None, options: Default::default(), keys: vec![],
+                    name: format!("Keychron {name}"), label: format!("Keychron {name}"),
+                    brand: "Keychron".into(),
+                }).collect(),
+            warnings: vec![],
+        };
+        let mut picker = Picker::default();
+        picker.refresh(&catalog, Some(0));
+        assert_eq!(picker.rows.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(),
+            ["Q1 HE", "Q1 HE 8K", "Q3 HE", "Q5 HE", "Q12 HE", "Q20 HE", "Q100000000000000000001 HE"]);
+        assert_eq!(picker.rows[0].variants, [4, 3]);
+        assert_eq!(picker.brands, ["All", "Keychron", "Other", "Custom"]);
+        picker.browse(&catalog, "All".into());
+        picker.refresh(&catalog, Some(2));
+        assert_eq!(picker.browsing, "All");
+        assert_eq!(picker.rows[0].title, "Keychron Q1 HE");
+        picker.refresh(&catalog, None);
+        assert!(picker.browsing.is_empty());
+    }
+
+    #[test]
+    fn layout_popup_confirms_a_single_variant_and_creates_in_the_browsed_brand() {
+        use egui::{Event, Key, Modifiers, PointerButton, RawInput, Id};
+        use halljoy_mapping::combo_popup::icons::Icon;
+        let catalog = Catalog {
+            items: ["A One ANSI", "A One ISO", "A Two ANSI"].map(|label| Layout {
+                name: label.into(), label: label.into(), brand: "A".into(),
+                options: Default::default(), keys: vec![], disk: None,
+            }).into(),
+            warnings: vec![],
+        };
+        let ctx = egui::Context::default();
+        let mut picker = Picker::default();
+        let frame = |picker: &mut Picker, events| {
+            let mut ids = [Id::NULL; 2];
+            let mut action = None;
+            let _ = ctx.run(RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(840., 480.))),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ids = [ui.id().with("layout-choice"), ui.id().with("layout-variant")];
+                    if let Some(result) = picker.editor(ui, &mut vec![], &catalog, 0, Some(0)) {
+                        action = Some(result);
+                    }
+                });
+            });
+            (ids, action)
+        };
+        let click = |picker: &mut Picker, at| {
+            frame(picker, vec![Event::PointerMoved(at)]);
+            let event = |pressed| Event::PointerButton {
+                pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+            };
+            frame(picker, vec![event(true)]);
+            let action = frame(picker, vec![event(false)]).1;
+            frame(picker, vec![]);
+            frame(picker, vec![]);
+            action
+        };
+        let key = |key| Event::Key {
+            key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+        };
+        let center = |id| ctx.read_response(id).unwrap().rect.center();
+        let row = |name| ctx.data(|d| d.get_temp::<Id>(Id::new(("test-layout-row", name))));
+        let ([model, variant], _) = frame(&mut picker, vec![]);
+        frame(&mut picker, vec![]);
+        click(&mut picker, center(model));
+        assert!(row("A One ANSI").is_none() && row("A One ISO").is_none());
+        let single = row("A Two ANSI").unwrap();
+        let trash = center(single.with(Icon::Delete));
+        assert_eq!(click(&mut picker, trash), None);
+        assert!(ctx.read_response(single.with("Cancel")).unwrap().rect.contains(trash));
+        assert_eq!(click(&mut picker, trash), None);
+        assert!(matches!(picker.menu, actions::Menu::Idle));
+        let create = ctx.data(|d| d.get_temp::<Id>(Id::new("test-layout-create"))).unwrap();
+        click(&mut picker, center(create));
+        frame(&mut picker, vec![Event::Text("Replica".into())]);
+        assert_eq!(frame(&mut picker, vec![key(Key::Enter)]).1, Some(Action::Create {
+            name: "Replica".into(), brand: "A".into(),
+        }));
+        frame(&mut picker, vec![]);
+        click(&mut picker, center(variant));
+        assert!(row("A One ANSI").is_none(), "live automatic layout cannot be removed");
+        let iso = row("A One ISO").unwrap();
+        assert_eq!(click(&mut picker, center(iso.with(Icon::Delete))), None);
+        assert_eq!(click(&mut picker, center(iso.with("Delete"))), Some(Action::Delete("A One ISO".into())));
+    }
+
     #[test]
     fn variants_stay_in_their_brand_and_browsing_does_not_commit() {
         let mut catalog = Catalog {

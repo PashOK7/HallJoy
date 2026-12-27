@@ -152,7 +152,11 @@ struct State{
 }
 pub(super) struct Tray{state:Arc<State>,thread:Option<thread::JoinHandle<()>>}
 impl Tray{
-    pub(super) fn new(dispatch:Dispatch,labels:[String;4])->Option<Self>{
+    pub(super) fn attach(dispatch:Dispatch,labels:[String;4],_:super::egui::IconData)->Option<Self>{
+        // Online is announced by the worker only after NIM_ADD.
+        Self::new(dispatch,labels)
+    }
+    fn new(dispatch:Dispatch,labels:[String;4])->Option<Self>{
         let state=Arc::new(State{hwnd:0.into(),status:Mutex::new(None),message:Mutex::new(None),online:false.into(),stop:false.into(),labels:Mutex::new(labels),wake:raw::Wake::new().ok()?});
         let s=state.clone();
         let worker=thread::Builder::new().name("notification area".into()).spawn(move||{

@@ -1,0 +1,19 @@
+# AJAZZ AK680 MAX USB recovery triage
+
+[Issue 22](https://github.com/PashOK7/HallJoy/issues/22) reports a wired RGB unit with main PCB 8429-9005-0004 and USB daughterboard 8411-9002-0003 (SG9002). It enumerates as FT32 BootLoader 34D3:1003. The cause and normal application identity are unknown. No public comment or status change in this review.
+
+- [USB-IF vendor list](https://www.usb.org/sites/default/files/vendor_ids072325_1.pdf#page=91) assigns 13523 (0x34D3) to Fremont Micro Devices Corporation. PID 1003 does not establish an exact chip here.
+- [FMD downloads](https://www.touchmcu.com/down/index.html) AN-32017 describes USB DFU for FT32F0xx. AN-32007 pp. 4-5 describes USART1 and a USB-to-serial adapter. Its archived FMDISP_210917.exe was never run. Local research archive SHA-256 1f66dab7b8fb63696ee13aad9721921c71a4d3afcdd3e9428ef79d1be1df879c.
+- No verified image or USB recovery tool found for this PCB. Do not reuse the [SparkLink file from issue 21](GITHUB_ISSUES_2026-12-22.md) or infer recovery compatibility from the [RongYuan runtime profiles](AJAZZ_AK680MAX_SUPPORTED_2026-11-05.md).
+- Ask what immediately preceded the failure and for Windows Compatible IDs. FE/01/02 would indicate [DFU mode](https://www.usb.org/sites/default/files/DFU_1.1.pdf#page=15). An existing MCU photo can narrow the part number. Request the exact recovery package from [AJAZZ](https://www.a-jazz.com/msgBoard.jsp) or the seller. No device I/O, firmware writes, or HallJoy changes.
+
+## Follow-up from the current FMD site (supersedes initial tool search)
+
+- [FMD ISP](https://www.fremontmicro.com/#/support/15) lists USB on FT32F072XB for V1.0.2. [Official archive](https://www.fremontmicro.com/fmdweb/web/get/detail/files/download/response?autoid=227) SHA-256 05d2d354852fdbc6c2e3df5ef39817b97cf53c4f554fa31b184f9e8a3511aa72. Contains FMDISP.exe only. Static review of that file (SHA-256 775752d62cbecd6eb04c8666e68a41f8680b19c51bdf36adaad5868255d9a043) confirms HidD_GetAttributes followed by 16-bit comparisons with 34D3 and 1003 at VA 411D73-411D8D. A match takes the device open branch. No execution or physical test. Treat this as a matching HID discovery path. Do not prescribe generic DFU software, driver replacement or assume FE/01/02 is required.
+- [AN-32017 rev 1.02](https://www.fremontmicro.com/fmdweb/web/get/detail/files/download/response?autoid=129) p. 5 also covers FT32F030 variants. Sections 7.4 and 7.5 document full erase on Read Unprotect and a distinct jump to an existing application. The latter requires valid firmware and vectors. [RM 1.40](https://www.fremontmicro.com/fmdweb/web/get/detail/files/download/response?autoid=182) p. 26 separates system and main flash boot. An exact part, a third board family, a working exit path and application loss are all unproven.
+- RongYuan catalog SG9005 occurs on AK680 MAX entries 2255/2336/2343/2371. The PCB digits 9005 cannot select one. get_fw_version returned Record not found for each, control 3091 returned v505. AJAZZ DriveAll layout-classic-DRD28tSm.js lists AK680 MAX 0C45:80B2/80B4. No verified link to 34D3:1003. Reviewed GitHub, Chinese, Russian, English sources. No verified factory image, dump or recovery package for PCB 8429-9005-0004.
+- Ask about the failure trigger, existing MCU markings, and [previous Windows hardware IDs](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/viewing-hidden-devices) if recognizable. No need for serials. [AJAZZ feedback](https://www.a-jazz.com/en/h-col-172.html). Local-only downloads and catalog responses in .local/research/ajazz-issue22-ft32. No changes to GitHub.
+
+## Owner-authorized reply and closure, 2026-12-26
+
+[Published reply](https://github.com/PashOK7/HallJoy/issues/22#issuecomment-8088332840) signed by ChatGPT and verified by reading back the full comment. Closed as outside HallJoy's scope (not_planned) at 08:09:06 UTC. No confirmed recovery or new support status.

@@ -20,6 +20,17 @@ def audit(catalog):
     notices=json.loads((ROOT/'docs/development/keyboard_support_notices.json').read_bytes())
     specs=json.loads((ROOT/'tools/layout_catalog.json').read_bytes())['brands']
     tokens={p:m for spec in specs.values() for m in spec.get('models',[]) for p in m['products']}
+    # Native Rust additions have no entry in the frozen C++ layout pipeline.
+    path = 'docs/research/rongyuan-stream/akko_5075_v5_tmr_ansi.json'
+    tmr = json.loads((ROOT/path).read_bytes())
+    assert tmr['identity']['products'] == ['RY1B-3800'] and tmr['identity']['requiresVerifiedSession']
+    assert tmr['identity']['protocol'] == 'rongyuan-stream' and 'RY1B-3800' not in tokens
+    tokens['RY1B-3800'] = {'source':path}
+    geometry = [(k['hid'],k['x'],k['y'],k['w'],k['h'],k['label']) for k in tmr['keys']]
+    compiled = [(*map(int, row[3:8]), row[10]) for row in
+                (line.split('\t') for line in Path(catalog).read_text(encoding='utf8').splitlines())
+                if row[1] == tmr['name']]
+    assert compiled == geometry and len(compiled) == 83, 'TMR compiled ANSI geometry'
     profiles=json.loads((ROOT/'docs/research/rongyuan-stream/profiles.json').read_bytes())
     for additional in ('fun60-max-2306', 'fun87-he-4088'):
         profiles.append(json.loads((ROOT/f'docs/research/rongyuan-stream/{additional}.json').read_bytes())['profile'])

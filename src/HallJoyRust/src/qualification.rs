@@ -154,6 +154,7 @@ pub fn run(flag: &str) -> Option<io::Result<String>> {
         "--halljoy-dark-project-gamma-self-test" => {
             ("DARK_PROJECT_GAMMA_SELF_TEST", matrix::gamma())
         }
+        "--halljoy-atk-rs8-air-self-test" => ("ATK_RS8_AIR_SELF_TEST", matrix::rs8()),
         "--halljoy-atk-rs6-v2-self-test" => ("ATK_RS6_V2_SELF_TEST", matrix::rs6()),
         "--halljoy-fizz-self-test" => (
             "FIZZ_SELF_TEST", crate::w669::fixture::qualify_fizz(),
@@ -189,6 +190,10 @@ pub fn run(flag: &str) -> Option<io::Result<String>> {
         ),
         "--halljoy-ak980-diagnostic-self-test" => ("AK980_DIAGNOSTIC_SELF_TEST", ak980::qualify()),
         "--halljoy-cloud98-self-test" => ("CLOUD98_SELF_TEST", cloud98::qualify()),
+        "--halljoy-akko-tac75-ry-self-test" => (
+            "TAC75_RY_SELF_TEST",
+            crate::rongyuan_stream::fixture::qualify(2782),
+        ),
         "--halljoy-akko-tac75-self-test" => {
             ("TAC75_SELF_TEST", vendor_hid::addressed::fixture::qualify())
         }
@@ -259,6 +264,10 @@ pub fn run(flag: &str) -> Option<io::Result<String>> {
         "--halljoy-akko-5075-v3-rf-self-test" => (
             "AKKO_5075_V3_RF_SELF_TEST",
             crate::rongyuan_stream::receiver::fixture::qualify(2807),
+        ),
+        "--halljoy-akko-5075-v5-tmr-self-test" => (
+            "AKKO_5075_TMR_SELF_TEST",
+            crate::rongyuan_stream::fixture::qualify(3800),
         ),
         "--halljoy-akko-5075-v5-self-test" => (
             "AKKO_5075_SELF_TEST",

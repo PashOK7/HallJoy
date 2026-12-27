@@ -128,18 +128,7 @@ impl Mouse {
     }
 }
 
-fn capability(path: &Path, bit: usize) -> bool {
-    let width = usize::BITS as usize;
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|bits| {
-            bits.split_ascii_whitespace()
-                .rev()
-                .nth(bit / width)
-                .and_then(|part| usize::from_str_radix(part, 16).ok())
-        })
-        .is_some_and(|word| word & (1 << (bit % width)) != 0)
-}
+use super::access_rules::capability;
 
 fn scan(devices: &mut BTreeMap<PathBuf, Mouse>, pointer: bool, roots: &[PathBuf]) -> bool {
     let mut denied = false;
@@ -176,180 +165,117 @@ fn scan(devices: &mut BTreeMap<PathBuf, Mouse>, pointer: bool, roots: &[PathBuf]
     denied
 }
 
-pub(super) fn run(output: Output, wake: input_wake::Wake) {
-    let origin = Instant::now();
-    let time = || origin.elapsed().as_micros() as u64;
-    let mut scan_at = Instant::now();
-    let mut devices = BTreeMap::<PathBuf, Mouse>::new();
-    let mut buttons = BTreeMap::<PathBuf, [bool; 5]>::new();
-    let mut wheel = Wheel::default();
-    let mut denied = false;
-    let mut epoch = EPOCH.load(Relaxed);
-    let mut descriptors = Vec::new();
-    let mut generation = Generation::default();
-    let mut movement = Motion::default();
-    let mut last_sent = Sample::default();
-    let mut reports = Vec::new();
-    let mut roots = Vec::new();
-    let mut revision = None;
-    let mut pointer_enabled = false;
-    let mut send = |sample| {
-        if last_sent != sample {
-            publish(&output, sample);
-            last_sent = sample;
-        }
-    };
+// Device-local ownership and evdev relay. The application consumes one
+// ordered mask for each edge regardless of the number of pointing devices.
+struct Evdev {
+    wake: input_wake::Wake,
+    devices: BTreeMap<PathBuf, Mouse>,
+    buttons: BTreeMap<PathBuf, u8>,
+    descriptors: Vec<libc::pollfd>,
+    roots: Vec<PathBuf>,
+    revision: Option<u64>,
+    scan_at: Instant,
+    pointer: bool,
+    combined: bool,
+    focused: bool,
+    denied: bool,
+    policy: filter::Policy,
+}
 
-    while !STOP.load(Relaxed) {
-        let Ok((settings, bound, stick, next_generation, policy, keyboard, focused, last_error)) = with_mixer(&output, |mixer| {
-            let state = mixer.desktop.as_ref().unwrap();
-            if revision != Some(state.input_revision) {
-                revision = Some(state.input_revision);
-                roots.clear();
-                roots.extend(mixer.inputs.iter().filter(|(_, input)| input.is_some())
-                    .map(|(root, _)| root.clone()));
-                scan_at = Instant::now();
+fn pack(buttons: [bool; 5]) -> u8 {
+    buttons.into_iter().enumerate().fold(0, |bits, (i, down)| bits | u8::from(down) << i)
+}
+
+pub(super) fn run(output: Output, wake: input_wake::Wake) {
+    run_source(output, Evdev {
+        wake, devices: BTreeMap::new(), buttons: BTreeMap::new(), descriptors: Vec::new(),
+        roots: Vec::new(), revision: None, scan_at: Instant::now(), pointer: false,
+        combined: false, focused: false, denied: false, policy: filter::Policy::default(),
+    });
+}
+
+impl PointerSource for Evdev {
+    fn synchronize(&mut self, mixer: &Mixer) {
+        let state = mixer.desktop.as_ref().unwrap();
+        let combined = state.combined_input && !PAUSE.load(Relaxed);
+        if self.revision != Some(state.input_revision) || self.combined != combined {
+            self.revision = Some(state.input_revision);
+            self.roots.clear();
+            if combined {
+                self.roots.extend(mixer.inputs.iter().filter(|(_, s)| s.is_some()).map(|(root, _)| root.clone()));
             }
-            let needs_mouse = |profile: &GamepadProfile| {
-                profile.has_mouse_bindings() || profile.mouse_stick().is_some()
-            };
-            let bound = needs_mouse(&mixer.profile)
-                || state
-                    .pending
-                    .as_ref()
-                    .is_some_and(|(profile, _)| needs_mouse(profile));
-            Ok((
-                state.mouse_settings,
-                bound,
-                mixer.profile.mouse_stick(),
-                state.mouse_generation,
-                filter::Policy::active(mixer),
-                state.combined_input,
-                state.filter_focus || state.pending.is_some(),
-                state.mouse_filter_error,
-            ))
-        }) else {
-            break;
-        };
-        let current_epoch = EPOCH.load(Relaxed);
-        let paused = PAUSE.load(Relaxed);
-        let pointer = settings.visible || bound || stick.is_some();
-        let inactive = !pointer && (!keyboard || roots.is_empty());
-        if pointer_enabled != pointer {
-            pointer_enabled = pointer;
-            scan_at = Instant::now();
-            wheel = Wheel::default();
-            if !pointer {
-                devices.retain(|_, mouse| mouse.paired(&roots));
-                buttons.retain(|path, _| devices.contains_key(path));
-                send(Sample { epoch: current_epoch, generation: next_generation, ..Sample::default() });
-            }
+            self.scan_at = Instant::now();
         }
-        generation.synchronize(next_generation, &mut movement, &mut wheel);
-        if paused || inactive || current_epoch != epoch {
-            movement = Motion::default();
-            if last_error {
-                let _ = with_mixer(&output, |mixer| {
-                    mixer.desktop.as_mut().unwrap().mouse_filter_error = false;
-                    Ok(())
-                });
-            }
-            devices.clear();
-            buttons.clear();
-            wheel = Wheel::default();
-            send(Sample {
-                epoch: current_epoch,
-                generation,
-                ..Sample::default()
-            });
-            scan_at = Instant::now();
-            epoch = current_epoch;
-            if inactive || paused {
-                descriptors.clear();
-                wake.wait(&mut descriptors, if inactive { -1 } else { 80 });
-                continue;
-            }
+        self.combined = combined;
+        self.focused = state.filter_focus || state.pending.is_some();
+        self.policy = filter::Policy::active(mixer);
+    }
+
+    fn read(&mut self, request: PollRequest, reports: &mut Vec<(u8, i32)>) -> Reading {
+        let pointer = request.active;
+        let idle = !pointer && self.roots.is_empty();
+        if self.pointer != pointer || request.reset || idle { self.scan_at = Instant::now(); }
+        self.pointer = pointer;
+        if request.reset || idle {
+            self.devices.clear();
+            self.buttons.clear();
+            self.denied = false;
         }
-        if Instant::now() >= scan_at {
-            denied = scan(&mut devices, pointer, &roots);
-            for (path, device) in &devices {
-                buttons.entry(path.clone()).or_insert(device.buttons);
+        if idle { return Reading::default(); }
+        let roots = &self.roots;
+        let buttons = &mut self.buttons;
+        if Instant::now() >= self.scan_at {
+            self.denied = scan(&mut self.devices, pointer, roots);
+            for (path, device) in &self.devices {
+                if !buttons.contains_key(path) { buttons.insert(path.clone(), pack(device.buttons)); }
             }
-            scan_at = Instant::now() + Duration::from_millis(500);
+            self.scan_at = Instant::now() + Duration::from_millis(500);
         }
-        let sample = |buttons: &BTreeMap<PathBuf, [bool; 5]>, wheel: &mut Wheel| MouseValues {
-            buttons: std::array::from_fn(|index| buttons.values().any(|buttons| buttons[index])),
-            wheel: wheel.sample(time(), settings.decay),
-        };
-        let before = devices.len();
-        devices.retain(|path, mouse| {
-            let paired = mouse.paired(&roots);
+        let mut reading = Reading { denied: self.denied, ..Default::default() };
+        let policy = self.policy;
+        let before = self.devices.len();
+        self.devices.retain(|path, mouse| {
+            let paired = mouse.paired(roots);
             if !pointer && !paired {
                 buttons.remove(path);
                 return false;
             }
-            reports.clear();
-            if mouse
-                .read(policy, paired, focused, stick.is_some().then_some(&mut movement.counts), |pressed, delta| {
-                    if pointer { reports.push((pressed, delta)); }
-                    else { *buttons.get_mut(path).expect("known mouse") = pressed; }
-                })
-                .is_err()
-            {
+            if mouse.read(policy, paired, self.focused, pointer.then_some(&mut reading.counts), |pressed, delta| {
+                *buttons.get_mut(path).expect("known mouse") = pack(pressed);
+                if pointer { reports.push((buttons.values().fold(0, |a, b| a | b), delta)); }
+            }).is_err() {
                 buttons.remove(path);
                 return false;
             }
-            for &(pressed, delta) in &reports {
-                *buttons.get_mut(path).expect("known mouse") = pressed;
-                wheel.scroll(
-                    delta,
-                    time(),
-                    settings.press_ms,
-                    settings.step,
-                    settings.decay,
-                );
-                send(Sample {
-                    bindings: Some(sample(&buttons, &mut wheel)),
-                    motion: movement.motion,
-                    denied,
-                    epoch,
-                    generation,
-                });
-            }
             true
         });
-        if before != devices.len() {
-            wheel = Wheel::default();
-            movement = Motion::default();
+        reading.failed = self.devices.values().any(|d| d.retry.is_some()
+            || (d.keyboard && policy.mouse != 0 && !d.paired(roots)));
+        reading.connected = pointer && !self.devices.is_empty();
+        reading.reset = before != self.devices.len();
+        if reading.reset {
+            // Never replay the scroll of a removed device on a remaining one.
+            reports.clear();
+            reading.counts = [0; 2];
         }
-        let motion_active = movement.sample(stick,time);
-        let failed = devices.values().any(|d| d.retry.is_some()
-            || (d.keyboard && policy.mouse != 0 && !d.paired(&roots)));
-        if failed != last_error {
-            let _ = with_mixer(&output, |mixer| {
-                let state = mixer.desktop.as_mut().unwrap();
-                state.mouse_filter_error = failed;
-                state.invalidate();
-                Ok(())
-            });
+        if reading.connected {
+            let mask = buttons.values().fold(0, |a, b| a | b);
+            let held = reports.last().map_or(request.held, |(m, _)| *m);
+            if reading.reset || mask != held { reports.push((mask, 0)); }
         }
-        let values = sample(&buttons, &mut wheel);
-        send(Sample {
-            bindings: (pointer && !devices.is_empty()).then_some(values),
-            motion: movement.motion,
-            denied,
-            epoch,
-            generation,
-        });
-        let settling = values.wheel.digital.iter().any(|&value| value > 0.0)
-            || (settings.decay != 0 && values.wheel.analog.iter().any(|&value| value > 0.0));
-        descriptors.clear();
-        descriptors.extend(devices.values().map(|mouse| libc::pollfd {
-            fd: mouse.device.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
+        reading
+    }
+
+    fn wait(&mut self, timer: Option<Duration>) {
+        self.descriptors.clear();
+        self.descriptors.extend(self.devices.values().map(|mouse| libc::pollfd {
+            fd: mouse.device.as_raw_fd(), events: libc::POLLIN, revents: 0,
         }));
-        let timeout = if motion_active { 1 } else if settling { 5 } else { 80 };
-        wake.wait(&mut descriptors, timeout);
+        let arming = !self.focused && self.devices.values()
+            .any(|mouse| mouse.relay.as_ref().is_some_and(|r| !r.grabbed()));
+        let mut timeout = timer.map_or(500, |d| d.as_millis() as i32);
+        if arming { timeout = timeout.min(25); }
+        if !self.pointer && self.roots.is_empty() { timeout = -1; }
+        self.wake.wait(&mut self.descriptors, timeout);
     }
 }

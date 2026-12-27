@@ -162,10 +162,11 @@ fn run() -> std::io::Result<()> {
         println!("HALLJOY_UI=PASS");
         return Ok(());
     }
-    #[cfg(all(windows,feature="desktop"))]
-    if args.len()==2 && std::env::args_os().nth(1).as_deref()
-        ==Some(std::ffi::OsStr::new("--halljoy-test-rust-overlay-server")){
-        let port=args.nth(1).and_then(|v|v.to_str()?.parse::<u16>().ok())
+    #[cfg(feature = "desktop")]
+    if args.len() == 2 && std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--halljoy-test-rust-overlay-server"))
+    {
+        let port = args.nth(1).and_then(|v| v.to_str()?.parse::<u16>().ok())
             .ok_or(std::io::ErrorKind::InvalidInput)?;
         return desktop::isolated::verify_overlay(port);
     }

@@ -20,6 +20,8 @@ pub(super) struct CurvePresets {
     scope: Option<(Option<u16>, CurveTarget)>,
     selected: Option<String>,
     menu: Menu,
+    // Keep translation keys so switching languages updates live feedback.
+    status: Option<&'static str>,
 }
 
 pub(super) struct PresetApplication {
@@ -130,6 +132,7 @@ impl CurvePresets {
             self.refresh(store)?;
         }
         self.scope = Some(scope);
+        self.status = None;
         self.menu = Menu::default();
         self.selected = if initial {
             crate::profiles::read_profile(&library(store).join(STATE_FILE), false)?
@@ -459,6 +462,25 @@ impl Menu {
 }
 
 impl CurvePresets {
+    fn status_text(&self) -> Option<String> {
+        if self.menu.editing.as_ref().is_some_and(|e| e.path.is_none()) {
+            return Some(tr("Type a name and press Enter to create a new preset.").to_owned());
+        }
+        let text = tr(self.status?);
+        Some(text.replace("{0}", self.selected.as_deref().unwrap_or_default()))
+    }
+
+    pub(super) fn show_status(&self, ui: &mut egui::Ui) {
+        if let Some(text) = self.status_text() {
+            let rect = widgets::row(ui, 18.);
+            paint_caption(ui.painter(), rect, &text, 14., widgets::MUTED, LEFT_CAPTION);
+        }
+    }
+
+    pub(super) fn finish_apply(&mut self, reverted: bool) {
+        self.status = reverted.then_some("Unsaved preset changes discarded.");
+    }
+
     fn controls(
         &mut self,
         ui: &mut egui::Ui,
@@ -483,8 +505,14 @@ impl CurvePresets {
         if let Some(icon) = icon {
             egui::Popup::close_id(ui.ctx(), popup);
             self.menu = Menu::default();
+            self.status = None;
             if icon == Icon::Save {
-                self.save_selected(store, curve)?;
+                self.save_selected(store, curve).map_err(|error| {
+                    let text = tr("ERROR: Failed to save preset: {0}")
+                        .replace("{0}", self.selected.as_deref().unwrap_or_default());
+                    invalid(format!("{text} {}", tr(&error.to_string())))
+                })?;
+                self.status = Some("Preset saved: {0}");
             } else if let Some(preset) = self.selected_preset() {
                 return self.application(&preset.path, false).map(Some);
             }
@@ -539,6 +567,7 @@ impl CurvePresets {
             return Ok(None);
         };
         ui.ctx().request_repaint();
+        self.status = None;
         match command {
             Command::Edit(editor) => {
                 self.menu.pending = None;
@@ -554,7 +583,9 @@ impl CurvePresets {
                         .request_repaint_after(Duration::from_millis(CONFIRM_MS as u64 + 1));
                     return Ok(None);
                 }
-                self.delete(store, &path)?;
+                self.delete(store, &path).map_err(|error| invalid(format!("{} {}",
+                    tr("ERROR: Failed to delete preset."), tr(&error.to_string()))))?;
+                self.status = Some("Preset deleted.");
             }
             Command::Apply(path) => {
                 self.menu = Menu::default();
@@ -562,10 +593,12 @@ impl CurvePresets {
                 return self.application(&path, true).map(Some);
             }
             Command::Commit(path, name) => {
-                let result = if let Some(path) = path {
-                    self.rename(store, &path, &name, curve)
+                let (result, completed) = if let Some(path) = path {
+                    let renamed = preset_name(&path).is_some_and(|old| !old.eq_ignore_ascii_case(name.trim()));
+                    (self.rename(store, &path, &name, curve), renamed.then_some("Preset renamed."))
                 } else {
-                    self.create(store, &name, curve)
+                    (self.create(store, &name, curve).map_err(|error| invalid(format!("{} {}",
+                        tr("ERROR: Failed to create preset."), tr(&error.to_string())))), Some("Preset created."))
                 };
                 if let Err(e) = result {
                     if let Some(edit) = self.menu.editing.as_mut() {
@@ -573,6 +606,7 @@ impl CurvePresets {
                     }
                     return Err(e);
                 }
+                self.status = completed;
             }
             Command::Cancel => {}
         }
@@ -783,7 +817,14 @@ mod tests {
         let restore = click(&mut library, curve, center(anchor.with(Icon::Revert))).unwrap();
         assert_eq!(restore.curve.points[3].y, 1.0);
         assert!(!restore.enable_override && !egui::Popup::is_id_open(&ctx, popup));
+        library.finish_apply(!restore.enable_override);
+        assert_eq!(library.status_text().as_deref(), Some(tr("Unsaved preset changes discarded.")));
         click(&mut library, curve, center(anchor.with(Icon::Save)));
+        for index in 0..halljoy_mapping::language::LANGUAGES.len() {
+            locale::use_language(index);
+            assert_eq!(library.status_text().unwrap(), tr("Preset saved: {0}").replace("{0}", "Soft"));
+        }
+        locale::use_language(0);
         assert!(!egui::Popup::is_id_open(&ctx, popup));
         assert!(
             (load_preset(&library.selected_preset().unwrap().path)
@@ -808,15 +849,18 @@ mod tests {
         frame(&mut library, curve, vec![Event::Text("Gentle".into())]);
         frame(&mut library, curve, vec![key(Key::Enter)]);
         assert_eq!(library.selected.as_deref(), Some("Gentle"));
+        assert_eq!(library.status_text().as_deref(), Some(tr("Preset renamed.")));
         click(&mut library, curve, face);
         click(
             &mut library,
             curve,
             center(row(tr("+ Create New Preset..."))),
         );
+        assert_eq!(library.status_text().as_deref(), Some(tr("Type a name and press Enter to create a new preset.")));
         frame(&mut library, curve, vec![Event::Text("New".into())]);
         frame(&mut library, curve, vec![key(Key::Enter)]);
         assert_eq!(library.selected.as_deref(), Some("New"));
+        assert_eq!(library.status_text().as_deref(), Some(tr("Preset created.")));
         click(&mut library, curve, face);
         let del = center(row("New").with(Icon::Delete));
         click(&mut library, curve, del);
@@ -824,6 +868,7 @@ mod tests {
         assert_eq!(library.entries.len(), 2);
         click(&mut library, curve, del);
         assert_eq!(library.entries.len(), 1);
+        assert_eq!(library.status_text().as_deref(), Some(tr("Preset deleted.")));
         assert!(library.selected.is_none());
         click(&mut library, curve, face);
         let apply = click(&mut library, curve, center(row("Gentle"))).unwrap();

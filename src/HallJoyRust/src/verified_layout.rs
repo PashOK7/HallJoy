@@ -5,6 +5,15 @@ type Identity = ((&'static str, &'static str), &'static str);
 const ENTRIES: &[Identity] = &include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/verified_layouts.rs"));
 
 pub fn find(protocol: &str, product: &str) -> Option<&'static str> {
+    if (protocol, product) == ("hex80", "ATK-RS8AIR") {
+        return Some(crate::vendor_hid::RS8_ANSI);
+    }
+    if (protocol, product) == ("rongyuan-stream", "RY1B-2782") {
+        return Some(crate::rongyuan::TAC75_RY_PRESET);
+    }
+    if (protocol, product) == ("rongyuan-stream", "RY1B-3800") {
+        return Some(crate::rongyuan::AKKO_TMR_PRESET);
+    }
     if protocol == "aula-w669" {
         if let Some(layout) = crate::w669::fizz::preset(product) {
             return Some(layout);
@@ -19,7 +28,7 @@ pub fn find(protocol: &str, product: &str) -> Option<&'static str> {
 
 pub fn presets() -> impl Iterator<Item = &'static str> {
     ENTRIES.iter().map(|entry| entry.1).chain([
-        crate::w669::dharma::PRESET, crate::w669::fizz::ISO, crate::w669::fizz::ABNT2,
+        crate::rongyuan::TAC75_RY_PRESET, crate::vendor_hid::RS8_ANSI, crate::rongyuan::AKKO_TMR_PRESET, crate::w669::dharma::PRESET, crate::w669::fizz::ISO, crate::w669::fizz::ABNT2,
     ])
 }
 

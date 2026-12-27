@@ -30,8 +30,8 @@ No calibration, mode switch, firmware update or remap writes.
 - Reconstructed replies test two metadata variants and seven negative
   cases, including bootloader exclusion and short data. The ordinary
   image tests proof, simultaneous travel, independent releases, all 68
-  owned keys, automatic layout, hotplug and cleanup. No physical tester
-  confirmation of travel, full scale, timing or typing in this build yet.
+  owned keys, automatic layout, hotplug and cleanup. These checks used
+  reconstructed data. The December 15 follow-up is recorded below.
 - Five Rust MADLIONS tests passed with portable-hid-catalog. Linux desktop
   cargo check --tests passed for x86_64-unknown-linux-gnu. Generated Linux
   alias and preset verified. Windows build_rust_mapping.ps1 passed,
@@ -42,3 +42,18 @@ No calibration, mode switch, firmware update or remap writes.
   Supported. C has ONE_OF_LIST validation. B and C are green (#A8DDB5).
   Existing status retained, no Sheet edit or release. Local source backup
   and restore manifest are in .local/research/mad68he-1057-20261215/.
+
+## Hardware follow-up on December 15, reviewed 2026-12-26
+
+The tester who reported the original MAD68 detection failure confirmed
+that the replacement Windows build worked. The owner waived the follow-up
+log. The original 11:25:07 UTC report identifies USB 373B:1057. The
+confirmation covers basic operation. Travel range, update rate and
+simultaneous input on that unit remain unmeasured.
+
+Main!A533:C533 read back as MADLIONS / MAD68HE / Supported. The same
+review confirmed CritHit C-LAVA 81 PRO (191), Dark Project ALU87B Gamma
+(208), HATOR Skyfall 80 MAG Ultra 8K (372) and IPI / QBZ Cloud98 (396).
+All five retained Supported, strict ONE_OF_LIST status validation and
+green (#A8DDB5) base and effective colors in B and C. All 284 yellow
+rows matched the runtime notice catalog. No Sheet edits were needed.

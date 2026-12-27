@@ -13,7 +13,7 @@ takes precedence over subsequent system changes. Simplified Chinese is
 selected for Hans, CN and SG. Traditional Chinese has no catalog entry.
 
 The Linux, macOS and Android builds compile the same nine columns of the
-UTF-8 catalog as Windows. A worker discovers system fonts and keeps a single
+UTF-8 catalog as Windows. Draft languages described below use separate files. A worker discovers system fonts and keeps a single
 copy of each selected collection. The active language selects its regional
 face first. If it lacks one of the other scripts the selector keeps an
 additional face so the other language names can still appear. The shared
@@ -59,6 +59,39 @@ Help uses a native tooltip with a 1,800 ms hover delay and no repeating app time
 It hides when the pointer leaves, a button is pressed, the page scrolls or hides,
 capture changes, or the language changes. English retains the existing interface
 without these additional explanatory tooltips.
+
+## Draft languages
+
+Three further languages are complete for the strings used by the shared Rust
+application, but have not been reviewed by a native speaker:
+
+| Language | Settings code | Notes |
+| --- | --- | --- |
+| Українська | `uk` | |
+| Polski | `pl` | |
+| Português | `pt` | One text for pt-BR and pt-PT, with Brazilian vocabulary |
+
+The dropdown and system language selection skip them. Start HallJoy with the
+environment variable `HALLJOY_DRAFT_LANGUAGES=1` to select one for review. A
+saved draft code is kept but shows English when the variable is not set.
+The native C++ reference host keeps its nine languages.
+
+Each draft is one file in `src/HallJoyRust/catalog/languages/`, sorted by the
+English key. Strings without an entry fall back to English.
+`python tools/language_packs.py` checks that both nine-column catalogs match,
+that every pack keeps printf arguments, `{0}` names, line breaks and outer
+spaces, and that no used string is missing from a reviewed language. It runs with the
+other source audits. `--export DIR` writes one CSV per draft with the English
+key, the Russian text and columns for the reviewer.
+
+To release a draft, apply the corrections, record the reviewer here and raise
+`REVIEWED_LANGUAGES` in `src/HallJoyRust/src/language.rs`. Append new languages at the end of
+`LANGUAGES`: existing indices are shared between hosts.
+
+Arabic, Hebrew, Persian, Urdu, Thai, Hindi, Marathi, Bengali, Tamil and Telugu
+need glyph shaping, and the first four also need bidirectional text. The text
+renderer in use (epaint 0.33.3) provides neither, so translations for them would be
+drawn incorrectly. Do not add them before the renderer supports these scripts.
 
 ## Translation boundaries
 

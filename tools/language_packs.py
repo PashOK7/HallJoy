@@ -1,0 +1,135 @@
+"""Check the interface translations and export them for a native review.
+
+    python tools/language_packs.py                 check catalogs and packs
+    python tools/language_packs.py --export DIR    write one CSV per pack
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LITERAL = r'"((?:[^"\\]|\\.)*)"'
+# Flags, width, precision and length are part of the argument contract.
+ARGUMENT = re.compile(r"%(?:%|[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z)?[a-zA-Z])")
+PLACEHOLDER = re.compile(r"\{\d+\}")
+
+
+def unescape(text: str) -> str:
+    return re.sub(r"\\(.)", lambda m: {"n": "\n"}.get(m[1], m[1]), text, flags=re.S)
+
+
+def rows(text: str, start: str) -> list[list[str]]:
+    """String literals of each table line that begins with `start`."""
+    return [[unescape(cell) for cell in re.findall(LITERAL, line)]
+            for line in text.splitlines() if line.strip().startswith(start)]
+
+
+def contract(text: str) -> tuple:
+    """Everything a translation must keep: arguments in order, names, layout."""
+    return (ARGUMENT.findall(text), sorted(PLACEHOLDER.findall(text)), text.count("\n"),
+            len(text) - len(text.lstrip()), len(text) - len(text.rstrip()))
+
+
+def catalog_errors(native: list[list[str]], shared: list[list[str]]) -> list[str]:
+    errors = []
+    for name, table in (("ui_translations.inc", native), ("ui_catalog.rs", shared)):
+        errors += [f"{name}: incomplete row {row[:1]}" for row in table if len(row) != 9 or not all(row)]
+        keys = [row[0] for row in table if row]
+        errors += [f"{name}: duplicate key {key!r}" for key in sorted({k for k in keys if keys.count(k) > 1})]
+    if errors:
+        return errors
+    if [row[0] for row in shared] != sorted((row[0] for row in shared), key=str.encode):
+        errors.append("ui_catalog.rs: keys are not sorted")
+    left, right = {row[0]: row for row in native}, {row[0]: row for row in shared}
+    errors += [f"catalogs differ: {key!r}" for key in sorted(left.keys() | right.keys())
+               if left.get(key) != right.get(key)]
+    return errors
+
+
+def pack_errors(code: str, pack: list[list[str]], known: set[str]) -> list[str]:
+    errors = [f"{code}: incomplete row {row[:1]}" for row in pack if len(row) != 2 or not all(row)]
+    if errors:
+        return errors
+    keys = [key for key, _ in pack]
+    if any(a.encode() >= b.encode() for a, b in zip(keys, keys[1:])):
+        errors.append(f"{code}: keys are not sorted or repeat")
+    for key, text in pack:
+        if key not in known:
+            errors.append(f"{code}: unknown key {key!r}")
+        # Help.* identifiers have no English text to compare with.
+        elif not key.startswith("Help.") and contract(key) != contract(text):
+            errors.append(f"{code}: arguments, line breaks or outer spaces differ in {key!r}")
+    return errors
+
+
+def used_keys(root: Path, known: set[str]) -> set[str]:
+    """Catalog keys that occur as a literal in the shared Rust application."""
+    found = set()
+    for folder in sorted((root / "src").iterdir()):
+        source = folder / "src"
+        if source.is_dir() and folder.name != "HallJoyProject":
+            for path in source.rglob("*.rs"):
+                text = re.sub(r"\\\r?\n\s*", "", path.read_text(encoding="utf-8"))
+                found.update(unescape(value) for value in re.findall(LITERAL, text, re.S))
+    return found & known
+
+
+def load(root: Path):
+    language = (root / "src/HallJoyRust/src/language.rs").read_text(encoding="utf-8")
+    listed = re.search(r"pub const LANGUAGES.*?\];", language, re.S)[0]
+    codes = [cells[0] for cells in rows(listed, "(")]
+    number = lambda name: int(re.search(rf"const {name}: usize = (\d+);", language)[1])
+    native = rows((root / "src/HallJoyProject/HallJoy/ui_translations.inc").read_text(encoding="utf-8-sig"), "{L\"")
+    shared = rows((root / "src/HallJoyRust/catalog/ui_catalog.rs").read_text(encoding="utf-8"), "[\"")
+    folder = root / "src/HallJoyRust/catalog/languages"
+    first = number("CATALOG_LANGUAGES")
+    packs = {code: rows((folder / f"{code}.rs").read_text(encoding="utf-8"), "(\"") for code in codes[first:]}
+    extra = {path.stem for path in folder.glob("*.rs")} - packs.keys()
+    return codes, number("REVIEWED_LANGUAGES"), native, shared, packs, extra
+
+
+def check(root: Path) -> tuple[list[str], list[str]]:
+    """Return errors and a status line per pack."""
+    codes, reviewed, native, shared, packs, extra = load(root)
+    errors = catalog_errors(native, shared) + [f"{code}: pack is not listed" for code in sorted(extra)]
+    known = {row[0] for row in shared}
+    used, status = used_keys(root, known), []
+    for code, pack in packs.items():
+        errors += pack_errors(code, pack, known)
+        missing = sorted(used - {row[0] for row in pack})
+        ready = codes.index(code) < reviewed
+        if ready:
+            errors += [f"{code}: missing {key!r}" for key in missing]
+        status.append(f"{code}: {'reviewed' if ready else 'draft'} strings={len(pack)} missing={len(missing)}")
+    return errors, status
+
+
+def export(root: Path, target: Path) -> None:
+    _, _, _, shared, packs, _ = load(root)
+    target.mkdir(parents=True, exist_ok=True)
+    for code, pack in packs.items():
+        text = dict(pack)
+        with (target / f"{code}.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+            table = csv.writer(stream)
+            table.writerow(["key", "Russian reference", code, "corrected", "reviewer decision"])
+            table.writerows([row[0], row[3], text[row[0]], "", ""] for row in shared if row[0] in text)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--export", type=Path, metavar="DIR", help="write review tables to this folder")
+    args = parser.parse_args()
+    errors, status = check(ROOT)
+    print("\n".join(status + errors))
+    if args.export and not errors:
+        export(ROOT, args.export)
+    print(f"LANGUAGE_PACKS={'FAIL' if errors else 'PASS'}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

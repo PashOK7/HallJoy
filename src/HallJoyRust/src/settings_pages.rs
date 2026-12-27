@@ -473,7 +473,7 @@ pub extern "C" fn halljoy_mouse_limits_v1(id: i32) -> Limits {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn halljoy_settings_language_v1(current: u32, requested: u32) -> u32 {
-    let supported = |n: u32| (n as usize) < crate::language::LANGUAGES.len();
+    let supported = |n: u32| (n as usize) < crate::language::available();
     if supported(requested) {
         requested
     } else if supported(current) {

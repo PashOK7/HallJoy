@@ -139,13 +139,20 @@ int main() {
     config.port = L"second fixture"; Apply(config);
     assert(!MidiOutput_BlockingProfile());
     tick();
-    Wait([] { return closes.load() > 0 && openCalls.load() >= 2; }); tick();
+    // Open returns before the worker starts a new epoch. Input sent in between is
+    // dropped as stale, so wait for the published profile rather than the call.
+    Wait([] { return closes.load() > 0 && openCalls.load() >= 2 && MidiOutput_BlockingProfile() != nullptr; });
+    tick();
     assert(Snapshot().sentActive == 0);
     input[4].milli = 0; tick(); Sleep(1); input[4].milli = 600; tick();
     Wait([] { return Snapshot().sentActive == 1; });
+    // The state is still Connected while the error is counted. Only a new Open
+    // proves that recovery has begun.
+    const auto opensBeforeError = openCalls.load();
     input[4].milli = 0; failNext.store(67); tick();
     Wait([] { return Snapshot().sendErrors != 0; });
-    Wait([] { return Snapshot().state == MidiOutputState::Connected; }); tick();
+    Wait([&] { return openCalls.load() > opensBeforeError && Snapshot().state == MidiOutputState::Connected; });
+    tick();
     assert(!Snapshot().sentActive);
     // A driver stall may finish an in-flight Note On, but no stale edges may follow.
     input[4].milli=0; tick();
@@ -275,8 +282,8 @@ int main() {
     const auto beforeEdges=Snapshot().sentMessages;
     for(unsigned i=0;i<100;++i){historyBoard.Publish(1,700,2+i*2);historyBoard.Publish(1,0,3+i*2);}
     MidiOutput_Tick(Read,&input,VisitHistory);
-    Wait([&] {return Snapshot().sentMessages>=beforeEdges+200;});
-    assert(!Snapshot().generatedActive && !Snapshot().sentActive && Snapshot().historySamples>=200);
+    Wait([&] {return Snapshot().sentMessages>=beforeEdges+200 && !Snapshot().sentActive;});
+    assert(!Snapshot().generatedActive && Snapshot().historySamples>=200);
     // The production owner must submit the velocity measured from captured
     // timestamps even when the complete stroke precedes its consumer wake.
     halljoy::observation::Event route{};
@@ -435,7 +442,10 @@ int main() {
     missing.store(true);
     failNext.store(67);
     historyBoard.Publish(1,0,50101); consume();
-    Wait([&] { return closes.load()>closesBeforeLoss && Snapshot().sendErrors==errorsBeforeLoss+1; });
+    // The port is closed before the state changes; do not mistake the old
+    // Connected state for the replacement port below.
+    Wait([&] { return closes.load()>closesBeforeLoss && Snapshot().sendErrors==errorsBeforeLoss+1 &&
+                     Snapshot().state!=MidiOutputState::Connected; });
     {
         std::lock_guard lock(logMutex);
         const auto& noteOff=sentLog[sentLog.size()-2];

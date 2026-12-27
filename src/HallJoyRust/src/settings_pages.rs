@@ -473,7 +473,7 @@ pub extern "C" fn halljoy_mouse_limits_v1(id: i32) -> Limits {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn halljoy_settings_language_v1(current: u32, requested: u32) -> u32 {
-    let supported = |n: u32| (n as usize) < crate::language::available();
+    let supported = |n: u32| (n as usize) < crate::language::LANGUAGES.len();
     if supported(requested) {
         requested
     } else if supported(current) {
@@ -619,10 +619,11 @@ mod tests {
         );
         a.write(&mut d);
         assert_eq!(a, Wheel::read(&d));
-        for i in 0..9 {
+        let count = crate::language::LANGUAGES.len() as u32;
+        for i in 0..count {
             assert_eq!(halljoy_settings_language_v1(7, i), i);
         }
-        assert_eq!(halljoy_settings_language_v1(3, 10), 3);
+        assert_eq!(halljoy_settings_language_v1(3, count), 3);
     }
 }
 

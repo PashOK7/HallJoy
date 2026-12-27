@@ -89,27 +89,25 @@ def load(root: Path):
     first = number("CATALOG_LANGUAGES")
     packs = {code: rows((folder / f"{code}.rs").read_text(encoding="utf-8"), "(\"") for code in codes[first:]}
     extra = {path.stem for path in folder.glob("*.rs")} - packs.keys()
-    return codes, number("REVIEWED_LANGUAGES"), native, shared, packs, extra
+    return codes, native, shared, packs, extra
 
 
 def check(root: Path) -> tuple[list[str], list[str]]:
     """Return errors and a status line per pack."""
-    codes, reviewed, native, shared, packs, extra = load(root)
+    _, native, shared, packs, extra = load(root)
     errors = catalog_errors(native, shared) + [f"{code}: pack is not listed" for code in sorted(extra)]
     known = {row[0] for row in shared}
     used, status = used_keys(root, known), []
     for code, pack in packs.items():
         errors += pack_errors(code, pack, known)
         missing = sorted(used - {row[0] for row in pack})
-        ready = codes.index(code) < reviewed
-        if ready:
-            errors += [f"{code}: missing {key!r}" for key in missing]
-        status.append(f"{code}: {'reviewed' if ready else 'draft'} strings={len(pack)} missing={len(missing)}")
+        errors += [f"{code}: missing {key!r}" for key in missing]
+        status.append(f"{code}: strings={len(pack)} missing={len(missing)}")
     return errors, status
 
 
 def export(root: Path, target: Path) -> None:
-    _, _, _, shared, packs, _ = load(root)
+    _, _, shared, packs, _ = load(root)
     target.mkdir(parents=True, exist_ok=True)
     for code, pack in packs.items():
         text = dict(pack)

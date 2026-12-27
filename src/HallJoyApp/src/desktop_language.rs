@@ -149,7 +149,7 @@ impl App {
         let width = face.width();
         let response = combo_face(ui, face, "language", LANGUAGES[self.language].1);
         combo_popup(&response, width, |ui, height| {
-            for (i, &(_, name)) in LANGUAGES.iter().enumerate().take(language::available()) {
+            for (i, &(_, name)) in LANGUAGES.iter().enumerate() {
                 if combo_item(ui, height, self.language == i, name).clicked() {
                     if self.language != i {
                         let result = self.change_language(i).map_err(|error| invalid(format!("{}\n{error}",

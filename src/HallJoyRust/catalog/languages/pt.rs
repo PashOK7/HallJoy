@@ -1,4 +1,4 @@
-// Draft: complete for the shared app, not yet reviewed by a native speaker.
+// Strings of the shared app. Not yet reviewed by a native speaker.
 // Sorted by the English key. Check with tools/language_packs.py.
 &[
     (" games", " jogos"),

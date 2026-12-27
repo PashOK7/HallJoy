@@ -77,6 +77,11 @@ application. A native speaker has not reviewed them yet.
 | Bahasa Indonesia | `id` | |
 | Türkçe | `tr` | |
 | Tiếng Việt | `vi` | |
+| বাংলা | `bn` | |
+| اردو | `ur` | Written from right to left, Naskh style |
+| فارسی | `fa` | Written from right to left |
+| Nederlands | `nl` | |
+| Română | `ro` | |
 
 The native C++ reference host keeps its nine languages. Each additional
 language is one JSON file in `src/HallJoyRust/catalog/languages/`, from English

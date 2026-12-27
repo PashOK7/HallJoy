@@ -14,7 +14,7 @@ pub(super) fn tr(key: &str) -> &str {
 
 #[path = "desktop_scripts.rs"]
 mod scripts;
-pub(super) use scripts::{install, plain};
+pub(super) use scripts::{install, plain, unprepared};
 
 const HELP_DELAY: f64 = 1.8;
 /// Rows of the language list that are visible at once.

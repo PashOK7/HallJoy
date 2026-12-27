@@ -173,6 +173,11 @@ pub(super) fn text<'a>(key: &'a str) -> Option<&'a str> {
         .and_then(|pack| pack.texts.get(key)).map_or(key, String::as_str))
 }
 
+/// Text shown before a worker has prepared the language.
+pub(in crate::desktop) fn unprepared(index: usize, key: &str) -> &str {
+    if script(LANGUAGES[index].0).is_some() { key } else { language::translate(index, key) }
+}
+
 /// Ordinary text for the system: titles, dialogs, notices and the clipboard.
 pub(in crate::desktop) fn plain(text: &str) -> Cow<'_, str> {
     match ACTIVE.get() {

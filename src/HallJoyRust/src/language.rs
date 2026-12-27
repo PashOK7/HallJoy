@@ -1,7 +1,7 @@
 //! App-wide UI language policy. Profile names and input layouts are never translated.
 /// The order is fixed: hosts exchange indices, and the first nine match the
 /// native Windows catalog. Append new languages at the end.
-pub const LANGUAGES: [(&str, &str); 18] = [
+pub const LANGUAGES: [(&str, &str); 23] = [
     ("en", "English"),
     ("ko", "한국어"),
     ("ja", "日本語"),
@@ -20,6 +20,11 @@ pub const LANGUAGES: [(&str, &str); 18] = [
     ("id", "Bahasa Indonesia"),
     ("tr", "Türkçe"),
     ("vi", "Tiếng Việt"),
+    ("bn", "বাংলা"),
+    ("ur", "اردو"),
+    ("fa", "فارسی"),
+    ("nl", "Nederlands"),
+    ("ro", "Română"),
 ];
 
 /// Languages stored as columns of the shared catalog.
@@ -83,7 +88,7 @@ macro_rules! packs {
     ($($code:literal)*) => { [$(include!(concat!(env!("OUT_DIR"), "/languages/", $code, ".rs"))),*] };
 }
 #[cfg(feature = "portable-hid-catalog")]
-static PACKS: [&[(&str, &str)]; LANGUAGES.len() - CATALOG_LANGUAGES] = packs!["uk" "pl" "pt" "zh-TW" "ar" "hi" "id" "tr" "vi"];
+static PACKS: [&[(&str, &str)]; LANGUAGES.len() - CATALOG_LANGUAGES] = packs!["uk" "pl" "pt" "zh-TW" "ar" "hi" "id" "tr" "vi" "bn" "ur" "fa" "nl" "ro"];
 #[cfg(all(test, not(feature = "portable-hid-catalog")))]
 static PACKS: [&[(&str, &str)]; LANGUAGES.len() - CATALOG_LANGUAGES] = [&[]; LANGUAGES.len() - CATALOG_LANGUAGES];
 

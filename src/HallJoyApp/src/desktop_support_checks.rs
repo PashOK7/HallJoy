@@ -2,7 +2,7 @@
 //! startup. This check creates no OS window and accesses no input device.
 use super::{caption_width, egui, locale};
 use halljoy_mapping::{
-    language::{LANGUAGES, translate},
+    language::LANGUAGES,
     support_advisory::{self as advice, Proof, flags},
     support_banner_layout::{Kind, Metrics, layout},
     ui_scene::{Rect, scale},
@@ -61,7 +61,7 @@ fn check_sizes(ctx: &egui::Context, installed: bool) -> io::Result<()> {
 
 fn buttons(painter: &egui::Painter, dpi: u32) -> io::Result<()> {
     for index in 0..LANGUAGES.len() {
-        let text = |key| caption_width(painter, translate(index, key), 16.);
+        let text = |key| caption_width(painter, super::locale::unprepared(index, key), 16.);
         let [join, copy, log, mode, prompt] = [
             "Join Discord",
             "Copy link",

@@ -261,7 +261,7 @@ impl App {
                 body,
                 8,
                 fill,
-                Stroke::new(1.0, outline),
+                Stroke::new(1.0_f32, outline),
                 egui::StrokeKind::Inside,
             );
             let accent = Rect::from_min_max(
@@ -321,7 +321,7 @@ impl App {
             if hit.hovered() { painter.rect_filled(close, 4., Color32::from_white_alpha(22)); }
             for sign in [-1., 1.] {
                 let d = Vec2::new(5., sign * 5.);
-                painter.line_segment([close.center()-d, close.center()+d], Stroke::new(1.6, body_color));
+                painter.line_segment([close.center()-d, close.center()+d], Stroke::new(1.6_f32, body_color));
             }
             (hit.on_hover_text(tr("Close")).clicked(), open_log)
         };
@@ -488,7 +488,7 @@ impl App {
                 card,
                 10,
                 tint(26.0, 0.10),
-                Stroke::new(1.0, tint(70.0, 0.36)),
+                Stroke::new(1.0_f32, tint(70.0, 0.36)),
                 egui::StrokeKind::Inside,
             );
             let title = place(layout.rect(Item::PadTitle, index));
@@ -499,7 +499,7 @@ impl App {
                 power,
                 5,
                 tint(26.0, 0.09),
-                Stroke::new(1.0, tint(70.0, 0.0)),
+                Stroke::new(1.0_f32, tint(70.0, 0.0)),
                 egui::StrokeKind::Inside,
             );
             paint_remap_power(&painter, power, dpi);
@@ -838,7 +838,7 @@ impl App {
             }
             let glow = ui.ctx().animate_bool_with_time(block.id.with("focus"), false, 1.);
             if glow > 0. {
-                ui.painter().rect_stroke(block.rect.expand(3.),4.,Stroke::new(1.5,ACCENT.gamma_multiply(glow)),egui::StrokeKind::Outside);
+                ui.painter().rect_stroke(block.rect.expand(3.),4.,Stroke::new(1.5_f32,ACCENT.gamma_multiply(glow)),egui::StrokeKind::Outside);
             }
         }
         if self.live.spark_active {
@@ -939,7 +939,7 @@ impl App {
                         bounds,
                         4.0,
                         PANEL,
-                        Stroke::new(1.0, border),
+                        Stroke::new(1.0_f32, border),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -1345,7 +1345,7 @@ impl App {
                 painter.rect_filled(rect.expand(spread as f32), 4 + spread, accent.gamma_multiply(alpha / 255.));
             }
             painter.rect_filled(rect, 4., fill);
-            painter.rect_stroke(rect, 4., Stroke::new(1., accent), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, 4., Stroke::new(1.0_f32, accent), egui::StrokeKind::Inside);
             paint_caption(painter, rect, tr(pause), 14., Color32::from_rgb(250, 219, 166), CENTER_CAPTION);
             paint_caption(painter, page.at(plan.state), tr(state), 14., accent, LEFT_CAPTION);
             if response.clicked() { self.engine.set_paused(false); }

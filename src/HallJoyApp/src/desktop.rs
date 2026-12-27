@@ -527,7 +527,7 @@ fn configure_context(ctx: &egui::Context) {
     visuals.window_fill = PANEL;
     visuals.widgets.inactive.bg_fill = PANEL;
     visuals.widgets.inactive.weak_bg_fill = PANEL;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.selection.bg_fill = Color32::from_rgb(32, 75, 120);
     ctx.set_visuals(visuals);
     themes::install(ctx);
@@ -1905,7 +1905,7 @@ fn paint_pause(ui: &egui::Ui, card: Rect, now: u32, phase: Phase) -> bool {
         painter.rect_filled(panel.expand(spread as f32), 8 + spread, accent.gamma_multiply(alpha));
     }
     painter.rect_filled(panel, 8., Color32::from_rgb(40, 33, 24));
-    painter.rect_stroke(panel, 8., Stroke::new(1., accent), egui::StrokeKind::Inside);
+    painter.rect_stroke(panel, 8., Stroke::new(1.0_f32, accent), egui::StrokeKind::Inside);
     let button = pause_button(card);
     let left = card.left() + 20.;
     let right = button.left() - 12.;

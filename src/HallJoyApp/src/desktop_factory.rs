@@ -50,7 +50,7 @@ impl App {
         let opacity = if self.store.read_only() { 0.45 } else { 1. };
         let ink = |r,g,b| Color32::from_rgb(r,g,b).gamma_multiply(opacity);
         let painter = ui.painter();
-        painter.rect(rect, 7., ink(108,35,43), Stroke::new(1., ink(222,78,91)), egui::StrokeKind::Inside);
+        painter.rect(rect, 7., ink(108,35,43), Stroke::new(1.0_f32, ink(222,78,91)), egui::StrokeKind::Inside);
         paint_caption(painter, rect, name, 14., ink(255,238,240), CENTER_CAPTION);
         if enabled && reply.clicked() {
             #[cfg(windows)]

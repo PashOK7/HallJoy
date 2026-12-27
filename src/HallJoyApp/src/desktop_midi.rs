@@ -210,7 +210,7 @@ fn choice(ui: &mut egui::Ui, rect: Rect, key: &str, doc: &mut ProfileDocument) -
 fn settings_card() -> egui::Frame {
     Frame::new()
         .fill(color32(halljoy_mapping::ui_palette::CONTROL))
-        .stroke(Stroke::new(1., BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(10.)
         .inner_margin(egui::Margin::symmetric(13, 5))
 }
@@ -293,7 +293,7 @@ impl App {
             rect(Item::MidiCard),
             10,
             Color32::from_rgb(37, 34, 42),
-            Stroke::new(1., Color32::from_rgb(94, 83, 115)),
+            Stroke::new(1.0_f32, Color32::from_rgb(94, 83, 115)),
             egui::StrokeKind::Inside,
         );
         let mut doc = self.document.clone();
@@ -527,8 +527,8 @@ impl App {
             };
             for i in 0..=4 {
                 let f = i as f32 / 4.;
-                p.line_segment([at(f, 0.), at(f, 1.)], Stroke::new(1., BORDER));
-                p.line_segment([at(0., f), at(1., f)], Stroke::new(1., BORDER));
+                p.line_segment([at(f, 0.), at(f, 1.)], Stroke::new(1.0_f32, BORDER));
+                p.line_segment([at(0., f), at(1., f)], Stroke::new(1.0_f32, BORDER));
                 paint_caption(
                     p,
                     Rect::from_center_size(at(f, 0.) + Vec2::new(0., 10.), Vec2::new(56., 18.)),
@@ -558,14 +558,14 @@ impl App {
                     Color32::from_rgba_unmultiplied(180, 151, 240, 26),
                     Stroke::NONE,
                 ));
-                plot.line_segment([a, b], Stroke::new(2., violet));
+                plot.line_segment([a, b], Stroke::new(2.0_f32, violet));
             }
             if let Some(speed) = marker {
                 let live = at(speed as f32 / axis_ticks as f32, meter.velocity as f32 / 127.);
                 if live.y < graph.bottom() {
                     p.extend(egui::Shape::dashed_line(
                         &[pos(live.x, graph.bottom()), live],
-                        Stroke::new(1., ACCENT.gamma_multiply(0.47)), 3., 2.,
+                        Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.47)), 3., 2.,
                     ));
                 }
                 p.circle_filled(live, 3., ACCENT);
@@ -580,7 +580,7 @@ impl App {
                     at,
                     if self.midi_point == i { 6. } else { 4.5 },
                     violet,
-                    Stroke::new(1., Color32::BLACK),
+                    Stroke::new(1.0_f32, Color32::BLACK),
                 );
                 let hit = ui
                     .interact(
@@ -734,7 +734,7 @@ impl App {
                                 r.left_bottom() + Vec2::new(4., -1.),
                                 r.right_bottom() - Vec2::new(4., 1.),
                             ],
-                            Stroke::new(2., violet),
+                            Stroke::new(2.0_f32, violet),
                         );
                     }
                 }
@@ -815,7 +815,7 @@ impl App {
                 let x = bar.left() + bar.width() * v as f32 / 1000.;
                 p.line_segment(
                     [pos(x, bar.top()), pos(x, bar.bottom())],
-                    Stroke::new(2., color),
+                    Stroke::new(2.0_f32, color),
                 );
                 p.circle_filled(pos(x, bar.center().y), 5., color);
             }

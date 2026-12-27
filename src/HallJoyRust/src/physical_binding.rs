@@ -55,9 +55,14 @@ pub struct Capture(AtomicU64);
 impl Capture {
     pub fn reset(&self, enable: bool, held: bool) {
         let state = if !enable { 0 } else if held { WAIT } else { ARMED };
-        let _ = self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
-            Some((old & HIGH).wrapping_add(1 << 32) | u64::from(state))
-        });
+        let mut old = self.0.load(Ordering::Acquire);
+        loop {
+            let next = (old & HIGH).wrapping_add(1 << 32) | u64::from(state);
+            match self.0.compare_exchange_weak(old, next, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return,
+                Err(current) => old = current,
+            }
+        }
     }
 
     pub fn token(&self) -> u64 {

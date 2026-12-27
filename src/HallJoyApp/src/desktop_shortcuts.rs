@@ -198,7 +198,23 @@ fn parse(s: &str) -> Option<(u16, u32)> {
     }
     None
 }
-fn chord(key: egui::Key, mods: egui::Modifiers) -> Option<String> {
+/// A chord this application can store. Order of modifiers does not matter.
+pub(in crate::desktop) fn valid_chord(text: &str) -> bool {
+    parse(text).is_some()
+}
+pub(in crate::desktop) fn same_chord(a: &str, b: &str) -> bool {
+    parse(a).is_some_and(|a| parse(b) == Some(a))
+}
+impl super::Automatic {
+    /// Includes commands that are inactive now: they can become active later.
+    pub(in crate::desktop) fn uses_chord(&self, chord: &str) -> bool {
+        self.rules.shortcuts.keys.values().any(|key| same_chord(key, chord))
+    }
+    pub(in crate::desktop) fn capturing(&self) -> bool {
+        self.shortcuts.capture.is_some()
+    }
+}
+pub(in crate::desktop) fn chord(key: egui::Key, mods: egui::Modifiers) -> Option<String> {
     let mut text = String::new();
     if mods.ctrl {
         text.push_str("Ctrl+")

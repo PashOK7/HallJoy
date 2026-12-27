@@ -558,6 +558,10 @@ impl LayoutEdit {
             }
         }
     }
+    /// The grid image contains colors of the previous theme.
+    pub(super) fn forget_grid(&mut self) {
+        self.grid = None;
+    }
     fn grid(&mut self, p: &egui::Painter, v: Camera) {
         let dpi = p.ctx().pixels_per_point();
         let delta = (v.origin - v.area.min) * dpi;

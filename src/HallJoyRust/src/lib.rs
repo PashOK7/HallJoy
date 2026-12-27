@@ -144,6 +144,7 @@ pub mod windows_host;
 pub mod windows_hid_io;
 pub mod ui_scene;
 pub mod ui_palette;
+pub mod ui_themes;
 mod ui_raster;
 pub mod ui_text;
 // The previous Win32 window is still a reference for the comparison suite.

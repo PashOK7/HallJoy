@@ -272,9 +272,11 @@ impl App {
             painter.galley(place(plan.title).min, title_glyphs, title_color);
             painter.galley(place(plan.body).min, body_glyphs, body_color);
             if plan.qr.width() > 0 {
-                painter.rect_filled(place(plan.qr), 5, paper);
+                // Scanners need the original dark modules on a light field.
+                let keep = |shape| { painter.add(themes::original(shape)); };
+                keep(egui::Shape::rect_filled(place(plan.qr), 5, paper));
                 for cell in qr_cells(plan.qr) {
-                    painter.rect_filled(place(cell), 0.0, ink);
+                    keep(egui::Shape::rect_filled(place(cell), 0.0, ink));
                 }
             }
             // Translations may give two buttons the same caption.
@@ -1234,6 +1236,7 @@ impl App {
             "No matching layout found. Choose a layout manually."
         };
 
+        self.theme_control(ui);
         let page = SettingsPage::new(ui);
         let width = |key| page.measure(ui, tr(key));
         let hint = tr(
@@ -1420,6 +1423,7 @@ impl App {
         locale::help(ui, button, "Help.Reset");
         self.reset_button(ui, button);
         ui.add_space(plan.height as f32 / page.pixels);
+        self.window_actions_control(ui);
         self.support_summary(ui);
         ui.add_space(8.);
         // Keep host-specific import and output controls outside the shared rows.

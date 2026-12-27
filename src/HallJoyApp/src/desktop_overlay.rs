@@ -708,13 +708,9 @@ fn overlay_color(ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, key: &str, rgb: 
     }
     caption(ui, at(layout.label), tr("HEX"));
     let painter = ui.painter();
-    painter.rect(
-        at(layout.preview).shrink(2. * px),
-        2.,
-        paint_rgb(*rgb),
-        Stroke::new(px, BORDER),
-        egui::StrokeKind::Inside,
-    );
+    let preview = at(layout.preview).shrink(2. * px);
+    painter.add(themes::original(egui::Shape::rect_filled(preview, 2., paint_rgb(*rgb))));
+    painter.rect_stroke(preview, 2., Stroke::new(px, BORDER), egui::StrokeKind::Inside);
     palette_image(
         ui,
         id.with("sv"),

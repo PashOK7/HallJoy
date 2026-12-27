@@ -84,6 +84,15 @@ pub struct PaintPlan {
 }
 
 impl PaintPlan {
+    /// Change the check mark, the only line of a control, to another color.
+    pub fn set_mark(&mut self, [red, green, blue]: [u8; 3]) {
+        for command in &mut self.commands {
+            if matches!(command.shape, Shape::Line) {
+                command.stroke = u32::from_be_bytes([0xFF, red, green, blue]);
+            }
+        }
+    }
+
     pub fn raster_bounds(&self) -> Rect {
         let mut raster = Rect::default();
         for (index, item) in self.commands[..self.count as usize].iter().enumerate() {

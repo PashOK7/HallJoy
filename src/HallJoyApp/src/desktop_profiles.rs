@@ -1,5 +1,5 @@
 #[path = "desktop_shortcuts.rs"]
-mod shortcuts;
+pub(super) mod shortcuts;
 #[cfg(windows)]
 #[path = "desktop_dialogs.rs"]
 mod dialogs;

@@ -282,8 +282,13 @@ fn activate(ctx: &egui::Context, ready: bool) {
     if !ready || USE_INSTALLED.replace(true) {
         return;
     }
+    ctx.data_mut(|data| data.remove::<Captions>(caption_cache()));
+    forget_controls(ctx);
+}
+
+/// Drop control images whose final pixels are out of date.
+pub(super) fn forget_controls(ctx: &egui::Context) {
     ctx.data_mut(|data| {
-        data.remove::<Captions>(caption_cache());
         for animated in [false, true] {
             data.remove::<Entries>(texture_cache(animated));
         }

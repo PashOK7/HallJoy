@@ -179,21 +179,23 @@ pub(super) fn community(ui: &mut egui::Ui, page:&SettingsPage, plan:&settings_ui
     } else {
         Color32::from_rgb(70, 78, 154)
     };
-    ui.painter().rect(
-        button,
-        4.,
-        fill,
-        Stroke::new(pp, Color32::from_rgb(111, 122, 214)),
-        egui::StrokeKind::Inside,
-    );
-    paint_caption(
-        ui.painter(),
-        button,
-        join,
-        14.,
-        Color32::from_rgb(245, 246, 255),
-        CENTER_CAPTION,
-    );
+    themes::keep_original(ui, |painter| {
+        painter.rect(
+            button,
+            4.,
+            fill,
+            Stroke::new(pp, Color32::from_rgb(111, 122, 214)),
+            egui::StrokeKind::Inside,
+        );
+        paint_caption(
+            painter,
+            button,
+            join,
+            14.,
+            Color32::from_rgb(245, 246, 255),
+            CENTER_CAPTION,
+        );
+    });
     if response.clicked() {
         links::invite(ui.ctx());
     }

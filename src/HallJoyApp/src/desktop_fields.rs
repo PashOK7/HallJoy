@@ -290,12 +290,14 @@ pub(super) fn integer(
     }
 }
 
+/// Cached slider image and the geometry it was drawn for.
+pub(super) type Track = ([i32; 5], images::Image);
+
 pub(super) fn paint_track(ui: &Ui, rect: Rect, id: Id, bounds: ui_scene::Rect, lo: i32, hi: i32, ticks: i32) {
     if !ui.is_rect_visible(rect) || bounds.width() < 1 {
         return;
     }
-    type Track = ([i32; 5], images::Image);
-    let key = [bounds.right, bounds.bottom, lo, hi, ticks];
+        let key = [bounds.right, bounds.bottom, lo, hi, ticks];
     let cached = ui
         .data(|d| d.get_temp::<Track>(id))
         .filter(|entry| entry.0 == key);

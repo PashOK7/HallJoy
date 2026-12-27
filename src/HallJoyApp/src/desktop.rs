@@ -59,6 +59,9 @@ mod layout_picker;
 mod layout_preview;
 #[path = "desktop_themes.rs"]
 mod themes;
+#[cfg(not(target_os = "android"))]
+#[path = "desktop_updates.rs"]
+mod updates;
 #[path = "desktop_window_actions.rs"]
 mod window_actions;
 #[path = "desktop_layout_catalog.rs"]
@@ -391,6 +394,8 @@ struct App {
     support_summary: Option<String>,
     theme: themes::Choice,
     actions: window_actions::WindowActions,
+    #[cfg(not(target_os = "android"))]
+    updates: updates::Updates,
     midi: Option<MidiSettings>,
     keep: [bool; 3],
     #[cfg(not(target_os = "android"))]
@@ -626,6 +631,8 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         support_summary: None,
         theme: themes::Choice::read(&global),
         actions: window_actions::WindowActions::read(&global),
+        #[cfg(not(target_os = "android"))]
+        updates: updates::Updates::read(&global, isolated),
         support: crate::platform::diagnostics::Log::new(&store.root,
             global.get("Main","DiagnosticLogging")==Some("1"), engine.evidence.clone())?,
         automatic,
@@ -1819,6 +1826,8 @@ impl App {
             self.pages.clear();
         }
         self.apply_theme(context);
+        #[cfg(not(target_os = "android"))]
+        self.poll_updates(context);
         fonts::begin_frame(context);
         #[cfg(not(target_os = "android"))]
         self.placement.observe(context);

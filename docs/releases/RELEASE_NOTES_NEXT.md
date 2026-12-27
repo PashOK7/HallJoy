@@ -5,3 +5,43 @@
 - Keydous NJ98-CP V4S on 2.4 GHz now retries a missing matrix page after checking the keyboard identity. This addresses a stall that could leave a stick off-center after release.
 
 - Redragon K617 HE (USB) is now listed as Supported. HallJoy no longer shows the hardware testing warning for its ANSI, ISO and ABNT2 layouts.
+
+## Interface
+
+- 14 more languages: Ukrainian, Polish, Portuguese, Traditional Chinese, Arabic,
+  Hindi, Indonesian, Turkish, Vietnamese, Bengali, Urdu, Persian, Dutch and
+  Romanian. Native speakers have not reviewed them yet.
+- Arabic, Urdu and Persian read from right to left. Until the text is ready, or if
+  Windows has no font for the language, the window stays in English.
+- 24 colour themes. Hover over one to try it, click to keep it.
+- Optional window shortcuts: hold F8 for Gamepad Tester, press Ctrl+K and then
+  Ctrl+T for the next theme. They are off by default.
+- The support banner can be closed after one minute.
+
+## Updates
+
+- **Check for updates** in Global settings, with an optional check at startup. It
+  looks at the releases of PashOK7/HallJoy and d9911/HallJoy and offers the newer one.
+- On Windows, HallJoy can download the release, compare its SHA-256 and replace
+  itself after a restart. It goes back to the old file if the new one fails to start.
+
+## Layouts and overlay
+
+- GamaKay TK75 HE V2 has a UK ISO layout. Select it by hand. Board 3138 is still
+  experimental.
+- Ten layouts drawn from manufacturer photos: IQUNIX EZ60, EZ63, EZ75 and EZ80 HE,
+  Akko 3061S HE, MelGeek MADE84 Pro, Razer Huntsman V3 HE Magnetic Mini 65%, LUMINKEY
+  Magger68 HE Performance, Varmilo Minilo75 HE and EPOMAKER HE30. They do not add
+  analog support for these keyboards.
+- The layout list shows a preview and ignores spaces and hyphens in the search.
+- The layout editor warns about overlapping keys.
+- Input Overlay can show only WASD or the arrow keys.
+
+## Under the hood
+
+- A key page that changes several slots of one output now recalculates it once.
+- A very large `Layouts` folder no longer slows the start. Over 2048 entries or
+  64 MiB, HallJoy uses the built-in layouts.
+- **Copy summary** in Global settings copies the version, system and counters for a
+  support request.
+- Arch Linux package and an optional systemd user service.

@@ -149,6 +149,10 @@ pub mod windows_hid_io;
 pub mod ui_scene;
 pub mod ui_palette;
 pub mod ui_themes;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod update_check;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod update_install;
 mod ui_raster;
 pub mod ui_text;
 // The previous Win32 window is still a reference for the comparison suite.

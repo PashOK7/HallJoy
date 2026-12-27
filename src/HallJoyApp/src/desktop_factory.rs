@@ -8,6 +8,7 @@ static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 #[cfg(not(target_os = "android"))]
 pub(crate) fn restart_if_requested() -> io::Result<()> {
     use std::sync::atomic::Ordering;
+    if updates::install_if_requested()? { return Ok(()); }
     if !RESTART.swap(false, Ordering::AcqRel) { return Ok(()); }
     host::restart()
 }

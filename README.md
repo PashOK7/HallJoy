@@ -2,23 +2,20 @@
 
 **Gamepad and MIDI controls for analog keyboards**
 
-HallJoy is a free, open-source Windows app that turns your analog keyboard
-into a virtual Xbox controller, a MIDI controller, or both.
-Press a key halfway to ease into a turn, or strike it harder to play a louder
-note. HallJoy reads real key travel directly from supported keyboards over HID.
+HallJoy reads how far you press each key and turns that into a virtual Xbox
+controller, MIDI notes, or both. Press a key halfway to take a corner gently.
+Hit it harder to play a louder note. It is free, open source and talks to the
+keyboard directly over HID.
 
-- Map keys to buttons, sticks, and triggers on up to four virtual Xbox controllers.
-- Tune response curves, deadzones, and sensitivity for each binding.
-- Play MIDI notes with adjustable velocity and pressure, or start with the
-  88-note QWERTY layout.
-- Bind mouse buttons and the scroll wheel, or use mouse movement to control a stick.
-- Choose how opposing directions interact with last-key priority and Snap Stick.
-- Block normal keyboard or mouse input for bound controls.
-- Save profiles and share custom keyboard layouts as `.ini` files.
-- Check live input in the keyboard preview, Gamepad Tester, and MIDI Tester.
-- Show your inputs on stream with the browser-based Input Overlay for OBS.
-
-## Video overview
+- Up to four virtual Xbox controllers. Any key can be a button, stick or trigger.
+- Separate curves, deadzones and sensitivity for each binding.
+- MIDI notes with velocity and pressure, including an 88-note QWERTY layout.
+- Mouse buttons and the wheel as bindings, or mouse movement as a stick.
+- Last-key priority and Snap Stick for opposite directions.
+- Bound keys and mouse buttons can be hidden from the game.
+- Profiles that switch with the game in focus.
+- A browser overlay that shows your key travel in OBS.
+- 24 colour themes and 23 interface languages.
 
 [Watch HallJoy on YouTube](https://youtu.be/MI_ZTS6UFhM?si=Cpn9DY95S9no9ncJ).
 
@@ -31,52 +28,42 @@ then kept improving it feature by feature.
 I didn't write a single line of code, I'm not a programmer, even this readme
 file was written by chatgpt and claude completely except for this paragraph 🙂
 
-## Requirements
-
-- Windows 10 or 11 (x64) and a [supported analog keyboard](#compatible-keyboards).
-- For virtual Xbox controllers, install ViGEmBus 1.22.0 from HallJoy.
-- For MIDI playback, choose a Windows MIDI output or route notes to a DAW.
-
 ## Quick start
 
+You need Windows 10 or 11 (x64) and a [supported keyboard](#compatible-keyboards).
+
 1. Download [HallJoy.exe](https://github.com/PashOK7/HallJoy/releases/latest/download/HallJoy.exe)
-   and run it. The app is portable.
-2. For gamepad output, choose **Install ViGEmBus 1.22.0** if prompted and
-   follow the setup instructions. For music, see [MIDI on Windows](#midi-on-windows).
-3. Close any connected keyboard web-driver tabs; they commonly conflict with
-   HallJoy. Desktop software such as Razer Synapse does not necessarily conflict
-   and can stay open if everything works.
-4. Leave **Automatic layout** enabled to select a recognized keyboard and apply
-   supported device remaps. If detection is unavailable or multiple supported
-   keyboards are connected, select a layout manually. Manual layouts use factory
-   key assignments.
-5. Assign controls on the **Remap** tab, tune curves and behavior in
-   **Keyboard**, and verify the result in **Gamepad Tester**.
+   and run it. There is nothing to install.
+2. For a virtual Xbox controller, let HallJoy install **ViGEmBus 1.22.0** when it
+   asks. For music, go to [MIDI](#midi) instead.
+3. Close the browser tab with your keyboard's configurator. Two programs reading
+   the same keyboard often get in each other's way. Desktop software such as
+   Razer Synapse can usually stay open.
+4. Leave **Automatic layout** on. If your keyboard is not recognized, or several
+   are connected, pick the layout by hand.
+5. Drag controls onto keys in **Remap**, adjust the feel in **Keyboard**, then
+   look at the result in **Gamepad Tester**.
 
-## Combine keys on one stick direction or trigger
+## Several keys on one stick or trigger
 
-Drag a direction or trigger from **Remap** to a key. Hold **Ctrl** when
-dropping the same control from the palette onto a second key. Each key
-now supplies up to 50% of the range. Press both fully for 100%. The group
-averages the values after applying the curves, including keys at rest.
+A plain drop replaces what the key did before. Two modifiers change that:
 
-Use **Shift** instead to add an independent full-range key. The strongest
-independent key or group wins. A plain drop replaces the assignment.
-Ctrl-dragging an existing key copies its binding. For a K4 HE, use the
-software gamepad for grouped directions or multiple keys on one trigger.
+- **Ctrl** puts keys into a group. With two keys, each gives up to half of the
+  range, and both together give all of it.
+- **Shift** adds an independent key with the full range. The strongest one wins.
 
-## MIDI on Windows
+Ctrl-dragging a key that already has a binding copies it. On a K4 HE, use the
+software gamepad for groups and for several keys on one trigger.
 
-1. Choose **Remap > Add MIDI Device**. Drag notes onto keys or choose the
-   88-note QWERTY layout. New profiles start with one gamepad and MIDI off.
-   Once MIDI is enabled, you can turn off the gamepad or use both together.
-2. Open **MIDI** to adjust the velocity curve, thresholds and pressure.
-   Check the notes in **MIDI Tester**. Leaving the output blank enables
-   monitoring without sending notes.
-3. For sound, select an existing Windows MIDI output. For a DAW, choose a
-   virtual MIDI cable as the HallJoy output and the same cable as your
-   instrument track's input. Enable monitoring in your DAW. HallJoy does
-   not install a virtual MIDI cable.
+## MIDI
+
+1. Choose **Remap > Add MIDI Device** and drag notes onto keys, or load the
+   88-note QWERTY layout.
+2. In **MIDI**, set the velocity curve, thresholds and pressure. **MIDI Tester**
+   shows what each key plays, even with no output selected.
+3. To hear it, select a Windows MIDI output. For a DAW, install a virtual MIDI
+   cable, select it in HallJoy and use it as the input of your instrument track.
+   HallJoy does not include one. Turn on monitoring in the DAW to hear the notes.
 
 ## Compatible keyboards
 
@@ -221,74 +208,86 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **Womier:** M68 HE Pro, SK61 HE  
 **XINMENG:** Beat65, Beat68, Beat75, X87 TMR, X98 V3, Zero 68
 
-## Support
+### No profile for your keyboard yet
 
-Have a problem or want support for another keyboard? Write to me on
-[HallJoy Discord](https://discord.gg/X5QsZJdN5a).
+HallJoy also has layouts for keyboards it cannot read yet, such as IQUNIX EZ60 to
+EZ80 HE, Akko 3061S HE, MelGeek MADE84 Pro and Varmilo Minilo75 HE. They were drawn
+from manufacturer photos and only show the keys. Analog input still needs support
+for that keyboard. Ask for it on [Discord](https://discord.gg/X5QsZJdN5a).
 
 ## Input Overlay for OBS
 
-Input Overlay renders the current keyboard layout and real HE key travel on a
-transparent browser canvas. It is served locally on `127.0.0.1` and does not
-publish your input to the internet.
+1. Open **Input Overlay** and click **Start server**.
+2. Copy the address and add it to OBS as a **Browser** source.
+3. Give the source the same proportions as your layout.
 
-To add it to OBS:
+Under **Shown keys** you can limit the overlay to WASD or the arrow keys. Labels
+and depth of the other keys are then not sent to the browser. The server listens
+on `127.0.0.1`, so other computers cannot open the page.
 
-1. Open the **Input Overlay** tab in HallJoy.
-2. Click **Start server**.
-3. Copy the address using the URL field.
-4. Add a **Browser** source in OBS and paste the copied URL.
-5. Set the Browser Source size to match the proportions of your keyboard layout.
+## Layout editor
 
-To show only movement keys, choose **WASD** or **Arrow keys** under **Shown keys**.
-Labels and press depth of hidden keys are not sent to the browser.
+Move, add and delete keys, change labels, sizes and spacing, and save the result
+as an `.ini` file you can share. Hover over a layout in the list to preview it.
+Changing the layout does not change how HallJoy reads the keyboard.
 
-You can configure the fill direction, choose raw key travel or the value after
-curves, change indicator and label colors, select the label font, size and
-shadow, and adjust the refresh interval. Available visual effects include
-Smooth response, Glass keys, Bloom, Edge sweep, Micro-scale, Label contrast,
-and Rim lighting.
+## Languages and themes
 
-## Keyboard layout editor
+Both are in **Global settings**. English, Korean, Japanese, Russian, Spanish,
+Italian, French, German and Simplified Chinese came first. Ukrainian, Polish,
+Portuguese, Traditional Chinese, Arabic, Hindi, Indonesian, Turkish, Vietnamese,
+Bengali, Urdu, Persian, Dutch and Romanian are new, and no native speaker has
+read them yet. Corrections are welcome: every new language is one JSON file in
+[`src/HallJoyRust/catalog/languages`](src/HallJoyRust/catalog/languages).
 
-The visual layout editor can move, add, and delete keys; change labels, HID
-usages, dimensions, positions, and spacing; and save the result as a preset.
-Each preset is a standalone `.ini` file, so layouts can be backed up or shared
-with other HallJoy users. Layout selection is independent from the hardware
-protocol used to obtain analog values.
+## Updates
 
-## Saved data and portable mode
+**Global settings > Check for updates** asks GitHub for a newer release here and in
+the [d9911 fork](https://github.com/d9911/HallJoy). HallJoy only does this when you
+click, or at startup if you turn that on.
 
-HallJoy stores user data under `%LOCALAPPDATA%\HallJoy` by default:
+On Windows, **Install update** downloads the file, compares its SHA-256 and swaps it
+when you confirm the restart. If the new version closes with an error in its first
+seconds, the old one comes back. The replaced file stays next to it as
+`HallJoy.previous.exe`. If you used the setup program, run the newer setup instead.
 
-- `settings.ini` contains the main settings and Default profile, including bindings;
-- `GlobalProfiles\` contains additional profile settings and bindings;
-- `Layouts\` contains saved custom or edited keyboard layouts; built-in layouts
-  are embedded in HallJoy and do not need to be written here on startup. If the
-  folder has more than 2048 entries or its layouts exceed 64 MiB in total,
-  HallJoy starts with the built-in layouts, says why in Settings, and leaves
-  the files untouched;
-- `CurvePresets\` contains response-curve presets.
+## Where your data is
 
-To use an intentionally portable installation, create an empty
-`HallJoy.portable` file beside `HallJoy.exe` in a writable directory before the
-first start. HallJoy will then keep its data beside the executable. Without that
-marker, writable state remains in `%LOCALAPPDATA%` and is not mixed with program
-files.
+Settings, profiles, layouts and curves are in `%LOCALAPPDATA%\HallJoy`.
+To keep them next to the program, create an empty file named `HallJoy.portable`
+beside `HallJoy.exe` before the first start.
 
-## Troubleshooting
+If the `Layouts` folder has more than 2048 entries or 64 MiB of layouts, HallJoy
+starts with the built-in ones and says so in the settings. Your files stay as they are.
 
-If HallJoy starts but every analog value remains at zero:
+## If every value stays at zero
 
-1. Close connected web-driver tabs. If input is still missing, temporarily close
-   the desktop configurator to check for a conflict; closing it is not normally
-   required when HallJoy already works.
-2. Check the keyboard firmware and software mode. On some keyboards a vendor
-   **Turbo**, performance, or compatibility mode can stop exposing the analog
-   interface used by external applications.
-3. Reconnect the keyboard, restart HallJoy, and inspect **Keyboard** and
-   **Gamepad Tester** for the detected route and live values.
-4. If the problem persists, see [Support](#support).
+1. Close the keyboard's browser configurator. If that is not enough, close its
+   desktop program too.
+2. Turn off **Turbo** or similar modes. On some keyboards they switch off the
+   analog data HallJoy needs.
+3. Reconnect the keyboard and restart HallJoy. **Gamepad Tester** shows whether
+   reports arrive.
+4. Still nothing? Click **Copy summary** in **Global settings** and paste it on
+   [Discord](https://discord.gg/X5QsZJdN5a). It contains the version, system and
+   counters. You see the text before it is copied.
+
+## More documentation
+
+- [Input and privacy](docs/INPUT_AND_PRIVACY.md)
+- [Portable copies and backups](docs/PORTABLE.md)
+- [Driving example](docs/DRIVING_SETUP.md)
+- [HallJoy on Linux](docs/development/LINUX_DESKTOP.md)
+- [Optional Windows installer](docs/development/WINDOWS_INSTALLER.md)
+
+Quick-start translations: [Русский](docs/translations/README.ru.md), [Español](docs/translations/README.es.md), [Français](docs/translations/README.fr.md), [Italiano](docs/translations/README.it.md), [Deutsch](docs/translations/README.de.md), [简体中文](docs/translations/README.zh-CN.md), [日本語](docs/translations/README.ja.md), [한국어](docs/translations/README.ko.md), [हिन्दी](docs/translations/README.hi.md).
+
+## Building from source
+
+Install Visual Studio 2022 C++ Build Tools with x64 Clang, Python 3.12, Git, the
+MSVC toolchain of Rust, and PowerShell. Then run `BUILD.cmd`. The result is
+`build\bin\Release\x64\HallJoy.exe`. The [build guide](docs/development/BUILD_README.txt)
+covers incremental builds.
 
 ## License
 
@@ -301,17 +300,3 @@ HallJoy uses dual licensing:
 Commercial licensing inquiries: Discord **`pash.ok`**. Third-party components
 and their licenses are listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-Optional setup packaging is available for users who prefer installation.
-HallJoy remains a standalone EXE; the installer is built separately and is never
-required. See [optional installer packaging](docs/development/WINDOWS_INSTALLER.md).
-[Portable helpers and backups](docs/PORTABLE.md) · [input and privacy](docs/INPUT_AND_PRIVACY.md) · [driving example](docs/DRIVING_SETUP.md).
-Quick-start translations: [Русский](docs/translations/README.ru.md), [Español](docs/translations/README.es.md), [Français](docs/translations/README.fr.md), [Italiano](docs/translations/README.it.md), [Deutsch](docs/translations/README.de.md), [简体中文](docs/translations/README.zh-CN.md), [日本語](docs/translations/README.ja.md), [한국어](docs/translations/README.ko.md), [हिन्दी](docs/translations/README.hi.md).
-
-## Building from source
-
-Install Visual Studio 2022 C++ Build Tools (including x64 Clang), Python 3.12,
-Git, Rust (MSVC toolchain), and PowerShell. Clone the repository and run `BUILD.cmd`.
-The executable is created at `build\bin\Release\x64\HallJoy.exe`.
-See the [build guide](docs/development/BUILD_README.txt) for incremental builds
-and the staged replacement of a running HallJoy.

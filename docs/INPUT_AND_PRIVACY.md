@@ -17,8 +17,26 @@ remains an explicit action in HallJoy with separate administrator approval.
 
 The optional portable updater contacts GitHub only when invoked. It downloads
 the official release and verifies its published SHA-256. A checksum does not
-establish publisher identity or replace code signing. The launcher itself does
-not check for updates.
+establish publisher identity or replace code signing.
+
+HallJoy itself contacts the internet only to check for a new version. It does so
+when **Check for updates** is clicked in Global settings, or once per launch if
+**Check for updates at startup** is enabled. That option is off by default. The
+check sends two HTTPS requests to `api.github.com`, for the latest releases of
+`PashOK7/HallJoy` and `d9911/HallJoy`, and offers the newer one. It sends no
+settings, keyboard, version or computer information. GitHub can see the IP address
+and the fixed name `HallJoy-Update-Check`. The check itself downloads
+nothing. It uses the curl program of the system, or wget on Linux systems without
+curl. It is not available on Android.
+
+On Windows, **Install update** downloads `HallJoy.exe` of that release from
+`github.com`. HallJoy compares its size and SHA-256 with the values published by
+GitHub, asks the new file for its version, and replaces the program only after
+**Restart and update** is clicked. If the new version stops within eight seconds
+of starting, the old file is put back. The replaced program stays beside the new
+one as `HallJoy.previous.exe`. The SHA-256 protects against a damaged download.
+It does not prove who published the release. Copies made by the setup program,
+and other systems, get **Open download page** instead.
 
 Normal user data is stored under `%LOCALAPPDATA%\HallJoy`. A `HallJoy.portable`
 marker beside the EXE selects data beside that EXE. The repository's portable

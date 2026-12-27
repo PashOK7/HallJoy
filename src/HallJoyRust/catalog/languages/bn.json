@@ -517,6 +517,7 @@
   "Velocity {0}": "ভেলোসিটি {0}",
   "Velocity {0}, depth / aftertouch {1}": "ভেলোসিটি {0}, গভীরতা / aftertouch {1}",
   "Version {0} is available. You have {1}.": "সংস্করণ {0} পাওয়া যাচ্ছে। আপনার আছে {1}।",
+  "Version {0} is downloaded. Open it with Install update, then restart HallJoy.": "সংস্করণ {0} ডাউনলোড হয়েছে। “আপডেট ইনস্টল করুন” দিয়ে খুলুন, তারপর HallJoy আবার চালু করুন।",
   "Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.": "সংস্করণ {0} প্রস্তুত। HallJoy আবার চালু হবে। আপনার সেটিংস ও প্রোফাইল একই থাকবে।",
   "Vertical: exact pixels": "উল্লম্ব: সঠিক পিক্সেল",
   "Vertical: keyboard rows": "উল্লম্ব: কীবোর্ডের সারি",

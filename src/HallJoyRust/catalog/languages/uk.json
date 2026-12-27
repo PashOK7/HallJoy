@@ -517,6 +517,7 @@
   "Velocity {0}": "Сила {0}",
   "Velocity {0}, depth / aftertouch {1}": "Сила {0}, глибина / післядотик {1}",
   "Version {0} is available. You have {1}.": "Доступна версія {0}. У вас {1}.",
+  "Version {0} is downloaded. Open it with Install update, then restart HallJoy.": "Версію {0} завантажено. Відкрийте її кнопкою «Встановити оновлення», потім перезапустіть HallJoy.",
   "Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.": "Версія {0} готова. HallJoy перезапуститься. Налаштування й профілі залишаться на місці.",
   "Vertical: exact pixels": "По вертикалі: точні пікселі",
   "Vertical: keyboard rows": "По вертикалі: ряди клавіш",

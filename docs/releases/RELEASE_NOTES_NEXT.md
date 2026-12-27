@@ -24,6 +24,8 @@
   looks at the releases of PashOK7/HallJoy and d9911/HallJoy and offers the newer one.
 - On Windows, HallJoy can download the release, compare its SHA-256 and replace
   itself after a restart. It goes back to the old file if the new one fails to start.
+- On Linux, the portable archive updates itself in the same way. For an installed `.deb`,
+  HallJoy downloads the new package, checks it and opens the system installer.
 
 ## Layouts and overlay
 

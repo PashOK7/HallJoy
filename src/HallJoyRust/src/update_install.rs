@@ -2,11 +2,41 @@
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::{Path, PathBuf}};
 
+/// How this copy of HallJoy receives an update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// The release contains the program file itself.
+    Program,
+    /// The release contains a portable archive with the program.
+    Archive,
+    /// The package manager of the system owns the program.
+    Package,
+}
+
+/// What to do with a checked download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Update {
+    Replace(Files),
+    /// A package file for the installer of the system.
+    Package(PathBuf),
+}
+
+impl Update {
+    pub fn download(&self) -> &Path {
+        match self {
+            Self::Replace(files) => &files.download,
+            Self::Package(path) => path,
+        }
+    }
+}
+
 /// Files of one update. They stay in the program's folder, because a rename
 /// within a folder either happens completely or not at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Files {
     pub target: PathBuf,
+    /// The published file: `staged` itself, or an archive that contains it.
+    pub download: PathBuf,
     pub staged: PathBuf,
     pub previous: PathBuf,
 }
@@ -14,8 +44,19 @@ pub struct Files {
 impl Files {
     pub fn beside(target: PathBuf) -> Self {
         Self {
+            download: target.with_file_name("HallJoy.update.exe"),
             staged: target.with_file_name("HallJoy.update.exe"),
             previous: target.with_file_name("HallJoy.previous.exe"),
+            target,
+        }
+    }
+
+    /// For a program that was unpacked from a portable archive.
+    pub fn from_archive(target: PathBuf) -> Self {
+        Self {
+            download: target.with_file_name("HallJoy.update.tar.gz"),
+            staged: target.with_file_name("HallJoy.update"),
+            previous: target.with_file_name("HallJoy.previous"),
             target,
         }
     }

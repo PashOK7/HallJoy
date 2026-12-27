@@ -250,6 +250,8 @@ On Windows, **Install update** downloads the file, compares its SHA-256 and swap
 when you confirm the restart. If the new version closes with an error in its first
 seconds, the old one comes back. The replaced file stays next to it as
 `HallJoy.previous.exe`. If you used the setup program, run the newer setup instead.
+On Linux this also works for the portable archive. An installed `.deb` is downloaded,
+checked and opened in the system installer.
 
 ## Where your data is
 

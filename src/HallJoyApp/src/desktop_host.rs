@@ -1,6 +1,8 @@
 //! Desktop-only OS bindings. File contents, profile transitions, rendering
 //! and fallback UI are owned by the shared desktop.
 use super::*;
+#[cfg(not(target_os = "android"))]
+use halljoy_mapping::update_install::{Files, Method, Update};
 
 #[cfg(any(test, target_os = "linux"))]
 pub(super) fn preferred(read: impl Fn(&str) -> Option<String>) -> String {
@@ -134,38 +136,143 @@ fn without_console(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comman
     command
 }
 
-/// The program file that HallJoy may replace itself. `None` leaves the update
-/// to the release page: other systems, and copies placed by the installer.
+/// How this copy may be updated. `None` leaves it to the release page: macOS,
+/// other package managers, and Windows copies placed by the installer.
 #[cfg(not(target_os = "android"))]
-pub(super) fn update_target() -> Option<PathBuf> {
+pub(super) fn update_method() -> Option<Method> {
     #[cfg(windows)]
+    { (!std::env::current_exe().ok()?.with_file_name("Uninstall.exe").exists()).then_some(Method::Program) }
+    #[cfg(target_os = "linux")]
     {
+        const INSTALLED: &str = "/usr/bin/halljoy-linux";
+        const DPKG_RECORD: &str = "/var/lib/dpkg/info/halljoy.list";
         let program = std::env::current_exe().ok()?;
-        (!program.with_file_name("Uninstall.exe").exists()).then_some(program)
+        if program == std::path::Path::new(INSTALLED) {
+            return std::path::Path::new(DPKG_RECORD).exists().then_some(Method::Package);
+        }
+        // Only the portable archive keeps these files beside the program.
+        ["halljoy.desktop", "halljoy-access"].iter().all(|name| program.with_file_name(name).exists())
+            .then_some(Method::Archive)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     { None }
+}
+
+/// Name of the release file for one way to update.
+#[cfg(not(target_os = "android"))]
+pub(super) fn update_file(method: Method) -> &'static str {
+    let arm = cfg!(target_arch = "aarch64");
+    match method {
+        Method::Program => "HallJoy.exe",
+        Method::Archive if arm => "HallJoy-Linux-aarch64.tar.gz",
+        Method::Archive => "HallJoy-Linux-x86_64.tar.gz",
+        Method::Package if arm => "HallJoy-Linux-arm64.deb",
+        Method::Package => "HallJoy-Linux-amd64.deb",
+    }
+}
+
+/// Choose where the download goes.
+#[cfg(not(target_os = "android"))]
+pub(super) fn prepare_update(method: Method) -> io::Result<Update> {
+    Ok(match method {
+        Method::Program => Update::Replace(Files::beside(std::env::current_exe()?)),
+        Method::Archive => Update::Replace(Files::from_archive(std::env::current_exe()?)),
+        Method::Package => Update::Package(downloads()?.join("HallJoy-update.deb")),
+    })
+}
+
+/// The visible download folder. Ubuntu's sandboxed installer cannot read
+/// hidden folders such as ~/.cache.
+#[cfg(not(target_os = "android"))]
+fn downloads() -> io::Result<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
+    let (_, text) = bounded_output(std::process::Command::new("xdg-user-dir").arg("DOWNLOAD")).unwrap_or_default();
+    let folder = PathBuf::from(String::from_utf8_lossy(&text).trim_end());
+    Ok(if folder.is_absolute() && folder.is_dir() { folder } else { home })
+}
+
+/// Take the program out of a portable archive. A plain program needs nothing.
+#[cfg(not(target_os = "android"))]
+pub(super) fn unpack(files: &Files) -> io::Result<()> {
+    if files.download == files.staged { return Ok(()); }
+    extract(&files.download, "halljoy-linux", &files.staged)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&files.staged, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(())
+}
+
+/// Write one named archive member to a chosen file. Paths inside the archive
+/// never decide where anything is written.
+#[cfg(not(target_os = "android"))]
+fn extract(archive: &std::path::Path, member: &str, to: &std::path::Path) -> io::Result<()> {
+    use std::process::Stdio;
+    let status = std::process::Command::new("tar").args(["--extract", "--gzip", "--to-stdout", "--file"])
+        .arg(archive).arg(member).stdin(Stdio::null()).stdout(std::fs::File::create(to)?).stderr(Stdio::null()).status()?;
+    if status.success() { Ok(()) } else { Err(invalid("tar failed")) }
+}
+
+/// After a successful swap, renew the other files of a portable copy and
+/// remove the archive. The new program does not depend on them.
+#[cfg(not(target_os = "android"))]
+pub(super) fn finish_update(files: &Files) {
+    const COMPANIONS: [&str; 7] = ["halljoy-access", "halljoy.desktop", "60-halljoy-uinput.rules", "README.md",
+        "LINUX_KEYBOARD_ROUTES.md", "LICENSE", "THIRD_PARTY_NOTICES.md"];
+    if files.download == files.staged { return; }
+    for name in COMPANIONS {
+        let target = files.target.with_file_name(name);
+        let renewed = extract(&files.download, name, &files.staged)
+            .and_then(|()| std::fs::metadata(&target))
+            .and_then(|old| std::fs::set_permissions(&files.staged, old.permissions()))
+            .and_then(|()| std::fs::rename(&files.staged, &target));
+        if renewed.is_err() { let _ = std::fs::remove_file(&files.staged); }
+    }
+    let _ = std::fs::remove_file(&files.download);
+}
+
+/// Version of a downloaded HallJoy package, without installing it.
+#[cfg(not(target_os = "android"))]
+pub(super) fn package_version(path: &std::path::Path) -> io::Result<String> {
+    let (success, text) = bounded_output(std::process::Command::new("dpkg-deb").arg("--field").arg(path)
+        .args(["Package", "Version"]))?;
+    let text = String::from_utf8_lossy(&text);
+    text.strip_prefix("Package: halljoy\nVersion: ").filter(|_| success).map(|version| version.trim_end().to_owned())
+        .ok_or_else(|| invalid("The download is not a HallJoy package"))
+}
+
+/// Hand a package to the installer of the system, which asks for permission.
+#[cfg(not(target_os = "android"))]
+pub(super) fn open_package(path: &std::path::Path) -> io::Result<()> {
+    let mut child = std::process::Command::new("xdg-open").arg(path).spawn()?;
+    std::thread::Builder::new().name("halljoy-package".into()).spawn(move || child.wait()).map(drop)
 }
 
 /// Download one release file. `cancelled` is asked several times a second.
 #[cfg(not(target_os = "android"))]
 pub(super) fn download(url: &str, size: u64, path: &std::path::Path, cancelled: impl Fn() -> bool) -> io::Result<()> {
-    use std::process::Stdio;
-    /// Whole download, in seconds.
-    const TIMEOUT_S: &str = "900";
+    use std::process::{Command, Stdio};
+    const TIMEOUT: Duration = Duration::from_secs(900);
     const POLL: Duration = Duration::from_millis(100);
-    let limit = size.to_string();
-    let mut child = curl().args(["--fail", "--location", "--max-redirs", "5", "--proto-redir", "=https",
-        "--connect-timeout", "15", "--max-time", TIMEOUT_S, "--max-filesize", &limit, "--output"])
-        .arg(path).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    let run = |command: &mut Command| command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let result = run(curl().args(["--fail", "--location", "--max-redirs", "5", "--proto-redir", "=https",
+        "--connect-timeout", "15", "--output"]).arg(path));
+    #[cfg(target_os = "linux")]
+    let result = match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => run(Command::new("wget").args(["--no-config", "--quiet",
+            "--tries=1", "--max-redirect=5", "--timeout=15", "--user-agent", UPDATE_AGENT, "--output-document"]).arg(path)),
+        result => result,
+    };
+    let mut child = result?;
+    let start = std::time::Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            return if status.success() { Ok(()) } else { Err(invalid("curl failed")) };
+            return if status.success() { Ok(()) } else { Err(invalid("The download failed")) };
         }
-        if cancelled() {
+        let too_large = std::fs::metadata(path).is_ok_and(|file| file.len() > size);
+        let stopped = cancelled();
+        if stopped || too_large || start.elapsed() > TIMEOUT {
             let _ = child.kill();
             child.wait()?;
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err(if stopped { io::ErrorKind::Interrupted.into() } else { invalid("The download was stopped") });
         }
         std::thread::sleep(POLL);
     }
@@ -207,7 +314,11 @@ pub(super) fn report_after_close(_message: &str) {
     #[cfg(windows)]
     crate::os::actions::fatal(&super::locale::plain(_message));
     #[cfg(not(windows))]
-    eprintln!("{_message}");
+    {
+        eprintln!("{_message}");
+        #[cfg(target_os = "linux")]
+        let _ = std::process::Command::new("notify-send").args(["HallJoy", &super::locale::plain(_message)]).status();
+    }
 }
 
 /// Exit result and output of a program, stopped soon after the accepted size.

@@ -1583,11 +1583,15 @@ bool KeySettingsPanel_TestButtonThreshold(HWND page) {
     bool ok=true;
     std::ofstream trace(AppPaths_DataRoot()+L"/button-threshold-ui-test.txt");
     auto check=[&](bool pass,unsigned step){ok &= pass;trace<<step<<"="<<pass<<" global="<<Settings_GetButtonPressThreshold()<<" key="<<KeySettings_Get(4).buttonPressThreshold<<" override="<<KeySettings_Get(4).useUniqueButtonThreshold<<" hid="<<g_kspSelectedHid<<" custom="<<g_kspCustomControls<<"\n";};
+    constexpr int sliderY=352;
     auto mouse=[&](UINT msg,int x,int y) {
         const int scroll=(int)(INT_PTR)GetPropW(page,L"DD_ConfigScrollY");
-        // Long captions move the curve selectors to a second row in some languages.
+        // The page has a fixed pixel size. High display scaling wraps the curve
+        // selectors to a second row and makes the slider shorter than 12..532.
         const int extra=KeySettingsPanel_GraphExtraHeightPx(page)+KeySettingsPanel_EditorControlsExtraHeightPx(page);
-        SendMessageW(page,msg,0,MAKELPARAM(S(page,x),S(page,y)-KeySettingsPanel_HeaderOffsetPx(page)-scroll+extra));
+        const auto slider=ButtonThresholdLayout(page).slider;
+        const int px=y==sliderY ? slider.left+MulDiv(x-12,slider.right-slider.left,532-12) : S(page,x);
+        SendMessageW(page,msg,0,MAKELPARAM(px,S(page,y)-KeySettingsPanel_HeaderOffsetPx(page)-scroll+extra));
     };
     KeySettingsPanel_SetSelectedHid(0);
     Settings_SetButtonPressThreshold(.1f);

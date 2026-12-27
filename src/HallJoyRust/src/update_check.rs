@@ -6,8 +6,6 @@ use serde_json::Value;
 pub const REPOSITORIES: [&str; 2] = ["PashOK7/HallJoy", "d9911/HallJoy"];
 /// Largest accepted response, in bytes.
 pub const RESPONSE_LIMIT: usize = 1024 * 1024;
-/// Program file of a release.
-const PROGRAM: &str = "HallJoy.exe";
 /// Largest accepted program, in bytes.
 const PROGRAM_LIMIT: u64 = 128 * 1024 * 1024;
 /// Longest release title shown in the window, in characters.
@@ -47,11 +45,11 @@ pub struct Release {
     pub title: String,
     /// Built from the checked tag. A link in the response is never opened.
     pub page: String,
-    /// `None` if the release does not describe the program file exactly.
+    /// `None` if the release does not describe the wanted file exactly.
     pub program: Option<Program>,
 }
 
-/// The program file of a release and what it must look like after download.
+/// The program or package file of a release and what it must look like after download.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     /// Built from the checked tag, like `Release::page`.
@@ -83,20 +81,20 @@ fn sha256(digest: &str) -> Option<[u8; 32]> {
     Some(sum)
 }
 
-fn program(repository: &str, json: &Value, tag: &str) -> Option<Program> {
-    let named = |asset: &&Value| asset.get("name").and_then(Value::as_str) == Some(PROGRAM);
+fn program(repository: &str, name: &str, json: &Value, tag: &str) -> Option<Program> {
+    let named = |asset: &&Value| asset.get("name").and_then(Value::as_str) == Some(name);
     let mut files = json.get("assets")?.as_array()?.iter().filter(named);
     let file = files.next()?;
     if files.next().is_some() { return None; }
     let size = file.get("size")?.as_u64().filter(|size| (1..=PROGRAM_LIMIT).contains(size))?;
     Some(Program {
-        url: format!("https://github.com/{repository}/releases/download/{tag}/{PROGRAM}"),
+        url: format!("https://github.com/{repository}/releases/download/{tag}/{name}"),
         size,
         sha256: sha256(file.get("digest")?.as_str()?)?,
     })
 }
 
-fn release(repository: &'static str, body: &[u8]) -> Option<Release> {
+fn release(repository: &'static str, name: &str, body: &[u8]) -> Option<Release> {
     let json: Value = serde_json::from_slice(body).ok()?;
     if json.get("draft")?.as_bool()? || json.get("prerelease")?.as_bool()? { return None; }
     let tag = json.get("tag_name")?.as_str()?;
@@ -108,15 +106,16 @@ fn release(repository: &'static str, body: &[u8]) -> Option<Release> {
         title: title.split_whitespace().collect::<Vec<_>>().join(" ")
             .chars().filter(|c| !c.is_control()).take(TITLE_LIMIT).collect(),
         page: format!("https://github.com/{repository}/releases/tag/{tag}"),
-        program: program(repository, &json, tag),
+        program: program(repository, name, &json, tag),
     })
 }
 
-/// Compare a completed HTTP response with the running version.
-pub fn evaluate(repository: &'static str, current: &str, status: u16, body: &[u8]) -> Outcome {
+/// Compare a completed HTTP response with the running version. `name` is the
+/// release file that suits this copy of HallJoy.
+pub fn evaluate(repository: &'static str, name: &str, current: &str, status: u16, body: &[u8]) -> Outcome {
     if status == 404 { return Outcome::NoRelease; }
     if status != 200 || body.len() > RESPONSE_LIMIT { return Outcome::Failed; }
-    match (Version::parse(current), release(repository, body)) {
+    match (Version::parse(current), release(repository, name, body)) {
         (Some(current), Some(found)) if found.version > current => Outcome::Available(found),
         (Some(_), Some(_)) => Outcome::Latest,
         _ => Outcome::Failed,
@@ -144,11 +143,13 @@ mod tests {
     use super::*;
 
     const REPOSITORY: &str = REPOSITORIES[0];
-    fn evaluate(current: &str, status: u16, body: &[u8]) -> Outcome { super::evaluate(REPOSITORY, current, status, body) }
+    fn evaluate(current: &str, status: u16, body: &[u8]) -> Outcome {
+        super::evaluate(REPOSITORY, "HallJoy.exe", current, status, body)
+    }
 
     #[test]
     fn the_newest_release_of_both_projects_is_offered() {
-        let found = |project: usize, tag: &str| super::evaluate(REPOSITORIES[project], "1.7.1.0", 200, &body(tag, ""));
+        let found = |project: usize, tag: &str| super::evaluate(REPOSITORIES[project], "HallJoy.exe", "1.7.1.0", 200, &body(tag, ""));
         let source = |outcomes: [Outcome; 2]| match newest(outcomes) {
             Outcome::Available(release) => (release.repository, release.version.to_string()),
             other => panic!("{other:?}"),

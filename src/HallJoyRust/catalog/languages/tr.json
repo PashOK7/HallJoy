@@ -517,6 +517,7 @@
   "Velocity {0}": "Vuruş hızı {0}",
   "Velocity {0}, depth / aftertouch {1}": "Vuruş hızı {0}, derinlik / aftertouch {1}",
   "Version {0} is available. You have {1}.": "{0} sürümü mevcut. Sizdeki sürüm: {1}.",
+  "Version {0} is downloaded. Open it with Install update, then restart HallJoy.": "{0} sürümü indirildi. “Güncellemeyi yükle” ile açın, ardından HallJoy'u yeniden başlatın.",
   "Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.": "{0} sürümü hazır. HallJoy yeniden başlayacak. Ayarlarınız ve profilleriniz olduğu gibi kalır.",
   "Vertical: exact pixels": "Dikey: tam piksel",
   "Vertical: keyboard rows": "Dikey: klavye sıraları",

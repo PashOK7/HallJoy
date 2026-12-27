@@ -5,7 +5,7 @@
 //! A second click downloads the release, and a third one replaces the program.
 //! Where HallJoy may not replace itself, a button opens the release page.
 use super::*;
-use halljoy_mapping::{update_check::{self, Outcome, Release, Version}, update_install::{self, Files}};
+use halljoy_mapping::{update_check::{self, Outcome, Release, Version}, update_install::{self, Method, Update}};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, TryRecvError, channel}};
 
 const SECTION: &str = "Updates";
@@ -17,14 +17,14 @@ enum State {
     Idle,
     Checking(Receiver<Outcome>),
     Done(Outcome),
-    Downloading { release: Release, result: Receiver<io::Result<Files>>, cancel: Arc<AtomicBool> },
-    Ready { release: Release, files: Files },
+    Downloading { release: Release, result: Receiver<io::Result<Update>>, cancel: Arc<AtomicBool> },
+    Ready { release: Release, update: Update },
     /// Nothing was replaced. The release can be tried again.
     NotInstalled(Release),
 }
 
 /// A checked update that waits for the window to close.
-static PENDING: Mutex<Option<(Release, Files)>> = Mutex::new(None);
+static PENDING: Mutex<Option<(Release, Update)>> = Mutex::new(None);
 
 #[derive(Default)]
 pub(super) struct Updates {
@@ -48,9 +48,10 @@ impl Updates {
         let (send, receive) = channel();
         let wake = ctx.clone();
         let worker = std::thread::Builder::new().name("halljoy-update-check".into()).spawn(move || {
+            let name = host::update_method().map_or("", host::update_file);
             let outcome = update_check::newest(update_check::REPOSITORIES.map(|repository| {
                 host::releases(&update_check::request_url(repository)).map_or(Outcome::Failed, |(status, body)| {
-                    update_check::evaluate(repository, env!("HALLJOY_VERSION"), status, &body)
+                    update_check::evaluate(repository, name, env!("HALLJOY_VERSION"), status, &body)
                 })
             }));
             let _ = send.send(outcome);
@@ -72,12 +73,12 @@ impl Updates {
         Some(outcome)
     }
 
-    fn download(&mut self, ctx: &egui::Context, release: Release, target: PathBuf) {
+    fn download(&mut self, ctx: &egui::Context, release: Release, method: Method) {
         let (send, result) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (job, stop, wake) = (release.clone(), cancel.clone(), ctx.clone());
         let worker = std::thread::Builder::new().name("halljoy-update-download".into()).spawn(move || {
-            let _ = send.send(fetch(&job, target, || stop.load(Ordering::Acquire)));
+            let _ = send.send(fetch(&job, method, || stop.load(Ordering::Acquire)));
             wake.request_repaint();
         });
         self.state = if worker.is_ok() { State::Downloading { release, result, cancel } }
@@ -89,7 +90,7 @@ impl Updates {
         let release = release.clone();
         self.state = match result.try_recv() {
             Err(TryRecvError::Empty) => return,
-            Ok(Ok(files)) => State::Ready { release, files },
+            Ok(Ok(update)) => State::Ready { release, update },
             // Stopping the download returns to the offer.
             Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => State::Done(Outcome::Available(release)),
             _ => State::NotInstalled(release),
@@ -97,23 +98,27 @@ impl Updates {
     }
 }
 
-/// Download, compare with the published size and SHA-256, and test-run.
-fn fetch(release: &Release, target: PathBuf, cancelled: impl Fn() -> bool) -> io::Result<Files> {
+/// Download, compare with the published size and SHA-256, and ask for the version.
+fn fetch(release: &Release, method: Method, cancelled: impl Fn() -> bool) -> io::Result<Update> {
     let program = release.program.as_ref().ok_or(io::ErrorKind::NotFound)?;
-    let files = Files::beside(target);
+    let update = host::prepare_update(method)?;
     let check = || {
-        host::download(&program.url, program.size, &files.staged, cancelled)?;
-        update_install::verify(&files.staged, program.size, &program.sha256)?;
-        let version = host::reported_version(&files.staged)?;
+        host::download(&program.url, program.size, update.download(), cancelled)?;
+        update_install::verify(update.download(), program.size, &program.sha256)?;
+        let version = match &update {
+            Update::Replace(files) => host::unpack(files).and_then(|()| host::reported_version(&files.staged))?,
+            Update::Package(path) => host::package_version(path)?,
+        };
         if Version::parse(&version) != Some(release.version) {
             return Err(invalid("The download is a different version"));
         }
         Ok(())
     };
     match check() {
-        Ok(()) => Ok(files),
+        Ok(()) => Ok(update),
         Err(error) => {
-            let _ = std::fs::remove_file(&files.staged);
+            let _ = std::fs::remove_file(update.download());
+            if let Update::Replace(files) = &update { let _ = std::fs::remove_file(&files.staged); }
             Err(error)
         }
     }
@@ -122,16 +127,21 @@ fn fetch(release: &Release, target: PathBuf, cancelled: impl Fn() -> bool) -> io
 /// Runs after the window, the engine and the settings are closed.
 /// Returns true if HallJoy has been started again.
 pub(super) fn install_if_requested() -> io::Result<bool> {
-    let Some((release, files)) = PENDING.lock().unwrap_or_else(|error| error.into_inner()).take() else { return Ok(false) };
+    let Some((release, Update::Replace(files))) = PENDING.lock().unwrap_or_else(|error| error.into_inner()).take()
+        else { return Ok(false) };
     let program = release.program.as_ref().ok_or(io::ErrorKind::NotFound)?;
     // The file waited on disk. Compare it once more right before the swap.
-    let message = if update_install::verify(&files.staged, program.size, &program.sha256).is_err() {
+    let message = if update_install::verify(&files.download, program.size, &program.sha256)
+        .and_then(|()| host::unpack(&files)).is_err()
+    {
         "The update was not installed. HallJoy has not been changed."
     } else if update_install::replace(&files, host::start_updated).is_err() {
         "The new version did not start. The previous version has been restored."
     } else {
+        host::finish_update(&files);
         return Ok(true);
     };
+    let _ = std::fs::remove_file(&files.download);
     host::report_after_close(tr(message));
     host::restart().map(|()| true)
 }
@@ -164,9 +174,9 @@ impl App {
             let check = ui.add_enabled_ui(!busy, |ui| ui.halljoy_button(tr("Check for updates"))).inner;
             if check.clicked() { self.updates.start(ui.ctx(), false); }
             if let Some(release) = offer {
-                let target = release.program.as_ref().and_then(|_| host::update_target()).filter(|_| !self.store.read_only());
-                if let Some(target) = target && ui.halljoy_button(tr("Install update")).clicked() {
-                    self.updates.download(ui.ctx(), release.clone(), target);
+                let method = release.program.as_ref().and_then(|_| host::update_method()).filter(|_| !self.store.read_only());
+                if let Some(method) = method && ui.halljoy_button(tr("Install update")).clicked() {
+                    self.updates.download(ui.ctx(), release.clone(), method);
                 }
                 if ui.halljoy_button(tr("Open download page")).clicked() {
                     links::open(ui.ctx(), &release.page, tr("Could not open the download page."));
@@ -175,10 +185,18 @@ impl App {
             if let State::Downloading { cancel, .. } = &self.updates.state && ui.halljoy_button(tr("Cancel")).clicked() {
                 cancel.store(true, Ordering::Release);
             }
-            if let State::Ready { release, files } = &self.updates.state
+            if let State::Ready { release, update: Update::Package(path) } = &self.updates.state
+                && ui.halljoy_button(tr("Install update")).clicked()
+            {
+                let opened = release.program.as_ref().ok_or(io::ErrorKind::NotFound.into())
+                    .and_then(|program| update_install::verify(path, program.size, &program.sha256))
+                    .and_then(|()| host::open_package(path));
+                if opened.is_err() { self.updates.state = State::NotInstalled(release.clone()); }
+            }
+            if let State::Ready { release, update: update @ Update::Replace(_) } = &self.updates.state
                 && ui.halljoy_button(tr("Restart and update")).clicked() && !self.shell.exiting && !self.live.stopping
             {
-                *PENDING.lock().unwrap_or_else(|error| error.into_inner()) = Some((release.clone(), files.clone()));
+                *PENDING.lock().unwrap_or_else(|error| error.into_inner()) = Some((release.clone(), update.clone()));
                 self.shell.exiting = true;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -199,6 +217,9 @@ impl App {
                 "Could not check for updates. Check the internet connection and try again.").to_owned(), failed)),
             State::Downloading { release, .. } => Some((tr("Downloading version {0}…")
                 .replace("{0}", &release.version.to_string()), widgets::MUTED)),
+            State::Ready { release, update: Update::Package(_) } => Some((
+                tr("Version {0} is downloaded. Open it with Install update, then restart HallJoy.")
+                    .replace("{0}", &release.version.to_string()), ACCENT)),
             State::Ready { release, .. } => Some((
                 tr("Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.")
                     .replace("{0}", &release.version.to_string()), ACCENT)),

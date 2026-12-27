@@ -30,6 +30,11 @@ the keyboard or virtual gamepad is unavailable. Before uninstalling, remove
 any grants you chose if you no longer need them. Package removal leaves your
 profiles, settings and locally approved rules intact.
 
+**Global settings > Check for updates** can update the portable archive in place and
+download the next `.deb` for the system installer. It needs `curl` or `wget`. For the
+RPM and Arch packages it opens the release page. Restart HallJoy after installing
+a package. The old portable program stays beside the new one as `HallJoy.previous`.
+
 ## Build and package
 
 Use the checked-in lockfile from the repository root on x86-64 or ARM64 Linux with glibc.

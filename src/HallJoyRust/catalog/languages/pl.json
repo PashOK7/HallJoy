@@ -517,6 +517,7 @@
   "Velocity {0}": "Siła {0}",
   "Velocity {0}, depth / aftertouch {1}": "Siła {0}, głębokość / aftertouch {1}",
   "Version {0} is available. You have {1}.": "Dostępna jest wersja {0}. Masz {1}.",
+  "Version {0} is downloaded. Open it with Install update, then restart HallJoy.": "Wersja {0} została pobrana. Otwórz ją przyciskiem „Zainstaluj aktualizację”, a potem uruchom HallJoy ponownie.",
   "Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.": "Wersja {0} jest gotowa. HallJoy uruchomi się ponownie. Ustawienia i profile zostaną zachowane.",
   "Vertical: exact pixels": "W pionie: dokładne piksele",
   "Vertical: keyboard rows": "W pionie: rzędy klawiatury",

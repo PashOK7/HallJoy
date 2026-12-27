@@ -517,6 +517,7 @@
   "Velocity {0}": "Velocity {0}",
   "Velocity {0}, depth / aftertouch {1}": "Velocity {0}, độ sâu / aftertouch {1}",
   "Version {0} is available. You have {1}.": "Đã có phiên bản {0}. Bạn đang dùng {1}.",
+  "Version {0} is downloaded. Open it with Install update, then restart HallJoy.": "Đã tải phiên bản {0}. Mở bằng nút “Cài bản cập nhật”, rồi khởi động lại HallJoy.",
   "Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.": "Phiên bản {0} đã sẵn sàng. HallJoy sẽ khởi động lại. Cài đặt và hồ sơ của bạn được giữ nguyên.",
   "Vertical: exact pixels": "Dọc: điểm ảnh chính xác",
   "Vertical: keyboard rows": "Dọc: hàng bàn phím",

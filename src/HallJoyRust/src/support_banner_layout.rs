@@ -205,6 +205,7 @@ pub fn qr_cells(tile: Rect) -> impl Iterator<Item = Rect> {
 }
 
 /// Whether the close button is available, and if not, how long until it is.
+#[cfg(feature = "portable-hid-catalog")]
 pub fn close_state(elapsed: std::time::Duration, dismissible: bool)
     -> (bool, Option<std::time::Duration>) {
     if !dismissible { return (false, None); }
@@ -213,6 +214,7 @@ pub fn close_state(elapsed: std::time::Duration, dismissible: bool)
     (left.is_zero(), (!left.is_zero()).then_some(left))
 }
 
+#[cfg(feature = "portable-hid-catalog")]
 #[test]
 fn close_button_appears_after_a_minute_and_never_on_warnings() {
     use crate::support_advisory::{KeyboardBusy, dismissible};

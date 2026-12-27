@@ -517,6 +517,7 @@
   "Velocity {0}": "الشدة {0}",
   "Velocity {0}, depth / aftertouch {1}": "الشدة {0}، العمق / aftertouch {1}",
   "Version {0} is available. You have {1}.": "الإصدار {0} متاح. لديك {1}.",
+  "Version {0} is downloaded. Open it with Install update, then restart HallJoy.": "تم تنزيل الإصدار {0}. افتحه بزر «تثبيت التحديث» ثم أعد تشغيل HallJoy.",
   "Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.": "الإصدار {0} جاهز. سيُعاد تشغيل HallJoy. تبقى إعداداتك وملفات التعريف كما هي.",
   "Vertical: exact pixels": "رأسي: بكسلات دقيقة",
   "Vertical: keyboard rows": "رأسي: صفوف لوحة المفاتيح",

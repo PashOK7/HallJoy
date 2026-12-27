@@ -517,6 +517,7 @@
   "Velocity {0}": "力度 {0}",
   "Velocity {0}, depth / aftertouch {1}": "力度 {0}，深度 / 觸後 {1}",
   "Version {0} is available. You have {1}.": "新版本 {0} 可用。目前版本：{1}。",
+  "Version {0} is downloaded. Open it with Install update, then restart HallJoy.": "版本 {0} 已下載。按「安裝更新」開啟安裝檔，然後重新啟動 HallJoy。",
   "Version {0} is ready. HallJoy will restart. Your settings and profiles stay as they are.": "版本 {0} 已就緒。HallJoy 將重新啟動，設定與設定檔保持不變。",
   "Vertical: exact pixels": "縱向：精確畫素",
   "Vertical: keyboard rows": "縱向：鍵盤行",

@@ -35,8 +35,14 @@ GitHub, asks the new file for its version, and replaces the program only after
 **Restart and update** is clicked. If the new version stops within eight seconds
 of starting, the old file is put back. The replaced program stays beside the new
 one as `HallJoy.previous.exe`. The SHA-256 protects against a damaged download.
-It does not prove who published the release. Copies made by the setup program,
-and other systems, get **Open download page** instead.
+It does not prove who published the release. Copies made by the setup program
+get **Open download page** instead.
+
+On Linux, a copy unpacked from the portable archive updates itself in the same way
+from the `.tar.gz` of the release. If HallJoy was installed from the `.deb`, it saves
+the new package as `HallJoy-update.deb` in the Downloads folder, checks it and opens
+it in the installer of the system. That installer asks for the administrator password.
+HallJoy never sees it. RPM and Arch packages, and macOS, get the download page.
 
 Normal user data is stored under `%LOCALAPPDATA%\HallJoy`. A `HallJoy.portable`
 marker beside the EXE selects data beside that EXE. The repository's portable

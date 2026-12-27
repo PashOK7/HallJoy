@@ -1585,7 +1585,8 @@ bool KeySettingsPanel_TestButtonThreshold(HWND page) {
     auto check=[&](bool pass,unsigned step){ok &= pass;trace<<step<<"="<<pass<<" global="<<Settings_GetButtonPressThreshold()<<" key="<<KeySettings_Get(4).buttonPressThreshold<<" override="<<KeySettings_Get(4).useUniqueButtonThreshold<<" hid="<<g_kspSelectedHid<<" custom="<<g_kspCustomControls<<"\n";};
     auto mouse=[&](UINT msg,int x,int y) {
         const int scroll=(int)(INT_PTR)GetPropW(page,L"DD_ConfigScrollY");
-        const int extra=KeySettingsPanel_GraphExtraHeightPx(page);
+        // Long captions move the curve selectors to a second row in some languages.
+        const int extra=KeySettingsPanel_GraphExtraHeightPx(page)+KeySettingsPanel_EditorControlsExtraHeightPx(page);
         SendMessageW(page,msg,0,MAKELPARAM(S(page,x),S(page,y)-KeySettingsPanel_HeaderOffsetPx(page)-scroll+extra));
     };
     KeySettingsPanel_SetSelectedHid(0);

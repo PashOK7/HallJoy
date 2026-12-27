@@ -1,6 +1,6 @@
 //! Desktop integration. Profile ownership stays with Store. The abstract
 //! socket carries no data: a same-user connection just requests activation.
-use super::{App, tr};
+use super::{App, locale, tr};
 use super::egui::{self, ViewportCommand as Cmd};
 use halljoy_mapping::tray::{Action, State};
 #[cfg(any(target_os = "macos", windows))]
@@ -180,7 +180,7 @@ fn labels(paused: bool, overlay: bool) -> [String; 4] {
         },
         "Exit",
     ]
-    .map(|s| tr(s).to_owned())
+    .map(|s| locale::plain(tr(s)).into_owned())
 }
 
 // The wakeup listener sleeps in poll until a local peer connects or the
@@ -282,7 +282,7 @@ impl Shell {
 
     #[cfg(windows)]
     pub(super) fn profile_notice(&self, text: &str) -> bool {
-        self.service.as_ref().and_then(|s| s.menu.as_ref()).is_some_and(|tray| tray.notice(text))
+        self.service.as_ref().and_then(|s| s.menu.as_ref()).is_some_and(|tray| tray.notice(&locale::plain(text)))
     }
 
     pub(super) fn available(&self) -> bool {
@@ -344,7 +344,7 @@ impl App {
             // it on the first frame races Explorer and breaks tray recovery.
             #[cfg(windows)]
             if let Some(menu) = &tray {
-                menu.status(last.1, last.3, if last.1 { tr("HallJoy - Paused") } else { "HallJoy" });
+                menu.status(last.1, last.3, &*if last.1 { locale::plain(tr("HallJoy - Paused")) } else { "HallJoy".into() });
             } else {
                 dispatch.send(Event::Online(false));
             }
@@ -504,7 +504,7 @@ impl App {
             if let Some(menu) = &service.menu {
                 menu.update(labels(now.1, now.2));
                 #[cfg(windows)]
-                menu.status(now.1, now.3, if now.1 { tr("HallJoy - Paused") } else { "HallJoy" });
+                menu.status(now.1, now.3, &*if now.1 { locale::plain(tr("HallJoy - Paused")) } else { "HallJoy".into() });
             }
         }
     }

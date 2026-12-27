@@ -10,7 +10,8 @@ On Linux, LC_ALL takes priority over LC_MESSAGES and LANG. LANGUAGE
 can supply an ordered list of alternatives. Unsupported locales and unknown
 language codes fall back to English. A saved selection, including English,
 takes precedence over subsequent system changes. Simplified Chinese is
-selected for Hans, CN and SG. Traditional Chinese has no catalog entry.
+selected for Hans, CN and SG, Traditional Chinese for Hant, TW, HK and MO.
+The script takes precedence over the region.
 
 The Linux, macOS and Android builds compile the same nine columns of the
 UTF-8 catalog as Windows. Additional languages described below use separate files. A worker discovers system fonts and keeps a single
@@ -70,10 +71,16 @@ application. A native speaker has not reviewed them yet.
 | Українська | `uk` | |
 | Polski | `pl` | |
 | Português | `pt` | One text for pt-BR and pt-PT, with Brazilian vocabulary |
+| 繁體中文 | `zh-TW` | Converted from the Simplified Chinese column with OpenCC (Taiwan phrases) |
+| العربية | `ar` | Modern Standard Arabic, written from right to left |
+| हिन्दी | `hi` | |
+| Bahasa Indonesia | `id` | |
+| Türkçe | `tr` | |
+| Tiếng Việt | `vi` | |
 
 The native C++ reference host keeps its nine languages. Each additional
-language is one file in `src/HallJoyRust/catalog/languages/`, sorted by the
-English key. `python tools/language_packs.py` checks that both nine-column
+language is one JSON file in `src/HallJoyRust/catalog/languages/`, from English
+text to translation, sorted by key. `build.rs` compiles these files into the application. `python tools/language_packs.py` checks that both nine-column
 catalogs match, that every file keeps printf arguments, `{0}` names, line
 breaks and outer spaces, and that no string used by the application is
 missing. It runs with the other source audits. `--export DIR` writes one CSV
@@ -82,10 +89,30 @@ per language with the English key, the Russian text and columns for a reviewer.
 Append new languages at the end of `LANGUAGES` in
 `src/HallJoyRust/src/language.rs`: existing indices are shared between hosts.
 
-Arabic, Hebrew, Persian, Urdu, Thai, Hindi, Marathi, Bengali, Tamil and Telugu
-need glyph shaping, and the first four also need bidirectional text. The text
-renderer in use (epaint 0.33.3) provides neither, so translations for them would be
-drawn incorrectly. Do not add them before the renderer supports these scripts.
+### Scripts that need shaping
+
+The text renderer (epaint 0.33.3) places one glyph per character from left to
+right. Arabic letters join, Indian scripts combine and reorder signs, so such
+text would be drawn incorrectly. `script_shaping.rs` shapes every word of the
+selected translation with an installed font and stores it as one glyph of a small
+font in memory. `desktop_scripts.rs` adds that font to the interface:
+
+- A worker prepares a language once per process. Until it is ready, or if no
+  installed font contains every letter, the interface stays in English.
+- Nothing is copied into the distribution. Windows supplies Segoe UI, Nirmala UI,
+  Leelawadee UI, Myanmar Text and Ebrima. Other systems use their own fonts.
+- In a right-to-left language the words of each line are placed from right to
+  left. Latin names, numbers, paths and their brackets keep their order, and
+  wrapped paragraphs align to the right. The page layout is not mirrored.
+- Texts of these languages contain private use characters. Call `locale::plain`
+  before passing a text to a window title, dialog, tray menu, notice or clipboard.
+- Mark permitted line breaks with U+200B in scripts written without spaces.
+- Names typed by the user are not shaped.
+
+`script_shaping` supports the Arabic, Devanagari, Bengali, Telugu, Tamil, Gujarati,
+Kannada, Odia, Malayalam, Gurmukhi, Thai, Burmese and Ethiopic scripts. Run
+`installed_fonts_cover_every_translation` with `--ignored` on Linux with Noto fonts
+to check that every listed language can be drawn completely.
 
 ## Translation boundaries
 

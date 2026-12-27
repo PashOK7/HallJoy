@@ -13,7 +13,7 @@ pub(crate) fn restart_if_requested() -> io::Result<()> {
     let restart = std::env::current_exe().and_then(|path| std::process::Command::new(path).spawn());
     #[cfg(windows)]
     if restart.is_err() {
-        crate::os::actions::fatal(tr("HallJoy closed safely, but Windows could not restart it automatically.\n\nStart HallJoy again to finish the factory reset."));
+        crate::os::actions::fatal(&locale::plain(tr("HallJoy closed safely, but Windows could not restart it automatically.\n\nStart HallJoy again to finish the factory reset.")));
     }
     restart.map(drop)
 }
@@ -55,7 +55,7 @@ impl App {
         if enabled && reply.clicked() {
             #[cfg(windows)]
             match crate::os::prompts::confirm_reset(ui.ctx(), self.shell.owner,
-                tr("Reset all HallJoy settings"), tr(CONFIRM)) {
+                &locale::plain(tr("Reset all HallJoy settings")), &locale::plain(tr(CONFIRM))) {
                 Ok(dialog) => self.settings_dialogs.reset = Some(dialog),
                 Err(error) => self.result(Err(error)),
             }

@@ -17,6 +17,7 @@ pub(super) fn take_feedback(ctx: &egui::Context) -> Option<String> {
 }
 
 pub(super) fn copy(ctx: &egui::Context, text: &str) -> bool {
+    let text = &*super::locale::plain(text);
     #[cfg(windows)]
     {
         let owner = ctx.data(|d| d.get_temp::<isize>(egui::Id::new("shell-owner")));

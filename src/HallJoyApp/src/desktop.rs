@@ -416,7 +416,7 @@ struct App {
     tab_indicator: halljoy_mapping::tab_transition::Indicator,
     pages: viewport::Pages,
     language: usize,
-    font_language: Option<usize>,
+    font_language: Option<locale::faces::Applied>,
     preview_glow: halljoy_mapping::preview_glow::GlowState,
     mouse: MouseSettings,
     mouse_stick: MouseStickSettings,
@@ -531,6 +531,7 @@ fn configure_context(ctx: &egui::Context) {
     visuals.selection.bg_fill = Color32::from_rgb(32, 75, 120);
     ctx.set_visuals(visuals);
     themes::install(ctx);
+    locale::install(ctx);
     fonts::initialize(ctx);
     let fonts_ctx = ctx.clone();
     let _ = std::thread::Builder::new().name("halljoy-fonts".into())
@@ -1771,7 +1772,10 @@ impl App {
     }
 
     fn update_frame(&mut self, context: &egui::Context) {
-        locale::faces::apply(context, self.language, &mut self.font_language);
+        if locale::faces::apply(context, self.language, &mut self.font_language) {
+            // Sizes of the cached pages belong to the previous texts.
+            self.pages.clear();
+        }
         self.apply_theme(context);
         fonts::begin_frame(context);
         #[cfg(not(target_os = "android"))]
@@ -2107,7 +2111,7 @@ impl App {
                     context.show_viewport_immediate(
                         editor,
                         egui::ViewportBuilder::default()
-                            .with_title(edit.window_title(&self.catalog))
+                            .with_title(locale::plain(&edit.window_title(&self.catalog)))
                             .with_inner_size([1120., 780.])
                             .with_min_inner_size([420., 380.]),
                         |ctx, class| {

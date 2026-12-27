@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import re
 import sys
 from pathlib import Path
@@ -15,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LITERAL = r'"((?:[^"\\]|\\.)*)"'
 # Flags, width, precision and length are part of the argument contract.
 ARGUMENT = re.compile(r"%(?:%|[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z)?[a-zA-Z])")
+# Permitted line break in scripts written without spaces.
+BREAK = "\u200b"
 PLACEHOLDER = re.compile(r"\{\d+\}")
 
 
@@ -61,7 +64,7 @@ def pack_errors(code: str, pack: list[list[str]], known: set[str]) -> list[str]:
         if key not in known:
             errors.append(f"{code}: unknown key {key!r}")
         # Help.* identifiers have no English text to compare with.
-        elif not key.startswith("Help.") and contract(key) != contract(text):
+        elif not key.startswith("Help.") and contract(key) != contract(text.replace(BREAK, "")):
             errors.append(f"{code}: arguments, line breaks or outer spaces differ in {key!r}")
     return errors
 
@@ -78,6 +81,12 @@ def used_keys(root: Path, known: set[str]) -> set[str]:
     return found & known
 
 
+def read_pack(path: Path) -> list[list[str]]:
+    """Rows in file order. A repeated key stays visible for the check."""
+    pairs = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=lambda items: items)
+    return [list(pair) for pair in pairs]
+
+
 def load(root: Path):
     language = (root / "src/HallJoyRust/src/language.rs").read_text(encoding="utf-8")
     listed = re.search(r"pub const LANGUAGES.*?\];", language, re.S)[0]
@@ -87,8 +96,8 @@ def load(root: Path):
     shared = rows((root / "src/HallJoyRust/catalog/ui_catalog.rs").read_text(encoding="utf-8"), "[\"")
     folder = root / "src/HallJoyRust/catalog/languages"
     first = number("CATALOG_LANGUAGES")
-    packs = {code: rows((folder / f"{code}.rs").read_text(encoding="utf-8"), "(\"") for code in codes[first:]}
-    extra = {path.stem for path in folder.glob("*.rs")} - packs.keys()
+    packs = {code: read_pack(folder / f"{code}.json") for code in codes[first:]}
+    extra = {path.stem for path in folder.glob("*.json")} - packs.keys()
     return codes, native, shared, packs, extra
 
 

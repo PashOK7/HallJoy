@@ -15,7 +15,10 @@ impl Setup {
     pub(super) fn active(&self)->bool{self.prompt.is_some()}
 
     pub(super) fn draw(&mut self,ctx:&egui::Context,owner:isize,missing:bool,visible:bool)->io::Result<()>{
-        self.draw_with(ctx,owner,missing,visible,|text| prompts::driver(ctx, owner, text))
+        self.draw_with(ctx,owner,missing,visible,|text| {
+            let text = text.map(super::locale::plain);
+            prompts::driver(ctx, owner, text.each_ref().map(|label| &**label))
+        })
     }
 
     fn draw_with(&mut self, ctx: &egui::Context, owner: isize, missing: bool, visible: bool,

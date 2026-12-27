@@ -29,7 +29,7 @@ pub(super) fn readable(bytes: &[u8], index: u32) -> bool {
     ab_glyph::FontRef::try_from_slice_and_index(bytes, index).is_ok()
 }
 #[cfg(target_os = "linux")]
-fn fontconfig_matches(lang: &str) -> Vec<(std::path::PathBuf, u32)> {
+pub(super) fn fontconfig_matches(lang: &str) -> Vec<(std::path::PathBuf, u32)> {
     let Ok(found) = std::process::Command::new("fc-match")
         .args([
             "-s",
@@ -64,7 +64,7 @@ fn fontconfig_matches(lang: &str) -> Vec<(std::path::PathBuf, u32)> {
     files
 }
 
-fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
+pub(super) fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
     const LIMIT: u64 = 128 * 1024 * 1024;
     let font = std::fs::File::open(path).ok()?;
     let meta = font.metadata().ok()?;
@@ -158,10 +158,16 @@ fn discover() -> Cache {
 pub(in crate::desktop) fn install_fonts(ctx: &egui::Context) {
     INSTALLED.get_or_init(discover);
     ctx.request_repaint();
+    super::scripts::discover_names();
+    ctx.request_repaint();
 }
 
 fn priority(language: usize) -> usize {
-    let code = LANGUAGES.get(language).map_or("en", |v| v.0);
+    let code = match LANGUAGES.get(language).map_or("en", |v| v.0) {
+        // The simplified faces also contain the traditional characters.
+        "zh-TW" => "zh-CN",
+        code => code,
+    };
     REGIONS
         .iter()
         .position(|tag| code.eq_ignore_ascii_case(tag))
@@ -184,20 +190,32 @@ fn selected(faces: &[Option<Face>; 3], first: usize) -> impl Iterator<Item = (us
 
 // Only called on a language change or until discovery has finished. The
 // bytes live in the once-per-process cache, including on activity recreation.
-pub(in crate::desktop) fn apply(ctx: &egui::Context, language: usize, active: &mut Option<usize>) {
-    if *active == Some(language) {
-        return;
-    }
+pub(in crate::desktop) fn apply(ctx: &egui::Context, language: usize, active: &mut Option<Applied>) -> bool {
+    use super::scripts;
     let Some(cache) = INSTALLED.get() else {
-        return;
+        return false;
     };
-    let first = priority(language);
-    if active
-        .replace(language)
-        .is_some_and(|last| priority(last) == first)
-    {
-        return;
+    let pack = scripts::poll(ctx, language);
+    let wanted = Applied {
+        region: priority(language),
+        names: scripts::names_ready(),
+        words: pack.map(|_| language),
+    };
+    if active.replace(wanted) != Some(wanted) {
+        set_fonts(ctx, cache, wanted.region, pack);
     }
+    scripts::activate(ctx, pack)
+}
+
+/// What the current font set was built for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::desktop) struct Applied {
+    region: usize,
+    names: bool,
+    words: Option<usize>,
+}
+
+fn set_fonts(ctx: &egui::Context, cache: &'static Cache, first: usize, pack: Option<&'static super::scripts::Pack>) {
     let mut fonts = super::super::fonts::proportional_fonts(cache.primary);
     for (slot, face) in selected(&cache.faces, first) {
         let mut data = egui::FontData::from_static(&cache.files[face.file].1);
@@ -212,6 +230,7 @@ pub(in crate::desktop) fn apply(ctx: &egui::Context, language: usize, active: &m
             .or_default()
             .push(name);
     }
+    super::scripts::add_fonts(&mut fonts, pack);
     ctx.set_fonts(fonts);
     ctx.request_repaint();
 }

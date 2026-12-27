@@ -1,7 +1,7 @@
 //! App-wide UI language policy. Profile names and input layouts are never translated.
 /// The order is fixed: hosts exchange indices, and the first nine match the
 /// native Windows catalog. Append new languages at the end.
-pub const LANGUAGES: [(&str, &str); 12] = [
+pub const LANGUAGES: [(&str, &str); 18] = [
     ("en", "English"),
     ("ko", "한국어"),
     ("ja", "日本語"),
@@ -14,6 +14,12 @@ pub const LANGUAGES: [(&str, &str); 12] = [
     ("uk", "Українська"),
     ("pl", "Polski"),
     ("pt", "Português"),
+    ("zh-TW", "繁體中文"),
+    ("ar", "العربية"),
+    ("hi", "हिन्दी"),
+    ("id", "Bahasa Indonesia"),
+    ("tr", "Türkçe"),
+    ("vi", "Tiếng Việt"),
 ];
 
 /// Languages stored as columns of the shared catalog.
@@ -25,18 +31,26 @@ pub fn lookup(locale: &str) -> Option<usize> {
     let mut parts = tag.split(['-', '_']);
     let base = parts.next()?;
     if base.eq_ignore_ascii_case("zh") {
-        let mut simplified = false;
-        for value in parts {
-            if value.eq_ignore_ascii_case("Hant") {
-                return None;
-            }
-            if value.eq_ignore_ascii_case("Hans") {
-                return Some(8);
-            }
-            simplified |= value.eq_ignore_ascii_case("CN") || value.eq_ignore_ascii_case("SG");
-        }
-        return simplified.then_some(8);
+        // The script decides. Without it, the region does.
+        let parts: Vec<_> = parts.collect();
+        let any = |tags: &[&str]| parts.iter().any(|part| tags.iter().any(|tag| part.eq_ignore_ascii_case(tag)));
+        let code = if any(&["Hant"]) {
+            "zh-TW"
+        } else if any(&["Hans", "CN", "SG"]) {
+            "zh-CN"
+        } else if any(&["TW", "HK", "MO"]) {
+            "zh-TW"
+        } else {
+            return None;
+        };
+        return LANGUAGES.iter().position(|row| row.0 == code);
     }
+    // Older systems report former codes and the national variety.
+    let base = match base {
+        "in" => "id",
+        "tl" => "fil",
+        base => base,
+    };
     LANGUAGES
         .iter()
         .position(|(code, _)| code.eq_ignore_ascii_case(base))
@@ -63,12 +77,21 @@ pub extern "C" fn halljoy_startup_language_v1(tag: &[u16; 85]) -> u32 {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/ui_catalog.rs"));
 
 /// One table per language after the shared catalog, in the `LANGUAGES` order.
-#[cfg(any(feature = "portable-hid-catalog", test))]
-static PACKS: [&[(&str, &str)]; LANGUAGES.len() - CATALOG_LANGUAGES] = [
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/languages/uk.rs")),
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/languages/pl.rs")),
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/languages/pt.rs")),
-];
+/// `build.rs` creates them from `catalog/languages/<code>.json`.
+#[cfg(feature = "portable-hid-catalog")]
+macro_rules! packs {
+    ($($code:literal)*) => { [$(include!(concat!(env!("OUT_DIR"), "/languages/", $code, ".rs"))),*] };
+}
+#[cfg(feature = "portable-hid-catalog")]
+static PACKS: [&[(&str, &str)]; LANGUAGES.len() - CATALOG_LANGUAGES] = packs!["uk" "pl" "pt" "zh-TW" "ar" "hi" "id" "tr" "vi"];
+#[cfg(all(test, not(feature = "portable-hid-catalog")))]
+static PACKS: [&[(&str, &str)]; LANGUAGES.len() - CATALOG_LANGUAGES] = [&[]; LANGUAGES.len() - CATALOG_LANGUAGES];
+
+/// Texts of a language that has its own file. Empty for the others.
+#[cfg(feature = "portable-hid-catalog")]
+pub fn entries(index: usize) -> &'static [(&'static str, &'static str)] {
+    index.checked_sub(CATALOG_LANGUAGES).and_then(|slot| PACKS.get(slot)).copied().unwrap_or_default()
+}
 
 #[cfg(any(feature = "portable-hid-catalog", test))]
 pub fn translate(index: usize, key: &str) -> &str {
@@ -100,11 +123,15 @@ mod tests {
         assert_eq!(select(Some(""), "ru_RU.UTF-8"), 3);
         assert_eq!(select(Some("en"), "de-AT"), 0);
         assert_eq!(select(Some("unknown"), "de"), 0);
-        assert_eq!(select(None, "zh-Hant-HK"), 0);
+        let traditional = LANGUAGES.iter().position(|row| row.0 == "zh-TW").unwrap();
+        for tag in ["zh-Hant-HK", "zh-TW", "zh_HK.UTF-8", "zh-Hant-CN"] {
+            assert_eq!(select(None, tag), traditional);
+        }
+        assert_eq!(select(None, "zh"), 0);
         assert_eq!(select(None, "zh_Hans_SG"), 8);
-        assert_eq!(select(None, "zh-TW:es-MX"), 4);
+        assert_eq!(select(None, "zh:es-MX"), 4);
         assert_eq!(select(None, ""), 0);
-        assert_eq!(select(None, "nl-NL"), 0);
+        assert_eq!(select(None, "eo"), 0);
     }
 
     #[test]
@@ -143,6 +170,7 @@ mod tests {
             }
             assert_eq!(translate(index, "Unknown profile 123"), "Unknown profile 123");
         }
+        #[cfg(feature = "portable-hid-catalog")]
         assert_eq!(translate(9, "Keyboard"), "Клавіатура");
     }
 }

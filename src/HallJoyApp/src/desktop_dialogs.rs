@@ -37,21 +37,25 @@ impl App {
         let name = profile.to_owned();
         let data = (kind == Pick::Export).then(|| self.export_data(profile)).transpose()?;
         // Resolve translated labels on the UI thread.
-        let profile_filter = (tr("HallJoy profile (*.hjprofile)"), "*.hjprofile");
+        let text = |key| locale::plain(tr(key)).into_owned();
+        let profile_filter = (text("HallJoy profile (*.hjprofile)"), "*.hjprofile");
         let (title, filters) = match kind {
-            Pick::Program => (tr("Choose the game's executable (not its launcher)"),
-                vec![(tr("Applications (*.exe)"), "*.exe")]),
-            Pick::Import => (tr("Import profile"), vec![profile_filter, (tr("All files"), "*.*")]),
-            Pick::Export => (tr("Export profile"), vec![profile_filter]),
+            Pick::Program => (text("Choose the game's executable (not its launcher)"),
+                vec![(text("Applications (*.exe)"), "*.exe")]),
+            Pick::Import => (text("Import profile"), vec![profile_filter, (text("All files"), "*.*")]),
+            Pick::Export => (text("Export profile"), vec![profile_filter]),
         };
+        let expected = tr(if kind == Pick::Program { "Applications (*.exe)" }
+            else { "HallJoy profile (*.hjprofile)" });
         std::thread::Builder::new().name("halljoy-file-dialog".into()).spawn(move || {
+            let filters: Vec<_> = filters.iter().map(|(label, pattern)| (label.as_str(), *pattern)).collect();
             let select = || -> io::Result<Option<Selection>> {
                 let suggested = data.as_ref().map(|_| name.as_str());
-                let Some(path) = crate::os::dialogs::choose(owner, title, &filters, suggested)? else {
+                let Some(path) = crate::os::dialogs::choose(owner, &title, &filters, suggested)? else {
                     return Ok(None);
                 };
                 if !valid_extension(kind, &path) {
-                    return Err(invalid(filters[0].0));
+                    return Err(invalid(expected));
                 }
                 Ok(Some(match kind {
                     Pick::Program => Selection::Game(path.into_os_string().into_string()

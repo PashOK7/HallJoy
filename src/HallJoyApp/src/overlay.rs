@@ -44,7 +44,17 @@ pub(crate) struct Config {
     pub port: u16,
     pub auto_start: bool,
     pub layout: String,
+    /// HID codes sent to the browser. Empty means every key of the layout.
+    pub shown: Vec<u16>,
     pub visual: Settings,
+}
+
+/// Decimal HID codes separated by commas. An unreadable list hides the keys
+/// instead of silently publishing all of them.
+fn parse_shown(list: &str) -> Vec<u16> {
+    if list.trim().is_empty() { return Vec::new(); }
+    let codes: Vec<_> = list.split(',').filter_map(|code| code.trim().parse().ok()).collect();
+    if codes.is_empty() { vec![0] } else { codes }
 }
 
 impl Config {
@@ -74,6 +84,7 @@ impl Config {
             port: unsigned("Port", 8765).clamp(1, u16::MAX as u32) as u16,
             auto_start: number("AutoStart", 0) != 0,
             layout: field("LayoutPresetName").unwrap_or_default().to_owned(),
+            shown: parse_shown(field("ShownKeys").unwrap_or_default()),
             visual: Settings {
                 tick: 0,
                 accent: unsigned("AccentColor", 0x00ff72) & 0x00ff_ffff,
@@ -90,8 +101,23 @@ impl Config {
         }
     }
 
+    /// Drop hidden keys before a scene exists, so that no label, code or depth
+    /// of a hidden key can reach any response. Distances are preserved.
+    pub fn visible<'a>(&self, layout: &'a Layout) -> std::borrow::Cow<'a, Layout> {
+        if self.shown.is_empty() { return std::borrow::Cow::Borrowed(layout); }
+        let mut layout = layout.clone();
+        layout.keys.retain(|key| key.hid != 0 && self.shown.contains(&key.hid));
+        for axis in 0..2 {
+            let start = layout.keys.iter().map(|key| key.rect[axis]).min().unwrap_or(0);
+            for key in &mut layout.keys { key.rect[axis] -= start; }
+        }
+        std::borrow::Cow::Owned(layout)
+    }
+
     pub fn write(&self, doc: &mut ProfileDocument) {
         doc.set("InputOverlay", "LayoutPresetName", &self.layout);
+        let shown: Vec<_> = self.shown.iter().map(u16::to_string).collect();
+        doc.set("InputOverlay", "ShownKeys", shown.join(","));
         for (key, value) in [
             ("StrengthScaleVersion", 5),
             ("AutoStart", u32::from(self.auto_start)),
@@ -827,5 +853,54 @@ mod tests {
         server.stop().unwrap();
         drop(slow);
         assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+    }
+
+    #[test]
+    fn hidden_keys_never_reach_json_depths_or_taps() {
+        let key = |label: &str, hid, x, notch| crate::layouts::Key {
+            row: 1, packed_x: None, label: label.into(), hid, rect: [x, 46, 42, 40], notch,
+        };
+        let layout = Layout {
+            disk: None, options: Default::default(), name: String::new(), label: String::new(),
+            brand: String::new(),
+            keys: vec![key("Secret", 20, 0, [0; 2]), key("W", 26, 90, [5, 7]),
+                key("Fn", 0, 136, [0; 2]), key("D", 7, 190, [0; 2])],
+        };
+        let mut profile = ProfileDocument::default();
+        profile.set("InputOverlay", "ShownKeys", " 26, 7,x");
+        let config = Config::from_document(&profile);
+        config.write(&mut profile);
+        assert_eq!(profile.get("InputOverlay", "ShownKeys"), Some("26,7"));
+        let scene = |config: &Config| {
+            Scene::new(config.visual, &config.visible(&layout), &ProfileDocument::default()).unwrap()
+        };
+
+        let idle = [0.; halljoy_mapping::KEY_COUNT];
+        let mut tap = idle;
+        tap[20] = 0.77;
+        let json = |scene: &Scene| {
+            let mut out = Vec::new();
+            scene.json(&mut out, 1, Some(&tap)).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let shown = scene(&config);
+        let text = json(&shown);
+        assert!(!text.contains("Secret") && !text.contains("\"hid\":20") && !text.contains("770"));
+        assert!(text.contains(r#""y":0,"x":0,"w":42,"h":40,"notchW":5,"notchY":7"#));
+        assert!(text.contains(r#""x":100,"#), "the distance between W and D is preserved");
+        let mut packet = Vec::new();
+        shown.compact(&mut packet, Some(&tap));
+        shown.append_taps(&mut packet, &idle, &[idle, tap]);
+        assert_eq!(packet, [0; 8]);
+
+        // A damaged list and a layout without these keys publish nothing.
+        for list in ["x", "99"] {
+            profile.set("InputOverlay", "ShownKeys", list);
+            assert!(scene(&Config::from_document(&profile)).keys.is_empty());
+        }
+        profile.set("InputOverlay", "ShownKeys", "");
+        let full = json(&scene(&Config::from_document(&profile)));
+        assert!(full.contains("Secret") && full.contains("770"));
+        assert_eq!(layout.keys.len(), 4);
     }
 }

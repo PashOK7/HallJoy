@@ -67,7 +67,7 @@ impl App {
     fn overlay_scene(&self, config: &Config, index: usize) -> io::Result<Scene> {
         let layout = self.assigned.as_ref().filter(|_| config.layout.is_empty() && index == self.layout)
             .unwrap_or(&self.catalog.items[index]);
-        Scene::new(config.visual, layout, &self.document)
+        Scene::new(config.visual, &config.visible(layout), &self.document)
     }
 
     pub(super) fn restore_overlay(&mut self) -> io::Result<()> {
@@ -188,6 +188,8 @@ impl App {
             config.layout = name;
         }
         ui.add_space(10.);
+        shown_keys(ui, &mut config.shown);
+        ui.add_space(10.);
         let editor = tr("Layout editor");
         let (_, area) = ui.allocate_space(Vec2::new(
             width.min(132_f32.max(measure(ui, editor) + 22.)),
@@ -295,6 +297,28 @@ impl App {
         };
         self.result(result);
     }
+}
+// USB HID keyboard usages of the offered key sets.
+const WASD: &[u16] = &[0x1A, 0x04, 0x16, 0x07];
+const ARROWS: &[u16] = &[0x52, 0x50, 0x51, 0x4F];
+
+fn shown_keys(ui: &mut egui::Ui, shown: &mut Vec<u16>) {
+    let sets: [(&str, &[u16]); 3] = [("All", &[]), ("WASD", WASD), ("Arrow keys", ARROWS)];
+    let current = sets.iter().find(|(_, keys)| *keys == shown.as_slice()).map_or("Custom", |s| s.0);
+    let widest = sets.iter().map(|s| measure(ui, tr(s.0))).fold(measure(ui, tr("Custom")), f32::max);
+    let title = row(ui, 20.);
+    caption(ui, title, tr("Shown keys"));
+    ui.add_space(6.);
+    let (_, area) = ui.allocate_space(Vec2::new(ui.available_width().min(180_f32.max(widest + 34.)), 26.));
+    let face = combo_face(ui, area, "overlay-shown-keys", tr(current));
+    combo_popup(&face, area.width(), |ui, h| {
+        for (name, keys) in sets {
+            if combo_item(ui, h, current == name, tr(name)).clicked() {
+                *shown = keys.to_vec();
+                ui.close();
+            }
+        }
+    });
 }
 fn section(ui: &mut egui::Ui, key: &str, gap: f32) {
     let rect = row(ui, 20.);

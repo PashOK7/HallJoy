@@ -240,6 +240,9 @@ To add it to OBS:
 4. Add a **Browser** source in OBS and paste the copied URL.
 5. Set the Browser Source size to match the proportions of your keyboard layout.
 
+To show only movement keys, choose **WASD** or **Arrow keys** under **Shown keys**.
+Labels and press depth of hidden keys are not sent to the browser.
+
 You can configure the fill direction, choose raw key travel or the value after
 curves, change indicator and label colors, select the label font, size and
 shadow, and adjust the refresh interval. Available visual effects include

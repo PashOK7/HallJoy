@@ -2,6 +2,9 @@ use crate::{
     profiles::{read_profile, read_profile_within},
     store::{self, invalid},
 };
+#[path = "layout_checks.rs"]
+pub(crate) mod checks;
+
 use halljoy_mapping::gamepad_profile::ProfileDocument;
 use std::{fs, io, path::Path};
 

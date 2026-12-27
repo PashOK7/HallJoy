@@ -457,6 +457,14 @@ impl Status {
             overlay,
         }
     }
+
+    /// Text for a public support request. It is built only from these flags and
+    /// counters, never from the log, and so cannot carry keys, paths or tokens.
+    pub fn summary(&self) -> String {
+        format!("HallJoy {} {}\npaused={}\nwarning={}\noverlay={}\npads={}\nresets={}\nsend_errors={}",
+            env!("HALLJOY_VERSION"), crate::OS_NAME, u8::from(self.paused), u8::from(self.warning),
+            u8::from(self.overlay), self.pads, self.resets, self.send_errors)
+    }
 }
 fn snapshot(
     seq: u64,

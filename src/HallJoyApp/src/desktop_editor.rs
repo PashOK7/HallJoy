@@ -12,7 +12,16 @@ struct Draft {
     gap: i32,
     automatic: bool,
 }
+/// Undo and redo steps kept by the editor.
+const HISTORY_STEPS: usize = 64;
+/// Approximate memory of the undo snapshots, in bytes.
+const HISTORY_BYTES: usize = 8 * 1024 * 1024;
+
 impl Draft {
+    fn bytes(&self) -> usize {
+        self.keys.capacity() * size_of::<Key>()
+            + self.keys.iter().map(|key| key.label.capacity()).sum::<usize>()
+    }
     fn arrange(&mut self) {
         crate::layouts::arrange(&mut self.keys, self.automatic, self.gap);
     }
@@ -274,10 +283,16 @@ impl LayoutEdit {
             && old != self.draft
         {
             if field.is_none() || field != self.undo_field {
-                if self.undo.len() >= 64 {
-                    self.undo.remove(0);
-                }
                 self.undo.push(old);
+                // Drop the oldest steps. A single step above the budget ends
+                // the history instead of leaving a jump over a lost state.
+                let mut used: usize = self.undo.iter().map(Draft::bytes).sum();
+                let mut expired = 0;
+                while self.undo.len() - expired > HISTORY_STEPS || used > HISTORY_BYTES {
+                    used -= self.undo[expired].bytes();
+                    expired += 1;
+                }
+                self.undo.drain(..expired);
             }
             self.redo.clear();
         }
@@ -766,6 +781,17 @@ impl LayoutEdit {
         if overflow {
             widgets::ink_label(ui, tr("Automatic spacing exceeds the editable range.\nReduce spacing before dragging keys."),
                 Color32::LIGHT_RED);
+        }
+        // A warning only: an old or unfinished layout must stay editable.
+        let conflicts = crate::layouts::checks::overlaps(&self.draft.keys);
+        if !conflicts.is_empty() {
+            let text = tr("Overlapping keys: {0}").replace("{0}", &conflicts.len().to_string());
+            if fixed_button(ui, &text, width, 30.) {
+                let mut keys: Vec<_> = conflicts.iter().flat_map(|&(a, b)| [a, b]).collect();
+                keys.sort_unstable();
+                let next = keys.iter().copied().find(|&i| self.draft.selected.is_none_or(|s| i > s));
+                self.select(next.or(keys.first().copied()));
+            }
         }
         if let Some(i) = self.draft.selected {
             let id = ui.id().with(("key-fields", self.generation));

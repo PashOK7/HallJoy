@@ -47,6 +47,8 @@ mod driver;
 mod fields;
 #[path = "desktop_layout_picker.rs"]
 mod layout_picker;
+#[path = "desktop_layout_preview.rs"]
+mod layout_preview;
 #[path = "desktop_widgets.rs"]
 mod widgets;
 #[path = "desktop_plot.rs"]
@@ -375,6 +377,7 @@ struct App {
     store: Store,
     engine: Engine,
     support: crate::platform::diagnostics::Log,
+    support_summary: Option<String>,
     midi: Option<MidiSettings>,
     keep: [bool; 3],
     #[cfg(not(target_os = "android"))]
@@ -631,6 +634,7 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         #[cfg(not(target_os = "android"))]
         retry_filter_at: None,
         preview_cache: Default::default(),
+        support_summary: None,
         support: crate::platform::diagnostics::Log::new(&store.root,
             global.get("Main","DiagnosticLogging")==Some("1"), engine.evidence.clone())?,
         automatic,

@@ -39,6 +39,29 @@ impl App {
         }
     }
 
+    // Show the exact text first. The clipboard changes only after Copy.
+    fn support_summary(&mut self, ui: &mut egui::Ui) {
+        if ui.halljoy_button(tr("Copy summary")).clicked() {
+            use crate::platform::diagnostics::Status;
+            let status = Status::from_live(&self.live, pad_count(&self.document), self.overlay.running());
+            self.support_summary = Some(status.summary());
+        }
+        let Some(text) = &self.support_summary else { return };
+        let mut close = false;
+        let prompt = egui::Modal::new(egui::Id::new("support-summary")).show(ui.ctx(), |ui| {
+            widgets::label(ui, text);
+            ui.add_space(8.);
+            ui.horizontal_wrapped(|ui| {
+                if widgets::fixed_button(ui, "Copy", 120., 28.) {
+                    if !links::copy(ui.ctx(), text) { links::feedback(ui.ctx(), tr("Copy failed")); }
+                    close = true;
+                }
+                close |= widgets::fixed_button(ui, "Cancel", 120., 28.);
+            });
+        });
+        if close || prompt.should_close() { self.support_summary = None; }
+    }
+
     fn set_global_flag(&mut self, section: &str, key: &str, value: bool) -> io::Result<()> {
         self.edit_preferences(|global| global.set(section, key, u8::from(value)))
     }
@@ -1397,6 +1420,8 @@ impl App {
         locale::help(ui, button, "Help.Reset");
         self.reset_button(ui, button);
         ui.add_space(plan.height as f32 / page.pixels);
+        self.support_summary(ui);
+        ui.add_space(8.);
         // Keep host-specific import and output controls outside the shared rows.
         ui.horizontal_wrapped(|ui| {
             Self::field(

@@ -5,7 +5,7 @@ game, keyboard layout or firmware. Start with a keyboard supported by HallJoy an
 verify the actual input in Gamepad Tester before tuning a game's settings.
 
 For GamaKay TK75 HE V2, first follow the [USB and regional-layout guide](TK75_HE_V2_SETUP.md),
-especially for the UK/ISO board 3138 manual-layout case.
+especially for the UK/ISO board 3138.
 
 | Key | Virtual control | Example use |
 | --- | --- | --- |

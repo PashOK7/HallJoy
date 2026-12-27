@@ -29,8 +29,8 @@
 
 ## Layouts and overlay
 
-- GamaKay TK75 HE V2 has a UK ISO layout. Select it by hand. Board 3138 is still
-  experimental.
+- GamaKay TK75 HE V2 has a UK ISO layout. HallJoy selects it automatically for board
+  3138, which is still experimental.
 - Ten layouts drawn from manufacturer photos: IQUNIX EZ60, EZ63, EZ75 and EZ80 HE,
   Akko 3061S HE, MelGeek MADE84 Pro, Razer Huntsman V3 HE Magnetic Mini 65%, LUMINKEY
   Magger68 HE Performance, Varmilo Minilo75 HE and EPOMAKER HE30. They do not add

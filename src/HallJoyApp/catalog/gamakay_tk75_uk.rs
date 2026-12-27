@@ -1,5 +1,6 @@
 // GamaKay TK75 HE V2 UK ISO (board 3138), 82 keys on a 48 px pitch.
-// Drawn from product photos: manual selection only until checked on hardware.
+// Drawn from product photos. An owner of this board confirmed the ISO UK
+// variant with the extra key between left Shift and Z.
 static TK75_HE_V2_UK_KEYS: &[BuiltinKey] = &[
 BuiltinKey { label: "Esc", hid: 41, row: 0, rect: [0,0,42,42], notch: [0,0] },
 BuiltinKey { label: "F1", hid: 58, row: 0, rect: [60,0,42,42], notch: [0,0] },

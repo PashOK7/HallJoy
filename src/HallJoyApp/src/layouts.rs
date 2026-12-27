@@ -748,7 +748,7 @@ fn tk75_uk_iso_hit_regions_and_round_trip() {
     assert_eq!(drawn.len(), board.keys.len());
     assert!(channels.remove(&49));
     assert_eq!(drawn, channels);
-    assert_eq!(wired.layout, None); // Automatic selection awaits a hardware check.
+    assert_eq!(wired.layout, Some(TK75_HE_V2_UK));
 
     // A saved edit replaces the preset instead of adding a second entry.
     board.keys[0].label = "Edited".into();

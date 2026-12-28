@@ -11,13 +11,12 @@ HallJoy's [recorded investigation](current/GAMAKAY_2026-10-23.md) distinguishes:
 | Board | Recorded variant | Existing HallJoy status and layout |
 | --- | --- | --- |
 | 3167 | US / ANSI | Supported over USB; built-in `GamaKay TK75 HE + TK75 HE V2 ANSI` geometry. |
-| 3138 | UK / ISO | Experimental over USB; implemented analog route, manual layout until exact geometry is verified. |
+| 3138 | UK / ISO | Experimental over USB with automatic `GamaKay TK75 HE V2 UK ISO` selection. |
 
 Use **Open log** to check the board identity when it is present in the log; the
-RongYuan connection record identifies the board as 3138 or 3167. Keep the physical
-key arrangement in view. Do not select the ANSI preset solely to remove an ISO
-layout limitation. A generic layout is not proof that every displayed key matches
-the physical board. The yellow notice for 3138 is expected under current support.
+RongYuan connection record identifies the board as 3138 or 3167.
+The yellow testing request for 3138 is expected. On older builds without the
+UK preset, use a matching custom layout or a build containing the UK preset.
 
 ## Establish a baseline
 
@@ -31,11 +30,10 @@ the physical board. The yellow notice for 3138 is expected under current support
    in the [quick start](../README.md#quick-start).
 4. Preserve your current configuration using the [backup guide](PORTABLE.md).
    Use a separate test profile before changing bindings, curves or blocking.
-5. For 3167, leave **Automatic layout** enabled and verify the selected preset.
-   For 3138, turn **Automatic layout** off, then select or edit a manual layout
-   matching the actual ISO keyboard and verify every intended binding. Manual
-   layouts use factory assignments and ignore device remaps, so verify keys
-   previously changed in the keyboard's configurator.
+5. Leave **Automatic layout** enabled and check the preset against the table.
+   On 3138, press **#**, **Enter** and the key between **left Shift** and **Z**
+   separately. Each should light up at its own position. Verify previously
+   remapped keys too, since the drawing follows factory assignments.
 6. Use the intended bindings on **Remap**, a simple response curve in
    **Configuration**, and **Gamepad Tester** to inspect the output. The
    [driving example](DRIVING_SETUP.md) maps A/D to left-stick X and W/S to RT/LT.

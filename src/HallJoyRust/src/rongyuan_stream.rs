@@ -90,6 +90,8 @@ pub enum WiredEvent {
     IdentityFailed(io::ErrorKind),
     IdentityRejected { board: u32, opcode: u8, alternate: bool },
     ScaleRejected { board: u32, version: u32 },
+    ControlPages { board: u32, version: u32, units_per_mm: u32, assignments: bool },
+    ControlPageFailed { page: u8, kind: io::ErrorKind },
     Subscribe { board: u32, version: u32, units_per_mm: u32, assignments: bool },
     InvalidSample { bytes: usize, reason: &'static str },
     FirstSample,
@@ -117,7 +119,7 @@ pub trait Transport {
     fn receiver_wait(&self, duration: Duration) {
         std::thread::sleep(duration);
     }
-    fn receiver_input(&self) -> bool { false }
+    fn has_interrupt(&self) -> bool { false }
     fn cancelled(&self) -> bool;
 }
 
@@ -171,16 +173,16 @@ pub fn drive_with_diagnostics(
     if receiver::candidate((wire.vendor, wire.product)) {
         return receiver::drive(transport, select_layout, on_map, submit);
     }
-    let akko_usb = matches!((wire.vendor, wire.product), (0x38ee, 1) | (0x3151, 0x502d));
+    let traced_usb = crate::rongyuan::trace_wired((wire.vendor, wire.product));
     let response = transport.exchange(wire.request(0x8f, 0, 0, 0)).inspect_err(|e| {
-        if akko_usb { transport.wired(WiredEvent::IdentityFailed(e.kind())); }
+        if traced_usb { transport.wired(WiredEvent::IdentityFailed(e.kind())); }
     })?;
     let board = halljoy_ry_board(&response);
     let version = u32::from(u16::from_le_bytes([response[8], response[9]]));
     let profile = wired_profile(board, wire.vendor.into(), wire.product.into())
         .filter(|_| !wire.alternate_input || board == 2729)
         .ok_or_else(|| {
-            if akko_usb {
+            if traced_usb {
                 transport.wired(WiredEvent::IdentityRejected {
                     board, opcode: response[1], alternate: wire.alternate_input,
                 });
@@ -205,9 +207,10 @@ pub fn drive_with_diagnostics(
         return Ok(());
     }
     let tmr = (board, profile.vendor, profile.product) == crate::rongyuan::AKKO_TMR_ID;
-    let trace = tmr || (board, profile.vendor, profile.product) == crate::rongyuan::TAC75_RY_ID;
-    let features = if tmr {
-        // J8 does not implement E6. Its RF version takes precedence over USB.
+    let mx82 = crate::rongyuan::is_mx82((board, profile.vendor, profile.product));
+    let trace = tmr || mx82 || (board, profile.vendor, profile.product) == crate::rongyuan::TAC75_RY_ID;
+    let features = if tmr || mx82 {
+        // Both models scale by version. Neither implements E6.
         [0; 65]
     } else {
         transport.exchange(wire.request(0xe6, 0, 0, 0)).unwrap_or([0; 65])
@@ -246,28 +249,29 @@ pub fn drive_with_diagnostics(
     let mut output_active = false;
     let mut layout = profile.layout;
     let mut monitor=reference_keys.map(|keys|Box::new(womier::Monitor::new(keys)));
-    if trace {
-        transport.wired(WiredEvent::Subscribe { board, version, units_per_mm: units, assignments });
-    }
-    let enable = transport.send(subscription.start());
-    let enabled = enable.is_ok();
-    let active = enable.and_then(|()| {
-        pump(
-            transport,
-            Stream::new(keys, units, profile, wire),
-            &mut bound,monitor.as_deref_mut(),
-            &mut |depths| {
-                if let Some(preset) = layout.take() {
-                    select_layout(preset, board);
-                }
-                let active = depths.iter().any(|&value| value != 0.0);
-                output_active |= active;
-                submit(depths)?;
-                output_active = active;
-                Ok(())
-            },
-        )
-    });
+    let mut publish = |depths: &Depths| {
+        if let Some(preset) = layout.take() {
+            select_layout(preset, board);
+        }
+        let active = depths.iter().any(|&value| value != 0.0);
+        output_active |= active;
+        submit(depths)?;
+        output_active = active;
+        Ok(())
+    };
+    let stream = Stream::new(keys, units, profile, wire);
+    let (enabled, active) = if mx82 && !transport.has_interrupt() {
+        transport.wired(WiredEvent::ControlPages { board, version, units_per_mm: units, assignments });
+        (false, pump_mx82_pages(transport, stream, &mut publish))
+    } else {
+        if trace {
+            transport.wired(WiredEvent::Subscribe { board, version, units_per_mm: units, assignments });
+        }
+        let enable = transport.send(subscription.start());
+        (enable.is_ok(), enable.and_then(|()| {
+            pump(transport, stream, &mut bound, monitor.as_deref_mut(), &mut publish)
+        }))
+    };
     let neutral = if output_active {
         submit(&[0.0; KEY_COUNT])
     } else {
@@ -318,6 +322,43 @@ fn channel_map(
         count += 1;
     }
     if count > 0 && on_map(&pairs[..count]) { profile.keys } else { assigned }
+}
+
+// MX 8.2 v321 updates the calibrated matrix even with 1B disabled.
+// A host exposing only the exact FFFF:0002 feature can therefore use E5.
+// Never mix two full sweeps with a live interrupt queue or issue an unpaired
+// start/stop. A transport error returns immediately to the neutral cleanup.
+fn pump_mx82_pages(
+    transport: &mut impl Transport,
+    mut input: Stream,
+    submit: &mut impl FnMut(&Depths) -> io::Result<()>,
+) -> io::Result<()> {
+    input.travel = WiredTravel::for_stream(true, Some(input.physical));
+    input.table_source = true;
+    let mut published = false;
+    while !transport.cancelled() {
+        let request = input.travel.begin_page().ok_or(io::ErrorKind::InvalidData)?;
+        // Exactly one outstanding page. The reply does not contain its index.
+        let reply = transport.exchange(request).inspect_err(|error| {
+            transport.wired(WiredEvent::ControlPageFailed { page: request[4], kind: error.kind() });
+        })?;
+        if transport.cancelled() {
+            break;
+        }
+        let (valid, changed) = input.reconcile(Some(&reply));
+        if !valid {
+            transport.wired(WiredEvent::InvalidSample { bytes: reply.len(), reason: "invalid E5 page" });
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // An idle keyboard already supplied a valid sample. Resolve its
+        // physical layout once, without re-publishing every unchanged page.
+        if changed || !published {
+            input.milestones(transport);
+            submit(&input.depths)?;
+            published = true;
+        }
+    }
+    Ok(())
 }
 
 fn pump(
@@ -451,7 +492,8 @@ impl Stream {
             range_um: profile.range_um,
             alternate_input: wire.alternate_input,
             table_source,
-            trace: matches!((profile.board, profile.vendor, profile.product),
+            trace: crate::rongyuan::is_mx82((profile.board, profile.vendor, profile.product))
+                || matches!((profile.board, profile.vendor, profile.product),
                 crate::rongyuan::AKKO_TMR_ID | crate::rongyuan::TAC75_RY_ID),
             first: false, chord: false, released: false, previous: 0, rejected: false,
             depths: [0.0; KEY_COUNT],
@@ -483,7 +525,11 @@ impl Stream {
 
     fn milestones(&mut self, io: &mut impl Transport) {
         if self.trace && !(self.chord && self.released) {
-            let held = self.travel.active_count();
+            let held = if self.table_source {
+                self.depths.iter().filter(|&&value| value > 0.0).count() as u32
+            } else {
+                self.travel.active_count()
+            };
             if !self.first {
                 self.first = true;
                 io.wired(WiredEvent::FirstSample);
@@ -516,20 +562,24 @@ impl Stream {
     }
 
     fn reconcile(&mut self, reply: Option<&Report>) -> (bool, bool) {
-        let mut dirty = [false; 128];
+        // One bit per list head: keys sharing a destination are recomputed once,
+        // after every raw value of the page is in place.
+        let mut pending = 0u128;
         let valid = self.travel.finish_page(reply, self.units, |slot, raw| {
             let slot = usize::from(slot);
             if self.raw[slot] != raw {
                 self.raw[slot] = raw;
-                dirty[slot] = true;
+                let key = self.keys[slot];
+                if key != 0 {
+                    pending |= 1 << self.heads[usize::from(key)];
+                }
             }
         });
         let mut changed = false;
-        for (slot, &dirty) in dirty.iter().enumerate() {
-            let key = self.keys[slot];
-            if dirty && key != 0 {
-                changed |= self.update_key(key);
-            }
+        while pending != 0 {
+            let head = pending.trailing_zeros() as usize;
+            pending &= pending - 1;
+            changed |= self.update_key(self.keys[head]);
         }
         (valid, changed)
     }
@@ -977,6 +1027,64 @@ mod tests {
         assert_eq!(x.last(), Some(&0));
         assert_eq!(x.len(), 4);
         assert!(x[1] < x[0] && x[0] < 0 && x[2] == x[0]);
+    }
+
+    #[test]
+    fn tk75_v2_usb_selects_by_board_and_keeps_iso_channels_separate() {
+        for (board, layout, slots) in [
+            (3138, "GamaKay TK75 HE V2 UK ISO", &[(10, 100), (75, 50), (81, 40), (80, 49)][..]),
+            (3167, "GamaKay TK75 HE + TK75 HE V2 ANSI", &[(75, 40), (81, 49)][..]),
+        ] {
+            for &(slot, usage) in slots {
+                let mut device = replay(board, 0x506, &[(slot, 200), (slot, 800), (slot, 0)]);
+                device.wire.vendor = 0x3151;
+                device.wire.product = 0x5030;
+                let mut selected = None;
+                let mut samples = Vec::new();
+                let error = drive_depths(&mut device, |s| assert!(selected.replace(s).is_none()),
+                    |depth| {
+                        samples.push(depth[usage]);
+                        assert!(depth.iter().enumerate().all(|(i, &v)| i == usage || v == 0.));
+                        Ok(())
+                    }).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+                assert_eq!(selected, Some(layout));
+                assert_eq!(samples, [0.25, 1., 0.]);
+                assert_eq!(device.writes, [1, 0]);
+            }
+        }
+        assert!(wired_profile(3138, 0x3151, 0x5029).is_none());
+    }
+
+    #[test]
+    fn page_coalesces_shared_targets_including_the_last_slot_and_keeps_newer_input() {
+        let profile = wired_profile(3138, 0x3151, 0x5030).unwrap();
+        let mut keys = [0; 128];
+        keys[0] = 4;
+        keys[1] = 4;
+        keys[127] = 4;
+        let mut stream = Stream::new(keys, 200, profile,
+            Wire { vendor: 0x3151, product: 0x5030, alternate_input: false });
+        for i in [0, 1, 2] {
+            stream.travel.observe(i, 100);
+            stream.raw[i as usize] = 100;
+        }
+        assert!(stream.update_key(4));
+        let mut reply = [0; 65];
+        reply[1..3].copy_from_slice(&400u16.to_le_bytes());
+        reply[3..5].copy_from_slice(&600u16.to_le_bytes());
+        stream.travel.begin_page().unwrap();
+        assert_eq!(stream.reconcile(Some(&reply)), (true, true));
+        assert_eq!(stream.depths[4], 0.75);
+        stream.travel.begin_page().unwrap();
+        stream.travel.observe(0, 200);
+        stream.raw[0] = 200;
+        assert_eq!(stream.reconcile(Some(&[0; 65])), (true, true));
+        assert_eq!(stream.depths[4], 0.25);
+        stream.travel.begin_page().unwrap();
+        assert_eq!(stream.reconcile(Some(&[0; 65])), (true, true));
+        assert_eq!(stream.depths[4], 0.);
+        assert_eq!(stream.reconcile(None), (false, false));
     }
 
     #[test]

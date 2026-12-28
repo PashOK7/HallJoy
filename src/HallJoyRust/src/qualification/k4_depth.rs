@@ -191,9 +191,9 @@ pub(crate) fn onboard()->io::Result<()>{
     let mut cache=Committed::default();
     ensure(s.open(&mut bus,&mut cache,&wire).is_some()&&s.active()&&s.firmware().binding_curves()&&bus.uploaded==wire,"K4 onboard lease and HJP4 upload")?;
     let writes=bus.transfers;
-    ensure(s.update(&mut bus,&mut cache,&wire).is_some()&&bus.transfers==writes,"K4 unchanged profile re-uploaded")?;
+    ensure(s.update_committed(&mut bus,&mut cache,&wire)==Some(false)&&bus.transfers==writes,"K4 unchanged profile re-uploaded")?;
     profile.mapping.thresholds[8]=151;
-    ensure(profile.encode(&mut wire)==Some(MAX)&&s.update(&mut bus,&mut cache,&wire).is_some()&&bus.transfers>writes&&bus.transfers-writes<5&&bus.uploaded==wire,"K4 delta upload")?;
+    ensure(profile.encode(&mut wire)==Some(MAX)&&s.update_committed(&mut bus,&mut cache,&wire)==Some(true)&&bus.transfers>writes&&bus.transfers-writes<5&&bus.uploaded==wire,"K4 delta upload")?;
     let held=page(0,true,&[(4,12000),(7,65535)]);
     let mut release=page(0,true,&[]);
     release[8]+=1;

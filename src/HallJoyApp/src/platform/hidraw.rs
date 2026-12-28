@@ -10,7 +10,8 @@ use halljoy_mapping::{
     Depths, KEY_COUNT,
     keychron_depth::{PACKET_BYTES, Packet, Transport},
     keychron_hid, neo65_hid,
-    rongyuan::wired_usb_candidate,
+    nuphy::bloody,
+    rongyuan::{MX82_USB, wired_usb_candidate},
 };
 
 use crate::{
@@ -135,7 +136,7 @@ impl RongYuanDevice {
             let candidate = &device.node;
             let interface = device.number();
             let require_mi02 = receiver || id == HATOR || id == (0x39ab, 0x9016);
-            if (!require_mi02 || interface == Some(2)) && descriptor.rongyuan_control(require_mi02)
+            if (!require_mi02 || interface == Some(2)) && descriptor.rongyuan_control(require_mi02 || id == MX82_USB)
             {
                 pair.controls.push(candidate.clone());
             }
@@ -160,14 +161,15 @@ impl RongYuanDevice {
                 continue;
             };
             let receiver = rongyuan::receiver::candidate(id);
-            let (inputs, alternate) = if !receiver && pair.stream.is_empty() {
+            let feature_only = id == MX82_USB && pair.stream.is_empty();
+            let (inputs, alternate) = if !receiver && !feature_only && pair.stream.is_empty() {
                 (&pair.alternate, true)
             } else {
                 (&pair.stream, false)
             };
             let input = match inputs.as_slice() {
                 [input] => Some(input.clone()),
-                [] if receiver => None,
+                [] if receiver || feature_only => None,
                 _ => continue,
             };
             devices.push(Self {
@@ -185,7 +187,7 @@ impl RongYuanDevice {
         if cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let require_ffff = rongyuan::receiver::candidate(self.id) || self.id == HATOR || self.id == (0x39ab, 0x9016);
+        let require_ffff = rongyuan::receiver::candidate(self.id) || matches!(self.id, HATOR | MX82_USB | (0x39ab, 0x9016));
         let same=self.input.as_ref().is_some_and(|node|self.control.same_collection(node));
         let accepts=|descriptor:&crate::descriptor::Reports| {
             if self.alternate {descriptor.jedel_input()}else{descriptor.rongyuan_input()}
@@ -196,7 +198,7 @@ impl RongYuanDevice {
         let lock_input=lock;
         let report = |_stage: &'static str| move |_e: &io::Error| {
             #[cfg(feature = "desktop")]
-            if matches!(self.id, (0x38ee, 1) | (0x3151, 0x502d)) {
+            if halljoy_mapping::rongyuan::trace_wired(self.id) {
                 super::diagnostics::wired(self.id, rongyuan::WiredEvent::OpenFailed {
                     stage: _stage, kind: _e.kind(),
                 });
@@ -367,7 +369,7 @@ impl<C: Fn() -> bool> rongyuan::Transport for RongYuan<C> {
         Ok(report)
     }
 
-    fn receiver_input(&self) -> bool {
+    fn has_interrupt(&self) -> bool {
         self.input.is_some()
     }
 
@@ -438,6 +440,8 @@ pub struct PassiveDevice {
 
 pub struct PassiveKeyboard {
     file: File,
+    #[cfg(feature = "desktop")]
+    ms98: super::diagnostics::Ms98Evidence,
     repair: Option<(super::otiim::Recovery, Candidate, u16)>,
     id: (u16, u16),
     reports: Vec<(Passive, InputReport)>,
@@ -481,9 +485,16 @@ impl PassiveDevice {
     pub fn discover(inventory: &[UsbInterface]) -> Vec<Self> {
         let mut devices = std::collections::BTreeMap::new();
         let mut ambiguous = std::collections::BTreeSet::new();
+        #[cfg(feature = "desktop")]
+        let mut ms98 = super::diagnostics::Ms98Scan::default();
         for device in inventory {
             let id = device.id;
-            if !matches!(id, (0x31e3 | 0x19f5, _) | (0x03eb, 0xff01 | 0xff02))
+            #[cfg(feature = "desktop")]
+            if id == bloody::USB {
+                ms98.found = true;
+                ms98.mi01 += usize::from(device.number() == Some(1));
+            }
+            if !matches!(id, (0x31e3 | 0x19f5, _) | (0x03eb, 0xff01 | 0xff02) | bloody::USB)
                 && halljoy_mapping::razer::report_id(id.0, id.1) == 0
                 && id != halljoy_mapping::razer::TARTARUS_USB
             {
@@ -500,6 +511,17 @@ impl PassiveDevice {
             };
             let node = device.node.clone();
             let mut candidates = geometry.passive_input(id.0, id.1, revision);
+            #[cfg(feature = "desktop")]
+            if id == bloody::USB {
+                ms98.descriptors += 1;
+                for (_, field, bytes) in geometry.wire_reports() {
+                    if field == 0 {
+                        ms98.unique_inputs += 1;
+                        ms98.max_input_bytes = ms98.max_input_bytes.max(bytes);
+                    }
+                }
+                ms98.ready += usize::from(candidates.len() == 1);
+            }
             // The newer Wooting protocol carries the split-key aliases.
             if candidates
                 .iter()
@@ -533,6 +555,8 @@ impl PassiveDevice {
                 devices.insert(usb.to_path_buf(), device);
             }
         }
+        #[cfg(feature = "desktop")]
+        super::diagnostics::ms98_inventory(ms98);
         devices.into_values().collect()
     }
 
@@ -542,9 +566,20 @@ impl PassiveDevice {
                 let current = geometry.passive_input(self.id.0, self.id.1, self.revision);
                 self.reports.iter().all(|report| current.contains(report))
             })
+        }).inspect_err(|_e| {
+            #[cfg(feature = "desktop")]
+            if self.id == bloody::USB {
+                super::diagnostics::ms98(format_args!("open=failed stage=read_or_revalidation kind={:?}", _e.kind()));
+            }
         })?;
+        #[cfg(feature = "desktop")]
+        if self.id == bloody::USB {
+            super::diagnostics::ms98(format_args!("open=ok mode=read_only waiting_for=A0"));
+        }
         Ok(PassiveKeyboard {
             file,
+            #[cfg(feature = "desktop")]
+            ms98: Default::default(),
             repair: halljoy_mapping::nuphy::otiim_layout(self.id.0, self.id.1)
                 .map(|_| (super::otiim::Recovery::new(Instant::now()), self.node, self.revision)),
             id: self.id,
@@ -603,6 +638,8 @@ impl PassiveKeyboard {
             Passive::A0 => {
                 let packet = &self.buffer[..size];
                 let travel = halljoy_mapping::nuphy::apply_passive(self.id.0, self.id.1, packet, &mut self.depth);
+                #[cfg(feature = "desktop")]
+                if self.id == bloody::USB { self.ms98.packet(packet, travel); }
                 if let Some((repair, ..)) = &mut self.repair {
                     if travel { repair.travel(); } else { repair.observe(packet, Instant::now()); }
                 }

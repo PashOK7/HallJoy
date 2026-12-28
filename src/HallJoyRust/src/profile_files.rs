@@ -12,14 +12,14 @@ fn bad() -> io::Error {
         "Profile data changed or could not be verified",
     )
 }
-// Android forbids hard links for untrusted apps, even inside their own files/
-// directory. Use the same-directory no-replace rename when bionic exports it.
-// API 28/29 use an ordinary rename inside the private, exclusively locked store.
-#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-fn private_move(from: &Path, to: &Path, native: bool) -> io::Result<()> {
+// A Linux profile can live on a removable FAT volume. Android also
+// restricts hard links. Publish the staged file atomically without replacing
+// another writer's file, even if the destination is a dangling symlink.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<bool> {
     use std::ffi::{CString, c_char, c_int, c_uint, c_void};
     use std::os::unix::ffi::OsStrExt;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::OnceLock;
     type Rename = unsafe extern "C" fn(c_int, *const c_char, c_int, *const c_char, c_uint) -> c_int;
     static RENAME: OnceLock<Option<Rename>> = OnceLock::new();
     #[link(name = "dl")]
@@ -38,7 +38,7 @@ fn private_move(from: &Path, to: &Path, native: bool) -> io::Result<()> {
         let ptr = unsafe { dlsym(handle, c"renameat2".as_ptr()) };
         (!ptr.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, Rename>(ptr) })
     });
-    if let Some(rename) = rename.filter(|_| native) {
+    if let Some(rename) = *rename {
         const AT_FDCWD: c_int = -100;
         const RENAME_NOREPLACE: c_uint = 1;
         let old = CString::new(from.as_os_str().as_bytes())?;
@@ -54,7 +54,7 @@ fn private_move(from: &Path, to: &Path, native: bool) -> io::Result<()> {
             )
         } == 0
         {
-            return Ok(());
+            return Ok(true);
         }
         let err = io::Error::last_os_error();
         // Filesystem or kernel lacks no-replace. Never mask a denial or collision.
@@ -62,6 +62,14 @@ fn private_move(from: &Path, to: &Path, native: bool) -> io::Result<()> {
             return Err(err);
         }
     }
+    Ok(false)
+}
+
+// Android API 28/29 can lack renameat2. Only use this fallback in
+// the private application store, never on a shared Linux directory.
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+fn private_move(from: &Path, to: &Path) -> io::Result<()> {
+    use std::sync::Mutex;
     // Only the app owns this directory. Serialize autosave workers with the UI.
     // The Storage Access Framework never passes external files through this path.
     static WRITER: Mutex<()> = Mutex::new(());
@@ -101,8 +109,12 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(unix)]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    if rename_new(from, to)? {
+        return Ok(());
+    }
     #[cfg(target_os = "android")]
-    return private_move(from, to, true);
+    return private_move(from, to);
     #[cfg(not(target_os = "android"))]
     {
         fs::hard_link(from, to)?;
@@ -117,7 +129,7 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn private_profile_publication_preserves_concurrent_creates_and_broken_symlinks() {
-    for native in [true, false] {
+    for publish in [move_new, private_move] {
         let root = std::env::temp_dir().join(format!("hj-private-{}", stamp().unwrap()));
         fs::create_dir(&root).unwrap();
         let dst = root.join("имя.ini");
@@ -126,8 +138,8 @@ fn private_profile_publication_preserves_concurrent_creates_and_broken_symlinks(
         fs::write(&a, b"A").unwrap();
         fs::write(&b, b"B").unwrap();
         let (first, second) = std::thread::scope(|s| {
-            let t = s.spawn(|| private_move(&a, &dst, native));
-            let u = s.spawn(|| private_move(&b, &dst, native));
+            let t = s.spawn(|| publish(&a, &dst));
+            let u = s.spawn(|| publish(&b, &dst));
             (t.join().unwrap(), u.join().unwrap())
         });
         let (loser, src, winner, remaining) = match (first, second) {
@@ -141,7 +153,7 @@ fn private_profile_publication_preserves_concurrent_creates_and_broken_symlinks(
         fs::remove_file(&dst).unwrap();
         std::os::unix::fs::symlink("missing", &dst).unwrap();
         assert_eq!(
-            private_move(&src, &dst, native).unwrap_err().kind(),
+            publish(&src, &dst).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
         assert!(dst.is_symlink() && src.is_file());

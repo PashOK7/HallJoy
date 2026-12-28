@@ -166,6 +166,9 @@ pub fn run(flag: &str) -> Option<io::Result<String>> {
             ("AULA_WIN68_SELF_TEST", crate::w669::fixture::qualify())
         }
         "--halljoy-otiim-self-test" => ("OTIIM_SELF_TEST", crate::nuphy::fixture::qualify(false)),
+        "--halljoy-bloody-ms98-plus-self-test" => (
+            "BLOODY_MS98_SELF_TEST", crate::nuphy::fixture::ms98(),
+        ),
         "--halljoy-crithit-self-test" => {
             ("CRITHIT_SELF_TEST", crate::nuphy::fixture::qualify(true))
         }
@@ -264,6 +267,10 @@ pub fn run(flag: &str) -> Option<io::Result<String>> {
         "--halljoy-akko-5075-v3-rf-self-test" => (
             "AKKO_5075_V3_RF_SELF_TEST",
             crate::rongyuan_stream::receiver::fixture::qualify(2807),
+        ),
+        "--halljoy-cherry-mx82-self-test" => (
+            "CHERRY_MX82_SELF_TEST",
+            crate::rongyuan_stream::fixture::qualify(2494),
         ),
         "--halljoy-akko-5075-v5-tmr-self-test" => (
             "AKKO_5075_TMR_SELF_TEST",

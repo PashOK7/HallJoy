@@ -2,6 +2,7 @@
 //! plug-ins, elevated service, setuid bit or polkit authorization exception.
 //! The system administrator authorizes each operation through pkexec.
 mod access_rules;
+mod k4_xpad;
 use access_rules::{RULES, Rule, dedicated_vendor, identity, input_rule, nodes};
 use std::{
     collections::BTreeSet,
@@ -69,6 +70,8 @@ fn vendor(device: &Path) -> Option<Rule> {
 fn targets(rule: Rule) -> io::Result<PathBuf> {
     let mut list: Vec<_> = match rule {
         Rule::Gamepad => vec![PathBuf::from("/sys/class/misc/uinput")],
+        Rule::K4Onboard => nodes("hidraw", "hidraw")
+            .filter_map(|(p, dev)| k4_xpad::passive(&dev).then_some(p)).collect(),
         Rule::Vendor(..) => nodes("hidraw", "hidraw")
             .filter_map(|(p, dev)| (vendor(&dev) == Some(rule)).then_some(p)).collect(),
         Rule::Keyboard(..) | Rule::Mouse(..) => nodes("input", "event")
@@ -163,6 +166,14 @@ fn main() -> ExitCode {
             }
         }
         return ExitCode::SUCCESS;
+    }
+    if action == "--bind-k4-xpad" && input.next().is_none() {
+        // SAFETY: geteuid has no arguments or preconditions.
+        if unsafe { libc::geteuid() } != 0 { return ExitCode::from(3); }
+        return match k4_xpad::attach() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => { eprintln!("HallJoy K4 XInput: {e}"); ExitCode::FAILURE }
+        };
     }
     let Ok((action, rules)) = args(std::iter::once(action).chain(input).map(|s| s.into_string().unwrap_or_default()))
         else { return ExitCode::from(2); };

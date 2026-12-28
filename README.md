@@ -92,6 +92,7 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 **ATK:** Hex80, RS6 V2, RS8 Air (wired ANSI)  
 **ATTACK SHARK:** R85 HE, R98 HE, X65 Pro, X82 HE  
 **AULA:** AG75, HERO84 HE, WIN 60 HE MAX, WIN 60 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX, WIN 68 HE  
+**CHERRY XTRFY:** MX 8.2 Pro TMR Wireless (USB)  
 **CORSAIR:** K70 PRO TKL  
 **CritHit:** C-LAVA 81 PRO  
 **Dark Project:** ALU87B Gamma  
@@ -141,6 +142,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **ATWO:** GK7 MX  
 **AULA:** HERO 68 Air, HERO 68 HE, HERO 68 HE PRO, HERO 68 MINI, HERO 99 HE, WIN 60 HE PRO, WIN 68 HE MAX, WIN 68 HE PRO, WIN 68 HE Ultra  
 **Blackstorm:** Renegade HE  
+**Bloody:** MS98 Plus (USB)  
 **BOYI:** H60 Pro  
 **CHERRY XTRFY:** K5 Pro TMR Compact  
 **Chilkey:** Slice75 HE  
@@ -193,7 +195,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **MEETION:** Magic A68, Magic A75  
 **MelGeek:** MADE68 Air  
 **MICROPACK:** K-68M  
-**MonsGeek:** FUN60 Max, FUN60 Pro (2.4 GHz, board 2785), FUN60 Ultra HE (board 2381), FUN75, M1 V5 HE, M3 V5 HE  
+**MonsGeek:** FUN60 Max, FUN60 Pro (2.4 GHz, boards 2463, 2600 and 2785), FUN60 Ultra HE (board 2381), FUN75, M1 V5 HE, M3 V5 HE  
 **MSI:** STRIKE 700 HE  
 **Neo:** Neo65 Sonic HE+  
 **Ninjadog:** Varna Atlas  

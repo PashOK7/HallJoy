@@ -35,6 +35,8 @@ try {
     if (-not $ownsMutex) { throw 'A HallJoy build is already in progress.' }
     $installedBefore = Get-HallJoyImageHash $target
     $stageBefore = Get-HallJoyImageHash $candidate
+    & python -B (Join-Path $root 'tools/language_packs.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Interface language check failed.' }
     & python (Join-Path $root 'tools/check_regression_contracts.py')
     if ($LASTEXITCODE -ne 0) { throw 'Required regression coverage is missing; running HallJoy was not touched.' }
     $dependencyLock = Get-Content -LiteralPath (Join-Path $root 'tools/dependency-lock.json') -Raw | ConvertFrom-Json

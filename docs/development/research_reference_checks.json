@@ -169,7 +169,7 @@
       },
       {
         "path": "docs/development/keyboard_support_notices.json",
-        "sha256": "230ac0dbb72d08d115a648414d774081c599137ff205715a6651fc0ef9e4f6be",
+        "sha256": "9b98103dda50c0a2d37638659058cc6581bcf56ca14899581408908dc7ed18aa",
         "private": false
       },
       {
@@ -1539,17 +1539,17 @@
       },
       {
         "path": "src/HallJoyRust/src/rongyuan.rs",
-        "sha256": "348c5d8c35bd74964818655d092f277af9d131a7b94dfcc7291291125b29a3d0",
+        "sha256": "4d3563bbba25233e72d654ef4c2dfe500126fa0ef43c905dcba9720a81d4440b",
         "private": false
       },
       {
         "path": "src/HallJoyRust/src/rongyuan_receiver.rs",
-        "sha256": "630f6939c778a57c9c3a8d39f42c8bc67ac63e5ef82e07a5a535f142470dc364",
+        "sha256": "1771865371fad796f608174cf407fdff4eee278daefe82be64c31b1f1de2ecde",
         "private": false
       },
       {
         "path": "src/HallJoyRust/src/support_advisory.rs",
-        "sha256": "c7f4219fa26ca6217e081bf786806e5b342d197c8d2e296dedea58ca310bd69f",
+        "sha256": "4dc910889aa082a099df3f81e582bce978c0ef22e73be50df7423bef976b31f7",
         "private": false
       },
       {
@@ -1559,7 +1559,7 @@
       },
       {
         "path": "tools/check_rongyuan_stream_profiles.py",
-        "sha256": "8e65e06201f13d25d15bc8e61459924fd0b5f2b9bb306cf2ec70b330a75505c4",
+        "sha256": "fc2b6652b8d3d431d814dbbe95f9be2c0f2ba417e13d72057648a280bc228b53",
         "private": false
       },
       {

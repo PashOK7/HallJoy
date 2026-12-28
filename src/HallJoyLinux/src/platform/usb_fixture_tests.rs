@@ -285,7 +285,7 @@ fn usb_fixture_analog_input_to_kernel_gamepad_and_unplug() -> io::Result<()> {
     }
     assert_eq!(engine.snapshot()?.frames[0], Frame::default());
     engine.flush_pad_trace();
-    log.update(super::diagnostics::Status::default(), true)?;
+    log.update(super::diagnostics::Status::default(), crate::platform::diagnostics::LogAction::Open)?;
     drop(log);
     let text = fs::read_to_string(folder.join("HallJoy.log"))?;
     assert!(text.contains("bound_key_trace=1 midi_velocity_trace=0"));
@@ -332,7 +332,7 @@ fn usb_fixture_nuphy_gamepad_wrong_interface_zero_positive_and_unplug() -> io::R
         loop {
             let state = engine.snapshot()?;
             let actual = state.depths.map(|frame| frame[4]);
-            if actual == depth && state.notice.as_deref() == warning { return Ok(()); }
+            if actual == depth && state.notice.map(|n| n.key()) == warning { return Ok(()); }
             assert!(Instant::now() < deadline, "wanted {depth:?} {warning:?}, got {actual:?} {:?}", state.notice);
             thread::sleep(Duration::from_millis(25));
         }
@@ -473,7 +473,7 @@ fn usb_fixture_k4_sparse_chord_profile_preflight_and_refused_lease() -> io::Resu
             loop {
                 let snapshot = gamepad.snapshot()?;
                 assert!(snapshot.depths.is_none(), "input during denied access");
-                if snapshot.notice.as_deref() == Some(expected) { break; }
+                if snapshot.notice.map(|n| n.key()) == Some(expected) { break; }
                 assert!(Instant::now() < end, "expected {expected}, got {:?}", snapshot.notice);
                 thread::sleep(Duration::from_millis(10));
             }
@@ -598,7 +598,7 @@ fn usb_fixture_k4_sparse_chord_profile_preflight_and_refused_lease() -> io::Resu
             stage = 2;
             deadline = timeout();
         } else if stage == 2 && attempts == 1 && proofs == 2 && held {
-            assert!(state.notice.as_deref().is_some_and(|s| s.contains("activation failed")));
+            assert_eq!(state.notice, Some(super::RuntimeNotice::Onboard(super::onboard::Failure::Protocol)));
             assert!(state.onboard.unwrap().status.is_none());
             stage = 3;
             deadline = timeout();
@@ -697,4 +697,193 @@ fn usb_fixture_mad68pr_silent_hold_missed_release_and_recovery() -> io::Result<(
     assert_eq!(writes.read(&mut [0;64]).unwrap_err().kind(), io::ErrorKind::WouldBlock);
     fs::File::create_new("/tmp/disconnect")?;
     expect(None)
+}
+
+/// A disposable guest supplies one HJO1 gadget plus an inaccessible HID++
+/// receiver and changes the USB revision when it receives a firmware lease.
+/// Exercise the normal desktop source and its monitor, without root access.
+#[test]
+#[ignore = "requires the isolated dual dummy_hcd HJO1 / xpad guest"]
+fn usb_fixture_onboard_with_inaccessible_receiver() -> io::Result<()> {
+    use super::Device;
+    assert_eq!(std::env::var("HALLJOY_VIRTUAL_USB_TEST").as_deref(), Ok("1"));
+    assert!(Path::new("/run/halljoy-virtual-k4").is_file());
+    let devices = Device::discover(Source::Auto, &mut Default::default())?.0;
+    assert_eq!(devices.len(), 2);
+    for (path, device) in &devices {
+        assert!(path.canonicalize()?.starts_with("/sys/devices/platform"));
+        assert!(path.canonicalize()?.to_string_lossy().contains("/dummy_hcd."));
+        match device {
+            Device::K4(_) => assert_eq!(fs::read_to_string(path.join("serial"))?.trim(), "HJ-TEST-HJO1"),
+            Device::Vendor(d) => assert!(d.optional_logitech() && d.probe_still_denied()),
+            _ => panic!("unexpected USB fixture"),
+        }
+    }
+    let profile = GamepadProfile::from_ini(b"[Main]\nVirtualGamepads=1\nVirtualGamepadsEnabled=1\n\
+        [Input]\nDeadzoneLow=0\nDeadzoneHigh=1000\nCp1X=0\nCp1Y=0\nCp2X=1000\nCp2Y=1000\n\
+        [Pad1_Axes]\nLX_Plus=7\n", None).map_err(io::Error::other)?;
+    let engine = Engine::start(Source::Auto, profile)?;
+    engine.set_onboard(true, true)?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut active = None;
+    let mut returning = false;
+    let mut pressed = false;
+    let mut released = false;
+    let mut previous = None;
+    let live_edit = Path::new("/run/halljoy-virtual-k4-update").is_file();
+    let handoff = Path::new("/run/halljoy-virtual-k4-mouse").is_file();
+    let denied = Path::new("/run/halljoy-virtual-k4-denied").is_file();
+    let mouse_warning = "K4 onboard mode cannot process mouse input.";
+    let mut software = false;
+    let mut edited = false;
+    let mut confirmed_edit = false;
+    let mut inverted_press = false;
+    loop {
+        let s = engine.snapshot()?;
+        let status = s.onboard.and_then(|m| m.status);
+        if let Some(info) = s.onboard {
+            if software { assert_eq!(status, Some(mouse_warning), "spurious native restart"); }
+            if let Some(warning) = info.warning {
+                software = true;
+                assert!(handoff && returning && warning == mouse_warning, "unexpected K4 warning: {warning}");
+            }
+            if !denied { assert!(s.notice.is_none(), "spurious input failure during handoff: {:?}", s.notice); }
+        }
+        if previous != status {
+            eprintln!("K4 fixture: {status:?} {:?}", s.notice);
+            previous = status;
+        }
+        let x = s.frames[0].axes[0];
+        let d = s.depths.as_ref().map(|keys| keys[7]);
+        assert!(Instant::now() < deadline,
+            "K4 timeout: {:?}, {:?}, {x}, {d:?}, {pressed}, {released}, {returning}", s.onboard, s.notice);
+        if denied {
+            assert_ne!(status, Some("K4 HE onboard: active"));
+            if let Some(super::RuntimeNotice::Onboard(reason)) = s.notice {
+                assert_eq!(reason, super::onboard::Failure::Controller);
+                if x > 25000 && d.is_some_and(|v| v > 0.9) { break; }
+            }
+        } else if returning {
+            if s.onboard.is_some() && status == handoff.then_some(mouse_warning) {
+                if live_edit {
+                    if d.is_some_and(|v| v > 0.9) && x == 0 { inverted_press = true; }
+                    if inverted_press && d == Some(0.) && x > 25000 { break; }
+                } else if d.is_some_and(|v| v > 0.9) && x > 25000 {
+                    break;
+                }
+            }
+        } else if status == Some("K4 HE onboard: active") {
+            let since = active.get_or_insert_with(Instant::now);
+            if d.is_some_and(|v| v > 0.9) && x == 17111 { pressed = true; }
+            if live_edit && pressed && !edited {
+                let inverted = GamepadProfile::from_ini(b"[Main]\nVirtualGamepads=1\nVirtualGamepadsEnabled=1\n\
+                    [Input]\nInvert=1\nDeadzoneLow=0\nDeadzoneHigh=1000\nCp1X=0\nCp1Y=0\nCp2X=1000\nCp2Y=1000\n\
+                    [Pad1_Axes]\nLX_Plus=7\n", None).map_err(io::Error::other)?;
+                engine.replace_profile(inverted, false)?;
+                edited = true;
+            }
+            if live_edit && edited && !confirmed_edit {
+                // A zero-filled 7A following COMMIT must not become a release.
+                assert_ne!(x, 0, "unconfirmed mirror published as a neutral report");
+                confirmed_edit = x == 11222;
+            }
+            if pressed && d == Some(0.) && x == 0 { released = true; }
+            // Cross a real inventory monitor tick with the denied receiver still connected.
+            if released && since.elapsed() >= Duration::from_millis(1550) {
+                assert!(!live_edit || confirmed_edit);
+                if handoff {
+                    let mouse = GamepadProfile::from_ini(b"[Main]\nVirtualGamepads=1\nMouseToStickEnabled=1\nMouseToStickTarget=1\n\
+                        [Input]\nInvert=1\nDeadzoneLow=0\nDeadzoneHigh=1000\nCp1X=0\nCp1Y=0\nCp2X=1000\nCp2Y=1000\n\
+                        [Pad1_Axes]\nLX_Plus=7\n", None).map_err(io::Error::other)?;
+                    engine.replace_profile(mouse, false)?;
+                } else {
+                    engine.set_onboard(false, true)?;
+                }
+                returning = true;
+            }
+        } else {
+            assert!(active.is_none(), "native controller dropped during monitoring: {:?}", s.notice);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let log = super::diagnostics::onboard_test_records();
+    eprintln!("{log}");
+    assert_eq!(log.lines().count(), 1);
+    assert!(log.contains("restore_ms=") && log.contains("restored=1"));
+    if denied {
+        assert!(log.contains("result=error stage=open_pad"));
+    } else if handoff {
+        assert!(log.contains("result=handoff stage=profile") && log.contains("commits=1 empty=3 "));
+    } else {
+        assert!(log.contains("result=cancel"));
+    }
+    Ok(())
+}
+
+/// A real, isolated Xorg session owns the mouse. The desktop user may create
+/// a uinput device but has no read access to its mouse event node.
+#[test]
+#[ignore = "requires an isolated non-root Xorg and uinput guest"]
+fn x11_stick_without_evdev_access() -> io::Result<()> {
+    use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode as Rel, uinput::VirtualDevice};
+    use halljoy_mapping::gamepad_profile::ProfileDocument;
+    assert_eq!(std::env::var("HALLJOY_VIRTUAL_USB_TEST").as_deref(), Ok("1"));
+    assert!(Path::new("/run/halljoy-virtual-x11").is_file());
+    let keys: AttributeSet<_> = [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE].into_iter().collect();
+    let axes: AttributeSet<_> = [Rel::REL_X, Rel::REL_Y, Rel::REL_WHEEL].into_iter().collect();
+    let mut device = VirtualDevice::builder()?.name("HallJoy XI2 motion fixture")
+        .with_keys(&keys)?.with_relative_axes(&axes)?.build()?;
+    let node = device.enumerate_dev_nodes_blocking()?.next().expect("mouse event node")?;
+    assert_eq!(fs::File::open(&node).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let mut doc = ProfileDocument::default();
+    doc.set("Main", "ShowMouseBindings", 0);
+    doc.set("Main", "VirtualGamepads", 1);
+    doc.set("Main", "MouseToStickEnabled", 1);
+    doc.set("Main", "MouseToStickTarget", 1);
+    let compile = |doc: &ProfileDocument| GamepadProfile::from_ini(&doc.bundle().unwrap(), None).unwrap();
+    let engine = Engine::start(Source::Auto, compile(&doc))?;
+    let send = |d: &mut VirtualDevice| d.emit(&[
+        InputEvent::new(EventType::RELATIVE.0, Rel::REL_X.0, 60),
+        InputEvent::new(EventType::RELATIVE.0, Rel::REL_Y.0, -30),
+    ]);
+    let wait = |phase: &str, motion: bool, d: &mut VirtualDevice, check: &dyn Fn(&super::Snapshot) -> bool| -> io::Result<()> {
+        let until = Instant::now() + Duration::from_secs(8);
+        loop {
+            if motion { send(d)?; }
+            thread::sleep(Duration::from_millis(6));
+            let s = engine.snapshot()?;
+            if check(&s) { return Ok(()); }
+            assert!(Instant::now() < until, "{phase} source={} denied={} frame={:?} notice={:?}",
+                super::mouse::motion_path(), s.mouse_denied, s.frames[0], s.notice);
+        }
+    };
+    let right = |s: &super::Snapshot| {
+        let [lx, ly, rx, ry] = s.frames[0].axes;
+        lx == 0 && ly == 0 && rx > 0 && ry > 0 && !s.mouse_denied
+    };
+    let center = |s: &super::Snapshot| s.frames[0] == Frame::default();
+    wait("hidden preview", true, &mut device, &right)?;
+    assert_eq!(super::mouse::motion_path(), "xinput2");
+    assert_eq!(fs::File::open(&node).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    wait("idle", false, &mut device, &center)?;
+    doc.set("Main", "MouseStickHold", 1);
+    doc.set("Main", "MouseToStickTarget", 0);
+    engine.replace_profile(compile(&doc), true)?;
+    let left = |s: &super::Snapshot| {
+        let [lx, ly, rx, ry] = s.frames[0].axes;
+        lx > 0 && ly > 0 && rx == 0 && ry == 0
+    };
+    wait("hold left", true, &mut device, &left)?;
+    engine.set_paused(true);
+    wait("paused", true, &mut device, &|s| center(s) && super::mouse::motion_path() == "inactive")?;
+    engine.set_paused(false);
+    wait("resume", false, &mut device, &|s| center(s) && super::mouse::motion_path() == "xinput2")?;
+    wait("fresh motion", true, &mut device, &left)?;
+    drop(device);
+    let until = Instant::now() + Duration::from_secs(6);
+    while !center(&engine.snapshot()?) {
+        assert!(Instant::now() < until, "unplug left an axis held");
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
 }

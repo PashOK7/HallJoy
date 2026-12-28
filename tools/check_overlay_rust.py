@@ -59,7 +59,7 @@ def verify_delivery(address, port, pipe):
               f"median_ms={statistics.median(latencies):.3f} max_ms={max(latencies):.3f}")
 
 
-def verify_stream(address, port, pipe):
+def verify_stream(address, port, pipe, delta=False):
     cookie = bootstrap_session(address, port)
     timings = []
     with socket.create_connection(address, timeout=3) as client:
@@ -70,15 +70,26 @@ def verify_stream(address, port, pipe):
         if headers.get("x-halljoy-stream") != "1":
             raise RuntimeError("The page cannot negotiate continuous delivery")
         url = f"/stream?after={headers['x-halljoy-revision']}&scene={headers['x-halljoy-scene']}"
+        if delta:
+            if headers.get("x-halljoy-delta") != "1":
+                raise RuntimeError("The page cannot negotiate sparse overlay updates")
+            url += "&delta=1"
         client.sendall(request(port, url, "close", cookie=cookie))
         with client.makefile("rb") as stream:
             if b"200 OK" not in stream.readline(2048):
                 raise RuntimeError("The authenticated stream was rejected")
+            negotiated = False
             for _ in range(32):
-                if stream.readline(2048) == b"\r\n":
+                line = stream.readline(2048)
+                if line.strip().lower() == b"x-halljoy-delta: 1":
+                    negotiated = True
+                if line == b"\r\n":
                     break
             else:
                 raise RuntimeError("Missing end of overlay headers")
+
+            if negotiated != delta:
+                raise RuntimeError("Unexpected update format for this client")
 
             def read_packet():
                 size, = struct.unpack("<I", stream.read(4))
@@ -100,12 +111,17 @@ def verify_stream(address, port, pipe):
                 while body == b"\x03" and time.perf_counter() - start < 2:
                     body = read_packet()
                 timings.append((time.perf_counter() - start) * 1000)
-                if (body[0] != 1 or len(body) != 1 + len(keys)*4
-                        or struct.unpack_from("<H", body, 1 + space*4)[0] != (0 if i % 2 else 1000)):
+                expected = 0 if i % 2 else 1000
+                if delta:
+                    if body != struct.pack("<BHHHH", 4, 1, space, expected, expected):
+                        raise RuntimeError("Sparse stream lost or misrouted Space")
+                elif (body[0] != 1 or len(body) != 1 + len(keys)*4
+                      or struct.unpack_from("<H", body, 1 + space*4)[0] != expected):
                     raise RuntimeError("Streaming overlay lost a transition")
     if statistics.median(timings) > 250:
         raise RuntimeError("Overlay streaming depended on an idle timeout")
-    print(f"OVERLAY_STREAM_CHECK=PASS events={len(timings)} "
+    mode = "DELTA" if delta else "STREAM"
+    print(f"OVERLAY_{mode}_CHECK=PASS events={len(timings)} packet_bytes={4+len(body)} "
           f"median_ms={statistics.median(timings):.3f} max_ms={max(timings):.3f}")
 
 
@@ -126,6 +142,7 @@ def main():
             verify_state(address, port)
             verify_delivery(address, port, app.stdin)
             verify_stream(address, port, app.stdin)
+            verify_stream(address, port, app.stdin, delta=True)
             for name in (
                 "check_overlay_http_framing.py",
                 "check_overlay_responsiveness.py",

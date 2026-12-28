@@ -650,10 +650,11 @@ mod tests {
         );
         a.write(&mut d);
         assert_eq!(a, Wheel::read(&d));
-        for i in 0..9 {
+        let count = crate::language::LANGUAGES.len() as u32;
+        for i in 0..count {
             assert_eq!(halljoy_settings_language_v1(7, i), i);
         }
-        assert_eq!(halljoy_settings_language_v1(3, 10), 3);
+        assert_eq!(halljoy_settings_language_v1(3, count), 3);
     }
 }
 

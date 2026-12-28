@@ -50,7 +50,7 @@ fn selection(code: u32, mut fields: HashMap<String, OwnedValue>) -> io::Result<O
     local_path(one).map(Some).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
-pub(crate) fn choose(owner: isize, title: &str, filters: &[(&str, &str)], export: Option<&str>)
+pub(crate) fn choose(owner: isize, title: &str, filters: &[(&str, &str)], export: Option<(&str, &str)>)
     -> io::Result<Option<PathBuf>>
 {
     // Unsupported is the explicit request for manual path entry. Never
@@ -59,7 +59,7 @@ pub(crate) fn choose(owner: isize, title: &str, filters: &[(&str, &str)], export
         .map_err(|_| io::ErrorKind::Unsupported)?
 }
 
-async fn request(owner: isize, title: &str, filters: &[(&str, &str)], export: Option<&str>)
+async fn request(owner: isize, title: &str, filters: &[(&str, &str)], export: Option<(&str, &str)>)
     -> zbus::Result<io::Result<Option<PathBuf>>>
 {
     let conn = Connection::session().await?;
@@ -73,14 +73,19 @@ async fn request(owner: isize, title: &str, filters: &[(&str, &str)], export: Op
         ("handle_token", Value::from("halljoy_picker")),
         ("modal", Value::from(true)),
     ]);
-    if let Some(name) = export {
-        options.insert("current_name", Value::from(format!("{name}.hjprofile")));
+    if let Some((name, ext)) = export {
+        options.insert("current_name", Value::from(format!("{name}.{ext}")));
     }
     // A native Linux executable does not have a required extension. Do
     // not hide it, a Wine .exe or an old profile in a case-sensitive glob.
     if !filters.iter().any(|(_, mask)| *mask == "*.exe") {
         let items: Vec<_> = filters.iter().map(|&(label, mask)| {
-            let glob = if mask == "*.*" { "*" } else { "*.[hH][jJ][pP][rR][oO][fF][iI][lL][eE]" };
+            let glob = match mask {
+                "*.*" => "*",
+                "*.hjprofile" => "*.[hH][jJ][pP][rR][oO][fF][iI][lL][eE]",
+                "*.log" => "*.[lL][oO][gG]",
+                other => other,
+            };
             (label, vec![(0u32, glob)])
         }).collect();
         options.insert("filters", Value::from(items));
@@ -155,8 +160,12 @@ mod tests {
         async fn save_file(&self, parent: String, title: String, mut options: Options,
                            #[zbus(connection)] conn: &Connection) -> OwnedObjectPath {
             assert!(parent.is_empty());
-            assert_eq!(title, "save");
-            assert_eq!(String::try_from(options.remove("current_name").unwrap()).unwrap(), "Ace.hjprofile");
+            let name = match title.as_str() {
+                "save" => "Ace.hjprofile",
+                "log" => "HallJoy.log",
+                _ => panic!("unexpected SaveFile call"),
+            };
+            assert_eq!(String::try_from(options.remove("current_name").unwrap()).unwrap(), name);
             assert!(options.contains_key("filters"));
             respond(conn, 1).await
         }
@@ -170,7 +179,8 @@ mod tests {
             .serve_at(OBJECT, Picker).unwrap().name(DESKTOP).unwrap().build()).unwrap();
         assert_eq!(choose(0xab, "game", &[("program", "*.exe")], None).unwrap(),
                    Some(PathBuf::from("/games/Game A")));
-        assert!(choose(0, "save", &[("profile", "*.hjprofile")], Some("Ace")).unwrap().is_none());
+        assert!(choose(0, "save", &[("profile", "*.hjprofile")], Some(("Ace", "hjprofile"))).unwrap().is_none());
+        assert!(choose(0, "log", &[("log", "*.log")], Some(("HallJoy", "log"))).unwrap().is_none());
         future::block_on(host.release_name(DESKTOP)).unwrap();
         assert_eq!(choose(0, "game", &[], None).unwrap_err().kind(), io::ErrorKind::Unsupported);
     }

@@ -18,6 +18,13 @@ struct Model {
     title: String,
     brand: String,
     variants: Vec<usize>,
+    search: String,
+}
+
+// Normalize once when browsing a brand. Keep meaningful punctuation (e.g. K2+).
+fn search_key(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_' | '‐' | '‑'))
+        .flat_map(char::to_lowercase).collect()
 }
 fn split(item: &Layout) -> (&str, &str) {
     if !matches!(item.brand.as_str(), "Custom" | "Other")
@@ -131,11 +138,14 @@ impl Picker {
                 })
             {
                 row.variants.push(index);
+                row.search.push('\n');
+                row.search.push_str(&search_key(&item.label));
             } else {
                 self.rows.push(Model {
                     brand: item.brand.clone(),
                     title: title.to_owned(),
                     variants: vec![index],
+                    search: search_key(&item.label),
                 });
             }
         }
@@ -145,7 +155,7 @@ impl Picker {
         self.rows.sort_by(|a, b| natural(&a.title, &b.title));
     }
 
-    fn search_field(&mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, opening: bool) {
+    fn search_field(&mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, opening: bool) -> bool {
         // Like PremiumCombo, begin a fresh type search on each open. Do
         // not steal focus on later frames or carry undo into a new query.
         let id = ui.id().with("model-search");
@@ -156,7 +166,9 @@ impl Picker {
         let field = fields::text_field(ui, typing, id, &mut self.search,
             tr("Find a keyboard layout"), 230.);
         if opening { field.request_focus(); }
-        if opening || field.changed() { self.menu = Default::default(); }
+        let reset = opening || field.changed();
+        if reset { self.menu = Default::default(); }
+        reset
     }
 
     pub(super) fn has_variants(&mut self, catalog: &Catalog, index: usize) -> bool {
@@ -265,42 +277,36 @@ impl Picker {
             );
             combo_popup(&face, model_width.max(245.), |ui, h| {
                 open = true;
-                self.search_field(ui, typing, face.clicked());
-                let query = self.search.to_lowercase();
+                let reset = self.search_field(ui, typing, face.clicked());
+                let query = search_key(&self.search);
                 let rows: Vec<_> = self
                     .rows
                     .iter()
                     .enumerate()
-                    .filter(|(_, r)| {
-                        query.is_empty()
-                            || r.title.to_lowercase().contains(&query)
-                            || r.variants
-                                .iter()
-                                .any(|&i| catalog.items[i].label.to_lowercase().contains(&query))
-                    })
+                    .filter(|(_, r)| r.search.contains(&query))
                     .collect();
-                egui::ScrollArea::vertical()
-                    .id_salt(&query)
-                    .max_height(h * 10.)
-                    .show_rows(ui, h, rows.len() + usize::from(editor.is_some()), |ui, visible| {
-                        for index in visible {
-                            let action = if let Some(&(idx, row)) = rows.get(index) {
-                                let prev = active.map(|i| split(&catalog.items[i]).1);
-                                let i = row.variants.iter().copied().find(|&i| {
-                                    Some(i) == active || Some(split(&catalog.items[i]).1) == prev
-                                }).unwrap_or(row.variants[0]);
-                                self.menu.item(ui, h, model == Some(idx), &row.title, &catalog.items[i].name,
-                                    row.variants.len() == 1 && deletable(i))
-                            } else {
-                                self.menu.create(ui, h, typing, &self.browsing)
-                            };
-                            if action.is_some() {
-                                change = action;
-                                ui.close();
-                                break;
-                            }
+                let mut list = egui::ScrollArea::vertical().max_height(h * 10.);
+                if reset { list = list.vertical_scroll_offset(0.); }
+                let count = rows.len() + usize::from(editor.is_some());
+                list.show_rows(ui, h, count, |ui, visible| {
+                    for index in visible {
+                        let action = if let Some(&(idx, row)) = rows.get(index) {
+                            let prev = active.map(|i| split(&catalog.items[i]).1);
+                            let i = row.variants.iter().copied().find(|&i| {
+                                Some(i) == active || Some(split(&catalog.items[i]).1) == prev
+                            }).unwrap_or(row.variants[0]);
+                            self.menu.item(ui, h, model == Some(idx), &row.title, &catalog.items[i].name,
+                                row.variants.len() == 1 && deletable(i))
+                        } else {
+                            self.menu.create(ui, h, typing, &self.browsing)
+                        };
+                        if action.is_some() {
+                            change = action;
+                            ui.close();
+                            break;
                         }
-                    });
+                    }
+                });
             });
             if has_variant && let (Some(i), Some(row)) = (active, model) {
                 let variants = &self.rows[row].variants;
@@ -380,6 +386,11 @@ mod tests {
         assert_eq!(picker.rows.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(),
             ["Q1 HE", "Q1 HE 8K", "Q3 HE", "Q5 HE", "Q12 HE", "Q20 HE", "Q100000000000000000001 HE"]);
         assert_eq!(picker.rows[0].variants, [4, 3]);
+        for q in ["q1he", "Keychron Q1-HE", "q1_he ISO", "Q1‑HE ANSI", " Q1  HE "] {
+            assert!(picker.rows[0].search.contains(&search_key(q)), "{q}");
+        }
+        assert!(!picker.rows[0].search.contains(&search_key("Q1 HE+")));
+        assert!(!picker.rows[0].search.contains(&search_key("ISO Keychron")));
         assert_eq!(picker.brands, ["All", "Keychron", "Other", "Custom"]);
         picker.browse(&catalog, "All".into());
         picker.refresh(&catalog, Some(2));

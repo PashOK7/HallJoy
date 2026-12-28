@@ -18,7 +18,7 @@ use std::{
 mod hid;
 #[path = "diagnostics_tester.rs"]
 mod tester;
-pub(crate) use tester::Tester;
+pub(crate) use tester::{PadChanges, Tester};
 pub(super) use hid::verified_open;
 
 #[path = "diagnostics_midi.rs"]
@@ -209,19 +209,32 @@ struct Registry {
     routes: [Route; GROUPS.len()],
     rs8_scan: Rs8Scan,
     ry_scan: Vec<RyGroup>,
+    ms98_scan: Ms98Scan,
     events: History,
     incident: u64,
 }
 impl Default for Registry {
     fn default() -> Self {
         Self { routes: [Route::default(); GROUPS.len()], sources: Vec::new(),
-               events: History::default(), rs8_scan: Rs8Scan::default(), ry_scan: Vec::new(), incident: 0 }
+               events: History::default(), rs8_scan: Rs8Scan::default(), ry_scan: Vec::new(),
+               ms98_scan: Ms98Scan::default(), incident: 0 }
     }
 }
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 static STATE: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
 fn state() -> std::sync::MutexGuard<'static, Registry> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn onboard_test_records() -> String {
+    let mut records = String::new();
+    assert!(state().events.emit(|bytes| {
+        let line = std::str::from_utf8(bytes).unwrap();
+        if line.contains(" hid.onboard ") { records.push_str(line); }
+        true
+    }));
+    records
 }
 
 pub(super) fn resume_failed(error: io::ErrorKind, delay: Option<Duration>) {
@@ -260,7 +273,7 @@ impl Registry {
         // Compare whole scans, not just the previous row. Several devices
         // sharing VID/PID must not evict each other's milestones every 250 ms.
         let mut scan: Vec<_> = groups
-            .filter(|(id, _, _)| matches!(id, (0x38ee, 1) | (0x3151, 0x502d | 0x5026)))
+            .filter(|(id, _, _)| halljoy_mapping::rongyuan::trace_wired(*id) || *id == (0x3151, 0x5026))
             .take(32)
             .collect();
         scan.sort_unstable();
@@ -327,6 +340,92 @@ pub(super) fn wireless(event:crate::rongyuan::receiver::Progress){
 
 pub(super) fn womier(event:crate::rongyuan::womier::Evidence){
     state().events.push(format!("uptime_ms={} womier.3719 {event:?}\n",START.elapsed().as_millis()).as_bytes());
+}
+
+// Describe only the target MI_01 collection. Suppress repeated scans and
+// log structural milestones at most once per connection, never key data.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Ms98Scan {
+    pub found: bool,
+    pub mi01: usize,
+    pub descriptors: usize,
+    pub unique_inputs: usize,
+    pub ready: usize,
+    pub max_input_bytes: usize,
+}
+
+impl Registry {
+    fn observe_ms98(&mut self, scan: Ms98Scan) {
+        if scan == self.ms98_scan { return; }
+        self.ms98_scan = scan;
+        if !scan.found { return; }
+        let status = match scan {
+            Ms98Scan { mi01: 0, .. } => "missing_mi01",
+            Ms98Scan { descriptors: 0, .. } => "descriptor_unavailable",
+            Ms98Scan { unique_inputs: 0, .. } => "no_unique_input",
+            Ms98Scan { ready: 0, .. } => "need_unnumbered_64_byte_data_input",
+            _ => "candidate",
+        };
+        self.events.push(format!(
+            "uptime_ms={} bloody.ms98 vid=1956 pid=BA49 scan={status} mi01={} parsed={} unique_inputs={} max_input_bytes={} ready={}\n",
+            START.elapsed().as_millis(), scan.mi01, scan.descriptors, scan.unique_inputs,
+            scan.max_input_bytes, scan.ready
+        ).as_bytes());
+    }
+}
+
+pub(super) fn ms98_inventory(scan: Ms98Scan) {
+    state().observe_ms98(scan);
+}
+
+pub(super) fn ms98(fields: std::fmt::Arguments<'_>) {
+    state().events.push(format!("uptime_ms={} bloody.ms98 {fields}\n",
+        START.elapsed().as_millis()).as_bytes());
+}
+
+#[derive(Default)]
+pub(super) struct Ms98Evidence(u8);
+
+impl Ms98Evidence {
+    pub fn packet(&mut self, packet: &[u8], accepted: bool) {
+        let (bit, status) = match (accepted, packet.first()) {
+            (true, _) => (1, "first_valid_travel"),
+            (false, Some(0xa0)) => (2, "invalid_travel_or_unmapped_key"),
+            (false, Some(0xa1 | 0xa2)) => (4, "profile_notification"),
+            (false, _) => (8, "non_travel"),
+        };
+        if self.0 & bit == 0 {
+            self.0 |= bit;
+            ms98(format_args!("input={status} bytes={}", packet.len()));
+        }
+    }
+}
+
+#[test]
+fn ms98_repeated_inventory_is_bounded_and_rearms_after_removal() {
+    let mut registry = Registry::default();
+    let mut scan = Ms98Scan { found: true, ..Default::default() };
+    registry.observe_ms98(scan);
+    scan.mi01 = 1;
+    registry.observe_ms98(scan);
+    scan.descriptors = 1;
+    scan.unique_inputs = 1;
+    scan.max_input_bytes = 16;
+    registry.observe_ms98(scan);
+    scan.max_input_bytes = 64;
+    scan.ready = 1;
+    for _ in 0..1000 { registry.observe_ms98(scan); }
+    registry.observe_ms98(Ms98Scan::default());
+    registry.observe_ms98(scan);
+    let mut lines = String::new();
+    assert!(registry.events.emit(|line| {
+        lines.push_str(std::str::from_utf8(line).unwrap());
+        true
+    }));
+    assert_eq!(lines.lines().count(), 5);
+    assert!(lines.contains("missing_mi01") && lines.contains("descriptor_unavailable"));
+    assert!(lines.contains("need_unnumbered_64_byte_data_input"));
+    assert_eq!(lines.matches("scan=candidate").count(), 2);
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -525,6 +624,19 @@ impl Observation {
             self.active = false;
         }
     }
+    pub(super) fn onboard_result(
+        &self, progress: &super::onboard::Progress, status: u8, total_ms: u64,
+        cancelled: bool, failed: bool, restored: bool,
+    ) {
+        let result = if !restored { "restore_error" } else if cancelled { "cancel" }
+            else if failed { "error" } else { "handoff" };
+        let restore_ms = total_ms.saturating_sub(progress.elapsed_ms);
+        state().events.push(format!(
+            "uptime_ms={} hid.onboard generation={} result={result} stage={} command={:02X} last_control_status={status} commits={} empty={} elapsed_ms={} restore_ms={restore_ms} restored={}\n",
+            START.elapsed().as_millis(), self.generation, progress.stage, progress.command,
+            progress.commits, progress.empty, progress.elapsed_ms, u8::from(restored),
+        ).as_bytes());
+    }
     pub(super) fn finish(&mut self, stopped: bool, err: Option<&io::Error>) {
         let mut r = state();
         if !stopped && err.is_some() {
@@ -608,6 +720,7 @@ fn snapshot(
     writeln!(out,"uptime_ms={time} session.begin version={} schema=2 privacy={scope}",env!("HALLJOY_VERSION")).unwrap();
     midi.append(&mut out,time);
     overlay::append(&mut out, time);
+    tester::append_timing(&mut out, time);
     if let Some(r) = regular {
         r.pads.append(&mut out, time);
         r.hero.append(&mut out, time);
@@ -667,16 +780,25 @@ fn snapshot(
     (out, incident, start)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LogAction { Poll, Open, SaveAs }
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PreparedLog {
+    Open(PathBuf),
+    SaveAs(Vec<u8>),
+}
+
 enum Command {
     Update(Status, bool),
-    Open(Status, Instant),
+    Prepare(Status, Instant, LogAction),
 }
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(12);
 
 struct Reply {
     deadline: Option<Instant>,
-    result: io::Result<Option<PathBuf>>,
+    result: io::Result<Option<PreparedLog>>,
 }
 
 pub(crate) struct Log {
@@ -710,10 +832,12 @@ impl Log {
                 let mut reported_error = false;
                 loop {
                     let mut deadline = None;
+                    let mut export = false;
                     let mut force = false;
                     let mut shutdown = false;
                     match rx.recv_timeout(Duration::from_secs(1)) {
-                        Ok(Command::Open(now, due)) => {
+                        Ok(Command::Prepare(now, due, action)) => {
+                            export = action == LogAction::SaveAs;
                             status = now;
                             deadline = Some(due);
                         }
@@ -739,9 +863,9 @@ impl Log {
                         midi.collect(&evidence.midi);
                         midi_dirty = true;
                     }
-                    let open = deadline.is_some();
-                    let regular = open || force || failed
+                    let background = force || failed
                         || (continuous && (shutdown || last.elapsed() >= Duration::from_secs(1)));
+                    let regular = deadline.is_some() || background;
                     let save = regular || (midi_dirty && (shutdown || last_attempt.elapsed() >= Duration::from_secs(1)));
                     if save || last.elapsed() >= Duration::from_secs(30) {
                         let inv = super::access::inventory();
@@ -760,12 +884,24 @@ impl Log {
                             for previous in &history {
                                 report.extend_from_slice(previous);
                             }
+                            // Export the exact in-memory snapshot, never a later
+                            // reread of HallJoy.log. A cancelled picker or a
+                            // read-only settings directory needs no local file.
+                            if export {
+                                let result = |bytes| Ok(Some(PreparedLog::SaveAs(bytes)));
+                                if !background {
+                                    let _ = reply.send(Reply { deadline, result: result(report) });
+                                    continue;
+                                }
+                                let _ = reply.send(Reply { deadline: deadline.take(), result: result(report.clone()) });
+                            }
+                            let open = deadline.is_some();
                             last_attempt = Instant::now();
                             match profile_files::publish(&path, &report, true) {
                                 Ok(()) => {
                                     midi_dirty = false;
                                     if open || reported_error {
-                                        let result = Ok(open.then(|| path.clone()));
+                                        let result = Ok(open.then(|| PreparedLog::Open(path.clone())));
                                         let _ = reply.send(Reply { deadline, result });
                                     }
                                     reported_error = false;
@@ -798,11 +934,11 @@ impl Log {
         self.pending.is_some()
     }
 
-    pub fn update(&mut self, live: Status, open: bool) -> io::Result<Option<PathBuf>> {
-        self.update_at(live, open, Instant::now())
+    pub fn update(&mut self, live: Status, action: LogAction) -> io::Result<Option<PreparedLog>> {
+        self.update_at(live, action, Instant::now())
     }
 
-    fn update_at(&mut self, live: Status, open: bool, now: Instant) -> io::Result<Option<PathBuf>> {
+    fn update_at(&mut self, live: Status, action: LogAction, now: Instant) -> io::Result<Option<PreparedLog>> {
         let tx = self.tx.as_ref().unwrap();
         if self.pending.is_some_and(|due| now >= due) {
             self.pending = None;
@@ -811,9 +947,9 @@ impl Log {
         }
         // A second click while writing must not open another editor or enqueue
         // another full report. Never wait for the filesystem on the UI thread.
-        if open && self.pending.is_none() {
+        if action != LogAction::Poll && self.pending.is_none() {
             let deadline = now + OPEN_TIMEOUT;
-            tx.try_send(Command::Open(live, deadline))
+            tx.try_send(Command::Prepare(live, deadline, action))
                 .map_err(|_| io::Error::other("Could not open the log. Please try again."))?;
             self.pending = Some(deadline);
         } else if self.last != Some((live, self.enabled))
@@ -830,7 +966,9 @@ impl Log {
                         if deadline != self.pending { continue; }
                         self.pending = None;
                     }
-                    self.write_error = result.as_ref().err().map(|e| e.raw_os_error().unwrap_or_default());
+                    if !matches!(&result, Ok(Some(PreparedLog::SaveAs(_)))) {
+                        self.write_error = result.as_ref().err().map(|e| e.raw_os_error().unwrap_or_default());
+                    }
                     return result;
                 }
                 Err(mpsc::TryRecvError::Empty) => return Ok(None),
@@ -896,25 +1034,50 @@ mod tests {
             tx: Some(tx), replies, write_error: None,
         };
         for _ in 0..15 {
-            assert!(log.update_at(status, true, now).unwrap().is_none());
+            assert!(log.update_at(status, LogAction::Open, now).unwrap().is_none());
         }
-        let Command::Open(_, first) = rx.try_recv().unwrap() else { panic!() };
+        let Command::Prepare(_, first, LogAction::Open) = rx.try_recv().unwrap() else { panic!() };
         assert_eq!(first, now + Duration::from_secs(12));
         assert!(log.opening() && rx.try_recv().is_err());
-        assert_eq!(log.update_at(status, false, first).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(log.update_at(status, LogAction::Poll, first).unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert!(!log.opening());
-        assert!(log.update_at(status, true, first).unwrap().is_none());
-        let Command::Open(_, second) = rx.try_recv().unwrap() else { panic!() };
-        reply.send(Reply { deadline: Some(first), result: Ok(Some("stale".into())) }).unwrap();
+        assert!(log.update_at(status, LogAction::Open, first).unwrap().is_none());
+        let Command::Prepare(_, second, LogAction::Open) = rx.try_recv().unwrap() else { panic!() };
+        reply.send(Reply { deadline: Some(first), result: Ok(Some(PreparedLog::SaveAs(b"stale".to_vec()))) }).unwrap();
         reply.send(Reply { deadline: None, result: Ok(None) }).unwrap();
-        assert!(log.update_at(status, false, first).unwrap().is_none());
+        assert!(log.update_at(status, LogAction::Poll, first).unwrap().is_none());
         assert!(log.opening());
-        reply.send(Reply { deadline: Some(second), result: Ok(Some("new".into())) }).unwrap();
-        assert_eq!(log.update_at(status, false, first).unwrap(), Some("new".into()));
+        reply.send(Reply { deadline: Some(second), result: Ok(Some(PreparedLog::Open("new".into()))) }).unwrap();
+        assert_eq!(log.update_at(status, LogAction::Poll, first).unwrap(), Some(PreparedLog::Open("new".into())));
         assert!(!log.opening());
         drop(reply);
-        assert!(log.update_at(status, true, first).is_err());
+        assert!(log.update_at(status, LogAction::Open, first).is_err());
         assert!(!log.opening());
+    }
+
+    #[test]
+    fn export_captures_current_log_without_publishing_or_clearing_an_io_error() {
+        let root = std::env::temp_dir().join(format!("log-export-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("HallJoy.log");
+        std::fs::create_dir(&path).unwrap(); // not a writable regular log file
+        let mut log = Log::new(&root, false, Arc::default()).unwrap();
+        log.write_error = Some(5);
+        let start = Instant::now();
+        let mut result = log.update(Status::default(), LogAction::SaveAs).unwrap();
+        while result.is_none() && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(5));
+            result = log.update(Status::default(), LogAction::Poll).unwrap();
+        }
+        let Some(PreparedLog::SaveAs(bytes)) = result else { panic!("no log snapshot") };
+        let report = String::from_utf8(bytes).unwrap();
+        assert!(report.contains("complete=1") && report.contains("raw_hid_payload=0"));
+        assert!(!report.contains("/sys/") && !report.contains("/dev/"));
+        assert!(!log.enabled && !log.opening());
+        assert_eq!(log.write_error, Some(5));
+        drop(log);
+        std::fs::remove_dir(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 
     #[test]
@@ -925,14 +1088,14 @@ mod tests {
         drop(Log::new(&root, false, Arc::default()).unwrap());
         assert!(!path.exists());
         let mut log = Log::new(&root, false, Arc::default()).unwrap();
-        let opened = log.update(Status::default(), true).unwrap().or_else(|| {
+        let opened = log.update(Status::default(), LogAction::Open).unwrap().or_else(|| {
             log.replies
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap()
                 .result
                 .unwrap()
         });
-        assert_eq!(opened.as_ref(), Some(&path));
+        assert_eq!(opened, Some(PreparedLog::Open(path.clone())));
         drop(log);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("complete=1"));
@@ -948,21 +1111,21 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let mut log = Log::new(&root, false, Arc::default()).unwrap();
         let start = Instant::now();
-        let mut result = log.update(Status::default(), true);
+        let mut result = log.update(Status::default(), LogAction::Open);
         while result.is_ok() && start.elapsed() < Duration::from_secs(5) {
             thread::sleep(Duration::from_millis(5));
-            result = log.update(Status::default(), false);
+            result = log.update(Status::default(), LogAction::Poll);
         }
         assert!(result.is_err());
         let error = log.write_error.unwrap();
-        assert!(log.update(Status::default(), false).unwrap().is_none());
+        assert!(log.update(Status::default(), LogAction::Poll).unwrap().is_none());
         assert_eq!(log.write_error, Some(error));
         std::fs::remove_dir(&path).unwrap();
         // Continuous logging should recover in the background without opening a file.
         log.enabled = true;
         let start = Instant::now();
         while log.write_error.is_some() && start.elapsed() < Duration::from_secs(5) {
-            assert!(log.update(Status::default(), false).unwrap().is_none());
+            assert!(log.update(Status::default(), LogAction::Poll).unwrap().is_none());
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(log.write_error, None);

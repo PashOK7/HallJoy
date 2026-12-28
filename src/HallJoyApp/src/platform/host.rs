@@ -125,30 +125,55 @@ pub(super) mod input {
     pub(in crate::platform) const COMMAND_HOOK: bool = cfg!(windows);
     pub(in crate::platform) const QUEUED_OUTPUT: bool = cfg!(windows);
 
-    pub(in crate::platform) fn output_error(error: &io::Error) -> String {
+    pub(in crate::platform) fn output_hint(_error: &io::Error) -> Option<&'static str> {
         #[cfg(target_os = "linux")]
-        match error.kind() {
-            io::ErrorKind::PermissionDenied => return super::access::UINPUT_DENIED.to_owned(),
-            io::ErrorKind::NotFound => return super::access::UINPUT_MISSING.to_owned(),
+        match _error.kind() {
+            io::ErrorKind::PermissionDenied => return Some(super::access::UINPUT_DENIED),
+            io::ErrorKind::NotFound => return Some(super::access::UINPUT_MISSING),
             _ => {}
         }
         #[cfg(target_os = "macos")]
-        if error.kind() == io::ErrorKind::PermissionDenied {
-            return "macOS could not create the virtual gamepad. Check the app signature and virtual HID entitlement.".to_owned();
+        if _error.kind() == io::ErrorKind::PermissionDenied {
+            return Some("macOS could not create the virtual gamepad. Check the app signature and virtual HID entitlement.");
         }
-        error.to_string()
+        None
     }
 
-    pub(in crate::platform) fn filter_error() -> String {
+    pub(in crate::platform) fn filter_error() -> &'static str {
         if cfg!(target_os = "macos") {
-            "Block Bound Keys unavailable. Check Accessibility and Input Monitoring in System Settings.".into()
+            "Block Bound Keys unavailable. Check Accessibility and Input Monitoring in System Settings."
         } else if cfg!(target_os = "android") {
-            "Android does not allow background input blocking.".into()
+            "Android does not allow background input blocking."
         } else if cfg!(windows) {
-            "Block Bound Keys is unavailable. Windows could not register the input filter.".into()
+            "Block Bound Keys is unavailable. Windows could not register the input filter."
         } else {
-            "Block Bound Keys unavailable for a device. Check evdev and uinput access.".into()
+            "Block Bound Keys unavailable for a device. Check evdev and uinput access."
         }
+    }
+
+    // egui 0.33 asks for two frames on request_repaint(). A mixer
+    // notification already represents committed data, so it only needs
+    // one. A positive duration selects the single-frame path. egui then
+    // subtracts predicted_dt, making the wake immediate even at high Hz.
+    fn repaint_input(context: &egui::Context) {
+        context.request_repaint_after(Duration::from_nanos(1));
+    }
+
+    #[test]
+    fn input_wakes_once_immediately_and_can_wake_again_mid_frame() {
+        let ctx = egui::Context::default();
+        for _ in 0..4 { let _ = ctx.run(Default::default(), |_| {}); }
+        let (send, wakes) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |info| { send.send(info.delay).unwrap(); });
+        repaint_input(&ctx);
+        repaint_input(&ctx);
+        assert_eq!(wakes.try_iter().collect::<Vec<_>>(), [Duration::ZERO]);
+        let _ = ctx.run(Default::default(), |_| {});
+        assert!(wakes.try_recv().is_err(), "duplicate frame for one input change");
+        let _ = ctx.run(Default::default(), repaint_input);
+        assert_eq!(wakes.try_iter().collect::<Vec<_>>(), [Duration::ZERO]);
+        let _ = ctx.run(Default::default(), |_| {});
+        assert!(wakes.try_recv().is_err());
     }
 
     pub(in crate::platform) fn repaint(
@@ -179,14 +204,14 @@ pub(super) mod input {
                         });
                     }
                     match updates.recv_timeout(Duration::from_secs(2)) {
-                        Ok(()) => context.request_repaint(),
+                        Ok(()) => repaint_input(&context),
                         Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => continue,
                     }
                 }
             }
         }
-        while updates.recv().is_ok() { context.request_repaint(); }
+        while updates.recv().is_ok() { repaint_input(&context); }
     }
 }
 
@@ -236,10 +261,24 @@ pub(super) fn access_notice(_error: &io::Error) -> Option<&'static str> {
 }
 
 #[cfg(feature = "desktop")]
+pub(super) fn mouse_access_hint() -> &'static str {
+    #[cfg(target_os = "linux")]
+    if super::mouse::has_x11_motion() {
+        return "HallJoy can read mouse movement. Mouse buttons and scrolling require read access to the mouse device.";
+    }
+    if cfg!(target_os = "macos") {
+        "Allow HallJoy in System Settings > Privacy & Security > Input Monitoring."
+    } else {
+        "HallJoy needs read access to the mouse input device (/dev/input/event*)."
+    }
+}
+
+#[cfg(feature = "desktop")]
 pub(super) fn describe(out: &mut Vec<u8>, time: u128) -> &'static str {
     use std::io::Write;
     #[cfg(target_os = "linux")]
-    writeln!(out, "uptime_ms={time} output.permissions uinput={}", access::uinput().label()).unwrap();
+    writeln!(out, "uptime_ms={time} output.permissions uinput={} mouse_motion={}",
+        access::uinput().label(), super::mouse::motion_path()).unwrap();
     #[cfg(target_os = "macos")]
     {
         let (listen, post) = access::permissions();
@@ -263,7 +302,16 @@ use super::hid_host::{Candidate, File};
 pub(super) const CAN_VERIFY_XINPUT: bool = cfg!(any(target_os = "linux", windows));
 
 #[cfg(target_os = "linux")]
-pub(super) use super::hid_host::pad_attached;
+pub(super) use super::hid_host::{NativePad, pad_attached};
+#[cfg(not(target_os = "linux"))]
+pub(super) struct NativePad;
+#[cfg(not(target_os = "linux"))]
+impl NativePad {
+    pub(super) fn open(path: &std::path::Path) -> io::Result<Self> {
+        if pad_attached(path) { Ok(Self) } else { Err(io::ErrorKind::NotFound.into()) }
+    }
+    pub(super) fn service(&mut self) -> io::Result<()> { Ok(()) }
+}
 #[cfg(windows)]
 pub(super) fn pad_attached(path: &std::path::Path) -> bool { super::hid_host::xinput(path) }
 #[cfg(any(target_os = "macos", target_os = "android"))]

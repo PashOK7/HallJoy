@@ -1,5 +1,8 @@
 //! Passive A0 travel records and DrunkDeer's A1 profile reset.
 
+#[path = "bloody.rs"]
+pub mod bloody;
+
 const VENDOR: u16 = 0x19f5;
 
 #[cfg(feature = "portable-hid-catalog")]
@@ -15,6 +18,7 @@ enum Format {
     DrunkDeer,
     Winmix106,
     CritHit,
+    Bloody,
     Otiim { abnt2: bool },
 }
 
@@ -26,7 +30,7 @@ impl Format {
             Self::Air75He => 330,
             Self::DrunkDeer => 400,
             Self::Winmix106 => 341,
-            Self::CritHit => 1, // dynamic range, presence only for the legacy scale query
+            Self::CritHit | Self::Bloody => 1, // dynamic range, presence only for the legacy scale query
             Self::Otiim { .. } => 351, // nominal only, each A0 supplies its own stroke
         }
     }
@@ -36,6 +40,9 @@ impl Format {
         let lo = record[3];
         if self == Self::Winmix106 && !matches!(record[1], 0x10 | 0xf0) {
             return 0;
+        }
+        if self == Self::Bloody {
+            return bloody::code(record);
         }
         if self == Self::CritHit {
             // DriverCrithit 1.0.0.5 key translator (file offset 0x278F0).
@@ -75,6 +82,9 @@ impl Format {
     }
 
     fn maps(self, code: u16) -> bool {
+        if self == Self::Bloody {
+            return bloody::maps(code);
+        }
         if self == Self::CritHit {
             return matches!(code, 4..=0x31 | 0x33..=0x45 | 0x4a..=0x4c | 0x4e..=0x52 | 0xe0..=0xe6 | 0x409);
         }
@@ -94,7 +104,7 @@ impl Format {
 pub fn fixed_travel_scale(vid: u16, pid: u16) -> Option<u16> {
     let protocol = format(vid, pid)?;
     match protocol {
-        Format::CritHit | Format::Otiim { .. } | Format::Air75He => None,
+        Format::Bloody | Format::CritHit | Format::Otiim { .. } | Format::Air75He => None,
         Format::NuPhy800 | Format::NuPhy1600 | Format::DrunkDeer | Format::Winmix106 =>
             Some(protocol.full_scale()),
     }
@@ -103,6 +113,7 @@ pub fn fixed_travel_scale(vid: u16, pid: u16) -> Option<u16> {
 fn format(vid: u16, pid: u16) -> Option<Format> {
     match (vid, pid) {
         (VENDOR, 0xfb3a | 0xfb52) => Some(Format::Otiim { abnt2: pid == 0xfb52 }),
+        bloody::USB => Some(Format::Bloody),
         (VENDOR, 0x9054) => Some(Format::CritHit),
         (VENDOR, 0x6120) => Some(Format::Air75He),
         (VENDOR, 0xfee0) => Some(Format::NuPhy1600),
@@ -163,7 +174,7 @@ fn decode(format: Format, report: &[u8], delta: &mut Delta) -> Disposition {
 }
 
 fn decode_raw(format: Format, report: &[u8], delta: &mut RawDelta) -> Disposition {
-    if matches!(format, Format::Otiim { .. })
+    if matches!(format, Format::Bloody | Format::Otiim { .. })
         && !matches!((report.len(), report.first()), (64, Some(0xa0)) | (65, Some(0)))
     {
         return if matches!(report.first(), Some(0xa0 | 0)) {
@@ -206,9 +217,9 @@ fn decode_raw(format: Format, report: &[u8], delta: &mut RawDelta) -> Dispositio
             }
             (position, stroke)
         }
-        Format::CritHit => {
-            // The official UI at 0x2E0CF uses the calibrated field and
-            // stroke minus five. Keep every step before its 40-step display.
+        Format::CritHit | Format::Bloody => {
+            // CritHit 0x2E0CF and Bloody 1.0.1.2 RVA 0x3897F divide calibrated
+            // travel by stroke minus five. Do not quantize to 40 UI steps.
             let Some(stroke) = report.get(14..16) else { return Disposition::Invalid };
             let stroke = u16::from_be_bytes([stroke[0], stroke[1]]);
             if stroke <= 5 || stroke == u16::MAX {
@@ -298,6 +309,7 @@ fn gamepad_warning_requires_alternate_identity_and_missing_travel() {
 pub fn passive_layout(vid: u16, pid: u16) -> Option<&'static str> {
     match format(vid, pid)? {
         _ if (vid, pid) == (0x19f5, 0xfb3e) => Some("DrunkDeer A75 ANSI"),
+        Format::Bloody => Some(bloody::PRESET),
         Format::CritHit => Some("CritHit C-LAVA 81 PRO ANSI"),
         _ => otiim_layout(vid, pid),
     }
@@ -317,6 +329,9 @@ pub fn passive_collection(
     usage: u32,
     report_bytes: usize,
 ) -> bool {
+    if (vid, pid) == bloody::USB {
+        return report_bytes.checked_sub(1).is_some_and(|size| bloody::collection(usage, size));
+    }
     usage == 0x0001_0000
         && format(vid, pid).is_some()
         && if otiim_layout(vid, pid).is_some() {
@@ -337,7 +352,7 @@ pub fn passive_interface(vid:u16,pid:u16,number:Option<u16>)->bool{
 
 #[cfg(feature = "portable-hid-catalog")]
 pub fn passive_shape(vid:u16,pid:u16,revision:u16,usage:u32,report_id:u8,bytes:usize,paired:bool)->bool{
-    if (vid,pid)==(VENDOR,0x9054)&&report_id!=0{return false;}
+    if matches!((vid, pid), (VENDOR, 0x9054) | bloody::USB) && report_id != 0 { return false; }
     if otiim_layout(vid,pid).is_some() && (report_id!=0||!paired){return false;}
     passive_collection(vid,pid,revision,usage,bytes.saturating_add(usize::from(report_id==0)))
 }

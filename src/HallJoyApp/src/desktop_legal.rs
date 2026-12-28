@@ -95,6 +95,7 @@ impl Viewer {
         let width = bounds.x.clamp(100., 780.);
         let height = (bounds.y - if self.pages.len() > 1 { 108. } else { 74. }).clamp(60., 530.);
         let response = egui::Modal::new("halljoy-licenses".into()).show(ctx, |ui| {
+            super::prepare_list_surface(ui, bounds.y);
             self.contents(ui, width, height)
         });
         if response.inner.0 || response.should_close() {
@@ -197,6 +198,23 @@ pub(crate) fn verify() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn embedded_licenses_regain_space_when_the_window_grows() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(true);
+    let mut viewer = Viewer::default();
+    viewer.pages.push(("Test".into(), "Read only\n".repeat(90)));
+    for height in [340., 340., 768.] {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(840., height))),
+            ..Default::default()
+        };
+        let mut viewport = 0.;
+        let _ = ctx.run(raw, |ctx| viewport = viewer.draw(ctx).unwrap().1);
+        assert_eq!(viewport, (height - 36. - 74.).min(530.));
+    }
 }
 
 #[cfg(all(test, windows))]

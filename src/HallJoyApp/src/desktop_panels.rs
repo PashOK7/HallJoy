@@ -38,14 +38,16 @@ impl App {
         fields::text_field(ui, typing, id, target, tr(hint), 230.0);
     }
 
-    pub(super) fn update_support(&mut self, ctx: &egui::Context, open: bool) {
-        use crate::platform::diagnostics::Status;
+    pub(super) fn update_support(&mut self, ctx: &egui::Context, action: LogAction) {
+        use crate::platform::diagnostics::{PreparedLog, Status};
+        let open = action != LogAction::Poll;
         let pads = pad_count(&self.document);
         let requesting = open || self.support.opening();
         if open && !self.support.opening() { self.engine.flush_pad_trace(); }
         let status = Status::from_live(&self.live, pads, self.overlay.running());
-        match self.support.update(status, open) {
-            Ok(Some(path)) => self.result(open_local(ctx, &path, true)),
+        match self.support.update(status, action) {
+            Ok(Some(PreparedLog::Open(path))) => self.result(open_local(ctx, &path, true)),
+            Ok(Some(PreparedLog::SaveAs(bytes))) => self.save_log_as(ctx, bytes),
             Err(e) => self.result(Err(host::log_failure(e, requesting))),
             Ok(None) => {}
         }
@@ -159,36 +161,35 @@ impl App {
         live: &Snapshot,
         dismissible: bool,
         ready: bool,
-    ) -> (bool, bool) {
+    ) -> (bool, LogAction) {
         use halljoy_mapping::support_advisory::{self, Severity};
         use halljoy_mapping::{
-            support_banner_layout::{Kind, Metrics, layout, qr_cells},
+            support_banner_layout::{Kind, Metrics, layout_with_save, qr_cells},
             ui_scene,
         };
 
         const PROMPT: &str = "Want to help add support for your analogue keyboard?";
+        use super::locale::banner_text;
         let translated;
+        let runtime_details;
         let flags = live.advisory;
         let input_notice = live.banner_notice();
         let (title, details, kind, severity) = if let Some(message) = input_notice {
-            let title = match message {
-                crate::platform::waiting::UNSTABLE => "Keyboard communication is unstable",
-            crate::platform::waiting::GAMEPAD => "NuPhy: Virtual Gamepad is on",
-                crate::platform::waiting::DRIVER => "Razer",
-                _ => "HallJoy input or output is unavailable",
-            };
-            (tr(title), tr(message), Kind::LogOnly, Severity::Review)
+            runtime_details = message.details();
+            (message.title(), runtime_details.as_ref(), Kind::LogOnly, Severity::Review)
         } else if let Some(notice) = support_advisory::display_notice(flags, live.depths.is_some()) {
-            translated = tr(notice.title).replace("{0}", tr(notice.model));
+            // Only model names may be absent from the message catalog.
+            translated = banner_text(notice.title).replace("{0}", tr(notice.model));
             let kind = if flags & (support_advisory::KeyboardBusy | support_advisory::INVENTORY_ONLY) != 0 { Kind::LogOnly } else { Kind::Details };
-            (translated.as_str(), tr(notice.details), kind, notice.severity)
+            (translated.as_str(), banner_text(notice.details), kind, notice.severity)
         } else {
-            (tr("No supported analogue keyboard detected"), tr(PROMPT), Kind::Prompt, Severity::Limited)
+            (banner_text("No supported analogue keyboard detected"), banner_text(PROMPT), Kind::Prompt, Severity::Limited)
         };
         let [fill, outline, stripe, title_color, paper, ink] = severity.palette().map(color32);
-        let join = tr("Join Discord");
-        let copy = tr("Copy link");
-        let log = tr("Open log");
+        let join = banner_text("Join Discord");
+        let copy = banner_text("Copy link");
+        let log = banner_text("Open log");
+        let save = banner_text("Save log as...");
         let body_color = Color32::from_gray(235);
         let title_font = egui::FontId::proportional(24.0);
         let body_font = egui::FontId::proportional(16.0);
@@ -212,7 +213,7 @@ impl App {
             };
             painter.layout(text.into(), font.clone(), color, width)
         };
-        let plan = layout(
+        let (plan, save_rect) = layout_with_save(
             &Metrics {
                 width: pixels(width),
                 dpi: pixels(96.0) as u32,
@@ -226,6 +227,7 @@ impl App {
                 mode: 0,
                 prompt: text_width(details),
             },
+            (severity == Severity::Review).then(|| caption_width(painter, save, 16.0)),
             |heading, width| pixels(label(heading, width as f32 / scale).size().y),
         );
         let title_glyphs = label(true, plan.title.width() as f32 / scale);
@@ -242,7 +244,7 @@ impl App {
         let controls = (after_tabs * 0.5).clamp(72., 180.);
         let limit = (after_tabs - controls).max(38.);
         let draw = move |ui: &mut egui::Ui| {
-            let mut open_log = false;
+            let mut log_action = LogAction::Poll;
             let (body, _) =
                 ui.allocate_exact_size(Vec2::new(width, plan.height as f32 / scale), Sense::hover());
             let place = |rect: ui_scene::Rect| {
@@ -270,7 +272,12 @@ impl App {
                     painter.rect_filled(place(cell), 0.0, ink);
                 }
             }
-            for (bounds, caption) in [(plan.join, join), (plan.copy, copy), (plan.log, log)] {
+            for (bounds, caption, action) in [
+                (plan.join, join, LogAction::Poll),
+                (plan.copy, copy, LogAction::Poll),
+                (plan.log, log, LogAction::Open),
+                (save_rect, save, LogAction::SaveAs),
+            ] {
                 if bounds.width() <= 0 {
                     continue;
                 }
@@ -289,8 +296,8 @@ impl App {
                 );
                 paint_caption(&painter, rect, caption, 16.0, body_color, CENTER_CAPTION);
                 if response.clicked() {
-                    if caption == log {
-                        open_log = true;
+                    if action != LogAction::Poll {
+                        log_action = action;
                     } else if caption == join {
                         links::invite(ui.ctx());
                     } else {
@@ -299,7 +306,7 @@ impl App {
                 }
             }
             if plan.close.width() <= 0 || !ready || !dismissible {
-                return (false, open_log);
+                return (false, log_action);
             }
             let close = place(plan.close);
             let hit = ui.interact(close, ui.id().with("dismiss-support"), Sense::click());
@@ -308,7 +315,7 @@ impl App {
                 let d = Vec2::new(5., sign * 5.);
                 painter.line_segment([close.center()-d, close.center()+d], Stroke::new(1.6, body_color));
             }
-            (hit.on_hover_text(tr("Close")).clicked(), open_log)
+            (hit.on_hover_text(tr("Close")).clicked(), log_action)
         };
         if plan.height as f32 / scale <= limit {
             draw(ui)
@@ -881,7 +888,7 @@ impl App {
                 self.result(saved);
             }
             if onboard && let Some(message) = info.warning {
-                widgets::ink_label(ui, tr(message), Color32::from_rgb(255, 188, 76));
+                widgets::ink_label(ui, locale::banner_text(message), Color32::from_rgb(255, 188, 76));
                 if !self.live.paused && self.live.notice.is_none() && pad_count(&doc) > 0 {
                     widgets::ink_label(ui, tr("HallJoy is using software gamepad mode."), widgets::MUTED);
                 }
@@ -1088,16 +1095,13 @@ impl App {
         use halljoy_mapping::{tester_view::halljoy_tester_layout_v1, ui_scene};
 
         let count = pad_count(&self.document);
-        let mut details = self
-            .live
-            .notice
-            .as_deref()
-            .map(tr)
-            .unwrap_or(if self.live.depths.is_some() {
-                tr("Analog keyboard: connected and visible to HallJoy.")
-            } else {
-                tr("No supported analogue keyboard detected")
-            }).to_owned();
+        let mut details = if let Some(notice) = self.live.notice {
+            notice.details().into_owned()
+        } else if self.live.depths.is_some() {
+            tr("Analog keyboard: connected and visible to HallJoy.").to_owned()
+        } else {
+            tr("No supported analogue keyboard detected").to_owned()
+        };
         if self.live.paused { details = tr("Paused").to_owned(); }
         else {
             if self.live.link_warning {
@@ -1106,7 +1110,7 @@ impl App {
             }
             if let Some(status) = self.live.onboard.and_then(|info| info.status) {
                 details.push('\n');
-                details.push_str(tr(status));
+                details.push_str(locale::banner_text(status));
             }
             if let Some(layout) = self.live.layout {
                 details.push_str("  ·  ");
@@ -1210,6 +1214,7 @@ impl App {
                 }
             }
         }
+        self.tester.scene_ready();
     }
 
     pub(super) fn global(&mut self, ui: &mut egui::Ui) {
@@ -1409,7 +1414,7 @@ impl App {
                 let result = self.set_logging(enabled);
                 self.result(result);
             }
-            if ui.halljoy_button(tr("Open log")).clicked() { self.update_support(ui.ctx(), true); }
+            if ui.halljoy_button(tr("Open log")).clicked() { self.update_support(ui.ctx(), LogAction::Open); }
         });
         if let Some(code) = self.support.write_error {
             let label = host::log_error(code);

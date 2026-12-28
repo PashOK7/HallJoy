@@ -12,17 +12,21 @@ const number = '18446744073709551614';
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function fixture(html, query='') {
   let now=0, frame;
-  const calls=[], draws=[], timers=[];
+  const calls=[], draws=[], timers=[], reports=[];
   const clears=[];
   const ctx={setTransform(){}, beginPath(){},rect(){},clip(){},clearRect(...r){clears.push(r);}, save(){}, translate(){}, scale(){}, restore(){}};
   const sandbox={
     document:{getElementById:()=>({getContext:()=>ctx, style:{}})},
     window:{devicePixelRatio:1}, innerWidth:1280, innerHeight:720,
     location:{search:query}, URLSearchParams, ReadableStream, AbortController, performance:{now:()=>now},
-    addEventListener(){}, requestAnimationFrame(fn){frame=fn;},
+    addEventListener(){}, requestAnimationFrame(fn){
+      assert(!frame,'multiple callbacks queued for the same refresh');
+      frame=fn;
+    },
     setTimeout(fn,delay){const t={fn,at:now+delay};timers.push(t);return t;},
     clearTimeout(id){const i=timers.indexOf(id);if(i>=0)timers.splice(i,1);},
     fetch(url,{signal}={}){
+      if(url.startsWith('/client_perf?')){reports.push(url);return Promise.resolve({ok:true});}
       return new Promise((resolve,reject)=>{
         const request={url,resolve,at:now,signal};
         calls.push(request);
@@ -44,10 +48,11 @@ function fixture(html, query='') {
     }
   }
   async function send({revision='0',scene=number,label='Space',raw=0,out=0,compact=false,
-                       rawMode=false,ms=3,status=200,broken=false,smooth=false,n=1,taps=false,tap,active=true,stream=false}={}){
+                       rawMode=false,ms=3,status=200,broken=false,smooth=false,n=1,taps=false,tap,active=true,stream=false,delta=false}={}){
     assert.equal(calls.length,1, 'one HTTP request must already be waiting');
     const headers={'X-HallJoy-Scene':scene,'X-HallJoy-Revision':revision,
       'Content-Type':compact?'application/octet-stream':'application/json'};
+    if(delta)headers['X-HallJoy-Delta']='1';
     if(stream)headers['X-HallJoy-Stream']='1';
     if(taps)headers['X-HallJoy-Taps']='1';
     headers['X-HallJoy-Active']=active?'1':'0';
@@ -62,7 +67,8 @@ function fixture(html, query='') {
       arrayBuffer:async()=>data.buffer});
     await flush();
   }
-  return {time, frame(t){time(t);frame(t);},calls,draws,send,clears};
+  return {time, frame(t){time(t);const fn=frame;frame=undefined;fn?.(t);},
+    pending:()=>!!frame,calls,draws,send,clears,reports};
 }
 
 async function edge(html,hz,old){
@@ -96,6 +102,7 @@ async function edge(html,hz,old){
     assert.equal(f.calls.length,1);
     f.frame(4*step);
     assert.equal(f.draws.length,3,'no repaint when settled');
+    assert(!f.pending(),'settled long-poll client sleeps between events');
     await f.send({scene:'3',revision:'3',label:'New',raw:750,out:250,rawMode:true});
     f.frame(5*step);
     assert.deepEqual(f.draws.at(-1),{at:5*step,value:0.75,label:'New'});
@@ -114,15 +121,15 @@ async function checkStream(){
     }
     return bytes;
   };
-  async function open(smooth=false){
+  async function open(smooth=false,n=1){
     const f=fixture(page);
-    await f.send({stream:true,taps:true,revision:number,smooth});
+    await f.send({stream:true,taps:true,revision:number,smooth,delta:n>1,n});
     f.frame(0);
-    assert.equal(f.calls[0].url,'/stream?after='+number+'&scene='+number);
+    assert.equal(f.calls[0].url,'/stream?after='+number+'&scene='+number+(n>1?'&delta=1':''));
     let stream;
     const body=new ReadableStream({start(controller){stream=controller;}});
     f.calls[0].signal.addEventListener('abort',()=>stream.error(new Error('aborted')));
-    f.calls.shift().resolve({ok:true,headers:{get:k=>k==='X-HallJoy-Stream'?'1':'application/octet-stream'},body});
+    f.calls.shift().resolve({ok:true,headers:{get:k=>k==='Content-Type'?'application/octet-stream':'1'},body});
     await flush();
     return {f,stream};
   }
@@ -169,7 +176,7 @@ async function checkStream(){
     await flush();
     f.frame(30);
     f.frame(5010);
-    const metrics=new URL(f.calls[0].url,'http://localhost').searchParams;
+    const metrics=new URL(f.reports[0],'http://localhost').searchParams;
     assert.equal(metrics.get('paint_peak_us'),'1000');
     assert.equal(metrics.get('first_peak_us'),'20000');
     assert.equal(metrics.get('coalesced'),'1');
@@ -193,6 +200,111 @@ async function checkStream(){
     await f.send({stream:true,taps:true,revision:'2',out:900,raw:1000});
     f.frame(5602);
     assert.equal(f.draws.at(-1).value,.9,'successful handover preserves a hold');
+  }
+  {
+    const {f,stream}=await open(true);
+    f.frame(8);
+    assert(!f.pending(),'a quiet stream has no animation loop');
+    for(let i=1;i<=5;i++){
+      f.time(1000*i);
+      stream.enqueue(packet(3));await flush();
+      assert(!f.pending(),'heartbeat must not wake the renderer');
+    }
+    assert.equal(f.reports.length,1,'last active interval still reported at rest');
+    assert.equal(new URL(f.reports[0],'http://localhost').searchParams.get('frame_gap_us'),'0');
+    stream.enqueue(packet(1,1000,1000));await flush();
+    assert(f.pending());
+    f.frame(5008);
+    const expected=1-Math.pow(.15*.82,8/16.6667);
+    assert(Math.abs(f.draws.at(-1).value-expected)<1e-6,'use one measured refresh after idle');
+    for(let i=1;i<=14;i++)f.frame(5008+8*i);
+    assert(!f.pending(),'smoothing terminates and sleeps');
+    assert.equal(f.draws.at(-1).value,1);
+    stream.enqueue(packet(1));await flush();
+    f.frame(5300);
+    assert(f.draws.at(-1).value<.5,'release starts on the next frame');
+  }
+  {
+    const {f,stream}=await open();
+    f.time(4);
+    stream.enqueue(packet(2));
+    await flush();
+    await f.send({stream:true,taps:true,revision:'2'});
+    let next;
+    const body=new ReadableStream({start(controller){next=controller;}});
+    f.calls.shift().resolve({ok:true,headers:{get:k=>k==='Content-Type'?'application/octet-stream':'1'},body});
+    await flush();
+    next.enqueue(packet(1,0,0,[0,700,400]));
+    await flush();
+    f.frame(16);
+    assert.equal(f.draws.at(-1).value,.4,'tap arriving before a same-layout refresh survives');
+    f.frame(32);
+    assert.equal(f.draws.at(-1).value,0);
+    f.time(34);
+    next.enqueue(packet(1,0,0,[0,950,900]));await flush();
+    f.time(130);
+    next.enqueue(packet(1,0,0,[0,300,250]));await flush();
+    f.frame(133);
+    assert.equal(f.draws.at(-1).value,.25,'expired peak cannot mask a new lighter tap');
+    f.frame(150);
+    assert.equal(f.draws.at(-1).value,0);
+  }
+  function delta(changes,taps=[]){
+    const len=3+6*(changes.length+taps.length);
+    const bytes=Buffer.alloc(4+len);
+    bytes.writeUInt32LE(len);bytes[4]=4;
+    bytes.writeUInt16LE(changes.length,5);
+    [...changes,...taps].forEach((row,i)=>row.forEach((v,j)=>bytes.writeUInt16LE(v,7+i*6+j*2)));
+    return bytes;
+  }
+  {
+    const {f,stream}=await open(false,8);
+    const values=()=>Array.from({length:8},(_,i)=>f.draws.findLast(x=>x.label===(i?String(i):'Space'))?.value);
+    const first=delta([[0,500,450],[5,1000,900]]);
+    f.time(1);
+    // Nonzero byte offset, split count, complete and split records, then a
+    // heartbeat, two deltas and an inter-frame tap in one read.
+    for(const byte of first)stream.enqueue(Uint8Array.of(byte));
+    await flush();f.frame(4);
+    assert.deepEqual(values(),[.45,0,0,0,0,.9,0,0]);
+    const batch=Buffer.concat([packet(3),delta([[1,800,600]]),delta([[1,0,0],[5,950,850]],[[6,550,480]])]);
+    f.time(5);
+    stream.enqueue(Buffer.concat([Buffer.alloc(13),batch]).subarray(13));await flush();
+    f.frame(8);
+    assert.deepEqual(values(),[.45,.6,0,0,0,.85,.48,0]);
+    f.frame(12);
+    assert.deepEqual(values(),[.45,0,0,0,0,.85,0,0]);
+    const absolute=Buffer.alloc(5+8*4);
+    absolute.writeUInt32LE(33);
+    absolute[4]=1;
+    absolute.writeUInt16LE(410,5+7*4);
+    absolute.writeUInt16LE(330,7+7*4);
+    stream.enqueue(absolute);await flush();
+    f.frame(16);
+    assert.deepEqual(values(),[0,0,0,0,0,0,0,.33]);
+    stream.enqueue(delta([],[[2,500,420]]));await flush();
+    f.frame(20);
+    assert.deepEqual(values(),[0,0,.42,0,0,0,0,.33]);
+    absolute.fill(0,4);
+    stream.enqueue(absolute);await flush();f.frame(24);
+    assert.deepEqual(values(),Array(8).fill(0));
+    stream.enqueue(delta([[0,70,50]]));await flush();
+    assert.equal(f.calls[0].url,'/state','inactive streams must resume with an absolute state');
+    f.time(5010);
+    const metrics=new URL(f.reports[0],'http://localhost').searchParams;
+    assert.equal(metrics.get('delta_packets'),'4');
+    assert.equal(metrics.get('state_packets'),'2');
+    assert.equal(metrics.get('stream_errors'),'1');
+    assert.equal(metrics.get('batch_peak'),'2');
+  }
+  for(const broken of [
+    delta([[1,800,500],[1,600,500]]),delta([[0,1001,500]]),delta([[0,800,700]],[[9,100,30]]),
+    delta([[8,80,40]]), Buffer.from([3,0,0,0,4,3,0]),Buffer.from([1,0,0,0,4]),
+  ]){
+    const {f,stream}=await open(false,8);
+    stream.enqueue(broken);await flush();f.frame(10);
+    assert.equal(f.calls[0].url,'/state','invalid delta requires a fresh snapshot');
+    assert.equal(f.draws.length,8,'invalid frame never partially applies');
   }
   for(const invalid of [null,Buffer.from([0,0,0,0]),Buffer.from([255,255,255,255]),
                          Buffer.from([1,0,0,0,9]),packet(1,0,0,[1,500,500])]){
@@ -318,6 +430,43 @@ async function checkStream(){
   await brief.send({taps:true,compact:true,active:false});
   brief.frame(78);
   assert.equal(brief.draws.at(-1).value,0,'no tap after source loss');
+  // Probe real atlas packing, rebasing and per-scene ownership with a
+  // numeric image factory. The idle blits must not need either factory.
+  const images=[];
+  function makeCard(){
+    const pixels=new Map();
+    let position;
+    return {pixels,getContext:()=>({save(){},restore(){},setTransform(){},
+      beginPath(){},clip(){},rect(x,y){position=x+':'+y;},
+      drawImage(img){pixels.set(position,img.id);}})};
+  }
+  const sandbox={document:{createElement:makeCard,getElementById:()=>({getContext:()=>( {
+    save(){},restore(){},setTransform(){},
+    drawImage(img,x,y){images.push(img.pixels?img.pixels.get(x+':'+y):img.id);}
+  })})},location:{search:''},URLSearchParams,performance:{now:()=>0},addEventListener(){},assert};
+  vm.runInNewContext(page.split('<script>')[1].split('resize();poll(performance.now());')[0]+`
+    let builds=0;
+    getSprite=()=>({id:++builds,width:136,height:136});
+    getLabelSprite=()=>({id:++builds,width:60,height:60});
+    const paint=k=>drawKey(k,k.depth,{}, {}, {}, {});
+    const k={x:1,y:2,w:40,depth:0};
+    prepareScene({keys:[k]}, {}, {});
+    assert(k._stamp&&k._stamp.card===k._text.card);
+    paint(k);paint(k);k.depth=.5;paint(k);k.depth=0;paint(k);
+    const next={x:1,y:2,w:40,depth:0};
+    prepareScene({keys:[next]}, {}, {});
+    paint(next);
+    assert.notEqual(k._stamp.card,next._stamp.card);
+    const cache=new PixelCache(3,10);
+    cache.put(1,{width:2,height:2});
+    cache.put(2,{width:2,height:2});
+    assert(cache.get(1));
+    cache.put(3,{width:2,height:2});
+    assert(!cache.get(2));
+    cache.put(4,{width:11,height:1});
+    assert(!cache.get(4));assert.equal(cache.pixels,8);
+    cache.clear();assert.equal(cache.pixels,0);`,sandbox);
+  assert.deepEqual(images,[1,2,1,2,3,4,1,2,5,6]);
   const many=fixture(page);
   await many.send({n:100});
   many.frame(5);

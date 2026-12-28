@@ -133,6 +133,7 @@ pub(super) struct LayoutEdit {
     redo: Vec<Draft>,
     checkpoint: Option<Draft>,
     undo_field: Option<egui::Id>,
+    conflicts: crate::layouts::checks::Conflicts,
     view: Option<Camera>,
     grid: Option<([usize; 2], View, images::Image)>,
     guides: Vec<Guide>,
@@ -188,6 +189,7 @@ impl LayoutEdit {
             redo: vec![],
             checkpoint: None,
             undo_field: None,
+            conflicts: Default::default(),
             view: None,
             grid: None,
             guides: vec![],
@@ -217,14 +219,14 @@ impl LayoutEdit {
     fn native_question(&mut self, ctx: &egui::Context) -> Option<LayoutAnswer> {
         let owner = ctx.data(|d| d.get_temp::<isize>(egui::Id::new("editor-owner"))).unwrap_or(0);
         if self.question.is_none() && owner != 0 && !self.use_inline {
-            let question = if self.confirming { format!("{} «{}»?", tr("Replace"), self.name.trim()) }
-                else { tr("Save changes to this layout?").to_owned() };
+            let question = if self.confirming { format!("{} «{}»?", locale::native("Replace"), self.name.trim()) }
+                else { locale::native("Save changes to this layout?").to_owned() };
             let detail = if self.confirming { String::new() } else {
-                format!("{}\n{}", self.name, tr("This layout is shared by HallJoy and Input Overlay."))
+                format!("{}\n{}", self.name, locale::native("This layout is shared by HallJoy and Input Overlay."))
             };
             let save = if self.confirming { "Replace" } else { "Save changes" };
             self.question = prompts::layout(ctx, owner, self.confirming,
-                ["HallJoy", &question, &detail, tr(save), tr("Discard changes"), tr("Cancel")]).ok();
+                ["HallJoy", &question, &detail, locale::native(save), locale::native("Discard changes"), locale::native("Cancel")]).ok();
             self.use_inline = self.question.is_none();
         }
         let answer = self.question.as_ref()?.poll()?;
@@ -654,10 +656,22 @@ impl LayoutEdit {
             texture.view().paint(p,v.area,Color32::WHITE);
         }
     }
+    fn next_overlap(&mut self) {
+        let Some(i) = self.conflicts.next(self.draft.selected) else { return };
+        self.select(Some(i));
+        if let Some(view) = &mut self.view {
+            let bounds = view.rect(&self.draft.keys[i]);
+            if !view.area.contains_rect(bounds) {
+                view.origin += view.area.center() - bounds.center();
+            }
+        }
+    }
+
     fn canvas(&mut self, ui: &mut Ui, size: Vec2, depths: Option<&[f32]>) {
         let (outer, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let area = Rect::from_min_max(outer.min + Vec2::splat(32.), outer.max);
         if area.width() < 8. || area.height() < 8. {
+            self.conflicts.update(&self.draft.keys, self.initial_name == crate::layouts::checks::HERO_NAME);
             return;
         }
         let mut v = self
@@ -668,6 +682,7 @@ impl LayoutEdit {
             v.area = area;
         }
         self.input(ui, &response, &mut v);
+        self.conflicts.update(&self.draft.keys, self.initial_name == crate::layouts::checks::HERO_NAME);
         self.view = Some(v);
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(outer));
         p.rect_filled(outer, 0., PANEL);
@@ -726,6 +741,8 @@ impl LayoutEdit {
             };
             let line = if selected {
                 Stroke::new(2. * px, Color32::from_gray(245))
+            } else if self.conflicts.contains(i) {
+                Stroke::new(2. * px, Color32::from_rgb(255, 185, 65))
             } else {
                 Stroke::new(px, Color32::from_gray(74))
             };
@@ -826,7 +843,17 @@ impl LayoutEdit {
         let mut start = false;
         let now = ui.input(|i| i.time);
         let width = ui.available_width();
-        label(ui, tr("Key properties"));
+        if self.conflicts.pairs == 0 {
+            label(ui, tr("Key properties"));
+        } else {
+            // Keep the header height stable while a numeric field is being dragged.
+            let title = tr("Overlapping pairs: {0}").replace("{0}", &self.conflicts.pairs.to_string());
+            let bounds = widgets::row(ui, 20.);
+            if widgets::button(ui, bounds, "next_overlap", &title, true) {
+                self.next_overlap();
+                ui.ctx().request_repaint();
+            }
+        }
         let overflow = self.draft.overflow();
         if overflow {
             widgets::ink_label(ui, tr("Automatic spacing exceeds the editable range.\nReduce spacing before dragging keys."),
@@ -1459,6 +1486,28 @@ mod tests {
         app.prepare_logoff(&ctx).unwrap();
         assert!(app.edit.is_none());
         assert_eq!(std::fs::read_dir(path).unwrap().count(), count);
+    }
+
+    #[test]
+    fn overlap_navigation_pans_without_editing_the_layout() {
+        let mut catalog = layout();
+        let other = catalog.items[0].keys[0].clone();
+        catalog.items[0].keys.push(other);
+        let mut edit = LayoutEdit::new(0, &catalog, false);
+        edit.view = Some(Camera {
+            origin: pos(-700., -400.),
+            scale: 1.,
+            area: Rect::from_min_size(pos(0., 0.), Vec2::new(300., 200.)),
+        });
+        edit.conflicts.update(&edit.draft.keys, false);
+        for i in [0, 1, 0] {
+            edit.next_overlap();
+            assert_eq!(edit.draft.selected, Some(i));
+            let view = edit.view.unwrap();
+            assert!(view.area.contains_rect(view.rect(&edit.draft.keys[i])));
+            assert!(!edit.dirty(&catalog));
+            assert!(edit.undo.is_empty());
+        }
     }
 
     #[test]

@@ -260,6 +260,16 @@ impl Session {
         cache: &mut Committed,
         wire: &[u8],
     ) -> Option<()> {
+        self.update_committed(io, cache, wire).map(|_| ())
+    }
+    /// True only after a validated COMMIT. A cache hit services the
+    /// heartbeat but does not invalidate the firmware's last XInput report.
+    pub fn update_committed(
+        &mut self,
+        io: &mut impl Channel,
+        cache: &mut Committed,
+        wire: &[u8],
+    ) -> Option<bool> {
         if !self.active || wire.len() > self.size as usize {
             return None;
         }
@@ -269,9 +279,9 @@ impl Session {
             && cache.size as usize == wire.len()
             && cache.wire[..wire.len()] == *wire
         {
-            return self.keep_alive(io);
+            return self.keep_alive(io).map(|_| false);
         }
-        self.upload(io, cache, wire, crc)
+        self.upload(io, cache, wire, crc).map(|_| true)
     }
     fn upload(
         &mut self,

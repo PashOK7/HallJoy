@@ -76,6 +76,7 @@ The ordinary dry run omits `--publish`.
 
 ## Published releases
 
+- [1.7.2](RELEASE_NOTES_v1.7.2.md)
 - [1.7.1](RELEASE_NOTES_v1.7.1.md)
 - [1.7.0](RELEASE_NOTES_v1.7.0.md)
 - [1.6.19.1](RELEASE_NOTES_v1.6.19.1.md)

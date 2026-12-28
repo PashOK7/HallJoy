@@ -17,6 +17,7 @@ pub(super) struct DesktopState {
     pub(super) preview: Option<Arc<digital_preview::Preview>>,
     overlay: std::sync::Weak<OverlayUpdates>,
     trace: Option<diagnostics::PadTrace>,
+    pub(super) tester_changes: Option<diagnostics::PadChanges>,
     pending_table: Option<Arc<str>>,
     pub(super) automatic: bool,
     pub(super) assignments: BTreeMap<PathBuf, Assignments>,
@@ -39,7 +40,7 @@ pub(super) struct DesktopState {
     pub(super) spark: BTreeMap<PathBuf, Arc<AtomicU16>>,
     pub(super) layouts: BTreeMap<PathBuf, &'static str>,
     pub(super) frames: [Frame; 4],
-    pub(super) input_notice: Option<String>,
+    pub(super) input_notice: Option<InputNotice>,
     pub(super) link_warning: bool,
     pub(super) lifecycle: lifecycle::Lifecycle,
     pub(super) failure: Option<String>,
@@ -76,7 +77,7 @@ impl DesktopState {
 
     pub(super) fn wake_overlay_at(&self, acquired: Option<Instant>) {
         if let Some(active) = self.overlay.upgrade() {
-            let depths = if PAUSE.load(Relaxed) || STOP.load(Relaxed) { None } else { self.depths };
+            let depths = if PAUSE.load(Relaxed) || STOP.load(Relaxed) { None } else { self.depths.as_ref() };
             active.publish_at(depths, acquired);
         }
     }
@@ -176,6 +177,7 @@ impl DesktopState {
             commands: Arc::default(),
             preview: None,
             trace: None,
+            tester_changes: None,
             pending_table: None,
             midi: None,
             pending: None,
@@ -218,6 +220,60 @@ impl DesktopState {
     }
 }
 
+pub(super) const INPUT_FAILED: &str =
+    "HallJoy could not read input from the keyboard. Check the connection and try again.";
+
+/// No native strings cross this boundary. Only reviewed message keys and
+/// numerical arguments travel to the banner and Gamepad Tester.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RuntimeNotice {
+    Engine,
+    Onboard(onboard::Failure),
+    Hint(&'static str),
+    Output { slot: Option<u8>, code: Option<i32> },
+}
+impl RuntimeNotice {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Engine => "Engine state unavailable",
+            Self::Onboard(onboard::Failure::Protocol) =>
+                "HallJoy could not confirm K4 HE onboard mode. Check the USB connection and try again.",
+            Self::Onboard(onboard::Failure::Controller) =>
+                "HallJoy could not access the K4 HE gamepad. Check the gamepad driver and device permissions.",
+            Self::Hint(key) => key,
+            Self::Output { slot: Some(_), .. } => "Gamepad {0} is unavailable. Check the driver and device permissions.",
+            Self::Output { slot: None, .. } => "The virtual gamepad is unavailable. Check the driver and device permissions.",
+        }
+    }
+
+    fn output(error: &io::Error) -> Self {
+        if let Some(key) = input_host::output_hint(error) { return Self::Hint(key); }
+        if let Some(open) = error.get_ref().and_then(|inner| inner.downcast_ref::<PadOpen>()) {
+            return Self::Output { slot: Some(open.slot), code: open.source.raw_os_error() };
+        }
+        Self::Output { slot: None, code: error.raw_os_error() }
+    }
+}
+
+#[derive(Debug)]
+struct PadOpen {
+    slot: u8,
+    backend: &'static str,
+    source: io::Error,
+}
+impl std::fmt::Display for PadOpen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Gamepad {} unavailable ({}): {}", self.slot, self.backend, self.source)
+    }
+}
+impl std::error::Error for PadOpen {}
+
+impl Snapshot {
+    pub(crate) fn mouse_access_hint(&self) -> Option<&'static str> {
+        self.mouse_denied.then(host::mouse_access_hint)
+    }
+}
+
 pub struct Snapshot {
     pub(crate) digital_preview: [u64; 4],
     pub(crate) native_preview: bool,
@@ -238,12 +294,20 @@ pub struct Snapshot {
     pub frames: [Frame; 4],
     pub paused: bool,
     pub(crate) phase: Phase,
-    pub notice: Option<String>,
+    pub(crate) notice: Option<RuntimeNotice>,
     pub link_warning: bool,
     pub stopping: bool,
 }
 
 impl Mixer {
+    fn input_hint(&self, notice: Option<&InputNotice>) -> Option<&'static str> {
+        // A registered input owns its port before the first depth report.
+        // On a K4 handoff the previous proof is invalid and the new one can
+        // still be in flight. Only the optional, unproved receiver yields
+        // to that owner. A required device error always has priority.
+        notice?.active(self.onboard.reserved || self.onboard.firmware.is_some() || !self.inputs.is_empty())
+    }
+
     pub(super) fn active_assignments(&self) -> Option<&Assignments> {
         let state = self.desktop.as_ref()?;
         if !state.automatic || state.assignments.is_empty() { return None; }
@@ -351,8 +415,9 @@ pub(super) fn service_profiles(
             let device = match opened.take().unwrap() {
                 Ok(device) => device,
                 Err(error) => {
-                    m.output_error = Some(io::Error::new(error.kind(),
-                        format!("Gamepad {} unavailable ({}): {error}", index + 1, super::PAD_BACKEND)));
+                    m.output_error = Some(io::Error::new(error.kind(), PadOpen {
+                        slot: (index + 1) as u8, backend: super::PAD_BACKEND, source: error,
+                    }));
                     state.retry_output = Instant::now() + Duration::from_secs(2);
                     state.refresh_filters();
                     return Ok(false);
@@ -813,7 +878,11 @@ impl Engine {
         }.map_err(|_| io::Error::other("keyboard mixer worker failed"))?;
         let (mut snapshot, readout) = {
             let mixer = &mut *guard;
-            if let Some(tester) = tester { tester.capture(mixer); }
+            if let Some(tester) = tester.filter(|_| visible) {
+                tester.capture(mixer);
+            } else {
+                mixer.desktop.as_mut().unwrap().tester_changes = None;
+            }
             let state = mixer.desktop.as_mut().unwrap();
             state.wake_pending = !visible;
             // Publish a final change from a device that goes quiet after release.
@@ -826,11 +895,13 @@ impl Engine {
                 let (meter, readout) = session.readout();
                 (meter, Some(readout))
             }).unwrap_or_default();
+            // Use one decision for both the banner and the access-setup action.
+            let input_notice = mixer.input_hint(state.input_notice.as_ref());
             (Snapshot {
                 digital_preview: state.preview.as_ref().map_or([0; 4], |p| p.snapshot(visible)),
                 native_preview: state.preview.is_some(),
                 #[cfg(any(windows, target_os = "linux"))]
-                setup_needed: host::setup_needed(mixer.output_error.as_ref(), state.input_notice.as_deref()),
+                setup_needed: host::setup_needed(mixer.output_error.as_ref(), input_notice),
                 onboard: mixer.onboard.indicator(),
                 onboard_requested: mixer.onboard.requested,
                 midi: (meter, 0),
@@ -856,14 +927,13 @@ impl Engine {
                 phase,
                 link_warning: state.link_warning && state.failure.is_none()
                     && mixer.onboard.failed.is_none() && mixer.output_error.is_none()
-                    && !matches!(state.input_notice.as_deref(), Some(super::waiting::GAMEPAD | super::waiting::DRIVER)),
-                notice: state
-                    .failure
-                    .clone()
-                    .or_else(|| mixer.onboard.failed.clone())
-                    .or_else(|| mixer.output_error.as_ref().map(input_host::output_error))
-                    .or_else(|| state.input_notice.clone())
-                    .or_else(|| (state.filter_error || state.mouse_filter_error).then(input_host::filter_error)),
+                    && !matches!(input_notice, Some(super::waiting::GAMEPAD | super::waiting::DRIVER)),
+                notice: state.failure.as_ref().map(|_| RuntimeNotice::Engine)
+                    .or_else(|| mixer.onboard.failed.map(RuntimeNotice::Onboard))
+                    .or_else(|| mixer.output_error.as_ref().map(RuntimeNotice::output))
+                    .or_else(|| input_notice.map(RuntimeNotice::Hint))
+                    .or_else(|| (state.filter_error || state.mouse_filter_error)
+                        .then(|| RuntimeNotice::Hint(input_host::filter_error()))),
                 stopping: STOP.load(Relaxed),
             }, readout)
         };
@@ -879,6 +949,30 @@ impl Engine {
 mod tests {
     use super::*;
     use halljoy_mapping::{KEY_COUNT, gamepad_profile::ProfileDocument};
+
+    #[test]
+    fn notices_pass_only_catalog_keys_and_numeric_arguments_to_the_ui() {
+        use halljoy_mapping::language::{catalog_text, LANGUAGES};
+        let native = io::Error::other("unknown OS text and /private/path");
+        let opaque = RuntimeNotice::output(&native);
+        assert!(matches!(opaque, RuntimeNotice::Output { slot: None, code: None }));
+        let open = io::Error::other(PadOpen {
+            slot: 2, backend: "fixture", source: io::Error::from_raw_os_error(87),
+        });
+        let pad = RuntimeNotice::output(&open);
+        assert_eq!(pad, RuntimeNotice::Output { slot: Some(2), code: Some(87) });
+        let denied = RuntimeNotice::output(&io::ErrorKind::PermissionDenied.into());
+        let missing = RuntimeNotice::output(&io::ErrorKind::NotFound.into());
+        for notice in [opaque, pad, denied, missing, RuntimeNotice::Engine,
+            RuntimeNotice::Onboard(onboard::Failure::Protocol),
+            RuntimeNotice::Onboard(onboard::Failure::Controller),
+            RuntimeNotice::Hint(input_host::filter_error()), RuntimeNotice::Hint(INPUT_FAILED)] {
+            for index in 0..LANGUAGES.len() {
+                let key = notice.key();
+                assert!(catalog_text(index, key).is_some(), "{index} {key}");
+            }
+        }
+    }
 
     // Run in a child because the engine lifecycle flags belong to the
     // process. The Windows test pad is the isolated IPC fixture, never HID.
@@ -1305,6 +1399,24 @@ Start={hid}").as_bytes(), None
             output_error: None,
             desktop: Some(DesktopState::new()),
         }))
+    }
+
+    #[test]
+    fn returning_keyboard_preempts_optional_receiver_before_the_first_sample() {
+        let output = service_fixture();
+        let mut m = output.lock().unwrap();
+        let optional = InputNotice { message: INPUT_FAILED, optional_denied: true };
+        let required = InputNotice { optional_denied: false, ..optional };
+        assert_eq!(m.input_hint(Some(&optional)), Some(INPUT_FAILED));
+        m.onboard.reserved = true;
+        assert_eq!(m.input_hint(Some(&optional)), None);
+        m.onboard.reserved = false;
+        m.inputs.insert(PathBuf::from("wired"), None);
+        assert!(m.onboard.firmware.is_none());
+        assert_eq!(m.input_hint(Some(&optional)), None);
+        assert_eq!(m.input_hint(Some(&required)), Some(INPUT_FAILED));
+        m.inputs.clear();
+        assert_eq!(m.input_hint(Some(&optional)), Some(INPUT_FAILED));
     }
 
     // Optional short CPU sample. Use --release --ignored --nocapture. No HID,

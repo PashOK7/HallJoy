@@ -329,10 +329,12 @@ pub fn metrics(query: &[u8]) -> Option<[u64; METRICS.len()]> {
 
 // Keep the C ABI at ten counters. The browser may send extra bounded
 // timings without changing the layout of the reference application's buffer.
-const EXTRA: [&[u8]; 13] = [
+const EXTRA: [&[u8]; 20] = [
     b"render_peak_us", b"paint_samples", b"paint_wait_us", b"paint_peak_us",
     b"late_paints", b"errors", b"taps", b"draws", b"full", b"late_renders",
     b"first_wait_us", b"first_peak_us", b"coalesced",
+    b"delta_packets", b"state_packets", b"stream_errors", b"stream_timeouts",
+    b"frame_gap_us", b"long_gaps", b"batch_peak",
 ];
 pub const CLIENT_METRICS: usize = METRICS.len() + EXTRA.len();
 
@@ -401,8 +403,12 @@ mod tests {
         );
         assert!(metrics(b"frames=1&frames=1").is_none());
         assert_eq!(client_metrics(b"frames=3&paint_samples=2").unwrap()[11], 2);
-        assert_eq!(&client_metrics(b"frames=1&first_wait_us=42&first_peak_us=24&coalesced=2").unwrap()[20..], &[42, 24, 2]);
-        assert_eq!(&client_metrics(b"frames=1").unwrap()[20..], &[0; 3]);
+        assert_eq!(&client_metrics(b"frames=1&first_wait_us=42&first_peak_us=24&coalesced=2").unwrap()[20..23], &[42, 24, 2]);
+        assert_eq!(&client_metrics(b"frames=1").unwrap()[20..], &[0; CLIENT_METRICS - 20]);
+        let extended = b"frames=1&delta_packets=42&state_packets=3&stream_errors=2&stream_timeouts=1&frame_gap_us=50000&long_gaps=5&batch_peak=12";
+        assert_eq!(&client_metrics(extended).unwrap()[23..], &[42, 3, 2, 1, 50000, 5, 12]);
+        assert_eq!(metrics(extended), metrics(b"frames=1"));
+        assert!(client_metrics(b"frames=1&batch_peak=2&batch_peak=3").is_none());
         assert!(client_metrics(b"frames=1&errors=2&errors=3").is_none());
         assert!(client_metrics(b"frames=1&draws=1000000001").is_none());
         assert!(metrics(b"frames=1&render_us=1000000001").is_none());

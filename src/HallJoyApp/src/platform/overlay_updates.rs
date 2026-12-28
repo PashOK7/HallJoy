@@ -14,6 +14,10 @@ pub(crate) const OVERLAY_WINDOW: usize = 64;
 const SCENE: u64 = 1 << 48;
 const INDEX: u64 = SCENE - 1;
 const BUSY: u64 = u64::MAX;
+const BLOCK: usize = 64;
+const BLOCKS: usize = KEY_COUNT.div_ceil(BLOCK);
+const _: () = assert!(BLOCKS > 0 && BLOCKS <= 64);
+const ALL_BLOCKS: u64 = u64::MAX >> (64 - BLOCKS);
 const TIMEOUT: Duration = Duration::from_secs(1);
 const _: () = assert!(OVERLAY_WINDOW.is_power_of_two() && CLIENT_LIMIT <= 32);
 
@@ -22,6 +26,7 @@ struct Report {
     time: AtomicU64,
     sensor: AtomicU64,
     available: AtomicBool,
+    blocks: AtomicU64,
     values: [AtomicU32; KEY_COUNT],
 }
 
@@ -32,6 +37,7 @@ impl Report {
             time: 0.into(),
             sensor: 0.into(),
             available: false.into(),
+            blocks: 0.into(),
             values: [const { AtomicU32::new(0) }; KEY_COUNT],
         }
     }
@@ -45,7 +51,26 @@ impl Report {
         self.sensor.store(sensor, Relaxed);
         self.available.store(value.is_some(), Relaxed);
         if let Some(depths) = value {
-            for (dst, src) in self.values.iter().zip(depths) { dst.store(src.to_bits(), Relaxed); }
+            // Most keyboards change only one or two groups of HID slots.
+            // Read the complete input, but avoid rewriting the entire 4.5 KiB
+            // of atomics on every keystroke. A clear bit means positive zero
+            // even if the previous occupant of the slot left nonzero words.
+            let mut blocks = 0u64;
+            // Cheap sufficient check for dense frames. Other dense cases
+            // produce the same all-ones mask via the regular block scan.
+            if depths.chunks(BLOCK).all(|part| part[0].to_bits() != 0) {
+                blocks = ALL_BLOCKS;
+                for (dst, src) in self.values.iter().zip(depths) { dst.store(src.to_bits(), Relaxed); }
+            } else {
+                for (i, chunk) in depths.chunks(BLOCK).enumerate() {
+                    if chunk.iter().fold(0u32, |bits, v| bits | v.to_bits()) == 0 { continue; }
+                    blocks |= 1 << i;
+                    for (dst, src) in self.values[i * BLOCK..].iter().zip(chunk) {
+                        dst.store(src.to_bits(), Relaxed);
+                    }
+                }
+            }
+            self.blocks.store(blocks, Relaxed);
         }
         self.number.store(revision & INDEX, Release);
     }
@@ -56,7 +81,20 @@ impl Report {
         let time = Duration::from_nanos(self.time.load(Relaxed));
         let sensor = self.sensor.load(Relaxed);
         let sample = self.available.load(Relaxed).then(|| {
-            std::array::from_fn(|i| f32::from_bits(self.values[i].load(Relaxed)))
+            let mut blocks = self.blocks.load(Relaxed);
+            if blocks == ALL_BLOCKS {
+                return std::array::from_fn(|i| f32::from_bits(self.values[i].load(Relaxed)));
+            }
+            let mut depths = [0.; KEY_COUNT];
+            while blocks != 0 {
+                let from = blocks.trailing_zeros() as usize * BLOCK;
+                blocks &= blocks - 1;
+                let end = (from + BLOCK).min(KEY_COUNT);
+                for (dst, src) in depths[from..end].iter_mut().zip(&self.values[from..end]) {
+                    *dst = f32::from_bits(src.load(Relaxed));
+                }
+            }
+            depths
         });
         fence(Acquire);
         (self.number.load(Relaxed) == tag).then_some((sample, time, sensor))
@@ -107,16 +145,16 @@ impl OverlayUpdates {
     // Only the mixer writes the low bits. advance() never changes them.
     #[cfg(test)]
     pub(crate) fn publish(&self, sample: Option<Depths>) {
-        self.publish_at(sample, None);
+        self.publish_at(sample.as_ref(), None);
     }
 
-    pub(crate) fn publish_at(&self, sample: Option<Depths>, acquired: Option<Instant>) {
+    pub(crate) fn publish_at(&self, sample: Option<&Depths>, acquired: Option<Instant>) {
         // Scene updates and reset have no sensor timestamp. Keep tap expiry
         // based on publication even when the producer had to wait for the mixer.
         let sensor = acquired.and_then(|t| t.checked_duration_since(self.start))
             .map_or(0, |d| d.as_nanos() as u64 + 1);
         let next = self.revision.load(Relaxed).wrapping_add(1);
-        self.report(next).store(next, self.start.elapsed(), sensor, sample.as_ref());
+        self.report(next).store(next, self.start.elapsed(), sensor, sample);
         self.signal(1);
     }
 
@@ -150,13 +188,36 @@ impl OverlayUpdates {
         }
     }
 
+    // A stream may start after newer samples have arrived. Only the exact
+    // old report can seed its delta encoder. Otherwise send a full baseline.
+    pub(crate) fn baseline(&self, revision: u64) -> Option<Depths> {
+        self.report(revision).load(revision)?.0
+    }
+
     #[cfg(test)]
     pub(crate) fn current(&self) -> u64 { self.revision.load(Acquire) }
 
     pub(crate) fn receive(&self, after: Option<u64>, stopped: &AtomicBool,
-        mut missed: Option<&mut Vec<Depths>>) -> (u64, Option<Depths>, Option<(Instant, Option<Instant>)>) {
+        missed: Option<&mut Vec<Depths>>) -> (u64, Option<Depths>, Option<(Instant, Option<Instant>)>) {
+        self.receive_paced(after, stopped, missed, None)
+    }
+
+    pub(crate) fn receive_paced(&self, after: Option<u64>, stopped: &AtomicBool,
+        mut missed: Option<&mut Vec<Depths>>, due: Option<Instant>,
+    ) -> (u64, Option<Depths>, Option<(Instant, Option<Instant>)>) {
         if let Some(frames) = &mut missed { frames.clear(); }
-        if let Some(n) = after { self.wait_after(n, stopped); }
+        if let Some(n) = after {
+            self.wait_after(n, stopped);
+            // No timer wake after an isolated change. Only pace a real burst,
+            // then sample the newest revision and collect intervening taps.
+            if let Some(deadline) = due && !stopped.load(Relaxed)
+                && self.revision.load(Acquire) & !INDEX == n & !INDEX
+            {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left > Duration::from_millis(10) { std::thread::park_timeout(left); }
+                else if !left.is_zero() { std::thread::sleep(left); }
+            }
+        }
         let (revision, sample, time, sensor) = loop {
             let revision = self.revision.load(Acquire);
             if let Some((sample, time, sensor)) = self.report(revision).load(revision) {
@@ -202,7 +263,7 @@ mod tests {
         let q = OverlayUpdates::default();
         let stop = AtomicBool::new(false);
         let at = Instant::now();
-        q.publish_at(Some([0.; KEY_COUNT]), Some(at));
+        q.publish_at(Some(&[0.; KEY_COUNT]), Some(at));
         let (rev, _, timing) = q.receive(Some(0), &stop, None);
         let (sent, input) = timing.unwrap();
         assert_eq!(input, Some(at));
@@ -240,6 +301,33 @@ mod tests {
         let (_, latest, _) = old.receive(Some(0), &stopped, Some(&mut history));
         assert!(history.is_empty());
         assert_eq!(latest.unwrap(), idle);
+    }
+
+    #[test]
+    fn block_mask_preserves_every_slot_and_releases_old_contents() {
+        let q = OverlayUpdates::default();
+        q.attach(Some([1.; KEY_COUNT]));
+        let mut frame = [0.; KEY_COUNT];
+        for i in 0..KEY_COUNT {
+            frame.fill(0.);
+            // Cover the last partial group and nonzero bit patterns that
+            // would be lost by a floating-point zero test or a threshold.
+            frame[i] = match i % 4 {
+                0 => -0.,
+                1 => f32::from_bits(1),
+                2 => f32::from_bits(0x7fc0_0001),
+                _ => 0.875,
+            };
+            q.publish_at(Some(&frame), None);
+            let revision = q.current();
+            let copy = q.baseline(revision).unwrap();
+            assert!(copy.iter().zip(frame).all(|(a,b)| a.to_bits() == b.to_bits()));
+            assert!(q.baseline(revision.wrapping_sub(OVERLAY_WINDOW as u64)).is_none());
+        }
+        q.publish(None);
+        assert!(q.baseline(q.current()).is_none());
+        q.publish(Some([0.; KEY_COUNT]));
+        assert!(q.baseline(q.current()).unwrap().iter().all(|v| v.to_bits() == 0));
     }
 
     #[test]

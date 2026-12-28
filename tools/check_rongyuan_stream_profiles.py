@@ -246,11 +246,47 @@ profiles.append(dict(ronin, matrix=matrix, evidence=ronin_file))
 
 from urx_core75he_profiles import checked_urx_core75he
 profiles.extend(checked_urx_core75he())
+
+# CHERRY uses the same USB product for two physical matrices.
+# Digests were derived from the two MagCrate v321 board definitions,
+# masking absent slots (10/75 on ANSI, 80 on ISO) and mapping Fn to 0x409.
+# Compare the actual 128 native slots, not the C++ reference catalog.
+def checked_mx82():
+    import ast
+
+    native = (ROOT / 'src/HallJoyRust/src/rongyuan.rs').read_text(encoding='utf8')
+    assert 'MX82_USB: (u16, u16) = (0x046a, 0x012d)' in native
+    assert 'matches!(id, (2494 | 3098, 0x046a, 0x012d))' in native
+    assert 'board == 2494 { &CHERRY_ANSI } else { &CHERRY_DE }' in native
+    factory = native.split('const fn mx82(iso: bool)', 1)[1].split('static CHERRY_ANSI', 1)[0]
+    assert 'board: if iso { 3098 } else { 2494 }' in factory and 'range_um: 3000' in factory
+    assert 'layout: Some(if iso { MX82_ISO } else { MX82_ANSI })' in factory
+    source = factory.split('let columns = ', 1)[1].split(';', 1)[0]
+    for board, label, expected in (
+        (2494, 'ANSI', '085f9ac07d1a16f95a5dcbf62c2d99e09c97ce0043d445d76d008583afe52790'),
+        (3098, 'ISO-DE', '3ceff8be5bd0480119421e96757e1e367c1343d72ff321db9004f73945dcf548'),
+    ):
+        assert f'"CHERRY MX 8.2 Pro TMR Wireless {label}"' in native
+        columns = ast.literal_eval(re.sub(
+            r'if iso [{] ([0-9]+) [}] else [{] ([0-9]+) [}]',
+            lambda m: m[1 if board == 3098 else 2], source))
+        assert len(columns) == 17 and all(len(column) == 6 for column in columns)
+        keys = [key for column in columns for key in column] + [0] * 26
+        packed = b''.join(key.to_bytes(2, 'little') for key in keys)
+        assert hashlib.sha256(packed).hexdigest() == expected, board
+        yield dict(board=board, brand='CHERRY XTRFY', model='MX 8.2 Pro TMR Wireless',
+                   vid=0x046a, pid=0x012d, evidence='cherry-mx82-rust')
+
+
+profiles.extend(checked_mx82())
 seen = set()
 for m in profiles:
     key = (m['board'], m['vid'], m['pid'])
     assert key not in seen
     seen.add(key)
+    if m.get('evidence') == 'cherry-mx82-rust':
+        assert key in ((2494, 0x046a, 0x012d), (3098, 0x046a, 0x012d))
+        continue
     if m.get('evidence') == 'akko-5075-v5-tmr-rust':
         assert key == (3800, 0x38ee, 1)
         native = (ROOT/'src/HallJoyRust/src/rongyuan.rs').read_text(encoding='utf8')
@@ -330,6 +366,11 @@ catalog = json.loads((ROOT/'docs/development/keyboard_support_notices.json').rea
 group = next(g for g in catalog['groups'] if g['id']=='RongYuanStream')
 confirmed=group.get('confirmed_devices',[])
 retained_trials=group.get('retained_trial_devices',[])
+# Native presets use VID, PID and the board number instead of a legacy product hash.
+mx82_ids = {(m['board'], m['vid'], m['pid']) for m in profiles
+            if m.get('evidence') == 'cherry-mx82-rust'}
+assert {(m['board'], m.get('vid'), m['pid']) for m in confirmed
+        if (m['brand'], m['model']) == ('CHERRY XTRFY', 'MX 8.2 Pro TMR Wireless')} == mx82_ids
 # A confirmed device may name an approved alias tuple: the yellow notice compares the
 # USB PID the keyboard actually reports, which is the alias PID for such a revision.
 aliases={(a['board'],a['vid'],a['pid']):a
@@ -361,6 +402,9 @@ for device in confirmed + retained_trials:
         pid=0x5030
     matches=[m for m in profiles if m['board']==board and m['pid']==pid and (vid is None or m['vid']==vid)]
     assert len(matches)==1 and (matches[0]['brand'],matches[0]['model'])==(device['brand'],device['model'])
+    if (board, vid, pid) in mx82_ids:
+        assert device in confirmed and int(device['token'], 16) == (vid << 48 | pid << 32 | board)
+        continue
     spec=json.loads((ROOT/'tools/layout_catalog.json').read_bytes())['brands'][device['brand']]
     layout=next((m for m in spec['models'] if matches[0]['product'] in m['products']),None)
     if layout is None:

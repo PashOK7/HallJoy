@@ -1,6 +1,6 @@
 //! Desktop integration. Profile ownership stays with Store. The abstract
 //! socket carries no data: a same-user connection just requests activation.
-use super::{App, tr};
+use super::{App, locale};
 use super::egui::{self, ViewportCommand as Cmd};
 use halljoy_mapping::tray::{Action, State};
 #[cfg_attr(target_os = "linux", path = "../../HallJoyLinux/src/tray.rs")]
@@ -86,7 +86,7 @@ fn labels(paused: bool, overlay: bool) -> [String; 4] {
         },
         "Exit",
     ]
-    .map(|s| tr(s).to_owned())
+    .map(|s| locale::native(s).to_owned())
 }
 
 // The wakeup listener sleeps in poll until a local peer connects or the
@@ -186,7 +186,7 @@ impl Shell {
     pub(super) fn profile_notice(&self, text: &str) -> bool {
         let Some(service) = &self.service else { return false; };
         #[cfg(not(target_os = "macos"))]
-        if service.menu.as_ref().is_some_and(|tray| tray.notice(text)) { return true; }
+        if service.menu.as_ref().is_some_and(|tray| tray.notice(&locale::plain(text))) { return true; }
         service.dispatch.send(Event::Toast(text.to_owned()));
         true
     }
@@ -249,7 +249,7 @@ impl App {
         let menu = native_tray::Tray::attach(dispatch.clone(), initial, icon);
         #[cfg(not(target_os = "macos"))]
         if let Some(menu) = &menu {
-            menu.status(last.1, last.3, if last.1 { tr("HallJoy - Paused") } else { "HallJoy" });
+            menu.status(last.1, last.3, if last.1 { locale::native("HallJoy - Paused") } else { "HallJoy" });
         } else {
             dispatch.send(Event::Online(false));
         }
@@ -262,6 +262,9 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         if let Ok(handle) = window.window_handle() {
+            // Let the window manager style this window's native decorations
+            // to match the canvas. Never change the installed desktop theme.
+            context.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
             self.shell.owner = match handle.as_raw() {
                 RawWindowHandle::Xlib(w) => w.window as isize,
                 RawWindowHandle::Xcb(w) => w.window.get() as isize,
@@ -374,7 +377,7 @@ impl App {
             if let Some(menu) = &service.menu {
                 menu.update(labels(now.1, now.2));
                 #[cfg(not(target_os = "macos"))]
-                menu.status(now.1, now.3, if now.1 { tr("HallJoy - Paused") } else { "HallJoy" });
+                menu.status(now.1, now.3, if now.1 { locale::native("HallJoy - Paused") } else { "HallJoy" });
             }
         }
     }

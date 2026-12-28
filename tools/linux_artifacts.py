@@ -42,7 +42,7 @@ def source_paths(root=ROOT):
         for path in crate.iterdir():
             if path.name in ("src", "catalog", "fonts"):
                 paths.extend(p.relative_to(root).as_posix() for p in path.rglob("*")
-                             if p.is_file() and p.suffix in (".rs", ".expr", ".html", ".ttf", ".png", ".ico"))
+                             if p.is_file() and p.suffix in (".rs", ".json", ".expr", ".html", ".ttf", ".png", ".ico"))
             elif path.name in ("Cargo.lock", "Cargo.toml", "VERSION", "build.rs", "build_notices.rs"):
                 paths.append(path.relative_to(root).as_posix())
     return sorted(paths)

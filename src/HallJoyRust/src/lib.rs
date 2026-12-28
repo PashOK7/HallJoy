@@ -101,6 +101,8 @@ pub mod overlay_state;
 pub mod page_controls;
 pub mod page_scroll;
 pub mod language;
+#[cfg(feature = "portable-hid-catalog")]
+pub mod script_shaping;
 pub mod profile_strip;
 #[cfg(any(windows, test, feature = "portable-hid-catalog"))]
 pub mod gamepad_profile;

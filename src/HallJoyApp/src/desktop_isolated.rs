@@ -372,7 +372,7 @@ pub(crate) fn verify_overlay(port: u16) -> io::Result<()> {
         match pipe.read(&mut command) {
             Ok(1) if matches!(command[0], b'0' | b'1') => {
                 depths[44] = if command[0] == b'1' { 1. } else { 0. };
-                changes.publish_at(Some(depths), None);
+                changes.publish_at(Some(&depths), None);
             }
             result => break result,
         }

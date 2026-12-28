@@ -387,7 +387,7 @@ impl App {
         }
         combo_popup(button, min_width, |ui, row_height| {
             let actions = if commands { 2 + i32::from(editing) } else { 1 };
-            let room = (ui.ctx().content_rect().height() - 20. - row_height * actions as f32)
+            let room = (ui.available_height() - 20. - row_height * actions as f32)
                 .clamp(row_height, row_height * 12.);
             egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
                 for name in &self.names {
@@ -732,7 +732,9 @@ impl App {
                 };
             }
             let response = egui::Modal::new(egui::Id::new("running-apps")).show(ui.ctx(), |ui| {
-                ui.set_max_width((ui.ctx().content_rect().width() - 52.).clamp(150., 480.));
+                let screen = ui.ctx().content_rect();
+                ui.set_max_width((screen.width() - 52.).clamp(150., 480.));
+                prepare_list_surface(ui, screen.height());
                 widgets::label(ui, tr("Add running app..."));
                 ui.add_space(6.);
                 match self.browser.apps.as_deref() {
@@ -1129,6 +1131,7 @@ impl FilePicker {
         let mut select = None;
         let modal = egui::Modal::new(egui::Id::new("profile-file-browser")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 70.).clamp(240., 520.));
+            prepare_list_surface(ui, ctx.content_rect().height());
             widgets::label(ui, tr(match self.kind {
                 Pick::Program => "Choose the game's executable (not its launcher)",
                 Pick::Import => "Import profile",
@@ -1224,18 +1227,8 @@ impl App {
         if name == "Default" {
             return tr("When no game is in focus").to_owned();
         }
-        match self
-            .automatic
-            .rules
-            .games
-            .iter()
-            .filter(|g| g.profile == name)
-            .count()
-        {
-            0 => tr("No games").to_owned(),
-            1 => tr("1 game").to_owned(),
-            n => format!("{n}{}", tr(" games")),
-        }
+        let count = self.automatic.rules.games.iter().filter(|g| g.profile == name).count();
+        locale::game_count(count)
     }
     fn cards(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width();
@@ -1677,9 +1670,21 @@ impl App {
         ui.add_space(16.);
     }
     #[cfg(target_os = "android")]
+    pub(super) fn save_log_as(&mut self, _: &egui::Context, bytes: Vec<u8>) {
+        if self.shell.document.is_some() {
+            return self.result(Err(io::ErrorKind::WouldBlock.into()));
+        }
+        match crate::documents::Picker::save_log(bytes) {
+            Ok(picker) => self.shell.document = Some(picker),
+            Err(e) => self.result(Err(e)),
+        }
+    }
+
+    #[cfg(target_os = "android")]
     pub(super) fn document_events(&mut self, ctx: &egui::Context) {
         use crate::documents::Outcome;
         let Some(picker) = &mut self.shell.document else { return };
+        let log = picker.log;
         let outcome = picker.poll(ctx);
         if matches!(outcome, Ok(None)) { return; }
         self.shell.document = None;
@@ -1688,7 +1693,7 @@ impl App {
                 self.commit_profile(Edit::Import, "", Some((name, data)))
             }
             Ok(Some(Outcome::Exported)) => {
-                self.notice = Some((false, tr("Profile exported").into()));
+                self.notice = Some((false, tr(if log { "Log saved" } else { "Profile exported" }).into()));
                 Ok(())
             }
             Ok(_) => Ok(()),
@@ -2286,6 +2291,17 @@ mod tests {
         send.send(Vec::new()).unwrap();
         for _ in 0..4 {
             assert_eq!(frame(&mut app, vec![Event::PointerMoved(center), wheel(-4.)]).1, visible);
+        }
+        // A short status message must not cap the next list to the old modal height.
+        app.browser.leave();
+        let (send, receive) = std::sync::mpsc::channel();
+        app.browser.running = Some(receive);
+        frame(&mut app, vec![]);
+        send.send((0..12).map(|i| Window {
+            pid: i + 1, title: format!("Window {i}"), path: String::new(),
+        }).collect()).unwrap();
+        for _ in 0..3 {
+            assert_eq!(frame(&mut app, vec![]).0.0.height(), 315. - 120.);
         }
         app.browser.leave();
         assert!(!app.browser.busy() && app.browser.apps.is_none());

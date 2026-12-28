@@ -7,6 +7,9 @@ into a virtual Xbox controller, a MIDI controller, or both.
 Press a key halfway to ease into a turn, or strike it harder to play a louder
 note. HallJoy reads real key travel directly from supported keyboards over HID.
 
+Looking for a **keyboard gamepad mod**? [Check your model and connection](docs/KEYBOARD_SUPPORT.md)
+before choosing a setup. The guide also covers [AI-assisted keyboard support](docs/KEYBOARD_SUPPORT.md#if-you-can-work-on-the-code).
+
 - Map keys to buttons, sticks, and triggers on up to four virtual Xbox controllers.
 - Tune response curves, deadzones, and sensitivity for each binding.
 - Play MIDI notes with adjustable velocity and pressure, or start with the
@@ -223,8 +226,21 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 
 ## Support
 
-Have a problem or want support for another keyboard? Write to me on
-[HallJoy Discord](https://discord.gg/X5QsZJdN5a).
+For a new keyboard, setup help or a game-specific question, join
+[HallJoy Discord](https://discord.gg/X5QsZJdN5a). For a keyboard request,
+include the exact model, connection mode and a reviewed **HallJoy.log** in
+**#keyboards**. Unknown compatibility means the model still needs investigation.
+
+[Report a reproducible bug](https://github.com/PashOK7/HallJoy/issues/new?template=bug_report.yml)
+or [propose a feature](https://github.com/PashOK7/HallJoy/issues/new?template=feature_request.yml).
+See the [keyboard guide for users and AI assistants](docs/KEYBOARD_SUPPORT.md)
+for compatibility checks and protocol reports.
+
+## Contributing
+
+I welcome focused keyboard implementations and bug fixes. Please discuss new
+features with me before writing code. Keep one logical change per PR and read
+the [contribution rules](.github/CONTRIBUTING.md) first.
 
 ## Input Overlay for OBS
 

@@ -1,0 +1,44 @@
+name: Propose a feature
+description: Discuss a new capability or behavior with the owner before writing code.
+title: "[Feature] "
+labels: ["enhancement", "needs-discussion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For keyboard support, go to [Discord](https://discord.gg/X5QsZJdN5a).
+        Read the [contribution rules](https://github.com/PashOK7/HallJoy/blob/main/.github/CONTRIBUTING.md) first.
+        A proposal does not guarantee implementation. Wait for explicit owner approval before starting a feature PR.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What user problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: When would someone need it?
+      description: Give a concrete example from a game, instrument or other workflow.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Where do the existing controls fall short?
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: How would someone use it?
+      description: Walk through the controls, defaults and expected result. A sketch is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What alternatives have you considered?
+      description: Include simpler options and why they would or would not work.
+    validations:
+      required: true

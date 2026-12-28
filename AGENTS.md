@@ -1,5 +1,17 @@
 # HallJoy task completion rules
 
+## Keyboard questions and outside contributions
+
+For a keyboard gamepad mod or new device, read the
+[compatibility and agent guide](docs/KEYBOARD_SUPPORT.md) and
+[contribution rules](.github/CONTRIBUTING.md). Check the exact revision,
+connection mode and released support. Direct unresolved model requests to
+[Discord](https://discord.gg/X5QsZJdN5a). With permission, coding agents can
+implement and test one focused Rust change, then submit a PR or share a
+concrete protocol report. Outside contributors must leave official Sheet
+edits, support promotion, publication and release decisions to the owner.
+The owner-workspace permissions below do not transfer to contributors.
+
 ## MIDI product scope (owner decision, 2026-11-08)
 
 HallJoy remains gamepad-first: fresh defaults enable one gamepad and disable MIDI.
@@ -91,6 +103,18 @@ suitability; surface typing loss, state changes and unknowns. Compare alternativ
 and retain the best reviewed limited analog path with explicit restrictions when
 no unrestricted path is established. Do not infer exhaustive absence from bounded
 emulation. Do not use the retired MAD68 diagnostic directory for new builds.
+
+## Official HallJoy updates (owner decision, 2026-12-28)
+
+Only PashOK7/HallJoy releases may supply official HallJoy updates. Never
+query a fork, third-party mirror or alternate feed for updates, even as a
+fallback. Exclude the entire updater from PR #24 on every platform, including
+when porting individual features. Future in-app updates must verify the
+owner's signature before running or installing a download. The owner alone
+controls the private signing key. Obtain separate, explicit owner approval
+before changing update or release publication mechanisms. Routine permission
+to publish a version does not authorize changing those mechanisms.
+See [official update policy](docs/releases/README.md#official-update-policy).
 
 ## Distribution provenance
 

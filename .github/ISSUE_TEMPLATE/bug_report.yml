@@ -1,0 +1,65 @@
+name: Report a HallJoy bug
+description: Report a reproducible defect or regression. New keyboard requests go to Discord.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For new keyboard support, setup help or trouble with one game, use [HallJoy Discord](https://discord.gg/X5QsZJdN5a).
+        If a supported keyboard stopped working, include the last working version and connection mode.
+  - type: input
+    id: version
+    attributes:
+      label: HallJoy version
+      description: Include the exact version or commit for a source build.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and version
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+      description: Include your model, revision, connection mode and relevant settings if the problem involves a device.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from a known state and list the actions in order. Mention how often this happens.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Optional evidence
+      description: Attach a reviewed HallJoy.log, screenshot or video. Remove personal data before posting publicly.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked the latest published release or explained why this only applies to a development build.
+          required: true
+        - label: I searched existing issues for this problem.
+          required: true
+        - label: I am reporting a HallJoy defect, not requesting support for a new keyboard.
+          required: true

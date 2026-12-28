@@ -24,6 +24,21 @@ the current version during development and collect changes in the
 [unreleased notes](RELEASE_NOTES_NEXT.md). Assign the next number when
 preparing that release. A roadmap entry does not indicate availability.
 
+## Official update policy
+
+Official HallJoy builds on every platform may check for and download updates
+only from [PashOK7/HallJoy releases](https://github.com/PashOK7/HallJoy/releases).
+If that source is unavailable, stop the check. Never consult forks, mirrors
+or fallback feeds. Changes to update sources, update handling or publication
+require separate explicit approval from the project owner.
+
+Future in-app updates must verify a signature under the project owner's
+trusted public key before executing any downloaded program, including a
+version probe, or installing a package. Reject missing or invalid signatures.
+Only the owner controls the private signing key. The existing
+[portable helper](../PORTABLE.md) checks the published SHA-256 digest.
+Owner signature verification is planned and has not shipped.
+
 ## Preparing the Linux and Windows packages
 
 For a release with Linux downloads, prepare the release notes first.

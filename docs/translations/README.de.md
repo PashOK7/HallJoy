@@ -34,7 +34,7 @@ Wooting Analog SDK und Universal Analog Plugin müssen nicht separat installiert
 Ein [optionaler Installer kann gebaut werden](../development/WINDOWS_INSTALLER.md).
 Er bietet Symbol, Verknüpfungen und Deinstallation mit Erhalt der Benutzerdaten.
 Das bedeutet nicht, dass bereits ein offizieller Installer veröffentlicht wurde.
-In einem Klon lädt `command/Update.cmd` die offizielle EXE nach `.local/portable`;
+In einem Klon lädt `command/UpdatePortable.cmd` die offizielle EXE nach `.local/portable`;
 `Start.cmd` startet sie. Dieser Ordner wird von Git ignoriert. Updates erhalten
 Profile. Die installierte Kopie nutzt normalerweise `%LOCALAPPDATA%\HallJoy`.
 

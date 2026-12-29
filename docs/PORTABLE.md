@@ -1,13 +1,13 @@
 # Personal portable copy inside a checkout
 
-The optional `Start.cmd` / `command/Update.cmd` helpers keep a personal runnable copy in
+The optional `Start.cmd` / `command/UpdatePortable.cmd` helpers keep a personal runnable copy in
 `.local/portable/`. This directory is ignored by Git. Source files and public
 documentation can be committed without committing keyboard settings or logs.
 The normal standalone EXE and Windows installer remain available.
 
 ## First run and updates
 
-From the repository root, run `command/Update.cmd` to download the latest stable official
+From the repository root, run `command/UpdatePortable.cmd` to download the latest stable official
 HallJoy EXE. The helper accepts only the upstream GitHub release URL and verifies
 the asset's published SHA-256 before installing it. Without a digest it fails.
 It creates the `HallJoy.portable` marker so HallJoy stores data beside that EXE.
@@ -29,8 +29,10 @@ close HallJoy, back up the current EXE, then copy the selected old EXE and its
 release.json (if present) back into `.local/portable/`. Keep your data backup too:
 an application downgrade does not reverse settings-format changes.
 
-`command/Update.cmd` downloads a released application; it does not run `git pull`, build
+`command/UpdatePortable.cmd` downloads a released application; it does not run `git pull`, build
 the source checkout or update a copy installed through the Windows installer.
+`command/Update.cmd` updates the source instead: it merges the author's current
+`main` into your branch and leaves the branch unchanged if files conflict.
 It never installs a driver or changes keyboard firmware. The launcher and updater
 do not modify the permanent PowerShell execution policy.
 

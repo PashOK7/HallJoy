@@ -22,7 +22,9 @@ clone от очищенного remote main, сверяя `.local/release-state.
 - `LICENSE` and `THIRD_PARTY_NOTICES.md` — root legal notices; the latter is
   consumed by build/package scripts and shipped with releases.
 - `BUILD.cmd`, `AGENTS.md` and dotfiles — build entry point and repository rules.
-- Optional `Start.cmd` / `command/Update.cmd` manage a personal `.local/portable/` copy.
+- Optional `Start.cmd` / `command/UpdatePortable.cmd` manage a personal `.local/portable/` copy.
+- `command/Update.cmd` merges the author's current `main` into the checked out branch.
+  It never rebases or pushes, and undoes the merge if files conflict.
 - `command/Test.cmd` runs the checks and writes `build/test-report.txt`. New helper
   commands go to `command/`, not to the root.
 - Setup packaging is an explicit `tools/build_windows_installer.ps1` action; it

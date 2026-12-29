@@ -5,7 +5,7 @@ try {
     $directory = Join-Path (Split-Path -Parent $PSScriptRoot) '.local/portable'
     $exe = Join-Path $directory 'HallJoy.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-        throw 'Portable HallJoy is missing. Run command/Update.cmd or follow docs/PORTABLE.md.'
+        throw 'Portable HallJoy is missing. Run command/UpdatePortable.cmd or follow docs/PORTABLE.md.'
     }
     if (-not (Test-Path -LiteralPath (Join-Path $directory 'HallJoy.portable') -PathType Leaf)) {
         throw 'HallJoy.portable is missing. Restore the marker before starting to keep your data in this folder.'

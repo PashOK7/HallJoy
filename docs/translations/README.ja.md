@@ -34,7 +34,7 @@ Wooting Analog SDK や Universal Analog Plugin の個別インストールは不
 アイコン、ショートカット、ユーザーデータを残すアンインストール機能を持つ
 [任意のインストーラーをビルド](../development/WINDOWS_INSTALLER.md)できます。
 公式リリースで既にインストーラーが配布されているという意味ではありません。
-クローン内の `command/Update.cmd` は公式 EXE を `.local/portable` に取得し、`Start.cmd` は
+クローン内の `command/UpdatePortable.cmd` は公式 EXE を `.local/portable` に取得し、`Start.cmd` は
 そのコピーを起動します。このフォルダーは Git の対象外で、更新時も設定を保持します。
 インストール版は通常 `%LOCALAPPDATA%\HallJoy` にデータを保存します。
 

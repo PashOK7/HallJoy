@@ -13,16 +13,15 @@
   Romanian. Native speakers have not reviewed them yet.
 - Arabic, Urdu and Persian read from right to left. Until the text is ready, or if
   Windows has no font for the language, the window stays in English.
-- 24 colour themes. Hover over one to try it, click to keep it.
+- 26 colour themes. Hover over one to try it, click to keep it.
 - Optional window shortcuts: hold F8 for Gamepad Tester, press Ctrl+K and then
   Ctrl+T for the next theme. They are off by default.
 - The support banner can be closed after one minute.
 
 ## Updates
 
-- HallJoy checks once at startup for a new release of PashOK7/HallJoy. Turn it off in
-  Global settings. **Check once a day** is there for long sessions and is off.
-  **Check for updates** asks right away.
+- HallJoy can look for a new release of PashOK7/HallJoy at startup or once a day. Both
+  are off until you turn them on in Global settings. **Check for updates** asks right away.
 - Only the time of the last check is saved. GitHub sees your IP address and the name
   `HallJoy-Update-Check`. Downloads still need a click.
 - A new version that hangs while it is checked no longer blocks the update, and
@@ -45,6 +44,9 @@
 - The layout list shows a preview and ignores spaces and hyphens in the search.
 - The layout editor warns about overlapping keys.
 - Input Overlay can show only WASD or the arrow keys.
+- An optional page at `/data` shows the pressed keys with their travel in percent. It is
+  off by default.
+- Silent connections can no longer keep OBS out of Input Overlay.
 
 ## Under the hood
 

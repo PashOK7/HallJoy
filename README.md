@@ -243,6 +243,11 @@ Under **Shown keys** you can limit the overlay to WASD or the arrow keys. Labels
 and depth of the other keys are then not sent to the browser. The server listens
 on `127.0.0.1`, so other computers cannot open the page.
 
+To test a keyboard, turn on **Show pressed keys and percent at /data** and open
+`http://127.0.0.1:8765/data`. The page shows each pressed key with its travel in
+percent and a list of the last presses. It is off by default, saves nothing and
+follows **Shown keys**. It shows passwords as well, so keep it off your stream.
+
 ## Layout editor
 
 Move, add and delete keys, change labels, sizes and spacing, and save the result
@@ -260,11 +265,11 @@ read them yet. Corrections are welcome: every new language is one JSON file in
 
 ## Updates
 
-HallJoy asks GitHub once at startup if there is a newer release of `PashOK7/HallJoy`.
-Turn this off with **Global settings > Check for updates at startup**. For a program
-that runs for days there is also **Check once a day**, which is off. With both off,
-HallJoy sends nothing until you click **Check for updates**. GitHub sees your IP address
-and the name `HallJoy-Update-Check`, nothing about you or your keyboard.
+HallJoy sends nothing until you ask it to. In **Global settings** you can click
+**Check for updates**, or turn on **Check for updates at startup** or **Check once a
+day**. Both are off. Each check asks GitHub for the latest release of `PashOK7/HallJoy`.
+GitHub sees your IP address and the name `HallJoy-Update-Check`, nothing about you or
+your keyboard.
 
 Nothing is downloaded or installed until you click. The SHA-256 shows that the file was
 not damaged. It does not prove who published it: releases are not signed yet.

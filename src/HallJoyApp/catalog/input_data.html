@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HallJoy /data</title>
+<style>
+body{margin:0;padding:24px;background:#15171b;color:#f2f4f7;font:600 16px "Segoe UI",system-ui,sans-serif}
+#now{display:flex;flex-wrap:wrap;gap:12px 28px;min-height:120px;align-items:flex-start}
+.key{font-size:72px;line-height:1.2;white-space:pre}
+.key sup{font-size:.36em;color:#55d9a5;font-variant-numeric:tabular-nums;margin-left:.1em}
+#idle{font-size:72px;line-height:1.2;color:#4b515c}
+#log{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:20px;padding-top:16px;border-top:1px solid #333942;color:#aab2bf}
+#log .key{font-size:22px}
+#log .key sup{font-size:.6em}
+</style>
+</head>
+<body>
+<div id="now"></div>
+<div id="log"></div>
+<script>
+// Nothing is saved: the list of finished presses lives in this page only.
+const LIMIT=40;
+const now=document.getElementById('now'),log=document.getElementById('log');
+const held=new Map();
+let position='';
+function draw(label,milli){
+  const box=document.createElement('span'),travel=document.createElement('sup');
+  box.className='key';
+  box.textContent=label.length===1?label.toUpperCase():label;
+  travel.textContent=Math.round(milli/10)+'%';
+  box.append(travel);
+  return box;
+}
+function finish(label,peak){
+  log.prepend(draw(label,peak));
+  while(log.children.length>LIMIT)log.lastChild.remove();
+}
+function show(data){
+  const value=key=>key[data.depth];
+  const pressed=new Set(data.keys.map(key=>key.hid));
+  for(const [hid,key] of held)if(!pressed.has(hid)){finish(key.label,key.peak);held.delete(hid);}
+  for(const key of data.taps)finish(key.label,value(key));
+  for(const key of data.keys){
+    const peak=Math.max(value(key),held.get(key.hid)?.peak??0);
+    held.set(key.hid,{label:key.label,peak});
+  }
+  if(data.keys.length)now.replaceChildren(...data.keys.map(key=>draw(key.label,value(key))));
+  else idle('—');
+}
+function idle(text){
+  const note=document.createElement('span');
+  note.id='idle';note.textContent=text;now.replaceChildren(note);
+}
+const pause=ms=>new Promise(done=>setTimeout(done,ms));
+async function run(){
+  for(;;){
+    try{
+      const reply=await fetch('/data/state'+position,{cache:'no-store'});
+      // HallJoy was restarted. Load the page again for the new session.
+      if(reply.status===401){await pause(1000);location.reload();return;}
+      if(!reply.ok)throw new Error(reply.status);
+      const data=await reply.json(),field=name=>reply.headers.get('X-HallJoy-'+name);
+      position='?after='+field('Revision')+'&scene='+field('Scene');
+      show(data);
+      await pause(16);
+    }catch{
+      position='';held.clear();idle('×');
+      await pause(1000);
+    }
+  }
+}
+idle('—');
+run();
+</script>
+</body>
+</html>

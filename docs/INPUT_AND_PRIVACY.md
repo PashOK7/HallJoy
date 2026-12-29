@@ -21,13 +21,12 @@ establish publisher identity or replace code signing.
 
 HallJoy itself contacts the internet only to check for a new version:
 
-- once per launch, unless **Check for updates at startup** in Global settings is off.
-  It is on by default;
-- at most once in 24 hours if **Check once a day** is on. It is off by default. The
+- once per launch if **Check for updates at startup** in Global settings is on;
+- at most once in 24 hours if **Check once a day** is on. The
   time of the last request is saved, so restarts do not repeat it;
 - when **Check for updates** is clicked.
 
-With both options off, nothing is sent without a click. A failed check is not repeated
+Both options are off until you turn them on. With both off, nothing is sent without a click. A failed check is not repeated
 until the next launch, the next day or a click.
 
 Each check sends one HTTPS request to `api.github.com`, for the latest release of
@@ -36,6 +35,12 @@ settings, keyboard, version or computer information. GitHub can see the IP addre
 and the fixed name `HallJoy-Update-Check`. The check itself downloads
 nothing. It uses the curl program of the system, or wget on Linux systems without
 curl. It is not available on Android.
+
+Input Overlay serves the travel of the shown keys to browsers on this computer while its
+server runs. The page at `/data` lists the pressed keys with their travel in percent. It
+answers only while **Show pressed keys and percent at /data** is on, and it is off by
+default. The list of the last presses exists only in the open page. Anyone who sees the
+page can read what you type, including passwords.
 
 HallJoy has no telemetry or analytics and never sends logs. You copy a log and post it
 yourself.

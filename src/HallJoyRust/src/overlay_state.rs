@@ -105,6 +105,11 @@ fn escape_label(out: &mut impl Write, chars: impl Iterator<Item = char>) -> io::
     Ok(())
 }
 
+/// Write a key label as the content of a JSON string.
+pub fn write_label(out: &mut impl Write, text: &str) -> io::Result<()> {
+    escape_label(out, text.chars())
+}
+
 fn write_state(out: &mut impl Write, settings: &Settings, keys: &Keys) -> io::Result<()> {
     write_keys(
         out,

@@ -7,7 +7,7 @@ It covers what is listed here. It is not proof that HallJoy has no other defects
 
 | Where to | When | Started by | Turn off |
 | --- | --- | --- | --- |
-| `api.github.com`, latest release of `PashOK7/HallJoy` | Once per launch | HallJoy | **Check for updates at startup** (on by default) |
+| `api.github.com`, latest release of `PashOK7/HallJoy` | Once per launch | HallJoy | **Check for updates at startup** (off by default) |
 | The same | At most once in 24 hours | HallJoy | **Check once a day** (off by default) |
 | The same | Click on **Check for updates** | User | Do not click |
 | `github.com`, files of that release, with redirects over HTTPS | Click on **Install update** | User | Do not click |
@@ -33,8 +33,14 @@ developer starts them. They are not part of the application.
 - **A failed replacement.** The old program is put back. If that fails, HallJoy names the
   file where it is.
 - **Older version.** Only a higher version than the running one is offered.
+- **Transport.** curl and wget must use TLS 1.2 or newer. The system decides on newer
+  versions and on post-quantum key exchange, because HallJoy has no TLS code of its own.
 - **Web pages.** The overlay server accepts only `127.0.0.1` and `localhost` as Host, its
   own Origin and a random session cookie, and limits request size, clients and idle time.
+  If all 16 slots are taken, a connection without a session is closed after one second.
+  The pages carry a Content Security Policy and cannot be put into frames.
+- **Pressed keys.** `/data` and `/data/state` answer 404 until the user turns the page on.
+  They follow **Shown keys** and need the same session cookie as the overlay.
 - **Other users of the computer.** The Linux helper runs through polkit, accepts a fixed
   set of device rules and refuses files it did not create.
 - **Damaged files and keyboard data.** Profiles, layouts and reports have size limits.

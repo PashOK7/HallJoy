@@ -76,7 +76,7 @@ impl App {
     fn overlay_scene(&self, config: &Config, index: usize) -> io::Result<Scene> {
         let layout = self.assigned.as_ref().filter(|_| config.layout.is_empty() && index == self.layout)
             .unwrap_or(&self.catalog.items[index]);
-        Scene::new(config.visual, &config.visible(layout), &self.document)
+        Ok(Scene::new(config.visual, &config.visible(layout), &self.document)?.with_data_page(config.data_page))
     }
 
     pub(super) fn restore_overlay(&mut self) -> io::Result<()> {
@@ -208,6 +208,7 @@ impl App {
             self.edit = Some(LayoutEdit::new(self.overlay_layout(&config), &self.catalog, true));
         }
         ui.add_space(14.);
+        data_page(ui, &mut config.data_page, running, visible_port);
         overlay_options(ui, &mut self.typing, &mut config, running, &mut self.overlay.port_draft);
         section(ui, "Visual effects", 6.);
         let before = self.overlay.config.visual;
@@ -307,6 +308,23 @@ impl App {
         self.result(result);
     }
 }
+/// The optional page with the pressed keys and their travel.
+fn data_page(ui: &mut egui::Ui, enabled: &mut bool, running: bool, port: u16) {
+    ui.halljoy_check(enabled, tr("Show pressed keys and percent at /data"));
+    ui.add_space(4.);
+    widgets::ink_label(ui, tr("For testing. The page shows every key you press, passwords too. Do not show it on a stream."), MUTED);
+    if *enabled {
+        ui.add_space(8.);
+        let url = format!("http://127.0.0.1:{port}/data");
+        ui.add_enabled_ui(running, |ui| {
+            if ui.halljoy_button(tr("Open key data")).on_hover_text(&url).clicked() {
+                links::open(ui.ctx(), &url, &tr("Input Overlay could not complete the action.\n\n{0}").replace("{0}", &url));
+            }
+        });
+    }
+    ui.add_space(14.);
+}
+
 // USB HID keyboard usages of the offered key sets.
 const WASD: &[u16] = &[0x1A, 0x04, 0x16, 0x07];
 const ARROWS: &[u16] = &[0x52, 0x50, 0x51, 0x4F];

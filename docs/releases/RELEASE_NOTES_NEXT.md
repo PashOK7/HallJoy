@@ -48,6 +48,12 @@
   off by default.
 - Silent connections can no longer keep OBS out of Input Overlay.
 
+## Packages
+
+- `HallJoy-portable.zip` keeps settings and profiles beside the program on Windows.
+- The macOS test build is a disk image for Apple Silicon and Intel. It is not signed by
+  Apple, and macOS does not let it create a gamepad yet.
+
 ## Under the hood
 
 - A key page that changes several slots of one output now recalculates it once.

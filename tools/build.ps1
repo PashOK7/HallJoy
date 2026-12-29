@@ -1,8 +1,9 @@
 [CmdletBinding()]
-param([string]$PythonPath, [switch]$CheckOnly, [switch]$TestCandidateOnly)
+param([string]$PythonPath, [switch]$CheckOnly, [switch]$TestCandidateOnly, [switch]$NoPackages)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$buildStarted = Get-Date
 
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'build_environment.ps1')
@@ -499,9 +500,37 @@ try {
 } catch {
     Write-Warning "HallJoy.exe is ready, but the setup program was not created: $($_.Exception.Message)"
 }
+
+# The same EXE with the marker that keeps settings and profiles beside it.
+$portable = Join-Path $root 'build\HallJoy-portable.zip'
+if (Test-Path -LiteralPath $portable) { Remove-Item -LiteralPath $portable }
+$portableStage = Join-Path $root ('build\obj\portable-' + [guid]::NewGuid().ToString('N'))
+try {
+    $portableFolder = Join-Path $portableStage 'HallJoy'
+    $null = New-Item -ItemType Directory -Path $portableFolder -Force
+    Copy-Item -LiteralPath $releaseExe, $thirdPartyNoticesPath, (Join-Path $root 'LICENSE') -Destination $portableFolder
+    [IO.File]::WriteAllBytes((Join-Path $portableFolder 'HallJoy.portable'), [byte[]]@())
+    Compress-Archive -LiteralPath $portableFolder -DestinationPath $portable
+} finally {
+    if (Test-Path -LiteralPath $portableStage) { Remove-Item -LiteralPath $portableStage -Recurse }
+}
+
+# Windows cannot build the Linux and macOS files. GitHub does it after a push.
+if (-not $NoPackages) {
+    Write-Host ''
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'download_packages.ps1')
+}
+
 Write-Host ''
 Write-Host 'Build completed:' -ForegroundColor Green
-Write-Host "  $(Join-Path $root 'build\HallJoy.exe')" -ForegroundColor Green
+Write-Host "  new      HallJoy.exe" -ForegroundColor Green
+foreach ($name in 'HallJoy-portable.zip', 'HallJoy-setup.exe',
+    'HallJoy-Linux-amd64.deb', 'HallJoy-Linux-x86_64.tar.gz', 'HallJoy-macOS.dmg') {
+    $file = Get-Item -LiteralPath (Join-Path $root "build\$name") -ErrorAction SilentlyContinue
+    if (-not $file) { Write-Host "  missing  $name" -ForegroundColor Yellow }
+    elseif ($file.LastWriteTime -lt $buildStarted) { Write-Host ('  old      {0}  {1:dd.MM.yyyy HH:mm}' -f $name, $file.LastWriteTime) -ForegroundColor Yellow }
+    else { Write-Host "  new      $name" -ForegroundColor Green }
+}
 Write-Host "  SHA256 $($releaseHash.Hash)" -ForegroundColor Green
 Write-Host 'Final production profile: continuous telemetry is disabled; crash-only reporting is retained.' -ForegroundColor Green
 exit 0

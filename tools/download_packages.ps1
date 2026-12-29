@@ -28,15 +28,20 @@ try {
 
     Write-Output "Waiting for GitHub: https://github.com/$repository/actions/runs/$run"
     & gh run watch $run --repo $repository --exit-status --interval 20
-    if ($LASTEXITCODE -ne 0) { throw 'The GitHub build failed. Open the address above to see why.' }
+    $failed = $LASTEXITCODE -ne 0
+    # One system can fail while the other one is ready.
     & gh run download $run --repo $repository --dir $download
-    if ($LASTEXITCODE -ne 0) { throw 'Could not download the packages.' }
-    foreach ($file in Get-ChildItem -LiteralPath $download -Recurse -File) {
+    $files = @(if (Test-Path -LiteralPath $download) { Get-ChildItem -LiteralPath $download -Recurse -File })
+    foreach ($file in $files) {
         Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $root 'build') -Force
+        # Show when the file arrived, not when GitHub built it.
+        (Get-Item -LiteralPath (Join-Path $root "build\$($file.Name)")).LastWriteTime = Get-Date
         Write-Output "Updated: build\$($file.Name)"
     }
+    if ($failed) { throw 'A GitHub build failed. Open the address above to see why.' }
+    if ($files.Count -eq 0) { throw 'Could not download the packages.' }
 } catch {
-    Write-Host "Packages were not updated. $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Not every package was updated. $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 } finally {
     if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download -Recurse }

@@ -8,7 +8,9 @@ Gatekeeper and System Integrity Protection enabled.
 ## First run
 
 Open the complete HallJoy.app bundle on a test Mac where the build is
-trusted. Profiles live in ~/Library/Application Support/HallJoy. The app
+trusted. In the disk image, drag HallJoy to Applications. Without a
+Developer ID macOS blocks the first start: open System Settings, Privacy &
+Security and choose Open Anyway. Profiles live in ~/Library/Application Support/HallJoy. The app
 opens the same keyboard, mouse, MIDI and profile editors as on Linux.
 
 1. Connect the keyboard by USB. Close the vendor configurator.
@@ -21,6 +23,9 @@ opens the same keyboard, mouse, MIDI and profile editors as on Linux.
 4. To use MIDI, add a MIDI device. Select HallJoy (CoreMIDI) as the input
    source in a music app, or select an existing MIDI destination in HallJoy.
 5. For gamepad output the OS must permit creation of a virtual HID device.
+   Apple allows this only to an app signed with the entitlement
+   `com.apple.developer.hid.virtual.device`, which it grants to members of the
+   paid developer program on request. Builds from this repository do not have it.
    The report describes a generic controller. Game compatibility varies.
    A failed creation leaves the window, analog preview and MIDI usable.
 
@@ -50,6 +55,15 @@ playing notes can save their timing, velocity and delivery results even
 with continuous logging off. A MIDI-only save omits gamepad and sensor
 histories. Regular reports for AULA HERO84 HE can include positions, ADC
 values, calibration and travel of unbound keys. Review before sharing.
+
+## Build a disk image
+
+With the Xcode command line tools, Rust and Python 3.11 or newer installed,
+run this from the source root. It creates `build/HallJoy-macOS.dmg`.
+
+```sh
+bash tools/build_macos.sh
+```
 
 ## Build with Xcode command line tools and Rust
 

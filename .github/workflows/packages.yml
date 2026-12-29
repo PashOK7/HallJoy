@@ -32,27 +32,18 @@ jobs:
 
   macos:
     # Not signed or notarized: macOS asks for confirmation on first launch.
-    runs-on: macos-14
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/build/obj/HallJoyMac
-      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the stable Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Build and package
-        run: |
-          for cpu in aarch64 x86_64; do
-            cargo build --locked --release --target "$cpu-apple-darwin" --manifest-path src/HallJoyMac/Cargo.toml
-          done
-          python3 tools/package_macos.py \
-            --arm64 "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/HallJoy" \
-            --intel "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/HallJoy"
+        run: bash tools/build_macos.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: HallJoy-macOS
-          path: build/packages/*.zip
+          path: build/HallJoy-macOS.dmg
           if-no-files-found: error

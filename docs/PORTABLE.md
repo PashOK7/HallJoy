@@ -1,3 +1,10 @@
+# Portable HallJoy
+
+`HallJoy.exe` runs without installation, but keeps settings in `%LOCALAPPDATA%\HallJoy`.
+`HallJoy-portable.zip` holds the same program with an empty file named `HallJoy.portable`.
+With this file beside the EXE, settings, profiles and layouts stay in that folder,
+so you can carry it on a USB drive. ViGEmBus still has to be installed on each computer.
+
 # Personal portable copy inside a checkout
 
 The optional `command/StartPortable.cmd` / `command/UpdatePortable.cmd` helpers keep a personal runnable copy in

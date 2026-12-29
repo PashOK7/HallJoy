@@ -32,10 +32,10 @@ impl ksni::Tray for Item {
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         vec![if self.showing_pause { self.paused.clone() } else { self.icon.clone() }]
     }
-    fn activate(&mut self, _: i32, _: i32) {
+    fn activate(&mut self, _: i32, _: i32, _: Option<String>) {
         self.dispatch.send(Event::Open);
     }
-    fn secondary_activate(&mut self, _: i32, _: i32) {
+    fn secondary_activate(&mut self, _: i32, _: i32, _: Option<String>) {
         if self.actionable { self.dispatch.send(Event::Pause); }
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
@@ -43,7 +43,7 @@ impl ksni::Tray for Item {
             StandardItem {
                 label: self.labels[i].clone(),
                 enabled: action != Event::Pause || self.actionable,
-                activate: Box::new(move |t: &mut Self| t.dispatch.send(action.clone())),
+                activate: Box::new(move |t: &mut Self, _| t.dispatch.send(action.clone())),
                 ..Default::default()
             }
             .into()
@@ -57,12 +57,12 @@ impl ksni::Tray for Item {
             item(3, Event::Exit),
         ]
     }
-    fn watcher_offline(&self, _: ksni::OfflineReason) -> bool {
+    fn tray_unavailable(&self, _: ksni::Error) -> bool {
         self.online.store(false, Relaxed);
         self.dispatch.send(Event::Online(false));
         true
     }
-    fn watcher_online(&self) {
+    fn tray_available(&self) {
         self.online.store(true, Relaxed);
         self.dispatch.send(Event::Online(true));
     }
@@ -123,7 +123,7 @@ impl Tray {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                if handle.is_closed() {
+                if handle.is_stopped() {
                     dispatch.send(Event::Online(false));
                     return;
                 }
@@ -170,17 +170,17 @@ fn notifier(dispatch: Dispatch) -> Option<mpsc::SyncSender<String>> {
 }
 
 async fn notify(bus: &mut Option<zbus::Connection>, previous: u32, text: &str) -> zbus::Result<u32> {
-    use zbus::zvariant::Value;
+    use zbus::Variant;
     let service = "org.freedesktop.Notifications";
     let conn = match bus {
         Some(conn) => conn,
-        None => bus.insert(zbus::connection::Builder::session()?
+        None => bus.insert(zbus::connection::Builder::session()
             .method_timeout(Duration::from_secs(2)).build().await?),
     };
     let hints = HashMap::from([
-        ("urgency", Value::from(0u8)),
-        ("transient", Value::from(true)),
-        ("suppress-sound", Value::from(true)),
+        ("urgency", Variant::from(0u8)),
+        ("transient", Variant::from(true)),
+        ("suppress-sound", Variant::from(true)),
     ]);
     // Summary is plain text. The body (where a daemon may allow markup) stays empty.
     let payload = ("HallJoy", previous, "halljoy", text, "", Vec::<&str>::new(), hints, 1800i32);
@@ -212,11 +212,8 @@ mod bus_test {
         let (notify, registered) = mpsc::channel();
         let host = future::block_on(
             zbus::connection::Builder::session()
-                .unwrap()
                 .serve_at("/StatusNotifierWatcher", Watcher(notify))
-                .unwrap()
                 .name(NAME)
-                .unwrap()
                 .build(),
         )
         .unwrap();
@@ -274,7 +271,7 @@ mod bus_test {
     impl Messages {
         #[allow(clippy::too_many_arguments)]
         fn notify(&self, app: String, replace: u32, icon: String, summary: String, body: String,
-                  actions: Vec<String>, hints: HashMap<String, zbus::zvariant::OwnedValue>, timeout: i32) -> u32 {
+                  actions: Vec<String>, hints: HashMap<String, zbus::OwnedVariant>, timeout: i32) -> u32 {
             assert_eq!(app, "HallJoy");
             assert_eq!(icon, "halljoy");
             assert!(body.is_empty() && actions.is_empty());
@@ -291,9 +288,9 @@ mod bus_test {
         crate::desktop::shell::assert_private_bus();
         let name = "org.freedesktop.Notifications";
         let (output, received) = mpsc::channel();
-        let host = future::block_on(zbus::connection::Builder::session().unwrap()
-            .serve_at("/org/freedesktop/Notifications", Messages(output)).unwrap()
-            .name(name).unwrap().build()).unwrap();
+        let host = future::block_on(zbus::connection::Builder::session()
+            .serve_at("/org/freedesktop/Notifications", Messages(output))
+            .name(name).build()).unwrap();
         let (sender, events) = mpsc::channel();
         let worker = notifier(Dispatch { sender, ctx: egui::Context::default() }).unwrap();
         let timeout = Duration::from_secs(8);

@@ -20,7 +20,7 @@ halljoy-mapping = { path = "../HallJoyRust", features = ["portable-hid-catalog"]
 
 [target.'cfg(windows)'.dependencies]
 miniz_oxide = "=0.8.9"
-ab_glyph = { version = "=0.2.32", optional = true }
+ab_glyph = { version = "=0.2.33", optional = true }
 raw-window-handle = { version = "=0.6.2", optional = true }
 egui = { version = "=0.33.3", features = ["bytemuck"], optional = true }
 egui-winit = { version = "=0.33.3", default-features = false, features = ["clipboard", "links"], optional = true }

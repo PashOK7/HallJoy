@@ -165,11 +165,8 @@ fn private_tray_window() {
     let (notify, requests) = mpsc::channel();
     let host = block_on(
         zbus::connection::Builder::address(bus.as_str())
-            .unwrap()
             .serve_at("/StatusNotifierWatcher", Host(notify))
-            .unwrap()
             .name(WATCHER)
-            .unwrap()
             .build(),
     )
     .unwrap();

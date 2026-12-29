@@ -3,11 +3,11 @@
 use futures_lite::{StreamExt, future};
 use std::{
     collections::HashMap, ffi::OsString, io, os::unix::{ffi::OsStringExt, fs::PermissionsExt},
-    path::{Path, PathBuf},
+    num::NonZero, path::{Path, PathBuf},
 };
 use zbus::{
     Connection, MatchRule, MessageStream, Proxy, message::Type,
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
+    OwnedObjectPath, OwnedVariant, Variant,
 };
 
 const DESKTOP: &str = "org.freedesktop.portal.Desktop";
@@ -41,7 +41,7 @@ fn local_path(uri: &str) -> Option<PathBuf> {
     Some(file)
 }
 
-fn selection(code: u32, mut fields: HashMap<String, OwnedValue>) -> io::Result<Option<PathBuf>> {
+fn selection(code: u32, mut fields: HashMap<String, OwnedVariant>) -> io::Result<Option<PathBuf>> {
     if code == 1 { return Ok(None); }
     if code != 0 { return Err(io::ErrorKind::Other.into()); }
     let paths = fields.remove("uris").and_then(|v| Vec::<String>::try_from(v).ok())
@@ -66,15 +66,15 @@ async fn request(owner: isize, title: &str, filters: &[(&str, &str)], export: Op
     let portal = Proxy::new(&conn, DESKTOP, OBJECT, API).await?;
     let mut owners = portal.receive_owner_changed().await?;
     let rule = MatchRule::builder().msg_type(Type::Signal)
-        .sender(DESKTOP)?.interface("org.freedesktop.portal.Request")?.member("Response")?.build();
-    let mut stream = MessageStream::for_match_rule(rule, &conn, Some(4)).await?;
+        .sender(DESKTOP).interface("org.freedesktop.portal.Request").member("Response").build()?;
+    let mut stream = MessageStream::for_match_rule(rule, &conn, NonZero::new(4)).await?;
     let parent = if owner > 0 { format!("x11:{owner:x}") } else { String::new() };
     let mut options = HashMap::from([
-        ("handle_token", Value::from("halljoy_picker")),
-        ("modal", Value::from(true)),
+        ("handle_token", Variant::from("halljoy_picker")),
+        ("modal", Variant::from(true)),
     ]);
     if let Some((name, ext)) = export {
-        options.insert("current_name", Value::from(format!("{name}.{ext}")));
+        options.insert("current_name", Variant::from(format!("{name}.{ext}")));
     }
     // A native Linux executable does not have a required extension. Do
     // not hide it, a Wine .exe or an old profile in a case-sensitive glob.
@@ -88,7 +88,7 @@ async fn request(owner: isize, title: &str, filters: &[(&str, &str)], export: Op
             };
             (label, vec![(0u32, glob)])
         }).collect();
-        options.insert("filters", Value::from(items));
+        options.insert("filters", Variant::from(items));
     }
     let method = if export.is_some() { "SaveFile" } else { "OpenFile" };
     let reply = portal.call_method(method, &(parent, title, options)).await?;
@@ -118,7 +118,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_single_local_selection_can_reach_profile_io() {
-        let list = |paths: Vec<&str>| HashMap::from([("uris".to_owned(), OwnedValue::try_from(Value::from(paths)).unwrap())]);
+        let list = |paths: Vec<&str>| HashMap::from([("uris".to_owned(), OwnedVariant::try_from(Variant::from(paths)).unwrap())]);
         let path = "file:///games/%D0%9C%D0%B8%D1%80%20%231%2B+%25/Game.EXE";
         assert_eq!(selection(0, list(vec![path])).unwrap(), Some(PathBuf::from("/games/Мир #1++%/Game.EXE")));
         assert!(selection(0, list(vec![path, path])).is_err());
@@ -134,14 +134,14 @@ mod tests {
     }
 
     struct Picker;
-    type Options = HashMap<String, OwnedValue>;
+    type Options = HashMap<String, OwnedVariant>;
 
     async fn respond(conn: &Connection, status: u32) -> OwnedObjectPath {
         let path = "/org/freedesktop/portal/desktop/request/hj/fixture";
         // Responses are allowed to race ahead of the method reply. An
         // unrelated request on the same connection must not win.
         for (request, uri) in [("/unrelated", "file:///wrong"), (path, "file:///games/Game%20A")] {
-            let fields = HashMap::from([("uris", Value::from(vec![uri]))]);
+            let fields = HashMap::from([("uris", Variant::from(vec![uri]))]);
             conn.emit_signal(None::<&str>, request, "org.freedesktop.portal.Request",
                 "Response", &(status, fields)).await.unwrap();
         }
@@ -175,8 +175,8 @@ mod tests {
     #[ignore = "requires tools/run_linux_bus_tests.sh or the isolated QEMU bus"]
     fn private_bus_file_picker() {
         crate::desktop::shell::assert_private_bus();
-        let host = future::block_on(zbus::connection::Builder::session().unwrap()
-            .serve_at(OBJECT, Picker).unwrap().name(DESKTOP).unwrap().build()).unwrap();
+        let host = future::block_on(zbus::connection::Builder::session()
+            .serve_at(OBJECT, Picker).name(DESKTOP).build()).unwrap();
         assert_eq!(choose(0xab, "game", &[("program", "*.exe")], None).unwrap(),
                    Some(PathBuf::from("/games/Game A")));
         assert!(choose(0, "save", &[("profile", "*.hjprofile")], Some(("Ace", "hjprofile"))).unwrap().is_none());

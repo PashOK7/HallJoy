@@ -24,11 +24,11 @@ desktop = ["dep:eframe", "dep:x11rb", "dep:ab_glyph", "dep:ksni", "dep:zbus", "d
 halljoy-mapping = { path = "../HallJoyRust", features = ["portable-hid-catalog"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ab_glyph = { version = "=0.2.32", optional = true }
-zbus = { version = "=5.19.1", default-features = false, features = ["async-io"], optional = true }
+ab_glyph = { version = "=0.2.33", optional = true }
+zbus = { version = "=6.11.0", default-features = false, features = ["default-rt", "proxy", "service"], optional = true }
 async-channel = { version = "=2.5.0", optional = true }
 futures-lite = { version = "=2.7.0", optional = true }
-ksni = { version = "=0.3.9", default-features = false, features = ["blocking", "async-io"], optional = true }
+ksni = { version = "=0.4.0", default-features = false, features = ["blocking", "zruntime"], optional = true }
 raw-window-handle = { version = "=0.6.2", optional = true }
 evdev = "0.13.2"
 # Reuse winit's locked Wayland bindings for optional focus notifications.

@@ -22,7 +22,7 @@ desktop = []
 halljoy-mapping = { path = "../HallJoyRust", features = ["portable-hid-catalog"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-ab_glyph = "=0.2.32"
+ab_glyph = "=0.2.33"
 android-activity = { version = "=0.6.1", features = ["native-activity"] }
 egui = { version = "=0.33.3", features = ["default_fonts"] }
 egui_glow = "=0.33.3"

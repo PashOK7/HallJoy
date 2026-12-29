@@ -19,7 +19,7 @@ halljoy-mapping = { path = "../HallJoyRust", features = ["portable-hid-catalog"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"], optional = true }
-ab_glyph = { version = "=0.2.32", optional = true }
+ab_glyph = { version = "=0.2.33", optional = true }
 raw-window-handle = { version = "=0.6.2", optional = true }
 libc = "0.2.191"
 # Use the same CoreFoundation, Quartz and Objective-C bindings as the GUI.

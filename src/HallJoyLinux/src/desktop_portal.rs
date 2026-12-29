@@ -4,17 +4,18 @@ use super::{Bindings, parse};
 use eframe::egui;
 use futures_lite::{StreamExt, future};
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZero;
 use std::sync::{Arc, Mutex, mpsc};
 use zbus::{
     Connection, MatchRule, MessageStream, Proxy,
     message::Type,
-    zvariant::{OwnedObjectPath, OwnedValue, Value},
+    OwnedObjectPath, OwnedVariant, Variant,
 };
 
 const DEST: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const API: &str = "org.freedesktop.portal.GlobalShortcuts";
-type Fields = HashMap<String, OwnedValue>;
+type Fields = HashMap<String, OwnedVariant>;
 type Confirmed = Arc<Mutex<Grants>>;
 type Targets = BTreeMap<String, (String, String)>;
 
@@ -193,18 +194,16 @@ async fn listen(
         let rule = MatchRule::builder()
             .msg_type(Type::Signal)
             .sender(DEST)
-            .ok()?
             .interface("org.freedesktop.portal.Request")
-            .ok()?
             .member("Response")
-            .ok()?
-            .build();
-        let mut replies = MessageStream::for_match_rule(rule, &connection, Some(8))
+            .build()
+            .ok()?;
+        let mut replies = MessageStream::for_match_rule(rule, &connection, NonZero::new(8))
             .await
             .ok()?;
         let options = HashMap::from([
-            ("session_handle_token", Value::from("halljoy")),
-            ("handle_token", Value::from("start")),
+            ("session_handle_token", Variant::from("halljoy")),
+            ("handle_token", Variant::from("start")),
         ]);
         let created = interface
             .call_method("CreateSession", &(options,))
@@ -285,13 +284,13 @@ async fn session(
             (
                 id,
                 HashMap::from([
-                    ("description", Value::from(description(action))),
-                    ("preferred_trigger", Value::from(key.as_str())),
+                    ("description", Variant::from(description(action))),
+                    ("preferred_trigger", Variant::from(key.as_str())),
                 ]),
             )
         })
         .collect();
-    let options = HashMap::from([("handle_token", Value::from("bind"))]);
+    let options = HashMap::from([("handle_token", Variant::from("bind"))]);
     let request: OwnedObjectPath = interface
         .call("BindShortcuts", &(&session, keys, "", options))
         .await
@@ -377,11 +376,10 @@ fn portal_accepts_partial_dbus_response_and_displays_confirmed_chord() {
     ]);
     let data = vec![(
         action_id("Next"),
-        HashMap::from([("trigger_description", Value::from("Alt+N"))]),
+        HashMap::from([("trigger_description", Variant::from("Alt+N"))]),
     )];
-    let payload = HashMap::from([("shortcuts", Value::from(data))]);
+    let payload = HashMap::from([("shortcuts", Variant::from(data))]);
     let message = zbus::Message::signal(PATH, "org.freedesktop.portal.Request", "Response")
-        .unwrap()
         .build(&(0u32, payload))
         .unwrap();
     let (rc, mut response): (u32, Fields) = message.body().deserialize().unwrap();
@@ -433,7 +431,7 @@ mod bus_test {
         ) -> OwnedObjectPath {
             assert!(options.contains_key("session_handle_token"));
             let path = "/org/freedesktop/portal/desktop/request/hj/create";
-            let data = HashMap::from([("session_handle", Value::from(SESSION))]);
+            let data = HashMap::from([("session_handle", Variant::from(SESSION))]);
             conn.emit_signal(
                 None::<&str>,
                 path,
@@ -458,9 +456,9 @@ mod bus_test {
             let path = "/org/freedesktop/portal/desktop/request/hj/bind";
             let list = vec![(
                 action_id("Next"),
-                HashMap::from([("trigger_description", Value::from(self.0))]),
+                HashMap::from([("trigger_description", Variant::from(self.0))]),
             )];
-            let data = HashMap::from([("shortcuts", Value::from(list))]);
+            let data = HashMap::from([("shortcuts", Variant::from(list))]);
             conn.emit_signal(
                 None::<&str>,
                 path,
@@ -491,11 +489,8 @@ mod bus_test {
         let host = |chord| {
             future::block_on(
                 zbus::connection::Builder::session()
-                    .unwrap()
                     .serve_at(PATH, TestPortal(chord))
-                    .unwrap()
                     .name(DEST)
-                    .unwrap()
                     .build(),
             )
             .unwrap()
@@ -539,7 +534,7 @@ mod bus_test {
         // A second signal from the live service is a processing barrier.
         let shortcuts = vec![(
             action_id("Next"),
-            HashMap::from([("trigger_description", Value::from("Shift+F9"))]),
+            HashMap::from([("trigger_description", Variant::from("Shift+F9"))]),
         )];
         future::block_on(next.emit_signal(
             None::<&str>,

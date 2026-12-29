@@ -38,7 +38,7 @@ function Get-Failure([string[]]$Lines) {
 }
 
 function Invoke-Check([string]$Name, [string]$Program, [string[]]$Arguments) {
-    Write-Host ('{0,-34}' -f $Name) -NoNewline
+    Write-Host ('{0,-42}' -f $Name) -NoNewline
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $previous = $ErrorActionPreference
     try {
@@ -62,7 +62,7 @@ function Invoke-Check([string]$Name, [string]$Program, [string[]]$Arguments) {
 }
 
 function Skip-Check([string]$Name, [string]$Reason) {
-    Write-Host ('{0,-34}SKIP  {1}' -f $Name, $Reason) -ForegroundColor Yellow
+    Write-Host ('{0,-42}SKIP  {1}' -f $Name, $Reason) -ForegroundColor Yellow
     $results.Add([pscustomobject]@{ Name = $Name; Passed = $null; Seconds = 0; Lines = @($Reason) })
 }
 
@@ -84,6 +84,15 @@ try {
     $null = Invoke-Check 'Project layout' 'python' @('tools/check_project_layout.py')
     $null = Invoke-Check 'Documentation index' 'python' @('tools/project_context.py', '--check')
     $null = Invoke-Check 'Language packs' 'python' @('tools/language_packs.py')
+    $null = Invoke-Check 'Network policy' 'python' @('-m', 'unittest', 'discover', '-s', 'tools/tests', '-p', 'test_network_policy.py')
+    if (Get-Command cargo-audit -ErrorAction SilentlyContinue) {
+        # Downloads the RustSec list. Unmaintained crates are only warnings.
+        foreach ($lock in Get-ChildItem -Path 'src\*\Cargo.lock') {
+            $null = Invoke-Check "Known vulnerabilities $($lock.Directory.Name)" 'cargo' @('audit', '--file', $lock.FullName)
+        }
+    } else {
+        Skip-Check 'Known vulnerabilities' 'Run: cargo install cargo-audit --locked'
+    }
     $native = if ($Quick) { '--static-only' } else { '--require-compiler' }
     $null = Invoke-Check 'Audits and native tests' 'python' @('tools/run_native_backend_checks.py', $native)
     $null = Invoke-Check 'Rust core tests' 'python' @($budget, '--run', 'cargo', 'test', '--locked', '--target', $triple,

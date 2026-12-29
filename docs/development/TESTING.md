@@ -10,6 +10,8 @@ Scripts define current gates; old release-readiness records describe their candi
 not replace `HallJoy.exe`. The report with every failure is copied to the clipboard and
 saved as `build/test-report.txt`. Full logs are in `build/test-logs/`.
 `command/Test.cmd quick` runs the static audits and Rust tests only.
+Both also run the network policy and, if `cargo-audit` is installed, compare every
+lockfile with the RustSec list. See [Security review](SECURITY_REVIEW.md).
 
 ## Keyboard tester delivery
 

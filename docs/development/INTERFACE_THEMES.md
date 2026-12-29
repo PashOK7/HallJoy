@@ -27,7 +27,7 @@ window is being resized also keep the original colors.
 The tests require a contrast of at least 7:1 for text, 4.5:1 for muted text and
 accent, and 3:1 for signal, error and check marks. Published colors below
 these limits were moved toward white or black; borders were raised to 1.5:1.
-Ocean, Forest, Light, High Contrast and Black & White are HallJoy palettes.
+Ocean, Forest, Sakura, Ember, Light, High Contrast and Black & White are HallJoy palettes.
 
 | Theme | Color source |
 | --- | --- |

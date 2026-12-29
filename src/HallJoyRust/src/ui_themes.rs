@@ -38,12 +38,14 @@ const SIGNAL: Rgb = [255, 170, 0];
 
 /// Sources and adjustments are listed in docs/development/INTERFACE_THEMES.md.
 #[rustfmt::skip]
-pub static THEMES: [Theme; 24] = [
+pub static THEMES: [Theme; 26] = [
     Theme { id: "classic", name: "Classic", window: WINDOW, panel: PANEL, control: CONTROL,
         border: BORDER, muted: MUTED, text: TEXT, accent: ACCENT, signal: SIGNAL },
     theme("light", "Light", [0xF2F5FB, 0xFFFFFF, 0xE7EDF6, 0x6A778B, 0x465874, 0x142237, 0x004CB3, 0x8C3300]),
     theme("ocean", "Ocean", [0x081422, 0x102438, 0x163149, 0x668BA8, 0xB2C7DC, 0xF2FAFF, 0x5CE4D2, 0xFFD093]),
     theme("forest", "Forest", [0x0F1916, 0x172820, 0x22392E, 0x789681, 0xB7CFBB, 0xF1FAEB, 0xB2EF7E, 0xFFD395]),
+    theme("sakura", "Sakura", [0x1D141A, 0x271B23, 0x35242F, 0x8A6577, 0xD3B4C3, 0xFFF1F6, 0xFF9EC4, 0xFFD27A]),
+    theme("ember", "Ember", [0x15110F, 0x1F1815, 0x2D221D, 0x80614F, 0xCDB3A2, 0xFFF3EA, 0xFF9A5C, 0xFFD75E]),
     theme("contrast", "High Contrast", [0x000000, 0x000000, 0x0B0B0B, 0xFFFFFF, 0xE6E6E6, 0xFFFFFF, 0xFFEF48, 0xFFB4B4]),
     theme("mono", "Black & White", [0x000000, 0x0A0A0A, 0x161616, 0x5A5A5A, 0xA8A8A8, 0xF5F5F5, 0xFFFFFF, 0xD0D0D0]),
     theme("github-dark", "GitHub Dark", [0x010409, 0x0D1117, 0x212830, 0x3D444D, 0x9198A1, 0xF0F6FC, 0x4493F8, 0xDB6D28]),

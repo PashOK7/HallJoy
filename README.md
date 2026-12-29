@@ -7,9 +7,6 @@ into a virtual Xbox controller, a MIDI controller, or both.
 Press a key halfway to ease into a turn, or strike it harder to play a louder
 note. HallJoy reads real key travel directly from supported keyboards over HID.
 
-Looking for a **keyboard gamepad mod**? [Check your model and connection](docs/KEYBOARD_SUPPORT.md)
-before choosing a setup. The guide also covers [AI-assisted keyboard support](docs/KEYBOARD_SUPPORT.md#if-you-can-work-on-the-code).
-
 - Map keys to buttons, sticks, and triggers on up to four virtual Xbox controllers.
 - Tune response curves, deadzones, and sensitivity for each binding.
 - Play MIDI notes with adjustable velocity and pressure, or start with the
@@ -55,31 +52,6 @@ file was written by chatgpt and claude completely except for this paragraph 🙂
    key assignments.
 5. Assign controls on the **Remap** tab, tune curves and behavior in
    **Keyboard**, and verify the result in **Gamepad Tester**.
-
-## Combine keys on one stick direction or trigger
-
-Drag a direction or trigger from **Remap** to a key. Hold **Ctrl** when
-dropping the same control from the palette onto a second key. Each key
-now supplies up to 50% of the range. Press both fully for 100%. The group
-averages the values after applying the curves, including keys at rest.
-
-Use **Shift** instead to add an independent full-range key. The strongest
-independent key or group wins. A plain drop replaces the assignment.
-Ctrl-dragging an existing key copies its binding. For a K4 HE, use the
-software gamepad for grouped directions or multiple keys on one trigger.
-
-## MIDI on Windows
-
-1. Choose **Remap > Add MIDI Device**. Drag notes onto keys or choose the
-   88-note QWERTY layout. New profiles start with one gamepad and MIDI off.
-   Once MIDI is enabled, you can turn off the gamepad or use both together.
-2. Open **MIDI** to adjust the velocity curve, thresholds and pressure.
-   Check the notes in **MIDI Tester**. Leaving the output blank enables
-   monitoring without sending notes.
-3. For sound, select an existing Windows MIDI output. For a DAW, choose a
-   virtual MIDI cable as the HallJoy output and the same cable as your
-   instrument track's input. Enable monitoring in your DAW. HallJoy does
-   not install a virtual MIDI cable.
 
 ## Compatible keyboards
 
@@ -243,6 +215,31 @@ for compatibility checks and protocol reports.
 I welcome focused keyboard implementations and bug fixes. Please discuss new
 features with me before writing code. Keep one logical change per PR and read
 the [contribution rules](.github/CONTRIBUTING.md) first.
+
+## Combine keys on one stick direction or trigger
+
+Drag a direction or trigger from **Remap** to a key. Hold **Ctrl** when
+dropping the same control from the palette onto a second key. Each key
+now supplies up to 50% of the range. Press both fully for 100%. The group
+averages the values after applying the curves, including keys at rest.
+
+Use **Shift** instead to add an independent full-range key. The strongest
+independent key or group wins. A plain drop replaces the assignment.
+Ctrl-dragging an existing key copies its binding. For a K4 HE, use the
+software gamepad for grouped directions or multiple keys on one trigger.
+
+## MIDI on Windows
+
+1. Choose **Remap > Add MIDI Device**. Drag notes onto keys or choose the
+   88-note QWERTY layout. New profiles start with one gamepad and MIDI off.
+   Once MIDI is enabled, you can turn off the gamepad or use both together.
+2. Open **MIDI** to adjust the velocity curve, thresholds and pressure.
+   Check the notes in **MIDI Tester**. Leaving the output blank enables
+   monitoring without sending notes.
+3. For sound, select an existing Windows MIDI output. For a DAW, choose a
+   virtual MIDI cable as the HallJoy output and the same cable as your
+   instrument track's input. Enable monitoring in your DAW. HallJoy does
+   not install a virtual MIDI cable.
 
 ## Input Overlay for OBS
 

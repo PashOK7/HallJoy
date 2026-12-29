@@ -22,8 +22,8 @@ establish publisher identity or replace code signing.
 HallJoy itself contacts the internet only to check for a new version. It does so
 when **Check for updates** is clicked in Global settings, or once per launch if
 **Check for updates at startup** is enabled. That option is off by default. The
-check sends two HTTPS requests to `api.github.com`, for the latest releases of
-`PashOK7/HallJoy` and `d9911/HallJoy`, and offers the newer one. It sends no
+check sends one HTTPS request to `api.github.com`, for the latest release of
+`PashOK7/HallJoy`. It sends no
 settings, keyboard, version or computer information. GitHub can see the IP address
 and the fixed name `HallJoy-Update-Check`. The check itself downloads
 nothing. It uses the curl program of the system, or wget on Linux systems without

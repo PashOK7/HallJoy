@@ -1,9 +1,8 @@
 //! Read the description of the latest published release. No network access here.
 use serde_json::Value;
 
-/// GitHub projects whose releases are offered. The newest version wins, and
-/// the first project if both published the same one.
-pub const REPOSITORIES: [&str; 2] = ["PashOK7/HallJoy", "d9911/HallJoy"];
+/// The only GitHub project whose releases are offered.
+const REPOSITORY: &str = "PashOK7/HallJoy";
 /// Largest accepted response, in bytes.
 pub const RESPONSE_LIMIT: usize = 1024 * 1024;
 /// Largest accepted program, in bytes.
@@ -40,8 +39,6 @@ impl std::fmt::Display for Version {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
-    /// One of `REPOSITORIES`.
-    pub repository: &'static str,
     pub title: String,
     /// Built from the checked tag. A link in the response is never opened.
     pub page: String,
@@ -67,8 +64,8 @@ pub enum Outcome {
     Failed,
 }
 
-pub fn request_url(repository: &str) -> String {
-    format!("https://api.github.com/repos/{repository}/releases/latest")
+pub fn request_url() -> String {
+    format!("https://api.github.com/repos/{REPOSITORY}/releases/latest")
 }
 
 fn sha256(digest: &str) -> Option<[u8; 32]> {
@@ -81,20 +78,20 @@ fn sha256(digest: &str) -> Option<[u8; 32]> {
     Some(sum)
 }
 
-fn program(repository: &str, name: &str, json: &Value, tag: &str) -> Option<Program> {
+fn program(name: &str, json: &Value, tag: &str) -> Option<Program> {
     let named = |asset: &&Value| asset.get("name").and_then(Value::as_str) == Some(name);
     let mut files = json.get("assets")?.as_array()?.iter().filter(named);
     let file = files.next()?;
     if files.next().is_some() { return None; }
     let size = file.get("size")?.as_u64().filter(|size| (1..=PROGRAM_LIMIT).contains(size))?;
     Some(Program {
-        url: format!("https://github.com/{repository}/releases/download/{tag}/{name}"),
+        url: format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{name}"),
         size,
         sha256: sha256(file.get("digest")?.as_str()?)?,
     })
 }
 
-fn release(repository: &'static str, name: &str, body: &[u8]) -> Option<Release> {
+fn release(name: &str, body: &[u8]) -> Option<Release> {
     let json: Value = serde_json::from_slice(body).ok()?;
     if json.get("draft")?.as_bool()? || json.get("prerelease")?.as_bool()? { return None; }
     let tag = json.get("tag_name")?.as_str()?;
@@ -102,65 +99,31 @@ fn release(repository: &'static str, name: &str, body: &[u8]) -> Option<Release>
     let title = json.get("name").and_then(Value::as_str).unwrap_or_default();
     Some(Release {
         version,
-        repository,
         title: title.split_whitespace().collect::<Vec<_>>().join(" ")
             .chars().filter(|c| !c.is_control()).take(TITLE_LIMIT).collect(),
-        page: format!("https://github.com/{repository}/releases/tag/{tag}"),
-        program: program(repository, name, &json, tag),
+        page: format!("https://github.com/{REPOSITORY}/releases/tag/{tag}"),
+        program: program(name, &json, tag),
     })
 }
 
 /// Compare a completed HTTP response with the running version. `name` is the
 /// release file that suits this copy of HallJoy.
-pub fn evaluate(repository: &'static str, name: &str, current: &str, status: u16, body: &[u8]) -> Outcome {
+pub fn evaluate(name: &str, current: &str, status: u16, body: &[u8]) -> Outcome {
     if status == 404 { return Outcome::NoRelease; }
     if status != 200 || body.len() > RESPONSE_LIMIT { return Outcome::Failed; }
-    match (Version::parse(current), release(repository, name, body)) {
+    match (Version::parse(current), release(name, body)) {
         (Some(current), Some(found)) if found.version > current => Outcome::Available(found),
         (Some(_), Some(_)) => Outcome::Latest,
         _ => Outcome::Failed,
     }
 }
 
-/// One answer for all projects. A project that could not be read is only
-/// ignored if another one has something newer to offer.
-pub fn newest(outcomes: impl IntoIterator<Item = Outcome>) -> Outcome {
-    let rank = |outcome: &Outcome| match outcome {
-        Outcome::NoRelease => 0,
-        Outcome::Latest => 1,
-        Outcome::Failed => 2,
-        Outcome::Available(_) => 3,
-    };
-    outcomes.into_iter().reduce(|best, next| match (&best, &next) {
-        (Outcome::Available(a), Outcome::Available(b)) if b.version > a.version => next,
-        _ if rank(&next) > rank(&best) => next,
-        _ => best,
-    }).unwrap_or(Outcome::Failed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const REPOSITORY: &str = REPOSITORIES[0];
     fn evaluate(current: &str, status: u16, body: &[u8]) -> Outcome {
-        super::evaluate(REPOSITORY, "HallJoy.exe", current, status, body)
-    }
-
-    #[test]
-    fn the_newest_release_of_both_projects_is_offered() {
-        let found = |project: usize, tag: &str| super::evaluate(REPOSITORIES[project], "HallJoy.exe", "1.7.1.0", 200, &body(tag, ""));
-        let source = |outcomes: [Outcome; 2]| match newest(outcomes) {
-            Outcome::Available(release) => (release.repository, release.version.to_string()),
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(source([found(0, "v1.8.0"), found(1, "v1.9.0")]), (REPOSITORIES[1], "1.9.0".into()));
-        assert_eq!(source([found(0, "v1.9.0"), found(1, "v1.8.0")]), (REPOSITORIES[0], "1.9.0".into()));
-        assert_eq!(source([found(0, "v1.8.0"), found(1, "v1.8.0")]), (REPOSITORIES[0], "1.8.0".into()));
-        assert_eq!(source([Outcome::Failed, found(1, "v1.8.0")]).0, REPOSITORIES[1]);
-        assert_eq!(newest([found(0, "v1.7.1"), Outcome::NoRelease]), Outcome::Latest);
-        assert_eq!(newest([found(0, "v1.7.1"), Outcome::Failed]), Outcome::Failed);
-        assert_eq!(newest([Outcome::NoRelease, Outcome::NoRelease]), Outcome::NoRelease);
+        super::evaluate("HallJoy.exe", current, status, body)
     }
 
     fn body(tag: &str, extra: &str) -> Vec<u8> {

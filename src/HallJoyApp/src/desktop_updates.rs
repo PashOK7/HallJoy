@@ -1,7 +1,7 @@
 //! Check for a new release on request, or at startup if the user enabled it.
 //!
-//! The requests go to two fixed HTTPS addresses through a program of the
-//! operating system and send no information about the computer or keyboard.
+//! The request goes to one fixed HTTPS address through a program of the
+//! operating system and sends no information about the computer or keyboard.
 //! A second click downloads the release, and a third one replaces the program.
 //! Where HallJoy may not replace itself, a button opens the release page.
 use super::*;
@@ -49,11 +49,9 @@ impl Updates {
         let wake = ctx.clone();
         let worker = std::thread::Builder::new().name("halljoy-update-check".into()).spawn(move || {
             let name = host::update_method().map_or("", host::update_file);
-            let outcome = update_check::newest(update_check::REPOSITORIES.map(|repository| {
-                host::releases(&update_check::request_url(repository)).map_or(Outcome::Failed, |(status, body)| {
-                    update_check::evaluate(repository, name, env!("HALLJOY_VERSION"), status, &body)
-                })
-            }));
+            let outcome = host::releases(&update_check::request_url()).map_or(Outcome::Failed, |(status, body)| {
+                update_check::evaluate(name, env!("HALLJOY_VERSION"), status, &body)
+            });
             let _ = send.send(outcome);
             wake.request_repaint();
         });
@@ -208,7 +206,6 @@ impl App {
             State::Done(Outcome::Latest) => Some((tr("You have the latest version: {0}.")
                 .replace("{0}", env!("HALLJOY_VERSION")), widgets::MUTED)),
             State::Done(Outcome::Available(found)) => {
-                // Always name the project: the two editions differ.
                 let title = if found.title.is_empty() { String::new() } else { format!("\n{}", found.title) };
                 Some((format!("{}{title}\n{}", available(found), found.page), ACCENT))
             }

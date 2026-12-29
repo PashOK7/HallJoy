@@ -242,9 +242,9 @@ read them yet. Corrections are welcome: every new language is one JSON file in
 
 ## Updates
 
-**Global settings > Check for updates** asks GitHub for a newer release here and in
-the [d9911 fork](https://github.com/d9911/HallJoy). HallJoy only does this when you
-click, or at startup if you turn that on.
+**Global settings > Check for updates** asks GitHub for a newer release of
+`PashOK7/HallJoy`. HallJoy only does this when you click, or at startup if you turn
+that on.
 
 On Windows, **Install update** downloads the file, compares its SHA-256 and swaps it
 when you confirm the restart. If the new version closes with an error in its first

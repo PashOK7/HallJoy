@@ -404,6 +404,8 @@ mod tests {
         launch(&mut app);
         assert_eq!(requests(&mut app), 0);
         assert!(app.updates.last_request.unwrap() <= unix_time());
+        // Windows cannot delete the folder while the window has files open in it.
+        drop(app);
         temp.cleanup().unwrap();
     }
 

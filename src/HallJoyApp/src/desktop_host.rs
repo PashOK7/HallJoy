@@ -92,12 +92,13 @@ pub(super) fn releases(url: &str) -> io::Result<(u16, Vec<u8>)> {
     const TIMEOUT_S: &str = "15";
     let result = bounded_output(curl().args(["--max-time", TIMEOUT_S,
         "--header", "Accept: application/vnd.github+json",
-        "--write-out", "\n%{http_code}", url]));
+        "--write-out", "\n%{http_code}", url]), HELPER_LIMIT, &|| false);
     #[cfg(target_os = "linux")]
     if result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
         // Ubuntu desktops include wget but not always curl.
         let (success, body) = bounded_output(std::process::Command::new("wget").args(["--no-config", "--quiet",
-            "--output-document=-", "--tries=1", "--max-redirect=0", "--timeout", TIMEOUT_S, "--user-agent", UPDATE_AGENT, url]))?;
+            "--output-document=-", "--tries=1", "--max-redirect=0", "--timeout", TIMEOUT_S, "--user-agent", UPDATE_AGENT, url]),
+            HELPER_LIMIT, &|| false)?;
         return if success { Ok((200, body)) } else { Err(invalid("wget failed")) };
     }
     let (success, bytes) = result?;
@@ -186,16 +187,17 @@ pub(super) fn prepare_update(method: Method) -> io::Result<Update> {
 #[cfg(not(target_os = "android"))]
 fn downloads() -> io::Result<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?);
-    let (_, text) = bounded_output(std::process::Command::new("xdg-user-dir").arg("DOWNLOAD")).unwrap_or_default();
+    let (_, text) = bounded_output(std::process::Command::new("xdg-user-dir").arg("DOWNLOAD"), HELPER_LIMIT, &|| false)
+        .unwrap_or_default();
     let folder = PathBuf::from(String::from_utf8_lossy(&text).trim_end());
     Ok(if folder.is_absolute() && folder.is_dir() { folder } else { home })
 }
 
 /// Take the program out of a portable archive. A plain program needs nothing.
 #[cfg(not(target_os = "android"))]
-pub(super) fn unpack(files: &Files) -> io::Result<()> {
+pub(super) fn unpack(files: &Files, cancelled: &dyn Fn() -> bool) -> io::Result<()> {
     if files.download == files.staged { return Ok(()); }
-    extract(&files.download, "halljoy-linux", &files.staged)?;
+    extract(&files.download, "halljoy-linux", &files.staged, cancelled)?;
     #[cfg(unix)]
     std::fs::set_permissions(&files.staged, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     Ok(())
@@ -204,11 +206,13 @@ pub(super) fn unpack(files: &Files) -> io::Result<()> {
 /// Write one named archive member to a chosen file. Paths inside the archive
 /// never decide where anything is written.
 #[cfg(not(target_os = "android"))]
-fn extract(archive: &std::path::Path, member: &str, to: &std::path::Path) -> io::Result<()> {
+fn extract(
+    archive: &std::path::Path, member: &str, to: &std::path::Path, cancelled: &dyn Fn() -> bool,
+) -> io::Result<()> {
     use std::process::Stdio;
-    let status = std::process::Command::new("tar").args(["--extract", "--gzip", "--to-stdout", "--file"])
-        .arg(archive).arg(member).stdin(Stdio::null()).stdout(std::fs::File::create(to)?).stderr(Stdio::null()).status()?;
-    if status.success() { Ok(()) } else { Err(invalid("tar failed")) }
+    let mut child = std::process::Command::new("tar").args(["--extract", "--gzip", "--to-stdout", "--file"])
+        .arg(archive).arg(member).stdin(Stdio::null()).stdout(std::fs::File::create(to)?).stderr(Stdio::null()).spawn()?;
+    if finish(&mut child, HELPER_LIMIT, cancelled, || Ok(()))?.success() { Ok(()) } else { Err(invalid("tar failed")) }
 }
 
 /// After a successful swap, renew the other files of a portable copy and
@@ -220,7 +224,7 @@ pub(super) fn finish_update(files: &Files) {
     if files.download == files.staged { return; }
     for name in COMPANIONS {
         let target = files.target.with_file_name(name);
-        let renewed = extract(&files.download, name, &files.staged)
+        let renewed = extract(&files.download, name, &files.staged, &|| false)
             .and_then(|()| std::fs::metadata(&target))
             .and_then(|old| std::fs::set_permissions(&files.staged, old.permissions()))
             .and_then(|()| std::fs::rename(&files.staged, &target));
@@ -231,9 +235,9 @@ pub(super) fn finish_update(files: &Files) {
 
 /// Version of a downloaded HallJoy package, without installing it.
 #[cfg(not(target_os = "android"))]
-pub(super) fn package_version(path: &std::path::Path) -> io::Result<String> {
+pub(super) fn package_version(path: &std::path::Path, cancelled: &dyn Fn() -> bool) -> io::Result<String> {
     let (success, text) = bounded_output(std::process::Command::new("dpkg-deb").arg("--field").arg(path)
-        .args(["Package", "Version"]))?;
+        .args(["Package", "Version"]), HELPER_LIMIT, cancelled)?;
     let text = String::from_utf8_lossy(&text);
     text.strip_prefix("Package: halljoy\nVersion: ").filter(|_| success).map(|version| version.trim_end().to_owned())
         .ok_or_else(|| invalid("The download is not a HallJoy package"))
@@ -248,10 +252,9 @@ pub(super) fn open_package(path: &std::path::Path) -> io::Result<()> {
 
 /// Download one release file. `cancelled` is asked several times a second.
 #[cfg(not(target_os = "android"))]
-pub(super) fn download(url: &str, size: u64, path: &std::path::Path, cancelled: impl Fn() -> bool) -> io::Result<()> {
+pub(super) fn download(url: &str, size: u64, path: &std::path::Path, cancelled: &dyn Fn() -> bool) -> io::Result<()> {
     use std::process::{Command, Stdio};
     const TIMEOUT: Duration = Duration::from_secs(900);
-    const POLL: Duration = Duration::from_millis(100);
     let run = |command: &mut Command| command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     let result = run(curl().args(["--fail", "--location", "--max-redirs", "5", "--proto-redir", "=https",
         "--connect-timeout", "15", "--output"]).arg(path));
@@ -261,31 +264,21 @@ pub(super) fn download(url: &str, size: u64, path: &std::path::Path, cancelled: 
             "--tries=1", "--max-redirect=5", "--timeout=15", "--user-agent", UPDATE_AGENT, "--output-document"]).arg(path)),
         result => result,
     };
-    let mut child = result?;
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return if status.success() { Ok(()) } else { Err(invalid("The download failed")) };
-        }
-        let too_large = std::fs::metadata(path).is_ok_and(|file| file.len() > size);
-        let stopped = cancelled();
-        if stopped || too_large || start.elapsed() > TIMEOUT {
-            let _ = child.kill();
-            child.wait()?;
-            return Err(if stopped { io::ErrorKind::Interrupted.into() } else { invalid("The download was stopped") });
-        }
-        std::thread::sleep(POLL);
-    }
+    let status = finish(&mut result?, TIMEOUT, cancelled, || {
+        if std::fs::metadata(path).is_ok_and(|file| file.len() > size) { return Err(invalid("The download is too large")); }
+        Ok(())
+    })?;
+    if status.success() { Ok(()) } else { Err(invalid("The download failed")) }
 }
 
 /// Start a program and ask for its version, as `HallJoy --version` prints it.
 #[cfg(not(target_os = "android"))]
-pub(super) fn reported_version(program: &std::path::Path) -> io::Result<String> {
+pub(super) fn reported_version(program: &std::path::Path, cancelled: &dyn Fn() -> bool) -> io::Result<String> {
     #[cfg(windows)]
     let mut command = without_console(program);
     #[cfg(not(windows))]
     let mut command = std::process::Command::new(program);
-    let (success, text) = bounded_output(command.arg("--version"))?;
+    let (success, text) = bounded_output(command.arg("--version"), HELPER_LIMIT, cancelled)?;
     let text = String::from_utf8_lossy(&text);
     text.split_whitespace().nth(1).filter(|_| success && text.starts_with("HallJoy "))
         .map(str::to_owned).ok_or_else(|| invalid("The new version does not run on this computer"))
@@ -321,20 +314,71 @@ pub(super) fn report_after_close(_message: &str) {
     }
 }
 
-/// Exit result and output of a program, stopped soon after the accepted size.
+/// Time limit of a helper program: longer than any request and long enough
+/// for a virus scanner that inspects a downloaded program before it starts.
 #[cfg(not(target_os = "android"))]
-fn bounded_output(command: &mut std::process::Command) -> io::Result<(bool, Vec<u8>)> {
+const HELPER_LIMIT: Duration = Duration::from_secs(30);
+
+/// Wait for a program. It never outlives a cancellation, the time limit or an
+/// error of `check`, which is asked together with `cancelled`.
+#[cfg(not(target_os = "android"))]
+fn finish(
+    child: &mut std::process::Child, limit: Duration, cancelled: &dyn Fn() -> bool,
+    mut check: impl FnMut() -> io::Result<()>,
+) -> io::Result<std::process::ExitStatus> {
+    const POLL: Duration = Duration::from_millis(50);
+    let start = std::time::Instant::now();
+    let error = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {}
+            Err(error) => break error,
+        }
+        if cancelled() { break io::ErrorKind::Interrupted.into(); }
+        if start.elapsed() >= limit { break io::ErrorKind::TimedOut.into(); }
+        if let Err(error) = check() { break error; }
+        std::thread::sleep(POLL);
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(error)
+}
+
+/// Exit result and output of a program. Refuses more than the accepted size.
+#[cfg(not(target_os = "android"))]
+fn bounded_output(
+    command: &mut std::process::Command, limit: Duration, cancelled: &dyn Fn() -> bool,
+) -> io::Result<(bool, Vec<u8>)> {
     use halljoy_mapping::update_check::RESPONSE_LIMIT;
-    use std::{io::Read, process::Stdio};
+    use std::{io::Read, process::Stdio, sync::mpsc::channel};
     /// The status line that follows the body.
     const STATUS_BYTES: u64 = 16;
+    /// The last output may still be on its way when the program has ended.
+    const DRAIN: Duration = Duration::from_secs(1);
+    let accept = |bytes: Vec<u8>| {
+        if bytes.len() > RESPONSE_LIMIT { Err(invalid("The answer is too long")) } else { Ok(bytes) }
+    };
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let mut bytes = Vec::new();
-    let read = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?
-        .take(RESPONSE_LIMIT as u64 + STATUS_BYTES).read_to_end(&mut bytes);
-    if read.is_err() || bytes.len() > RESPONSE_LIMIT { let _ = child.kill(); }
-    let status = child.wait()?;
-    read?;
+    let output = child.stdout.take();
+    let (send, receive) = channel();
+    // A separate thread, because reading cannot be interrupted. Another
+    // process may hold the output open even after this program has ended.
+    let reader = std::thread::Builder::new().name("halljoy-helper-output".into()).spawn(move || {
+        let mut bytes = Vec::new();
+        let read = output.ok_or_else(|| io::ErrorKind::BrokenPipe.into())
+            .and_then(|output| output.take(RESPONSE_LIMIT as u64 + STATUS_BYTES).read_to_end(&mut bytes));
+        let _ = send.send(read.map(|_| bytes));
+    });
+    let mut bytes = None;
+    let status = finish(&mut child, limit, cancelled, || {
+        if reader.is_err() { return Err(io::ErrorKind::OutOfMemory.into()); }
+        if bytes.is_none() && let Ok(read) = receive.try_recv() { bytes = Some(accept(read?)?); }
+        Ok(())
+    })?;
+    let bytes = match bytes {
+        Some(bytes) => bytes,
+        None => accept(receive.recv_timeout(DRAIN).map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??)?,
+    };
     Ok((status.success(), bytes))
 }
 
@@ -344,6 +388,68 @@ fn split_status(mut bytes: Vec<u8>) -> Option<(u16, Vec<u8>)> {
     let status = std::str::from_utf8(&bytes[line + 1..]).ok()?.parse().ok()?;
     bytes.truncate(line);
     Some((status, bytes))
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod helper_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// Stands in for a program that hangs. Ends by itself, so that a broken
+    /// limit fails the test instead of blocking it.
+    const HANG: Duration = Duration::from_secs(20);
+    const SOON: Duration = Duration::from_secs(5);
+
+    #[test]
+    #[ignore = "child process of the tests below"]
+    fn hanging_program() { std::thread::sleep(HANG); }
+
+    fn hanging() -> std::process::Command {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "desktop::host::helper_tests::hanging_program", "--ignored", "--nocapture"]);
+        command
+    }
+
+    #[test]
+    fn a_hanging_program_ends_at_the_limit_or_on_request() {
+        let start = Instant::now();
+        let limit = bounded_output(&mut hanging(), Duration::from_millis(300), &|| false).unwrap_err();
+        assert_eq!(limit.kind(), io::ErrorKind::TimedOut);
+        // The user cancels while the program is already running.
+        let cancelled = bounded_output(&mut hanging(), HANG, &|| start.elapsed() > Duration::from_millis(900)).unwrap_err();
+        assert_eq!(cancelled.kind(), io::ErrorKind::Interrupted);
+        assert!(start.elapsed() < SOON);
+    }
+
+    #[test]
+    fn a_stopped_program_is_gone() {
+        let mut child = hanging().stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert!(finish(&mut child, Duration::from_millis(100), &|| false, || Ok(())).is_err());
+        // Only a reaped child reports its status again without waiting.
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_held_by_another_process_does_not_block() {
+        let start = Instant::now();
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "sleep 20 & echo started"]);
+        assert_eq!(bounded_output(&mut command, SOON, &|| false).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < SOON);
+        command = std::process::Command::new("sh");
+        command.args(["-c", "echo HallJoy 1.2.3; exit 3"]);
+        assert_eq!(bounded_output(&mut command, SOON, &|| false).unwrap(), (false, b"HallJoy 1.2.3\n".to_vec()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_endless_answer_is_refused() {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "while :; do echo 0123456789012345678901234567890123456789; done"]);
+        let error = bounded_output(&mut command, HANG, &|| false).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
 }
 
 #[cfg(all(test, not(target_os = "android")))]

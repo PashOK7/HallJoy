@@ -76,7 +76,7 @@ impl Updates {
         let cancel = Arc::new(AtomicBool::new(false));
         let (job, stop, wake) = (release.clone(), cancel.clone(), ctx.clone());
         let worker = std::thread::Builder::new().name("halljoy-update-download".into()).spawn(move || {
-            let _ = send.send(fetch(&job, method, || stop.load(Ordering::Acquire)));
+            let _ = send.send(fetch(&job, method, &|| stop.load(Ordering::Acquire)));
             wake.request_repaint();
         });
         self.state = if worker.is_ok() { State::Downloading { release, result, cancel } }
@@ -97,15 +97,15 @@ impl Updates {
 }
 
 /// Download, compare with the published size and SHA-256, and ask for the version.
-fn fetch(release: &Release, method: Method, cancelled: impl Fn() -> bool) -> io::Result<Update> {
+fn fetch(release: &Release, method: Method, cancelled: &dyn Fn() -> bool) -> io::Result<Update> {
     let program = release.program.as_ref().ok_or(io::ErrorKind::NotFound)?;
     let update = host::prepare_update(method)?;
     let check = || {
         host::download(&program.url, program.size, update.download(), cancelled)?;
         update_install::verify(update.download(), program.size, &program.sha256)?;
         let version = match &update {
-            Update::Replace(files) => host::unpack(files).and_then(|()| host::reported_version(&files.staged))?,
-            Update::Package(path) => host::package_version(path)?,
+            Update::Replace(files) => host::unpack(files, cancelled).and_then(|()| host::reported_version(&files.staged, cancelled))?,
+            Update::Package(path) => host::package_version(path, cancelled)?,
         };
         if Version::parse(&version) != Some(release.version) {
             return Err(invalid("The download is a different version"));
@@ -130,7 +130,7 @@ pub(super) fn install_if_requested() -> io::Result<bool> {
     let program = release.program.as_ref().ok_or(io::ErrorKind::NotFound)?;
     // The file waited on disk. Compare it once more right before the swap.
     let message = if update_install::verify(&files.download, program.size, &program.sha256)
-        .and_then(|()| host::unpack(&files)).is_err()
+        .and_then(|()| host::unpack(&files, &|| false)).is_err()
     {
         "The update was not installed. HallJoy has not been changed."
     } else if update_install::replace(&files, host::start_updated).is_err() {

@@ -96,7 +96,7 @@ pub(super) fn releases(url: &str) -> io::Result<(u16, Vec<u8>)> {
     #[cfg(target_os = "linux")]
     if result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
         // Ubuntu desktops include wget but not always curl.
-        let (success, body) = bounded_output(std::process::Command::new("wget").args(["--no-config", "--quiet",
+        let (success, body) = bounded_output(std::process::Command::new("wget").args(["--no-config", "--quiet", "--secure-protocol=TLSv1_2",
             "--output-document=-", "--tries=1", "--max-redirect=0", "--timeout", TIMEOUT_S, "--user-agent", UPDATE_AGENT, url]),
             HELPER_LIMIT, &|| false)?;
         return if success { Ok((200, body)) } else { Err(invalid("wget failed")) };
@@ -124,7 +124,7 @@ fn curl() -> std::process::Command {
     #[cfg(target_os = "linux")]
     let mut command = std::process::Command::new("curl");
     // --disable must come first: it ignores the user's curl configuration.
-    command.args(["--disable", "--silent", "--proto", "=https", "--user-agent", UPDATE_AGENT]);
+    command.args(["--disable", "--silent", "--proto", "=https", "--tlsv1.2", "--user-agent", UPDATE_AGENT]);
     command
 }
 
@@ -260,7 +260,7 @@ pub(super) fn download(url: &str, size: u64, path: &std::path::Path, cancelled: 
         "--connect-timeout", "15", "--output"]).arg(path));
     #[cfg(target_os = "linux")]
     let result = match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => run(Command::new("wget").args(["--no-config", "--quiet",
+        Err(error) if error.kind() == io::ErrorKind::NotFound => run(Command::new("wget").args(["--no-config", "--quiet", "--secure-protocol=TLSv1_2",
             "--tries=1", "--max-redirect=5", "--timeout=15", "--user-agent", UPDATE_AGENT, "--output-document"]).arg(path)),
         result => result,
     };

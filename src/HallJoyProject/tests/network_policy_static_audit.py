@@ -102,6 +102,9 @@ def source_errors(files: dict[str, str]) -> list[str]:
     updates = files.get(UPDATES, "")
     if updates.count("host::releases") != 1 or "if isolated { no_network } else { host::releases }" not in updates:
         errors.append(f"{UPDATES}: requests must go through Updates::network")
+    for option in ("AT_STARTUP", "DAILY"):
+        if updates.count(f'get(SECTION, {option}) == Some("1")') != 1:
+            errors.append(f"{UPDATES}: {option} must be off until the user turns it on")
     if "fn requests_follow_the_settings()" not in updates:
         errors.append(f"{UPDATES}: the test of the update settings is missing")
     return errors

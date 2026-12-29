@@ -46,6 +46,9 @@ class NetworkPolicyTests(unittest.TestCase):
         self.assertTrue(self.errors(policy.UPDATES, lambda text: text.replace(
             "let network = self.network;", "let network = host::releases;")))
         self.assertTrue(self.errors(policy.UPDATES, lambda text: text.replace("requests_follow_the_settings", "x")))
+        for option in ("AT_STARTUP", "DAILY"):
+            self.assertTrue(self.errors(policy.UPDATES, lambda text: text.replace(
+                f'{option}) == Some("1")', f'{option}) != Some("0")')), option)
 
     def test_network_crates_and_open_workflows_are_found(self):
         self.assertEqual(policy.crate_errors("x", {"serde", "url", "webbrowser"}), [])

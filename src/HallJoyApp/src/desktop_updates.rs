@@ -1,5 +1,6 @@
-//! Check for a new release at startup, once a day if enabled, or on request.
+//! Check for a new release on request, and at startup or once a day if enabled.
 //!
+//! Both automatic checks are off until the user turns them on.
 //! The request goes to one fixed HTTPS address through a program of the
 //! operating system and sends no information about the computer or keyboard.
 //! A second click downloads the release, and a third one replaces the program.
@@ -10,7 +11,7 @@ use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, Try
 use std::time::Instant;
 
 const SECTION: &str = "Updates";
-/// On unless the user turned it off.
+/// Off unless the user turned it on.
 const AT_STARTUP: &str = "CheckAtStartup";
 /// Off unless the user turned it on.
 const DAILY: &str = "CheckDaily";
@@ -62,7 +63,7 @@ pub(super) struct Updates {
 
 impl Updates {
     pub(super) fn read(global: &ProfileDocument, isolated: bool) -> Self {
-        let at_startup = global.get(SECTION, AT_STARTUP) != Some("0");
+        let at_startup = global.get(SECTION, AT_STARTUP) == Some("1");
         Self {
             network: if isolated { no_network } else { host::releases },
             at_startup,
@@ -360,10 +361,17 @@ mod tests {
         let mut app = temp.window().unwrap();
         let ctx = egui::Context::default();
         // An isolated window never uses the network, not even on a click.
-        assert!(app.updates.at_startup && !app.updates.due);
+        assert!(!app.updates.due);
         assert_eq!((app.updates.network)("").unwrap_err().kind(), io::ErrorKind::Unsupported);
 
-        // New user: one request per launch, and none after its failure.
+        // New user: nothing is sent.
+        launch(&mut app);
+        assert!(!app.updates.at_startup && !app.updates.daily);
+        assert_eq!(requests(&mut app), 0);
+        assert!(app.document.get(SECTION, LAST_REQUEST).is_none());
+
+        // At startup: one request per launch, and none after its failure.
+        app.edit_preferences(|global| global.set(SECTION, AT_STARTUP, 1)).unwrap();
         launch(&mut app);
         assert_eq!(requests(&mut app), 1);
         assert_eq!(requests(&mut app), 0);
@@ -401,7 +409,8 @@ mod tests {
 
     #[test]
     fn a_saved_choice_is_kept_and_the_defaults_apply_without_one() {
-        for (startup, daily, expected) in [(None, None, (true, false)), (Some("1"), Some("1"), (true, true)),
+        for (startup, daily, expected) in [(None, None, (false, false)), (Some("1"), Some("1"), (true, true)),
+            (Some("x"), Some("x"), (false, false)),
             (Some("0"), Some("0"), (false, false))] {
             let mut doc = ProfileDocument::default();
             if let Some(value) = startup { doc.set(SECTION, AT_STARTUP, value); }

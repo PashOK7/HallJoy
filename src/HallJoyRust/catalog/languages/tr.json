@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "Bu aygıt yazılımının analog rapor eşlemesi doğrulanmadı. Bu model henüz desteklenenler listesinde değil. Sorunları Discord'da bildirin.",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "Ürün yazılımı yalnızca seçilen tek bir sensörün verilerini iletiyor. Birden fazla tuşun basılma derinliği aynı anda güvenilir biçimde okunamıyor. Bu klavyenin oyun kumandası ve MIDI çıkışları devre dışı bırakıldı.",
   "The new version did not start. The previous version has been restored.": "Yeni sürüm açılmadı. Önceki sürüm geri getirildi.",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "Güncelleme başarısız oldu ve önceki sürüm geri yüklenemedi. Önceki sürüm burada kayıtlı:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "Güncelleme yüklenmedi. HallJoy değişmedi.",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "Sanal oyun kumandası kullanılamıyor. Sürücüyü ve aygıt izinlerini kontrol edin.",
   "Theme": "Tema",

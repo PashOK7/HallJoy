@@ -88,23 +88,36 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// How a failed replacement left the program.
+#[derive(Debug)]
+pub enum Failure {
+    /// The program was never moved.
+    Unchanged(io::Error),
+    /// The old program is back under its own name.
+    Restored(io::Error),
+    /// The old program could not be moved back and is still at `previous`.
+    NotRestored { previous: PathBuf, error: io::Error },
+}
+
 /// Swap the files and start the new program. If it cannot be put in place or
-/// does not start, the old program is back under its own name on return.
+/// does not start, move the old program back under its own name.
 /// The old file is kept as `previous` after a success.
-pub fn replace(files: &Files, start: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
-    remove(&files.previous)?;
-    fs::rename(&files.target, &files.previous)?;
+pub fn replace(files: &Files, start: impl FnOnce(&Path) -> io::Result<()>) -> Result<(), Failure> {
+    remove(&files.previous).map_err(Failure::Unchanged)?;
+    fs::rename(&files.target, &files.previous).map_err(Failure::Unchanged)?;
     let result = fs::rename(&files.staged, &files.target).and_then(|()| {
         start(&files.target).inspect_err(|_| {
             // Moving works even while a scanner still holds the file open.
             let _ = fs::rename(&files.target, &files.staged);
         })
     });
-    if result.is_err() {
-        fs::rename(&files.previous, &files.target)?;
-        let _ = remove(&files.staged);
-    }
-    result
+    let Err(error) = result else { return Ok(()) };
+    let failure = match fs::rename(&files.previous, &files.target) {
+        Ok(()) => Failure::Restored(error),
+        Err(error) => Failure::NotRestored { previous: files.previous.clone(), error },
+    };
+    let _ = remove(&files.staged);
+    Err(failure)
 }
 
 #[cfg(test)]
@@ -137,10 +150,10 @@ mod tests {
     #[test]
     fn a_program_that_does_not_start_or_a_missing_download_restores_the_old_one() {
         let files = folder("fails");
-        assert!(replace(&files, |_| Err(io::ErrorKind::Other.into())).is_err());
+        assert!(matches!(replace(&files, |_| Err(io::ErrorKind::Other.into())), Err(Failure::Restored(_))));
         assert_eq!(text(&files.target).as_deref(), Some("old"));
         assert!(!files.staged.exists() && !files.previous.exists());
-        assert!(replace(&files, |_| panic!("nothing to start")).is_err());
+        assert!(matches!(replace(&files, |_| panic!("nothing to start")), Err(Failure::Restored(_))));
         assert_eq!(text(&files.target).as_deref(), Some("old"));
         fs::remove_dir_all(files.target.parent().unwrap()).unwrap();
     }
@@ -149,8 +162,26 @@ mod tests {
     fn a_locked_program_is_not_touched() {
         let files = folder("missing");
         fs::remove_file(&files.target).unwrap();
-        assert!(replace(&files, |_| panic!("must not start")).is_err());
+        assert!(matches!(replace(&files, |_| panic!("must not start")), Err(Failure::Unchanged(_))));
         assert_eq!(text(&files.staged).as_deref(), Some("new"));
+        fs::remove_dir_all(files.target.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_failed_restore_names_the_file_that_is_left() {
+        let files = folder("stranded");
+        // Something takes the place of the program while the new one starts.
+        let blocked = replace(&files, |path| {
+            fs::remove_file(path)?;
+            fs::create_dir(path)?;
+            fs::write(path.join("occupied"), "")?;
+            fs::create_dir(&files.staged)?;
+            fs::write(files.staged.join("occupied"), "")?;
+            Err(io::ErrorKind::Other.into())
+        });
+        let Err(Failure::NotRestored { previous, .. }) = blocked else { panic!("{blocked:?}") };
+        assert_eq!(previous, files.previous);
+        assert_eq!(text(&previous).as_deref(), Some("old"));
         fs::remove_dir_all(files.target.parent().unwrap()).unwrap();
     }
 

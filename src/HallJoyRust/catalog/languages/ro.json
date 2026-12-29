@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "Maparea rapoartelor analogice pentru acest firmware nu este verificată. Modelul nu este încă listat ca fiind compatibil. Raportează problemele pe Discord.",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "Firmware-ul trimite date de la un singur senzor selectat. Cursa mai multor taste nu poate fi citită simultan în mod fiabil. Ieșirile pentru gamepad și MIDI sunt dezactivate pentru această tastatură.",
   "The new version did not start. The previous version has been restored.": "Versiunea nouă nu a pornit. A fost restaurată cea anterioară.",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "Actualizarea a eșuat, iar versiunea anterioară nu a putut fi restaurată. Este salvată aici:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "Actualizarea nu a fost instalată. HallJoy nu s-a schimbat.",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "Gamepadul virtual nu este disponibil. Verifică driverul și permisiunile de acces la dispozitiv.",
   "Theme": "Temă",

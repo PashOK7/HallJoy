@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "اس فرم ویئر کی اینالاگ رپورٹ میپنگ کی تصدیق نہیں ہوئی۔ یہ ماڈل ابھی معاون فہرست میں نہیں۔ مسائل Discord پر بتائیں۔",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "فرم ویئر صرف ایک منتخب سینسر کا ڈیٹا بھیجتا ہے۔ ایک ساتھ کئی کلیدوں کے دباؤ کی گہرائی درست طور پر نہیں پڑھی جا سکتی۔ اس کی بورڈ کے لیے گیم پیڈ اور MIDI آؤٹ پٹ بند کر دیے گئے ہیں۔",
   "The new version did not start. The previous version has been restored.": "نیا ورژن شروع نہیں ہوا۔ پچھلا ورژن بحال کر دیا گیا۔",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "اپ ڈیٹ ناکام ہو گئی اور پچھلا ورژن بحال نہیں ہو سکا۔ وہ یہاں محفوظ ہے:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "اپ ڈیٹ انسٹال نہیں ہوئی۔ HallJoy تبدیل نہیں ہوا۔",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "ورچوئل گیم پیڈ دستیاب نہیں۔ ڈرائیور اور آلے تک رسائی کی اجازتیں چیک کریں۔",
   "Theme": "تھیم",

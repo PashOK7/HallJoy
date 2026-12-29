@@ -5,7 +5,7 @@
 //! A second click downloads the release, and a third one replaces the program.
 //! Where HallJoy may not replace itself, a button opens the release page.
 use super::*;
-use halljoy_mapping::{update_check::{self, Outcome, Release, Version}, update_install::{self, Method, Update}};
+use halljoy_mapping::{update_check::{self, Outcome, Release, Version}, update_install::{self, Failure, Method, Update}};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, TryRecvError, channel}};
 
 const SECTION: &str = "Updates";
@@ -129,19 +129,28 @@ pub(super) fn install_if_requested() -> io::Result<bool> {
         else { return Ok(false) };
     let program = release.program.as_ref().ok_or(io::ErrorKind::NotFound)?;
     // The file waited on disk. Compare it once more right before the swap.
-    let message = if update_install::verify(&files.download, program.size, &program.sha256)
-        .and_then(|()| host::unpack(&files, &|| false)).is_err()
-    {
-        "The update was not installed. HallJoy has not been changed."
-    } else if update_install::replace(&files, host::start_updated).is_err() {
-        "The new version did not start. The previous version has been restored."
-    } else {
+    let result = update_install::verify(&files.download, program.size, &program.sha256)
+        .and_then(|()| host::unpack(&files, &|| false)).map_err(Failure::Unchanged)
+        .and_then(|()| update_install::replace(&files, host::start_updated));
+    let Err(failure) = result else {
         host::finish_update(&files);
         return Ok(true);
     };
     let _ = std::fs::remove_file(&files.download);
-    host::report_after_close(tr(message));
+    host::report_after_close(&explain(&failure));
+    // There may be no working program under the usual name.
+    if matches!(failure, Failure::NotRestored { .. }) { return Ok(false); }
     host::restart().map(|()| true)
+}
+
+fn explain(failure: &Failure) -> String {
+    match failure {
+        Failure::Unchanged(_) => tr("The update was not installed. HallJoy has not been changed.").to_owned(),
+        Failure::Restored(_) => tr("The new version did not start. The previous version has been restored.").to_owned(),
+        Failure::NotRestored { previous, .. } => tr(
+            "The update failed and the previous version could not be restored. It is saved here:\n{0}")
+            .replace("{0}", &previous.display().to_string()),
+    }
 }
 
 fn available(found: &update_check::Release) -> String {
@@ -249,6 +258,16 @@ mod tests {
         assert!(Updates::read(&doc, false).due);
         let isolated = Updates::read(&doc, true);
         assert!(isolated.at_startup && !isolated.due);
+    }
+
+    #[test]
+    fn a_failed_update_never_claims_a_restore_that_did_not_happen() {
+        let error = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let previous = std::path::PathBuf::from("folder/HallJoy.previous.exe");
+        let texts = [Failure::Unchanged(error()), Failure::Restored(error()),
+            Failure::NotRestored { previous: previous.clone(), error: error() }].map(|failure| explain(&failure));
+        assert!(texts[0].contains("not been changed") && texts[1].contains("has been restored"));
+        assert!(texts[2].contains("could not be restored") && texts[2].ends_with(&previous.display().to_string()));
     }
 
     #[test]

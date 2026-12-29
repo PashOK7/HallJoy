@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "此韌體的模擬報告對映尚未驗證。該型號暫未列為受支援。請在 Discord 報告問題。",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "韌體只回報一個選定感測器的資料，無法可靠地同時讀取多個按鍵的行程。已停用此鍵盤的手把和 MIDI 輸出。",
   "The new version did not start. The previous version has been restored.": "新版本未能啟動，已還原先前的版本。",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "更新失敗，且無法還原舊版本。舊版本儲存於：\n{0}",
   "The update was not installed. HallJoy has not been changed.": "更新未安裝，HallJoy 沒有變更。",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "無法使用虛擬手把。請檢查驅動程式和裝置存取權限。",
   "Theme": "主題",

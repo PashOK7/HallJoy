@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "Chưa xác minh cách ánh xạ báo cáo analog của firmware này. Kiểu máy này chưa có trong danh sách hỗ trợ. Hãy báo lỗi trên Discord.",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "Firmware chỉ gửi dữ liệu của một cảm biến được chọn nên không thể đọc chính xác hành trình của nhiều phím cùng lúc. Đã tắt đầu ra tay cầm và MIDI của bàn phím này.",
   "The new version did not start. The previous version has been restored.": "Phiên bản mới không khởi động được. Đã khôi phục phiên bản trước.",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "Cập nhật không thành công và không thể khôi phục phiên bản trước. Phiên bản đó được lưu tại đây:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "Bản cập nhật chưa được cài. HallJoy không thay đổi.",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "Tay cầm ảo không khả dụng. Hãy kiểm tra trình điều khiển và quyền truy cập thiết bị.",
   "Theme": "Giao diện",

@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "Pemetaan laporan analog untuk firmware ini belum diverifikasi. Model ini belum terdaftar sebagai didukung. Laporkan masalah di Discord.",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "Firmware hanya melaporkan data satu sensor yang dipilih. Kedalaman beberapa tombol tidak dapat dibaca secara akurat sekaligus. Output gamepad dan MIDI dari keyboard ini dinonaktifkan.",
   "The new version did not start. The previous version has been restored.": "Versi baru tidak dapat dijalankan. Versi sebelumnya sudah dipulihkan.",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "Pembaruan gagal dan versi sebelumnya tidak dapat dipulihkan. Versi itu disimpan di sini:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "Pembaruan tidak diinstal. HallJoy tidak berubah.",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "Gamepad virtual tidak tersedia. Periksa driver dan izin akses perangkat.",
   "Theme": "Tema",

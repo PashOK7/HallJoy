@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "Відповідність аналогових звітів для цієї прошивки не перевірено. Модель ще не вказана як підтримувана. Повідомляйте про проблеми в Discord.",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "Прошивка передає дані лише одного вибраного датчика. Надійно зчитувати хід кількох клавіш одночасно неможливо. Виведення на геймпад і MIDI для цієї клавіатури вимкнено.",
   "The new version did not start. The previous version has been restored.": "Нова версія не запустилася. Повернуто попередню.",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "Не вдалося оновити програму й повернути попередню версію. Вона збережена тут:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "Оновлення не встановлено. HallJoy не змінено.",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "Віртуальний геймпад недоступний. Перевірте драйвер і права доступу до пристрою.",
   "Theme": "Тема",

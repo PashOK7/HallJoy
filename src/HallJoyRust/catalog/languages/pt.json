@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "O mapeamento dos relatórios analógicos deste firmware não foi verificado. Este modelo ainda não consta como compatível. Informe problemas no Discord.",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "O firmware envia dados de apenas um sensor selecionado. Não é possível medir com precisão o curso de várias teclas ao mesmo tempo. As saídas de gamepad e MIDI deste teclado foram desativadas.",
   "The new version did not start. The previous version has been restored.": "A nova versão não abriu. A versão anterior foi restaurada.",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "A atualização falhou e não foi possível restaurar a versão anterior. Ela está guardada aqui:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "A atualização não foi instalada. O HallJoy não mudou.",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "O gamepad virtual está indisponível. Verifique o driver e as permissões de acesso ao dispositivo.",
   "Theme": "Tema",

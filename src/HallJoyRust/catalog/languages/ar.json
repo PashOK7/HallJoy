@@ -495,6 +495,7 @@
   "The analog report mapping for this firmware is not verified. This model is not yet listed as supported. Report problems on Discord.": "لم يتم التحقق من تعيين التقارير التناظرية لهذا البرنامج الثابت. لم يُدرج هذا الطراز بعد ضمن الطرز المدعومة. أبلغ عن المشكلات على Discord.",
   "The firmware reports one selected sensor. Reliable simultaneous key travel is unavailable. Gamepad and MIDI output from this keyboard are disabled.": "يرسل البرنامج الثابت بيانات مستشعر واحد محدد فقط. لا يمكن قراءة عمق ضغط عدة مفاتيح معًا بشكل موثوق. تم تعطيل إخراج ذراع التحكم وMIDI لهذه اللوحة.",
   "The new version did not start. The previous version has been restored.": "لم يبدأ الإصدار الجديد. تمت استعادة الإصدار السابق.",
+  "The update failed and the previous version could not be restored. It is saved here:\n{0}": "فشل التحديث وتعذرت استعادة الإصدار السابق. وهو محفوظ هنا:\n{0}",
   "The update was not installed. HallJoy has not been changed.": "لم يُثبَّت التحديث. لم يتغير HallJoy.",
   "The virtual gamepad is unavailable. Check the driver and device permissions.": "ذراع التحكم الافتراضية غير متاحة. تحقّق من برنامج التشغيل وأذونات الوصول إلى الجهاز.",
   "Theme": "السمة",

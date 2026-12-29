@@ -260,9 +260,14 @@ read them yet. Corrections are welcome: every new language is one JSON file in
 
 ## Updates
 
-**Global settings > Check for updates** asks GitHub for a newer release of
-`PashOK7/HallJoy`. HallJoy only does this when you click, or at startup if you turn
-that on.
+HallJoy asks GitHub once at startup if there is a newer release of `PashOK7/HallJoy`.
+Turn this off with **Global settings > Check for updates at startup**. For a program
+that runs for days there is also **Check once a day**, which is off. With both off,
+HallJoy sends nothing until you click **Check for updates**. GitHub sees your IP address
+and the name `HallJoy-Update-Check`, nothing about you or your keyboard.
+
+Nothing is downloaded or installed until you click. The SHA-256 shows that the file was
+not damaged. It does not prove who published it: releases are not signed yet.
 
 On Windows, **Install update** downloads the file, compares its SHA-256 and swaps it
 when you confirm the restart. If the new version closes with an error in its first

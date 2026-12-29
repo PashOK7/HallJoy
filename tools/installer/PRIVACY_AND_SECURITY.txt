@@ -15,8 +15,10 @@ ViGEmBus driver installation is a separate action inside HallJoy and requires
 its own Windows administrator approval. Setup does not grant that approval.
 
 Internet
-HallJoy checks GitHub for a new version only after a click on "Check for updates"
-or if "Check for updates at startup" is enabled. That option is off by default.
+HallJoy checks GitHub for a new version once at startup. Turn this off with "Check
+for updates at startup" in Global settings. "Check once a day" is off by default.
+With both off, only a click on "Check for updates" contacts GitHub, which sees the
+IP address and the name HallJoy-Update-Check.
 The check downloads and installs nothing. A copy installed by this setup opens
 the release page and is updated by running the newer setup.
 

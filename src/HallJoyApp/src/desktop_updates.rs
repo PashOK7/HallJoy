@@ -1,4 +1,4 @@
-//! Check for a new release on request, or at startup if the user enabled it.
+//! Check for a new release at startup, once a day if enabled, or on request.
 //!
 //! The request goes to one fixed HTTPS address through a program of the
 //! operating system and sends no information about the computer or keyboard.
@@ -7,9 +7,27 @@
 use super::*;
 use halljoy_mapping::{update_check::{self, Outcome, Release, Version}, update_install::{self, Failure, Method, Update}};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, TryRecvError, channel}};
+use std::time::Instant;
 
 const SECTION: &str = "Updates";
+/// On unless the user turned it off.
 const AT_STARTUP: &str = "CheckAtStartup";
+/// Off unless the user turned it on.
+const DAILY: &str = "CheckDaily";
+/// Unix time of the last request, in seconds.
+const LAST_REQUEST: &str = "LastRequest";
+/// The daily check looks at the clock this often, because the computer may
+/// sleep or its clock may change in between.
+const LOOK: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Sends one request and returns the HTTP status and body.
+type Network = fn(&str) -> io::Result<(u16, Vec<u8>)>;
+
+fn no_network(_: &str) -> io::Result<(u16, Vec<u8>)> { Err(io::ErrorKind::Unsupported.into()) }
+
+fn unix_time() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs())
+}
 
 #[derive(Default)]
 enum State {
@@ -26,9 +44,15 @@ enum State {
 /// A checked update that waits for the window to close.
 static PENDING: Mutex<Option<(Release, Update)>> = Mutex::new(None);
 
-#[derive(Default)]
 pub(super) struct Updates {
+    network: Network,
     at_startup: bool,
+    daily: bool,
+    last_request: Option<u64>,
+    /// The last request of this process.
+    requested: Option<Instant>,
+    /// When the daily check looks at the clock again.
+    look: Option<Instant>,
     /// The automatic check of this launch has not started yet.
     due: bool,
     /// Announce only a new version found by the automatic check.
@@ -38,18 +62,35 @@ pub(super) struct Updates {
 
 impl Updates {
     pub(super) fn read(global: &ProfileDocument, isolated: bool) -> Self {
-        let at_startup = global.get(SECTION, AT_STARTUP) == Some("1");
-        Self { at_startup, due: at_startup && !isolated, ..Self::default() }
+        let at_startup = global.get(SECTION, AT_STARTUP) != Some("0");
+        Self {
+            network: if isolated { no_network } else { host::releases },
+            at_startup,
+            daily: global.get(SECTION, DAILY) == Some("1"),
+            last_request: global.get(SECTION, LAST_REQUEST).and_then(|time| time.parse().ok()),
+            requested: None,
+            look: None,
+            due: at_startup && !isolated,
+            automatic: false,
+            state: State::Idle,
+        }
+    }
+
+    fn busy(&self) -> bool { matches!(self.state, State::Checking(_) | State::Downloading { .. }) }
+
+    /// Seconds until the daily check may send a request.
+    fn daily_wait(&self, now: u64) -> u64 {
+        update_check::daily_wait(now, self.last_request, self.requested.map(|at| at.elapsed().as_secs()))
     }
 
     fn start(&mut self, ctx: &egui::Context, automatic: bool) {
-        self.due = false;
-        if matches!(self.state, State::Checking(_) | State::Downloading { .. }) { return; }
+        let network = self.network;
+        self.requested = Some(Instant::now());
         let (send, receive) = channel();
         let wake = ctx.clone();
         let worker = std::thread::Builder::new().name("halljoy-update-check".into()).spawn(move || {
             let name = host::update_method().map_or("", host::update_file);
-            let outcome = host::releases(&update_check::request_url()).map_or(Outcome::Failed, |(status, body)| {
+            let outcome = network(&update_check::request_url()).map_or(Outcome::Failed, |(status, body)| {
                 update_check::evaluate(name, env!("HALLJOY_VERSION"), status, &body)
             });
             let _ = send.send(outcome);
@@ -159,9 +200,39 @@ fn available(found: &update_check::Release) -> String {
 }
 
 impl App {
-    /// Start the optional automatic check and collect a finished one.
+    /// Save the time before a request, so that a failed one counts as well.
+    fn remember_request(&mut self, now: u64) -> io::Result<()> {
+        self.updates.last_request = Some(now);
+        self.edit_preferences(|global| global.set(SECTION, LAST_REQUEST, now))
+    }
+
+    fn check_updates(&mut self, ctx: &egui::Context, automatic: bool) {
+        if self.updates.busy() { return; }
+        // One request at startup or on a click is fine without a saved time.
+        let _ = self.remember_request(unix_time());
+        self.updates.start(ctx, automatic);
+    }
+
+    /// Send the daily request if a day has passed. Without a saved time every
+    /// restart would send one, so a failure to save it skips the request.
+    fn poll_daily(&mut self, ctx: &egui::Context) {
+        if !self.updates.daily || self.updates.busy() { return; }
+        if let Some(rest) = self.updates.look.and_then(|at| at.checked_duration_since(Instant::now())) {
+            ctx.request_repaint_after(rest);
+            return;
+        }
+        let now = unix_time();
+        // The clock was set back. Count the day from now, not from the future.
+        if self.updates.last_request.is_some_and(|last| last > now) { let _ = self.remember_request(now); }
+        if self.updates.daily_wait(now) == 0 && self.remember_request(now).is_ok() { self.updates.start(ctx, true); }
+        self.updates.look = Some(Instant::now() + LOOK);
+        ctx.request_repaint_after(LOOK);
+    }
+
+    /// Start a due automatic check and collect a finished one.
     pub(super) fn poll_updates(&mut self, ctx: &egui::Context) {
-        if self.updates.due { self.updates.start(ctx, true); }
+        if std::mem::take(&mut self.updates.due) { self.check_updates(ctx, true); }
+        self.poll_daily(ctx);
         self.updates.poll_download();
         // A failed or uneventful automatic check stays silent.
         if let Some(Outcome::Available(found)) = self.updates.poll()
@@ -172,14 +243,14 @@ impl App {
     }
 
     pub(super) fn updates_control(&mut self, ui: &mut egui::Ui) {
-        let busy = matches!(self.updates.state, State::Checking(_) | State::Downloading { .. });
+        let busy = self.updates.busy();
         let offer = match &self.updates.state {
             State::Done(Outcome::Available(release)) | State::NotInstalled(release) => Some(release.clone()),
             _ => None,
         };
         ui.horizontal_wrapped(|ui| {
             let check = ui.add_enabled_ui(!busy, |ui| ui.halljoy_button(tr("Check for updates"))).inner;
-            if check.clicked() { self.updates.start(ui.ctx(), false); }
+            if check.clicked() { self.check_updates(ui.ctx(), false); }
             if let Some(release) = offer {
                 let method = release.program.as_ref().and_then(|_| host::update_method()).filter(|_| !self.store.read_only());
                 if let Some(method) = method && ui.halljoy_button(tr("Install update")).clicked() {
@@ -242,6 +313,12 @@ impl App {
             if result.is_ok() { self.updates.at_startup = enabled; }
             self.result(result);
         }
+        let mut daily = self.updates.daily;
+        if ui.halljoy_check(&mut daily, tr("Check once a day")).changed() {
+            let result = self.edit_preferences(|global| global.set(SECTION, DAILY, u8::from(daily)));
+            if result.is_ok() { (self.updates.daily, self.updates.look) = (daily, None); }
+            self.result(result);
+        }
         ui.add_space(12.);
     }
 }
@@ -250,14 +327,89 @@ impl App {
 mod tests {
     use super::*;
 
+    static REQUESTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// Records a request instead of sending it, and fails like a lost network.
+    fn record(url: &str) -> io::Result<(u16, Vec<u8>)> {
+        REQUESTS.lock().unwrap().push(url.to_owned());
+        Err(io::ErrorKind::NotConnected.into())
+    }
+
+    /// One launch of HallJoy with the saved settings of `app`.
+    fn launch(app: &mut App) {
+        app.updates = Updates { network: record, ..Updates::read(&app.document, false) };
+    }
+
+    /// Draw some frames and return how many requests they sent.
+    fn requests(app: &mut App) -> usize {
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            app.poll_updates(&ctx);
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while app.updates.busy() && Instant::now() < deadline {
+                std::thread::yield_now();
+                app.poll_updates(&ctx);
+            }
+        }
+        std::mem::take(&mut *REQUESTS.lock().unwrap()).len()
+    }
+
     #[test]
-    fn automatic_check_is_opt_in_and_never_runs_in_an_isolated_window() {
-        let mut doc = ProfileDocument::default();
-        assert!(!Updates::read(&doc, false).due);
-        doc.set(SECTION, AT_STARTUP, "1");
-        assert!(Updates::read(&doc, false).due);
-        let isolated = Updates::read(&doc, true);
-        assert!(isolated.at_startup && !isolated.due);
+    fn requests_follow_the_settings() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let ctx = egui::Context::default();
+        // An isolated window never uses the network, not even on a click.
+        assert!(app.updates.at_startup && !app.updates.due);
+        assert_eq!((app.updates.network)("").unwrap_err().kind(), io::ErrorKind::Unsupported);
+
+        // New user: one request per launch, and none after its failure.
+        launch(&mut app);
+        assert_eq!(requests(&mut app), 1);
+        assert_eq!(requests(&mut app), 0);
+        assert!(app.document.get(SECTION, LAST_REQUEST).is_some());
+
+        // Both options off: nothing at all until the button is clicked.
+        app.edit_preferences(|global| global.set(SECTION, AT_STARTUP, 0)).unwrap();
+        launch(&mut app);
+        app.edit_preferences(|global| global.set(SECTION, LAST_REQUEST, 0)).unwrap();
+        launch(&mut app);
+        assert_eq!(requests(&mut app), 0);
+        app.check_updates(&ctx, false);
+        assert_eq!(requests(&mut app), 1);
+
+        // Only the daily check: restarts within a day stay silent.
+        app.edit_preferences(|global| global.set(SECTION, DAILY, 1)).unwrap();
+        for _ in 0..3 {
+            launch(&mut app);
+            assert_eq!(requests(&mut app), 0);
+        }
+        let old = unix_time() - update_check::DAY_S;
+        app.edit_preferences(|global| global.set(SECTION, LAST_REQUEST, old)).unwrap();
+        launch(&mut app);
+        assert_eq!(requests(&mut app), 1);
+        launch(&mut app);
+        assert_eq!(requests(&mut app), 0);
+
+        // A time in the future, after the clock was set back, counts from now.
+        app.edit_preferences(|global| global.set(SECTION, LAST_REQUEST, unix_time() + 400 * update_check::DAY_S)).unwrap();
+        launch(&mut app);
+        assert_eq!(requests(&mut app), 0);
+        assert!(app.updates.last_request.unwrap() <= unix_time());
+        temp.cleanup().unwrap();
+    }
+
+    #[test]
+    fn a_saved_choice_is_kept_and_the_defaults_apply_without_one() {
+        for (startup, daily, expected) in [(None, None, (true, false)), (Some("1"), Some("1"), (true, true)),
+            (Some("0"), Some("0"), (false, false))] {
+            let mut doc = ProfileDocument::default();
+            if let Some(value) = startup { doc.set(SECTION, AT_STARTUP, value); }
+            if let Some(value) = daily { doc.set(SECTION, DAILY, value); }
+            let updates = Updates::read(&doc, false);
+            assert_eq!((updates.at_startup, updates.daily), expected);
+            assert_eq!(updates.due, expected.0);
+        }
     }
 
     #[test]
@@ -274,7 +426,7 @@ mod tests {
     fn finished_and_lost_checks_are_reported_once() {
         for (sent, expected) in [(Some(Outcome::Latest), Outcome::Latest), (None, Outcome::Failed)] {
             let (send, receive) = channel();
-            let mut updates = Updates { state: State::Checking(receive), ..Updates::default() };
+            let mut updates = Updates { state: State::Checking(receive), ..Updates::read(&ProfileDocument::default(), true) };
             assert_eq!(updates.poll(), None);
             if let Some(outcome) = sent { send.send(outcome).unwrap(); }
             drop(send);

@@ -20,8 +20,15 @@
 
 ## Updates
 
-- **Check for updates** in Global settings, with an optional check at startup. It
-  looks only at the releases of PashOK7/HallJoy.
+- HallJoy checks once at startup for a new release of PashOK7/HallJoy. Turn it off in
+  Global settings. **Check once a day** is there for long sessions and is off.
+  **Check for updates** asks right away.
+- Only the time of the last check is saved. GitHub sees your IP address and the name
+  `HallJoy-Update-Check`. Downloads still need a click.
+- A new version that hangs while it is checked no longer blocks the update, and
+  **Cancel** works at every step.
+- If the old version cannot be put back after a failed update, HallJoy says so and
+  shows where it is.
 - On Windows, HallJoy can download the release, compare its SHA-256 and replace
   itself after a restart. It goes back to the old file if the new one fails to start.
 - On Linux, the portable archive updates itself in the same way. For an installed `.deb`,

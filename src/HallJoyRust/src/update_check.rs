@@ -118,9 +118,35 @@ pub fn evaluate(name: &str, current: &str, status: u16, body: &[u8]) -> Outcome 
     }
 }
 
+/// Shortest time between a request and the next daily check, in seconds.
+pub const DAY_S: u64 = 24 * 60 * 60;
+
+/// Seconds until the daily check may send a request. `last` is the saved time
+/// of the previous one, so restarts do not repeat it. `since` is the age of
+/// the previous request of this process by a clock that the user cannot set.
+pub fn daily_wait(now: u64, last: Option<u64>, since: Option<u64>) -> u64 {
+    let left = |elapsed: u64| DAY_S.saturating_sub(elapsed);
+    let saved = last.map_or(0, |last| left(now.saturating_sub(last)));
+    saved.max(since.map_or(0, left))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daily_check_waits_a_day_across_restarts_and_clock_changes() {
+        const NOW: u64 = 1_800_000_000;
+        assert_eq!(daily_wait(NOW, None, None), 0);
+        for (age, wait) in [(0, DAY_S), (1, DAY_S - 1), (DAY_S - 1, 1), (DAY_S, 0), (DAY_S * 400, 0)] {
+            assert_eq!(daily_wait(NOW, Some(NOW - age), None), wait, "{age}");
+        }
+        // Clock moved back: a saved time in the future is not an old one.
+        assert_eq!(daily_wait(NOW, Some(NOW + DAY_S * 400), None), DAY_S);
+        // Clock moved forward: the running process still knows better.
+        assert_eq!(daily_wait(NOW + DAY_S * 400, Some(NOW), Some(60)), DAY_S - 60);
+        assert_eq!(daily_wait(NOW, Some(0), Some(u64::MAX)), 0);
+    }
 
     fn evaluate(current: &str, status: u16, body: &[u8]) -> Outcome {
         super::evaluate("HallJoy.exe", current, status, body)

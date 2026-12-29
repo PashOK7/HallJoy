@@ -19,15 +19,26 @@ The optional portable updater contacts GitHub only when invoked. It downloads
 the official release and verifies its published SHA-256. A checksum does not
 establish publisher identity or replace code signing.
 
-HallJoy itself contacts the internet only to check for a new version. It does so
-when **Check for updates** is clicked in Global settings, or once per launch if
-**Check for updates at startup** is enabled. That option is off by default. The
-check sends one HTTPS request to `api.github.com`, for the latest release of
+HallJoy itself contacts the internet only to check for a new version:
+
+- once per launch, unless **Check for updates at startup** in Global settings is off.
+  It is on by default;
+- at most once in 24 hours if **Check once a day** is on. It is off by default. The
+  time of the last request is saved, so restarts do not repeat it;
+- when **Check for updates** is clicked.
+
+With both options off, nothing is sent without a click. A failed check is not repeated
+until the next launch, the next day or a click.
+
+Each check sends one HTTPS request to `api.github.com`, for the latest release of
 `PashOK7/HallJoy`. It sends no
 settings, keyboard, version or computer information. GitHub can see the IP address
 and the fixed name `HallJoy-Update-Check`. The check itself downloads
 nothing. It uses the curl program of the system, or wget on Linux systems without
 curl. It is not available on Android.
+
+HallJoy has no telemetry or analytics and never sends logs. You copy a log and post it
+yourself.
 
 On Windows, **Install update** downloads `HallJoy.exe` of that release from
 `github.com`. HallJoy compares its size and SHA-256 with the values published by

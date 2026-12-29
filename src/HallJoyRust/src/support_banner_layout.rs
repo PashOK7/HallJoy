@@ -41,7 +41,14 @@ pub struct Layout {
     pub height: i32,
 }
 
-pub fn layout(metrics: &Metrics, mut wrapped_height: impl FnMut(bool, i32) -> i32) -> Layout {
+pub fn layout(metrics: &Metrics, wrapped_height: impl FnMut(bool, i32) -> i32) -> Layout {
+    layout_with_save(metrics, None, wrapped_height).0
+}
+
+// Keep the original C ABI and geometry for callers without a Save As action.
+pub fn layout_with_save(
+    metrics: &Metrics, save_caption: Option<i32>, mut wrapped_height: impl FnMut(bool, i32) -> i32,
+) -> (Layout, Rect) {
     let px = |value| scale(metrics.dpi, value);
     let width = metrics.width;
     let pad = px(16);
@@ -58,9 +65,11 @@ pub fn layout(metrics: &Metrics, mut wrapped_height: impl FnMut(bool, i32) -> i3
     } else {
         0
     };
+    let save = save_caption.filter(|_| metrics.show_log && !prompt)
+        .map_or(0, |caption| px(96).max(caption + px(24)));
     let mode = px(220).max(metrics.mode + px(38));
     let qr_right = width - close_width - px(10);
-    let show_qr = invite && qr_right - qr_size - 2 * pad >= join.max(copy).max(log);
+    let show_qr = invite && qr_right - qr_size - 2 * pad >= join.max(copy).max(log).max(save);
     let text_edge = if show_qr {
         qr_right - qr_size
     } else {
@@ -132,9 +141,11 @@ pub fn layout(metrics: &Metrics, mut wrapped_height: impl FnMut(bool, i32) -> i3
     if metrics.show_log {
         result.log = place(log);
     }
+    let save_rect = if save > 0 { place(save) } else { Rect::default() };
     let bottom = result
         .body
         .bottom
+        .max(save_rect.bottom)
         .max(result.log.bottom)
         .max(result.copy.bottom)
         .max(result.mode.bottom);
@@ -143,7 +154,7 @@ pub fn layout(metrics: &Metrics, mut wrapped_height: impl FnMut(bool, i32) -> i3
         let top = (result.height - qr_size) / 2;
         result.qr = Rect::new(qr_right - qr_size, top, qr_right, top + qr_size);
     }
-    result
+    (result, save_rect)
 }
 
 #[cfg(windows)]

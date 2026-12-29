@@ -126,3 +126,38 @@ entry on uninstall only when it points at that installed executable.
 The linked-image checks, isolated registry and private-desktop tray tests,
 native suite and installer removal tests passed. Installed HallJoy 1.6.19.0
 SHA-256 dae9f75d4a7af79623eb390ba10f728c50539db636c5a7d7fe41b63f6fa8f3b1.
+
+## Windows notification icon after the Rust port (2026-12-28)
+
+The C++ tray used the class icon loaded from the multi-resolution resource.
+Release 1.7.1 (`be8e9a6`) already used CreateIconFromResourceEx on the
+256 px desktop PNG at the system small-icon dimensions. This path was also
+present on the base of PR #24 and unchanged in its preview. The ICO and PNG
+are byte-identical between 1.7.1 and the local working sources. The recent
+WM_SETICON change affects the taskbar, which has a separate icon.
+
+A headless reproduction of the old Win32 conversion at 16 px matched 204
+of 256 RGB pixels in the owner's report at (12, 9) exactly. Mean absolute
+error on black was 1.25 levels per channel. The corresponding ready-made
+16 px resource matched four pixels. The original ICO already includes
+16, 24, 32, 48, 64, 72, 96, 128 and 256 px frames.
+
+The tray worker now requests group 107 with
+[LoadIconWithScaleDown](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-loadiconwithscaledown)
+at the system small-icon size. LoadImageW is the fallback. Rebuild the
+cached pair when the size changes on settings, DPI, display or taskbar
+notifications. Recreate the pause badge lazily at the same size, keep the
+last valid pair if a resize fails and avoid polling.
+
+Regression test `tray_uses_native_frames_and_rebuilds_the_pause_badge_at_new_dpi`
+loads 16, 20, 24, 28, 32, 40, 48 and 16 px in sequence and reads HICON
+dimensions and rendered pixels without creating a window. It compares
+the standard frames against direct loads from the duplicate resource
+group 108 and checks the badge, caching, failed resize and resume.
+
+Windows working image 1.7.1.0 SHA-256 `e5edcfb1243c493699201931fef7aeef22ea2920d292f6da7834e748a49b36dd`.
+`tools/build_release.ps1 -RunNativeChecks` passed (503 + 1 + 298 Rust
+tests, 11 ignored). All eight non-PNG frames from 16 through 128 px
+loaded from the final image match the RGB data in the source ICO at
+native size. No interactive Explorer inspection. Restore information in
+`.local/backups/tray-icon-20261228/manifest.json`.

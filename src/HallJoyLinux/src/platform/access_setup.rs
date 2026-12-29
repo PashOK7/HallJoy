@@ -76,6 +76,21 @@ pub(super) fn from_inventory(devices: &[hidraw::UsbInterface], pad: Access) -> i
         _ => (),
     }
     let supported = Device::from_inventory(Source::Auto, devices, &mut BTreeMap::new());
+    // Explicit, separately removable native-mode permission. A passive
+    // grant remains valid without the additional XInput integration.
+    let mut k4 = supported.iter().filter_map(|(_, d)| match d {
+        Device::K4(k4) => Some(&k4.node),
+        _ => None,
+    });
+    if let Some(node) = k4.next() && k4.next().is_none()
+        && devices.iter().any(|d| &d.node == node && Key::from_usb(d) == Some(Key(0x3434, 0x0e40, 1)))
+    {
+        if result.installed.contains(&Rule::K4Onboard) {
+            result.confirmed.insert(Rule::K4Onboard);
+        } else {
+            result.available.insert(Rule::K4Onboard);
+        }
+    }
     for (key, rev) in hid_rules::suggestions_for(devices, &supported) {
         result.available.insert(Rule::Vendor(key, rev));
     }

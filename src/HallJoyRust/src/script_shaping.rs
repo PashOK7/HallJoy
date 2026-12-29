@@ -1,7 +1,7 @@
 //! Prepare words of scripts whose letters join, stack or change order.
 //!
 //! The interface renderer places one glyph per character from left to right.
-//! Each word of such a script is shaped here with an installed font and stored
+//! Each word of such a script is shaped here with a bundled font and stored
 //! as one glyph of a small font in memory, under a private use character. The
 //! renderer then measures, wraps and draws those words like ordinary letters.
 pub use rustybuzz::Face;

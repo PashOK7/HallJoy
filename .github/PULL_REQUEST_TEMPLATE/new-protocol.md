@@ -1,39 +1,28 @@
-## New analogue protocol
+## Keyboard support checklist
+
+Use this alongside the [general PR template](../pull_request_template.md).
+Copy the relevant sections into your PR. Explain any item that does not apply.
 
 ### Device and evidence
 
-- Manufacturer/model:
-- Firmware versions:
-- VID/PID and HID fingerprint:
-- Specification/capture source:
+- Exact model, revision, firmware, USB or receiver mode, and ANSI/ISO/JIS variant
+- VID/PID, HID interface, usage page, usage, report IDs and sizes
+- Evidence source and the reply that distinguishes this model from similar devices
+- How to decode positions and travel, including units, bounds and releases
 
-### Safety proof
+### Implementation and safety
 
-- Capability request(s):
-- Response invariants validated:
-- Read-only or reversible rationale:
-- Forbidden/destructive commands audited:
+- [ ] Verified the correct interface before sending commands. Shared IDs are handled.
+- [ ] Documented command effects, cleanup, timeouts and any required recovery.
+- [ ] Used the shared Rust path with no simulated travel or per-model UI workarounds.
+- [ ] Included the exact built-in layout and tested automatic selection and remaps.
+- [ ] Covered malformed, truncated and unrelated reports and the normal input path.
+- [ ] Verified release, disconnect, reconnect and simultaneous key behavior.
+- [ ] Kept file I/O and avoidable work out of the input loop.
 
-### Implementation
+### Results
 
-- [ ] Generated/structured as a standalone protocol + backend module
-- [ ] One descriptor catalog entry; no lifecycle/read/UI special case
-- [ ] Pure parser/builder tests include malformed fixtures
-- [ ] Exact VID/PID is claimed only after semantic proof
-- [ ] Disconnect clears analogue values and wakes realtime
-- [ ] No digital-to-analogue fallback, interpolation or prediction
-- [ ] Production hot path performs no file logging
-
-### Validation
-
-- [ ] `python tools/run_native_backend_checks.py --require-compiler`
-- [ ] Windows Release x64 `BUILD.cmd`
-- [ ] UAP/native simultaneous-device test
-- [ ] Connect/disconnect/reconnect test
-- [ ] Sustained hardware test and logs/measurements attached
-
-### Support status
-
-- [ ] Documentation-only/untested
-- [ ] Experimental hardware validation
-- [ ] Hardware-tested
+List checks and builds, with results. Separate real hardware observations
+from replay or synthetic tests. Include known limitations, any untested modes,
+and evidence that existing devices on the same route still work. Follow the
+[tester contract](https://github.com/PashOK7/HallJoy/blob/main/docs/development/TESTER_BUILD_CONTRACT.md).

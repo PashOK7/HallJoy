@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Request support for a keyboard
+    url: https://discord.gg/X5QsZJdN5a
+    about: Post the exact model, connection mode and a reviewed HallJoy.log in the keyboards channel.
+  - name: Get help setting up HallJoy
+    url: https://discord.gg/X5QsZJdN5a
+    about: Ask about installation, detection, bindings, drivers or profiles.
+  - name: Get help with a specific game
+    url: https://discord.gg/X5QsZJdN5a
+    about: Ask about controller detection or switching between keyboard, mouse and gamepad.

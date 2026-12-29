@@ -22,6 +22,7 @@ pub enum Outcome {
 pub struct Picker {
     request: Object,
     export: Option<Vec<u8>>,
+    pub(crate) log: bool,
     waiting: Option<mpsc::Receiver<io::Result<Outcome>>>,
 }
 
@@ -33,13 +34,19 @@ impl Picker {
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        let title = export.as_ref().map(|(name, _)| format!("{name}.hjprofile")).unwrap_or_default();
+        Self::start(&title, export.map(|(_, bytes)| bytes), false)
+    }
+
+    pub(crate) fn save_log(bytes: Vec<u8>) -> io::Result<Self> {
+        // Already bounded by the diagnostics worker. Do not truncate a
+        // controller trace at the separate import limit for profiles.
+        Self::start("HallJoy.log", Some(bytes), true)
+    }
+
+    fn start(name: &str, export: Option<Vec<u8>>, log: bool) -> io::Result<Self> {
         let request = with_activity(|env, act| {
-            let title = env.new_string(
-                export
-                    .as_ref()
-                    .map(|(name, _)| format!("{name}.hjprofile"))
-                    .unwrap_or_default(),
-            )?;
+            let title = env.new_string(name)?;
             let reply = env
                 .call_method(
                     act,
@@ -54,7 +61,8 @@ impl Picker {
         })?;
         Ok(Self {
             request,
-            export: export.map(|(_, data)| data),
+            export,
+            log,
             waiting: None,
         })
     }

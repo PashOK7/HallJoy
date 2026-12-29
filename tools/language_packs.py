@@ -9,7 +9,7 @@ import argparse
 import csv
 import json
 import re
-import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +37,21 @@ def contract(text: str) -> tuple:
             len(text) - len(text.lstrip()), len(text) - len(text.rstrip()))
 
 
+def translation_errors(key: str, text: str, label: str, *, strict_spaces: bool) -> list[str]:
+    errors = []
+    if not text.strip() or any(unicodedata.category(c) in {"Cc", "Cf", "Co"}
+                               and c not in "\n\u200b\u200c\u200d" for c in text):
+        errors.append(f"{label}: blank or invalid control character in {key!r}")
+    # CJK labels in the original catalog sometimes omit a trailing space.
+    size = 5 if strict_spaces else 3
+    if not key.startswith("Help.") and contract(key)[:size] != contract(text.replace(BREAK, ""))[:size]:
+        errors.append(f"{label}: arguments, line breaks or spacing differ in {key!r}")
+    for token in ("HallJoy.log", "ViGEmBus", "Discord", "MIDI", "USB", ".exe"):
+        if token in key and token.lower() not in text.lower():
+            errors.append(f"{label}: missing {token} in {key!r}")
+    return errors
+
+
 def catalog_errors(native: list[list[str]], shared: list[list[str]]) -> list[str]:
     errors = []
     for name, table in (("ui_translations.inc", native), ("ui_catalog.rs", shared)):
@@ -50,6 +65,9 @@ def catalog_errors(native: list[list[str]], shared: list[list[str]]) -> list[str
     left, right = {row[0]: row for row in native}, {row[0]: row for row in shared}
     # Strings of the Rust application may be absent from the C++ reference host.
     errors += [f"catalogs differ: {key!r}" for key in sorted(left) if left[key] != right.get(key)]
+    for key, *translations in shared:
+        for i, text in enumerate(translations, 1):
+            errors.extend(translation_errors(key, text, f"column {i}", strict_spaces=False))
     return errors
 
 
@@ -63,9 +81,8 @@ def pack_errors(code: str, pack: list[list[str]], known: set[str]) -> list[str]:
     for key, text in pack:
         if key not in known:
             errors.append(f"{code}: unknown key {key!r}")
-        # Help.* identifiers have no English text to compare with.
-        elif not key.startswith("Help.") and contract(key) != contract(text.replace(BREAK, "")):
-            errors.append(f"{code}: arguments, line breaks or outer spaces differ in {key!r}")
+        else:
+            errors.extend(translation_errors(key, text, code, strict_spaces=True))
     return errors
 
 
@@ -107,6 +124,12 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     errors = catalog_errors(native, shared) + [f"{code}: pack is not listed" for code in sorted(extra)]
     known = {row[0] for row in shared}
     used, status = used_keys(root, known), []
+    source = (root / "src/HallJoyRust/src/language.rs").read_text(encoding="utf-8")
+    ordered = re.search(r"= packs!\[(.*?)\];", source, re.S)
+    if not ordered or re.findall(LITERAL, ordered[1]) != list(packs):
+        errors.append("PACKS order must match LANGUAGES")
+    # Include keys used indirectly by generated messages as well as Rust literals.
+    used.update(key for pack in packs.values() for key, _ in pack)
     for code, pack in packs.items():
         errors += pack_errors(code, pack, known)
         missing = sorted(used - {row[0] for row in pack})

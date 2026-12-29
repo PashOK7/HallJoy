@@ -4,7 +4,7 @@
 use super::{Observation, RouteId, Source, START, state};
 use crate::{layouts::Catalog, platform::Mixer};
 use halljoy_mapping::{Depths, KEY_COUNT};
-use std::{fmt::Write, sync::Arc};
+use std::{fmt::Write, sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::Instant};
 
 #[derive(Default, Debug, Copy, Clone)]
 pub(super) struct Reading {
@@ -93,8 +93,99 @@ impl Frame {
     }
 }
 
+// UI timing only, independent of the output driver and of the 16 ms trace.
+// While the tab is visible the mixer just copies already acquired timestamps.
+#[derive(Default)]
+pub(crate) struct PadChanges {
+    span: Option<(Instant, Instant)>,
+    changes: u64,
+}
+
+impl PadChanges {
+    pub(in crate::platform) fn record(&mut self, acquired: Option<Instant>) {
+        let Some(at) = acquired else {
+            // Profile edits, pause, disconnect and mouse-only updates have
+            // no keyboard timestamp. Never attribute those to an older key.
+            *self = Self::default();
+            return;
+        };
+        let (first, last) = self.span.get_or_insert((at, at));
+        *first = (*first).min(at);
+        *last = (*last).max(at);
+        self.changes = self.changes.saturating_add(1);
+    }
+}
+
+#[derive(Default)]
+struct Timing {
+    draws: AtomicU64,
+    coalesced: AtomicU64,
+    latest_to_snapshot: AtomicU64,
+    snapshot_to_draw: AtomicU64,
+    first_to_draw: AtomicU64,
+    latest_to_draw: AtomicU64,
+    over_4ms: AtomicU64,
+    over_8ms: AtomicU64,
+    over_16ms: AtomicU64,
+}
+
+static TIMING: std::sync::LazyLock<Timing> = std::sync::LazyLock::new(Timing::default);
+
+impl Timing {
+    fn record(&self, updates: PadChanges, snapshot: Instant, drawn: Instant) {
+        let Some((first, last)) = updates.span else { return };
+        let us = |a: Instant, b: Instant| b.saturating_duration_since(a).as_micros() as u64;
+        let total = us(last, drawn);
+        self.coalesced.fetch_add(updates.changes.saturating_sub(1), Relaxed);
+        self.latest_to_snapshot.fetch_add(us(last, snapshot), Relaxed);
+        self.snapshot_to_draw.fetch_add(us(snapshot, drawn), Relaxed);
+        self.first_to_draw.fetch_max(us(first, drawn), Relaxed);
+        self.latest_to_draw.fetch_max(total, Relaxed);
+        for (limit, counter) in [(4000, &self.over_4ms), (8000, &self.over_8ms), (16000, &self.over_16ms)] {
+            if total > limit { counter.fetch_add(1, Relaxed); }
+        }
+        self.draws.fetch_add(1, Relaxed);
+    }
+
+    fn append(&self, out: &mut Vec<u8>, time: u128) {
+        use std::io::Write;
+        let n = self.draws.load(Relaxed);
+        if n == 0 { return; }
+        let avg = |sum: &AtomicU64| sum.load(Relaxed) / n;
+        writeln!(out, "uptime_ms={time} tester.ui draws={n} coalesced={} avg_latest_to_snapshot_us={} avg_snapshot_to_scene_us={} max_first_to_scene_us={} max_latest_to_scene_us={} latest_over_4ms={} latest_over_8ms={} latest_over_16ms={}",
+            self.coalesced.load(Relaxed), avg(&self.latest_to_snapshot), avg(&self.snapshot_to_draw),
+            self.first_to_draw.load(Relaxed), self.latest_to_draw.load(Relaxed),
+            self.over_4ms.load(Relaxed), self.over_8ms.load(Relaxed), self.over_16ms.load(Relaxed)).unwrap();
+    }
+}
+
+pub(super) fn append_timing(out: &mut Vec<u8>, time: u128) {
+    TIMING.append(out, time);
+}
+
+#[test]
+fn tester_timing_separates_wait_scene_and_coalescing_without_key_data() {
+    let stats = Timing::default();
+    let t = Instant::now();
+    let at = |ms| t + std::time::Duration::from_millis(ms);
+    let mut batch = PadChanges::default();
+    batch.record(Some(t));
+    batch.record(None);
+    stats.record(batch, at(7), at(8));
+    let mut report = vec![];
+    stats.append(&mut report, 400);
+    assert!(report.is_empty());
+    let mut batch = PadChanges::default();
+    for ms in [9, 3, 10] { batch.record(Some(at(ms))); }
+    stats.record(batch, at(17), at(19));
+    stats.append(&mut report, 407);
+    assert_eq!(String::from_utf8(report).unwrap(),
+        "uptime_ms=407 tester.ui draws=1 coalesced=2 avg_latest_to_snapshot_us=7000 avg_snapshot_to_scene_us=2000 max_first_to_scene_us=16000 max_latest_to_scene_us=9000 latest_over_4ms=1 latest_over_8ms=1 latest_over_16ms=0\n");
+}
+
 #[derive(Default)]
 pub(crate) struct Tester {
+    drawing: Option<(PadChanges, Instant)>,
     frames: Vec<Frame>,
     needed: usize,
 }
@@ -103,12 +194,15 @@ impl Tester {
     pub(in crate::platform) fn prepare(&mut self) {
         // Allocate before taking the mixer. Newly attached devices beyond
         // the current reservation appear on the next UI tick.
+        self.drawing = None;
         self.frames.reserve(self.needed.max(2).saturating_sub(self.frames.len()));
     }
 
-    pub(in crate::platform) fn capture(&mut self, mixer: &Mixer) {
+    pub(in crate::platform) fn capture(&mut self, mixer: &mut Mixer) {
         self.frames.clear();
-        let Some(d) = mixer.desktop.as_ref() else { return };
+        let Some(d) = mixer.desktop.as_mut() else { return };
+        self.drawing = d.tester_changes.replace(PadChanges::default())
+            .filter(|pending| pending.span.is_some()).map(|pending| (pending, Instant::now()));
         self.needed = mixer.inputs.len();
         for (port, input) in &mixer.inputs {
             if self.frames.len() == self.frames.capacity() { break; }
@@ -119,6 +213,14 @@ impl Tester {
                     layout: d.layouts.get(port).copied(),
                 });
             }
+        }
+    }
+
+    // The CPU scene is complete here. This does not measure GPU swap,
+    // desktop composition or monitor scanout. Count a captured batch once.
+    pub(crate) fn scene_ready(&mut self) {
+        if let Some((changes, snapshot)) = self.drawing.take() {
+            TIMING.record(changes, snapshot, Instant::now());
         }
     }
 

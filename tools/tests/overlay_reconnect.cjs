@@ -41,7 +41,7 @@ async function main() {
       if (host && host.exitCode !== null) throw new Error('test server exited ' + host.exitCode);
       if (performance.now() > until) throw new Error('timed out waiting for ' + label);
       await delay(8);
-      if (frame) frame();
+      const draw = frame; frame = undefined; draw?.();
     }
   }
   async function request(url, options = {}) {
@@ -52,7 +52,11 @@ async function main() {
       if (cookie && cookie !== current) renewed++;
       cookie = current;
     }
-    if (url.startsWith('/stream?') && response.ok) streams++;
+    if (url.startsWith('/stream?') && response.ok) {
+      assert(url.endsWith('&delta=1'));
+      assert.equal(response.headers.get('X-HallJoy-Delta'), '1');
+      streams++;
+    }
     return response;
   }
   const ctx = {setTransform(){},save(){},restore(){},translate(){},scale(){},

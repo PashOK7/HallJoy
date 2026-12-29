@@ -130,6 +130,7 @@ impl Setup {
                     let mut checked = self.chosen.contains(&rule);
                     let label = match rule {
                         Rule::Gamepad => tr("Create virtual input devices (uinput)").to_owned(),
+                        Rule::K4Onboard => format!("{} · 3434:0E40:01 · 1213 · xpad", tr("K4 HE onboard mode")),
                         Rule::Vendor(key, rev) => format!("{} · {key} · {rev:04X}", tr("USB keyboard control")),
                         Rule::Keyboard(key, rev) => format!("{} · {key} · {rev:04X}", tr("Keyboard input")),
                         Rule::Mouse(key, rev) => format!("{} · {key} · {rev:04X}", tr("Mouse input")),

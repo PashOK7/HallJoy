@@ -14,18 +14,42 @@ html,body{margin:0;background:transparent;overflow:hidden}
 <script>
 const canvas=document.getElementById('c');
 const ctx=canvas.getContext('2d',{alpha:true,desynchronized:true});
-const displayed=new Map();
+let resetMotion=true;
 let latest=null,layoutKey='',visualStyleKey='',lastRefreshMs=1;
 let dpr=1,cw=0,ch=0,boardW=1,boardH=1,scale=1,ox=0,oy=0;
 let polling=false,nextPollAt=0;
 let liveCursor='',dirty=true;
-let perfFrames=0,perfFetches=0,perfFetch=0,perfRender=0,perfLayout=0,lastPerfReport=performance.now();
+let perfFrames=0,perfFetches=0,perfFetch=0,perfRender=0,perfLayout=0;
 let perfSpriteHits=0,perfSpriteMisses=0,perfLabelMisses=0,lastRenderTime=performance.now();
 let perfSpriteBuild=0,perfLabelBuild=0;
-const spriteCache=new Map();
-const labelCache=new Map();
-const SPRITE_CACHE_MAX=512;
-const LABEL_CACHE_MAX=256;
+// Pixel budgets bound wide keys and high-DPI effects as well as many small
+// images. A miss always uses the same rendering, even above the cache limit.
+const MEGAPIXEL=1024*1024;
+class PixelCache {
+  constructor(count,pixels){
+    this.count=count;this.limit=pixels;this.items=new Map();this.pixels=0;
+  }
+  clear(){this.items.clear();this.pixels=0;}
+  get(key){
+    const value=this.items.get(key);
+    if(value){this.items.delete(key);this.items.set(key,value);}
+    return value;
+  }
+  put(key,image){
+    const area=image.width*image.height;
+    if(area>this.limit)return;
+    while(this.items.size>=this.count||this.pixels+area>this.limit){
+      const first=this.items.keys().next().value,old=this.items.get(first);
+      this.pixels-=old.width*old.height;
+      this.items.delete(first);
+    }
+    this.pixels+=area;
+    this.items.set(key,image);
+  }
+}
+const spriteCache=new PixelCache(512,12*MEGAPIXEL);
+const labelCache=new PixelCache(256,2*MEGAPIXEL);
+const auras=new PixelCache(16,4*MEGAPIXEL);
 const SPRITE_PAD=128;
 const query=new URLSearchParams(location.search);
 const syntheticMode=query.get('synthetic')==='1'||query.get('synthetic')==='true';
@@ -220,14 +244,12 @@ function keyPath(g,x,y,w,h,r,nw=0,ny=0){
   }
   g.closePath();
 }
-function getSprite(w,h,v,s,c,fx,stg,nw=0,ny=0){
+function getSprite(w,h,v,s,c,fx,stg,nw=0,ny=0,shape){
   const rv=Math.round(clamp01(v)*96);
-  const bloomStrength=stBloom(stg);
-  const edgeStrength=stEdge(stg);
-  const glassStrength=stGlass(stg);
-  const key=[w,h,nw,ny,rv,s.fillDirection,fx.glass?1:0,fx.bloom?1:0,fx.edgeSweep?1:0,c.r,c.g,c.b,bloomStrength.toFixed(2),edgeStrength.toFixed(2),glassStrength.toFixed(2)].join('|');
+  const key=shape*128+rv;
   const hit=spriteCache.get(key);
-  if(hit){spriteCache.delete(key);spriteCache.set(key,hit);perfSpriteHits++;return hit.canvas;}
+  if(hit){perfSpriteHits++;return hit;}
+  const bloomStrength=stBloom(stg),edgeStrength=stEdge(stg),glassStrength=stGlass(stg);
   perfSpriteMisses++;
   const buildStart=performance.now();
   const vq=rv/96,pad=spritePad(rv,fx),r=7,sw=Math.ceil(w+pad*2),sh=Math.ceil(h+pad*2);
@@ -255,19 +277,31 @@ function getSprite(w,h,v,s,c,fx,stg,nw=0,ny=0){
   if(fx.glass){g.save();keyPath(g,0,0,w,h,r,nw,ny);g.clip();drawGlassMaterial(g,w,h,r,c,vq,glassStrength,eased);g.restore();}
   keyPath(g,.5,.5,w-1,h-1,r,nw?Math.max(.1,nw-.5):0,ny?Math.max(.1,ny-.5):0);g.lineWidth=1+2.2*edgePower;g.strokeStyle=vq>0&&fx.edgeSweep?rgba(c,0.30+0.70*edgePower):'rgba(255,255,255,.22)';g.shadowColor=rgba(c,0.10+0.78*edgePower);g.shadowBlur=vq>0&&fx.edgeSweep?10+70*edgePower:0;g.stroke();
   if(vq>0&&fx.edgeSweep){keyPath(g,2,2,w-4,h-4,Math.max(1,r-2),nw?Math.max(.1,nw-2):0,ny?Math.max(.1,ny-2):0);g.shadowBlur=0;g.lineWidth=.8+4.8*edgePower;g.strokeStyle=rgba(c,0.10+0.70*edgePower);g.stroke();}
-  spriteCache.set(key,{canvas:cn});
-  if(spriteCache.size>SPRITE_CACHE_MAX)spriteCache.delete(spriteCache.keys().next().value);
+  // Keep the original shadow rasterization. Retain only the part that
+  // will ever be sampled, instead of pinning two 128px margins per level.
+  let image=cn;
+  const trim=rv?pad-samplePad(rv,fx,stg):0;
+  if(trim>=12){
+    const small=document.createElement('canvas');
+    small.width=sw-2*trim;small.height=sh-2*trim;
+    const dest=small.getContext('2d',{alpha:true});
+    if(dest){
+      dest.drawImage(cn,-trim,-trim);
+      image=small;
+    }
+  }
+  spriteCache.put(key,image);
   perfSpriteBuild+=(performance.now()-buildStart)*1000;
-  return cn;
+  return image;
 }
 
-function getLabelSprite(w,h,label,labelPower,enabled,style){
+function getLabelSprite(w,h,label,labelPower,enabled,style,index){
   const lp=enabled?Math.round(clamp01(labelPower)*96):0;
-  const lc=labelColor(style),font=labelFont(style),shadow=Math.max(0,Math.min(100,(style&&style.shadow)===undefined?50:style.shadow));
-  const key=[w,h,label,lp,enabled?1:0,font,shadow,lc.r,lc.g,lc.b].join('|');
+  const key=index*128+lp;
   const hit=labelCache.get(key);
-  if(hit){labelCache.delete(key);labelCache.set(key,hit);return hit.canvas;}
+  if(hit)return hit;
   perfLabelMisses++;
+  const lc=labelColor(style),font=labelFont(style),shadow=Math.max(0,Math.min(100,(style&&style.shadow)===undefined?50:style.shadow));
   const buildStart=performance.now();
   const pad=10+Math.ceil(18*(enabled?Math.min(1,labelPower):0))+Math.ceil(shadow*.12);
   const cn=document.createElement('canvas');cn.width=Math.ceil(w+pad*2);cn.height=Math.ceil(h+pad*2);
@@ -277,66 +311,90 @@ function getLabelSprite(w,h,label,labelPower,enabled,style){
   if(enabled){g.lineWidth=1.2+5.8*(lp/96);g.strokeStyle='rgba(0,0,0,'+(0.38+0.42*shadow01)+')';g.strokeText(label||'',pad+w*.5,pad+h*.5,Math.max(4,w-8));}
   g.shadowColor='rgba(0,0,0,'+(0.48+0.47*shadow01)+')';g.shadowBlur=(1+15*shadow01)+(enabled?18*(lp/96)*shadow01:0);g.shadowOffsetY=.5+1.8*shadow01;
   g.fillText(label||'',pad+w*.5,pad+h*.5,Math.max(4,w-8));
-  labelCache.set(key,{canvas:cn});
-  if(labelCache.size>LABEL_CACHE_MAX)labelCache.delete(labelCache.keys().next().value);
+  labelCache.put(key,cn);
   perfLabelBuild+=(performance.now()-buildStart)*1000;
   return cn;
 }
-function drawGlassNeighborLight(k,c,stg,live){
-  const rimStrength=stRimLight(stg);
-  if(rimStrength<=.001)return;
-  const x=k.x,y=(k.y??k.row*46),w=k.w,h=k.h||40,r=7;
-  const hits=[];
-  for(const item of live){
-    const o=item[0],ov=item[1];
-    if(o===k||ov<=.003)continue;
-    const sx=o.x,sh=o.h||40,sy=(o.y??o.row*46),sw=o.w;
-    const overlapX=Math.max(0,Math.min(x+w,sx+sw)-Math.max(x,sx));
-    const overlapY=Math.max(0,Math.min(y+h,sy+sh)-Math.max(y,sy));
-    const gapX=Math.max(0,Math.max(x,sx)-Math.min(x+w,sx+sw));
-    const gapY=Math.max(0,Math.max(y,sy)-Math.min(y+h,sy+sh));
-    const gap=Math.hypot(gapX,gapY);
-    const reach=12+Math.min(30,Math.max(w,h,o.w,sh)*.24);
-    if(gap>reach)continue;
-    const e=ov*ov*(3-2*ov),fall=Math.pow(1-gap/reach,1.55);
-    let px=x+w*.5,py=y+h*.5,tx=1,ty=0,along=18;
-    if(sy>=y+h&&overlapX>0){
-      px=(Math.max(x,sx)+Math.min(x+w,sx+sw))*.5;py=y+h-.9;tx=1;ty=0;along=Math.max(14,overlapX*.92);
-    }else if(sy+sh<=y&&overlapX>0){
-      px=(Math.max(x,sx)+Math.min(x+w,sx+sw))*.5;py=y+.9;tx=1;ty=0;along=Math.max(14,overlapX*.92);
-    }else if(sx>=x+w&&overlapY>0){
-      px=x+w-.9;py=(Math.max(y,sy)+Math.min(y+h,sy+sh))*.5;tx=0;ty=1;along=Math.max(14,overlapY*.92);
-    }else if(sx+sw<=x&&overlapY>0){
-      px=x+.9;py=(Math.max(y,sy)+Math.min(y+h,sy+sh))*.5;tx=0;ty=1;along=Math.max(14,overlapY*.92);
-    }else{
-      const scx=sx+sw*.5,scy=sy+sh*.5;
-      const vx=scx-(x+w*.5),vy=scy-(y+h*.5),dist=Math.hypot(vx,vy)||1;
-      const dx=vx/dist,dy=vy/dist;
-      const bx=dx!==0?(w*.5-.9)/Math.abs(dx):1e9;
-      const by=dy!==0?(h*.5-.9)/Math.abs(dy):1e9;
-      const t=Math.min(bx,by);
-      px=x+w*.5+dx*t;py=y+h*.5+dy*t;
-      tx=-dy;ty=dx;along=Math.max(12,Math.min(24,Math.max(w,h)*.34));
-    }
-    hits.push({px,py,tx,ty,along,p:e*fall,gap});
+// Geometry is fixed for the lifetime of a scene. Build contacts only for
+// keys that actually light up. Keep layout order on ties, like a stable sort.
+function lightContact(k,o){
+  const x=k.x,y=k.y??k.row*46,w=k.w,h=k.h||40;
+  const sx=o.x,sh=o.h||40,sy=(o.y??o.row*46),sw=o.w;
+  const overlapX=Math.max(0,Math.min(x+w,sx+sw)-Math.max(x,sx));
+  const overlapY=Math.max(0,Math.min(y+h,sy+sh)-Math.max(y,sy));
+  const gapX=Math.max(0,Math.max(x,sx)-Math.min(x+w,sx+sw));
+  const gapY=Math.max(0,Math.max(y,sy)-Math.min(y+h,sy+sh));
+  const gap=Math.hypot(gapX,gapY);
+  const reach=12+Math.min(30,Math.max(w,h,o.w,sh)*.24);
+  if(gap>reach)return null;
+  const fall=Math.pow(1-gap/reach,1.55);
+  let px=x+w*.5,py=y+h*.5,tx=1,ty=0,along=18;
+  if(sy>=y+h&&overlapX>0){
+    px=(Math.max(x,sx)+Math.min(x+w,sx+sw))*.5;py=y+h-.9;tx=1;ty=0;along=Math.max(14,overlapX*.92);
+  }else if(sy+sh<=y&&overlapX>0){
+    px=(Math.max(x,sx)+Math.min(x+w,sx+sw))*.5;py=y+.9;tx=1;ty=0;along=Math.max(14,overlapX*.92);
+  }else if(sx>=x+w&&overlapY>0){
+    px=x+w-.9;py=(Math.max(y,sy)+Math.min(y+h,sy+sh))*.5;tx=0;ty=1;along=Math.max(14,overlapY*.92);
+  }else if(sx+sw<=x&&overlapY>0){
+    px=x+.9;py=(Math.max(y,sy)+Math.min(y+h,sy+sh))*.5;tx=0;ty=1;along=Math.max(14,overlapY*.92);
+  }else{
+    const scx=sx+sw*.5,scy=sy+sh*.5;
+    const vx=scx-(x+w*.5),vy=scy-(y+h*.5),dist=Math.hypot(vx,vy)||1;
+    const dx=vx/dist,dy=vy/dist;
+    const bx=dx!==0?(w*.5-.9)/Math.abs(dx):1e9;
+    const by=dy!==0?(h*.5-.9)/Math.abs(dy):1e9;
+    const t=Math.min(bx,by);
+    px=x+w*.5+dx*t;py=y+h*.5+dy*t;
+    tx=-dy;ty=dx;along=Math.max(12,Math.min(24,Math.max(w,h)*.34));
   }
-  if(!hits.length)return;
-  hits.sort((a,b)=>b.p-a.p);
-
+  return {k,px,py,angle:Math.atan2(ty,tx),along,fall,p:0};
+}
+function prepareLights(keys,live,stg){
+  const power=stRimLight(stg);
+  for(const k of keys)k._hits=0;
+  if(power<=.001)return;
+  for(const [o,v] of live){
+    if(v<=.003)continue;
+    if(!o._links){
+      o._links=[];
+      for(const k of keys){
+        if(k===o)continue;
+        const link=lightContact(k,o);
+        if(link)o._links.push(link);
+      }
+    }
+    const e=v*v*(3-2*v);
+    for(const link of o._links){
+      const k=link.k,p=e*link.fall;
+      if(p*power<=.005)continue;
+      link.p=p;
+      let i=k._hits;
+      while(i>0&&k._rim[i-1].p<p){
+        if(i<3)k._rim[i]=k._rim[i-1];
+        --i;
+      }
+      if(i<3)k._rim[i]=link;
+      if(k._hits<3)++k._hits;
+    }
+  }
+}
+function drawGlassNeighborLight(k,c,stg){
+  const x=k.x,y=k.y??k.row*46,w=k.w,h=k.h||40,r=7;
+  const rimStrength=stRimLight(stg);
   ctx.save();
   ctx.beginPath();
   rrSub(ctx,x+.7,y+.7,w-1.4,h-1.4,r);
   rrSub(ctx,x+3.6,y+3.6,w-7.2,h-7.2,Math.max(1,r-2.6));
   ctx.clip('evenodd');
   ctx.globalCompositeOperation='lighter';
-  for(const hit of hits.slice(0,3)){
+  for(let i=0;i<k._hits;++i){
+    const hit=k._rim[i];
     const raw=hit.p*Math.max(0,rimStrength);
     if(raw<=.005)continue;
     const shape=1-Math.exp(-raw*.78);
     const boost=Math.min(12,Math.pow(Math.max(0,raw),.72));
     const alphaMul=1+boost*.34;
-    const px=hit.px,py=hit.py,tangentX=hit.tx,tangentY=hit.ty;
-    const angle=Math.atan2(tangentY,tangentX);
+    const px=hit.px,py=hit.py,angle=hit.angle;
     const band=2.2+3.4*shape+Math.min(5.5,boost*.34);
     const along=Math.min(Math.max(w,h)*.92,hit.along*(0.78+0.45*shape+Math.min(.42,boost*.035)));
     const lx=px,ly=py;
@@ -358,22 +416,122 @@ function drawGlassNeighborLight(k,c,stg,live){
   }
   ctx.restore();
 }
-function drawKey(k,v,s,c,fx,stg,live){
-  const x=k.x,y=(k.y??k.row*46),w=k.w,h=k.h||40;
-  const scaleStrength=stScale(stg);
-  const labelStrength=stLabel(stg);
-  const eased=v*v*(3-2*v);
-  const scalePower=clamp01(eased*scaleStrength);
-  const labelPower=clamp01(eased*labelStrength);
-  ctx.save();
-  if(fx.microScale&&v>0){const ms=1+0.024*scalePower;ctx.translate(x+w*.5,y+h*.5);ctx.scale(ms,ms);ctx.translate(-x-w*.5,-y-h*.5);}
-  const nw=k.notchW||0,ny=k.notchY||0;
-  const sp=getSprite(w,h,v,s,c,fx,stg,nw,ny);const pad=spritePad(Math.round(clamp01(v)*96),fx);ctx.drawImage(sp,x-pad,y-pad);
-  if(fx.glassRimLight){ctx.save();if(nw){keyPath(ctx,x,y,w,h,7,nw,ny);ctx.clip();}drawGlassNeighborLight(k,c,stg,live);ctx.restore();}
-  const lw=w-nw,lx=x+nw;
-  const lbl=getLabelSprite(lw,h,k.label||'',labelPower,!!fx.labelContrast,s.labelStyle||{});ctx.drawImage(lbl,lx-(lbl.width-lw)*.5,y-(lbl.height-h)*.5);
-  ctx.restore();
+// Pack idle, already scaled key faces and labels into one texture. Their
+// order is still face, reflection, label. Atlas texels line up with physical
+// output pixels, including at a fractional device pixel ratio.
+function prepareAtlas(s,fx,stg){
+  if(typeof document.createElement!=='function')return;
+  const u=scale*dpr,c=accent(s),tiles=[];
+  const budget=8*MEGAPIXEL;
+  let area=0,maxWidth=0;
+  function add(k,field,x,y,sp,trim){
+    const l=(ox+(x+trim)*scale)*dpr,t=(oy+(y+trim)*scale)*dpr;
+    const left=Math.floor(l),top=Math.floor(t);
+    const w=Math.ceil(l+(sp.width-2*trim)*u)-left,h=Math.ceil(t+(sp.height-2*trim)*u)-top;
+    if(w>4096||h>4096||area+w*h>budget)return;
+    tiles.push({k,field,sp,trim,l,t,left,top,w,h});
+    area+=w*h;maxWidth=Math.max(maxWidth,w);
+  }
+  for(const k of s.keys){
+    const x=k.x,y=k.y??k.row*46,h=k.h||40,nw=k.notchW||0,lw=k.w-nw;
+    // Whole keys only. Leave large/custom fallbacks in the bounded caches.
+    if(area+((k.w+68)*u+2)*((h+68)*u+2)>budget)continue;
+    const face=getSprite(k.w,h,0,s,c,fx,stg,nw,k.notchY||0,k._shape);
+    const text=getLabelSprite(lw,h,k.label||'',0,!!fx.labelContrast,s.labelStyle||{},k._index);
+    const before=tiles.length;
+    add(k,'_stamp',x-48,y-48,face,14);
+    add(k,'_text',x+nw-(text.width-lw)*.5,y-(text.height-h)*.5,text,0);
+    if(tiles.length===before+1){
+      const skipped=tiles.pop();
+      area-=skipped.w*skipped.h;
+    }
+  }
+  if(!tiles.length)return;
+  tiles.sort((a,b)=>b.h-a.h);
+  const width=Math.max(maxWidth,Math.min(4096,Math.ceil(Math.sqrt(area)*1.12)));
+  const limit=Math.min(4096,Math.floor(budget/width));
+  let x=0,y=0,height=0;
+  for(const tile of tiles){
+    if(x+tile.w>width){x=0;y=height;}
+    if(y+tile.h>limit)continue;
+    tile.sx=x;tile.sy=y;
+    x+=tile.w;height=Math.max(height,y+tile.h);
+  }
+  if(!height)return;
+  const card=document.createElement('canvas');card.width=width;card.height=height;
+  const g=card.getContext('2d',{alpha:true});
+  if(!g)return;
+  for(const {k,field,sp,trim,l,t,left,top,w,h,sx,sy} of tiles){
+    if(sx===undefined)continue;
+    g.save();
+    g.beginPath();g.rect(sx,sy,w,h);g.clip();
+    g.setTransform(u,0,0,u,sx+(l-left),sy+(t-top));
+    g.drawImage(sp,-trim,-trim);
+    g.restore();
+    k[field]={card,sx,sy,left,top,w,h};
+  }
 }
+function tile(a){
+  ctx.drawImage(a.card,a.sx,a.sy,a.w,a.h,a.left,a.top,a.w,a.h);
+}
+function boardTransform(){
+  ctx.setTransform(scale*dpr,0,0,scale*dpr,ox*dpr,oy*dpr);
+}
+function stamp(a){
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.drawImage(a.card,a.left,a.top);
+  boardTransform();
+}
+// The source padding is deliberately unchanged when generating shadows.
+// Only trim transparent margins when sampling a cached image.
+function samplePad(rv,fx,stg){
+  if(!rv||!fx.edgeSweep)return 34;
+  const q=rv/96,blur=10+70*clamp01(stEdge(stg)*q*q*(3-2*q));
+  return Math.min(SPRITE_PAD,Math.max(34,Math.ceil(1.8*blur)+6));
+}
+function drawRim(k,c,stg){
+  if(k.notchW){
+    ctx.save();
+    keyPath(ctx,k.x,k.y??k.row*46,k.w,k.h||40,7,k.notchW,k.notchY||0);
+    ctx.clip();
+    drawGlassNeighborLight(k,c,stg);
+    ctx.restore();
+  }else drawGlassNeighborLight(k,c,stg);
+}
+function drawKey(k,v,s,c,fx,stg){
+  if(!v&&k._stamp&&k._text){
+    ctx.setTransform(1,0,0,1,0,0);
+    tile(k._stamp);
+    if(k._hits){
+      boardTransform();
+      drawRim(k,c,stg);
+      ctx.setTransform(1,0,0,1,0,0);
+    }
+    tile(k._text);
+    boardTransform();perfSpriteHits++;
+    return;
+  }
+  const x=k.x,y=k.y??k.row*46,w=k.w,h=k.h||40;
+  const nw=k.notchW||0,ny=k.notchY||0,lw=w-nw,lx=x+nw;
+  const eased=v*v*(3-2*v);
+  const sp=getSprite(w,h,v,s,c,fx,stg,nw,ny,k._shape);
+  const lbl=getLabelSprite(lw,h,k.label||'',clamp01(eased*stLabel(stg)),!!fx.labelContrast,s.labelStyle||{},k._index);
+  const p=samplePad(Math.round(clamp01(v)*96),fx,stg),d=(sp.width-Math.ceil(w))/2-p;
+  const sw=sp.width-2*d,sh=sp.height-2*d;
+  const scaleKey=fx.microScale&&v>0;
+  if(scaleKey){
+    ctx.save();
+    const ms=1+.024*clamp01(eased*stScale(stg));
+    ctx.translate(x+w*.5,y+h*.5);ctx.scale(ms,ms);ctx.translate(-x-w*.5,-y-h*.5);
+  }
+  ctx.drawImage(sp,d,d,sw,sh,x-p,y-p,sw,sh);
+  if(k._hits)drawRim(k,c,stg);
+  ctx.drawImage(lbl,lx-(lbl.width-lw)*.5,y-(lbl.height-h)*.5);
+  if(scaleKey)ctx.restore();
+}
+// The bloom clamps before the key reaches full travel. Draw that exact
+// saturated aura once in device pixels. In particular a held Space must
+// not generate 21 new gradients when a different key is moving.
 function drawBloomAura(k,v,c,stg){
   if(v<=0)return;
   const bloomStrength=stBloom(stg);
@@ -382,6 +540,34 @@ function drawBloomAura(k,v,c,stg){
   const power=clamp01(eased*bloomStrength);
   if(power<=0)return;
   const x=k.x,y=(k.y??k.row*46),w=k.w,h=k.h||40;
+  if(power===1){
+    const hit=auras.get(k);
+    if(hit){
+      ctx.save();ctx.globalCompositeOperation='lighter';stamp(hit);ctx.restore();
+      return;
+    }
+    const a=k._aura;
+    // Keep the 8x8 device-space gradient dither phase across blits.
+    const left=Math.max(0,Math.floor((ox+a[0]*scale)*dpr/8)*8);
+    const top=Math.max(0,Math.floor((oy+a[1]*scale)*dpr/8)*8);
+    const width=Math.min(canvas.width,Math.ceil((ox+a[2]*scale)*dpr))-left;
+    const height=Math.min(canvas.height,Math.ceil((oy+a[3]*scale)*dpr))-top;
+    if(width>0&&height>0&&width*height<=4*MEGAPIXEL&&width<=4096&&height<=4096){
+      const card=document.createElement('canvas');card.width=width;card.height=height;
+      const g=card.getContext('2d',{alpha:true});
+      if(g){
+        g.setTransform(scale*dpr,0,0,scale*dpr,ox*dpr-left,oy*dpr-top);
+        paintAura(g,c,power,bloomStrength,x,y,w,h);
+        const image={card,left,top,width,height};
+        auras.put(k,image);
+        ctx.save();ctx.globalCompositeOperation='lighter';stamp(image);ctx.restore();
+        return;
+      }
+    }
+  }
+  paintAura(ctx,c,power,bloomStrength,x,y,w,h);
+}
+function paintAura(ctx,c,power,bloomStrength,x,y,w,h){
   const tone=Math.min(1,bloomStrength/2.04);
   const radius=h*(1.52+Math.min(2.70,bloomStrength*.55))*(0.84+0.16*power);
   const count=Math.max(1,Math.min(9,Math.ceil(w/(h*.72))));
@@ -438,29 +624,32 @@ function expand(a,b){
   a[0]=Math.min(a[0],b[0]);a[1]=Math.min(a[1],b[1]);
   a[2]=Math.max(a[2],b[2]);a[3]=Math.max(a[3],b[3]);
 }
-function damage(k,keys,fx,stg){
-  const h=k.h||40;
-  let pad=spritePad(1,fx);
-  if(fx.bloom){
-    const radius=h*(1.52+Math.min(2.70,stBloom(stg)*.55));
-    pad=Math.max(pad,radius,h*.63+radius*.315,k.w*.05+radius*.34);
-  }
-  const area=bounds(k,pad);
+function auraBounds(k,stg){
+  const h=k.h||40,radius=h*(1.52+Math.min(2.70,stBloom(stg)*.55));
+  const y=k.y??k.row*46;
+  const rx=Math.max(radius,k.w*.05+radius*.34,(h*.36+radius*.18)*1.55);
+  const ry=Math.max(radius,h*.3+radius*.30,h*.36+radius*.18);
+  return [k.x-rx-2,y+h*.55-ry-2,k.x+k.w+rx+2,y+h*.56+ry+2];
+}
+function damage(k,keys,fx){
+  const area=k._lit.slice();
   if(fx.glassRimLight){
     const near=bounds(k,42);
     for(const o of keys)if(overlaps(near,o._body))expand(area,o._body);
   }
   return area;
 }
-function clipDamage(changed,keys,fx,stg){
-  if(changed.length===0||changed.length>6||changed.length>=keys.length)return null;
+function clipDamage(changed,keys,fx){
+  if(changed.length===0||changed.length>=keys.length)return null;
   let areas=[];
   for(const key of changed){
-    const r=damage(key,keys,fx,stg);
+    const r=(key._damage??=damage(key,keys,fx)).slice();
+    if(key._aura&&key._auraDirty)expand(r,key._aura);
     for(let i=areas.length-1;i>=0;i--){
       if(overlaps(r,areas[i])){expand(r,areas[i]);areas.splice(i,1);}
     }
     areas.push(r);
+    if(areas.length>12)return null;
   }
   let size=0;
   const pixels=areas.map(a=>{
@@ -468,8 +657,8 @@ function clipDamage(changed,keys,fx,stg){
     const y=Math.max(0,Math.floor((oy+a[1]*scale)*dpr)-2);
     const w=Math.min(canvas.width,Math.ceil((ox+a[2]*scale)*dpr)+2)-x;
     const h=Math.min(canvas.height,Math.ceil((oy+a[3]*scale)*dpr)+2)-y;
-    size+=w*h;
-    return [x,y,w,h];
+    size+=Math.max(0,w)*Math.max(0,h);
+    return [x,y,Math.max(0,w),Math.max(0,h)];
   });
   if(size>=canvas.width*canvas.height*.72)return null;
   ctx.setTransform(1,0,0,1,0,0);
@@ -488,16 +677,51 @@ function changedAt(now){
   // has been waiting a long time. Retain the first pending change as well.
   if(firstChangeAt===null)firstChangeAt=now;
   else stats.coalesced++;
-  dirty=true;receivedAt=now;
+  dirty=true;receivedAt=now;requestPaint();
 }
 let stats=newStats();
 function newStats(){return {render_peak_us:0,paint_samples:0,paint_wait_us:0,paint_peak_us:0,late_paints:0,
-  errors:0,taps:0,draws:0,full:0,late_renders:0,first_wait_us:0,first_peak_us:0,coalesced:0};}
+  errors:0,taps:0,draws:0,full:0,late_renders:0,first_wait_us:0,first_peak_us:0,coalesced:0,
+  delta_packets:0,state_packets:0,stream_errors:0,stream_timeouts:0,frame_gap_us:0,long_gaps:0,batch_peak:0};}
+function prepareScene(s,fx,stg){
+  // Shape IDs, label slots and device-space images belong to one scene.
+  const shapes=new Map();
+  spriteCache.clear();labelCache.clear();
+  auras.clear();
+  let index=0;
+  for(const k of s.keys){
+    const shape=[k.w,k.h||40,k.notchW||0,k.notchY||0].join(':');
+    if(!shapes.has(shape))shapes.set(shape,shapes.size);
+    k._shape=shapes.get(shape);k._index=index++;
+    k._stamp=k._text=undefined;
+    k._body=bounds(k,0);k._idle=bounds(k,34);k._lit=bounds(k,Math.max(41,samplePad(96,fx,stg)));
+    k._aura=fx.bloom&&stBloom(stg)>0?auraBounds(k,stg):null;
+    k._damage=null;k._links=null;k._hits=0;k._rim=[];
+    k._seen=false;k._pair=[k,0];
+  }
+  prepareAtlas(s,fx,stg);
+}
+// The network pump and its watchdog run independently of the compositor.
+// One pending frame covers all reports in a burst. Learn the refresh interval
+// on consecutive frames so a long idle period cannot bypass smoothing.
+let paintQueued=false,consecutive=false,framePeriod=1000/60,reportTimer=null;
+function requestPaint(){
+  if(!paintQueued){paintQueued=true;requestAnimationFrame(render);}
+}
 function render(){
+  paintQueued=false;
   const start=performance.now();
-  if(!liveCursor&&start>=nextPollAt)poll(start);
+  if(!liveCursor&&!failures&&start>=nextPollAt)poll(start);
   let full=resize();
-  const dt=Math.max(1,Math.min(100,start-lastRenderTime));lastRenderTime=start;
+  const elapsed=start-lastRenderTime;
+  const dt=consecutive?Math.max(1,Math.min(100,elapsed)):framePeriod;
+  if(consecutive&&dirty){
+    stats.frame_gap_us=Math.max(stats.frame_gap_us,Math.round(elapsed*1000));
+    if(elapsed>33)stats.long_gaps++;
+  }
+  if(consecutive&&elapsed>=2&&elapsed<=40)framePeriod=elapsed;
+  lastRenderTime=start;
+  consecutive=false;
   if(syntheticMode&&latest)syntheticApply(latest,start);
   const s=latest;
   if(s&&s.keys&&(dirty||full||!layoutKey||syntheticMode)){
@@ -510,23 +734,29 @@ function render(){
       const lk=JSON.stringify(s.keys.map(k=>[k.hid,k.x,k.y??k.row*46,k.w,k.h,k.notchW,k.notchY,k.label]));
       const sk=JSON.stringify([s.fillDirection,settings.useRawDepth,c,fx,stg,s.labelStyle]);
       if(lk!==layoutKey||sk!==visualStyleKey||full){
-        if(lk!==layoutKey){displayed.clear();recalcLayout(s.keys);}
+        if(lk!==layoutKey){resetMotion=true;recalcLayout(s.keys);}
         layoutKey=lk;visualStyleKey=sk;full=true;
       }
-      for(const k of s.keys){
-        k._id=k.hid+':'+(k.y??k.row*46)+':'+k.x;
-        k._body=bounds(k,0);k._idle=bounds(k,48);k._lit=bounds(k,SPRITE_PAD);
-        k._pair=[k,0];
-      }
+      // A fallback JSON refresh can replace the object on every update.
+      // Keep geometry and native pixels while its layout/style are identical.
+      if(!full&&lastScene){
+        for(let i=0;i<s.keys.length;i++){
+          const to=lastScene.keys[i],from=s.keys[i];
+          to.raw=from.raw;to.out=from.out;to._tap=false;
+          // Only peaks collected on the incoming snapshot survive a handover.
+          to._peakRaw=from._peakRaw;to._peakOut=from._peakOut;to._peakTime=from._peakTime;
+        }
+        s.keys=lastScene.keys;
+      }else prepareScene(s,fx,stg);
       lastScene=s;
       perfLayout+=(performance.now()-ls)*1000;
     }
     const baseResponse=1-clamp01((stg.smoothing===undefined?15:stg.smoothing)/100)*.82;
     const response=fx.smoothing?1-Math.pow(1-baseResponse,dt/16.6667):1;
-    const changed=[],lit=[];
+    const changed=[],lit=[],bloom=fx.bloom?stBloom(stg):0;
     for(const k of s.keys){
-      const id=k._id,existed=displayed.has(id),target=clamp01(((settings.useRawDepth?k.raw:k.out)||0)/1000);
-      const last=existed?displayed.get(id):target;
+      const existed=!resetMotion&&k._seen,target=clamp01(((settings.useRawDepth?k.raw:k.out)||0)/1000);
+      const last=existed?k._pair[1]:target;
       let v=fx.smoothing&&!k._tap?last+(target-last)*response:target;
       k._tap=false;
       if(Math.abs(target-v)<.0005)v=target;
@@ -540,24 +770,35 @@ function render(){
       }
       k._peakRaw=0;k._peakOut=0;
       if(v!==target)dirty=true;
-      if(!existed||v!==last)changed.push(k);
-      displayed.set(id,v);k._pair[1]=v;if(v>.002)lit.push(k._pair);
+      if(!existed||v!==last){
+        // Saturated glows remain underneath their moving key. Redraw
+        // their intersection, without damaging the full outer halo.
+        k._auraDirty=bloom>0&&(last*last*(3-2*last)*bloom<1||v*v*(3-2*v)*bloom<1);
+        changed.push(k);
+      }
+      k._seen=true;k._pair[1]=v;if(v>.002)lit.push(k._pair);
     }
+    resetMotion=false;
     if(full||changed.length){
       ctx.save();
-      const areas=full?null:clipDamage(changed,s.keys,fx,stg);
+      const areas=full?null:clipDamage(changed,s.keys,fx);
       if(!areas){ctx.clearRect(0,0,cw,ch);stats.full++;}
       ctx.translate(ox,oy);ctx.scale(scale,scale);
-      if(fx.bloom){for(const item of lit)drawBloomAura(item[0],item[1],c,stg);}
+      if(fx.glassRimLight)prepareLights(s.keys,lit,stg);
+      if(bloom>0)for(const [k,v] of lit){
+        if(!areas||areas.some(a=>overlaps(k._aura,a)))drawBloomAura(k,v,c,stg);
+      }
       for(const k of s.keys){
-        const v=k._pair[1],extent=v&&fx.edgeSweep?k._lit:k._idle;
+        const v=k._pair[1],extent=v?k._lit:k._idle;
         if(!areas||areas.some(a=>overlaps(extent,a))){
-          drawKey(k,v,s,c,fx,stg,lit);stats.draws++;
+          drawKey(k,v,s,c,fx,stg);stats.draws++;
         }
       }
       ctx.restore();
       const micros=Math.round((performance.now()-start)*1000);
       perfFrames++;perfRender+=micros;
+      if(fx.smoothing)consecutive=true;
+      if(reportTimer===null)reportTimer=setTimeout(reportPerf,5000);
       stats.render_peak_us=Math.max(stats.render_peak_us,micros);
       if(micros>=8000)stats.late_renders++;
       if(receivedAt!==null){
@@ -572,20 +813,21 @@ function render(){
     }
     receivedAt=firstChangeAt=null;
   }
-  const now=performance.now();
-  if(now-lastPerfReport>5000){
-    if(perfFrames){
-      const data={frames:perfFrames,fetches:perfFetches,fetch_us:perfFetch,render_us:perfRender,
-        layout_us:perfLayout,sprite_hits:perfSpriteHits,sprite_misses:perfSpriteMisses,label_misses:perfLabelMisses,
-        sprite_build_us:perfSpriteBuild,label_build_us:perfLabelBuild,...stats};
-      const fields=Object.entries(data).map(([k,v])=>k+'='+Math.min(1e9,Math.round(v))).join('&');
-      fetch('/client_perf?'+fields,{cache:'no-store'}).catch(()=>{});
-      stats=newStats();
-    }
-    perfFrames=0;perfFetches=0;perfFetch=0;perfRender=0;perfLayout=0;perfSpriteHits=0;
-    perfSpriteMisses=0;perfLabelMisses=0;perfSpriteBuild=0;perfLabelBuild=0;lastPerfReport=now;
+  if(s&&(dirty||syntheticMode))consecutive=true;
+  if(consecutive||(!liveCursor&&!polling&&!syntheticMode&&!failures))requestPaint();
+}
+function reportPerf(){
+  reportTimer=null;
+  if(perfFrames){
+    const data={frames:perfFrames,fetches:perfFetches,fetch_us:perfFetch,render_us:perfRender,
+      layout_us:perfLayout,sprite_hits:perfSpriteHits,sprite_misses:perfSpriteMisses,label_misses:perfLabelMisses,
+      sprite_build_us:perfSpriteBuild,label_build_us:perfLabelBuild,...stats};
+    const fields=Object.entries(data).map(([k,v])=>k+'='+Math.min(1e9,Math.round(v))).join('&');
+    fetch('/client_perf?'+fields,{cache:'no-store'}).catch(()=>{});
+    stats=newStats();
   }
-  requestAnimationFrame(render);
+  perfFrames=0;perfFetches=0;perfFetch=0;perfRender=0;perfLayout=0;perfSpriteHits=0;
+  perfSpriteMisses=0;perfLabelMisses=0;perfSpriteBuild=0;perfLabelBuild=0;
 }
 // Preserve the keyboard geometry, but never interpolate through a pause,
 // a lost session or replacement of a scene that happens to use the same IDs.
@@ -596,36 +838,60 @@ function releaseOverlay(){
     key.raw=key.out=key._peakRaw=key._peakOut=0;
     key._tap=false;
   }
-  displayed.clear();dirty=true;receivedAt=firstChangeAt=null;neutral=true;
+  resetMotion=true;dirty=true;receivedAt=firstChangeAt=null;neutral=true;requestPaint();
 }
-function applyCompact(data,active,taps,now){
-  const size=latest&&4*latest.keys.length;
-  const tail=data.byteLength-size;
-  if(!latest||tail<0||tail%6||tail>6*latest.keys.length||(!taps&&tail))throw new Error('overlay layout changed');
-  for(let pos=size;pos<data.byteLength;pos+=6){
-    if(data.getUint16(pos,true)>=latest.keys.length)throw new Error('bad overlay index');
+function level(key,raw,out,now){
+  if(key.raw===raw&&key.out===out)return false;
+  key.raw=raw;key.out=out;
+  rememberPeak(key,raw,out,now);
+  return true;
+}
+function rememberPeak(key,raw,out,now){
+  if(raw>0&&(!key._peakRaw||now-key._peakTime>=50||raw>key._peakRaw)){
+    key._peakRaw=raw;key._peakOut=out;key._peakTime=now;
   }
+}
+function checkRecords(data,pos,end,n){
+  let last=-1;
+  for(;pos<end;pos+=6){
+    const index=data.getUint16(pos,true);
+    if(index>=n||index<=last||data.getUint16(pos+2,true)>1000||data.getUint16(pos+4,true)>1000)
+      throw new Error('invalid overlay record');
+    last=index;
+  }
+}
+// A stream can hand us several messages in one read. Parse by offset in
+// that view and update the live scene only after validating both lists.
+function applyCompact(data,active,taps,now,start=0,end=data.byteLength,delta=false){
+  if(!latest)throw new Error('overlay layout changed');
+  const keys=latest.keys,n=keys.length;
+  let p=start,tail=start+n*4;
+  if(delta){
+    if(neutral||end-p<2)throw new Error('missing overlay baseline');
+    const count=data.getUint16(p,true);
+    p+=2;tail=p+count*6;
+    if(count>n||tail-start>=n*4)throw new Error('invalid overlay delta');
+  }
+  if(tail>end||(end-tail)%6||end-tail>6*n||(!taps&&end!==tail))
+    throw new Error('overlay layout changed');
+  if(delta)checkRecords(data,p,tail,n);
+  checkRecords(data,tail,end,n);
   if(!active){releaseOverlay();return;}
   neutral=false;
   let changed=false;
-  for(let i=0;i<latest.keys.length;i++){
-    const key=latest.keys[i],raw=data.getUint16(4*i,true),out=data.getUint16(4*i+2,true);
-    if(key.raw!==raw||key.out!==out){
-      changed=true;
-      if(raw>0){
-        if(!key._peakRaw||raw>key._peakRaw){
-          key._peakRaw=raw;key._peakOut=out;key._peakTime=now;
-        }
-      }
+  if(delta){
+    for(;p<tail;p+=6){
+      const key=keys[data.getUint16(p,true)];
+      if(level(key,data.getUint16(p+2,true),data.getUint16(p+4,true),now))changed=true;
     }
-    key.raw=raw;key.out=out;
+  }else{
+    for(let i=0;i<n;++i,p+=4){
+      if(level(keys[i],data.getUint16(p,true),data.getUint16(p+2,true),now))changed=true;
+    }
   }
-  for(let pos=size;pos<data.byteLength;pos+=6){
-    const key=latest.keys[data.getUint16(pos,true)];
-    const raw=data.getUint16(pos+2,true);
-    if(!key._peakRaw||raw>key._peakRaw){
-      key._peakRaw=raw;key._peakOut=data.getUint16(pos+4,true);key._peakTime=now;
-    }
+  for(;p<end;p+=6){
+    const key=keys[data.getUint16(p,true)];
+    rememberPeak(key,data.getUint16(p+2,true),data.getUint16(p+4,true),now);
     changed=true;
   }
   if(changed)changedAt(now);
@@ -636,13 +902,13 @@ function applyCompact(data,active,taps,now){
 const canAbort=typeof AbortController==='function';
 const allowStream=typeof ReadableStream==='function'&&canAbort;
 let retryStreamAt=0,streamFailures=0;
-async function streamUpdates(revision,scene){
+async function streamUpdates(revision,scene,wantDelta){
   const abort=new AbortController();
-  const url='/stream?after='+revision+'&scene='+scene;
+  const url='/stream?after='+revision+'&scene='+scene+(wantDelta?'&delta=1':'');
   let reader,timer,last=performance.now(),started=false;
   function watchdog(){
     const left=(started?2600:1200)-(performance.now()-last);
-    if(left<=0)abort.abort();
+    if(left<=0){stats.stream_timeouts++;abort.abort();}
     else timer=setTimeout(watchdog,Math.ceil(left));
   }
   watchdog();
@@ -651,32 +917,52 @@ async function streamUpdates(revision,scene){
     if(!reply.ok||!reply.body||reply.headers.get('X-HallJoy-Stream')!=='1'||
        reply.headers.get('Content-Type')!=='application/octet-stream')throw new Error('stream unavailable');
     reader=reply.body.getReader();
-    const storage=new Uint8Array(5+latest.keys.length*10);
-    const packet=new DataView(storage.buffer);
-    let used=0,needed=4;
+    const delta=wantDelta&&reply.headers.get('X-HallJoy-Delta')==='1';
+    const capacity=5+latest.keys.length*10;
+    let storage,carry,used=0,needed=4;
+    function length(view,offset){
+      const bytes=4+view.getUint32(offset,true);
+      if(bytes<5||bytes>capacity)throw new Error('invalid overlay size');
+      return bytes;
+    }
+    function consume(view,pos,end){
+      const kind=view.getUint8(pos),now=performance.now();
+      if(kind<=1||(kind===4&&delta)){
+        applyCompact(view,kind!==0,true,now,pos+1,end,kind===4);
+        if(kind===4)stats.delta_packets++;else stats.state_packets++;
+        perfFetch+=(now-last)*1000;perfFetches++;
+      }else if(end-pos!==1||kind>3)throw new Error('invalid overlay packet');
+      else if(kind===2)return false;
+      if(started)streamFailures=0;
+      started=true;last=now;
+      return true;
+    }
     for(;;){
       const {done,value}=await reader.read();
       if(done)throw new Error('stream interrupted');
+      const view=new DataView(value.buffer,value.byteOffset,value.byteLength);
+      const before=perfFetches;
       for(let offset=0;offset<value.length;){
+        // No slice or copy in the usual case, including batched reports.
+        if(!used&&value.length-offset>=4){
+          const end=offset+length(view,offset);
+          if(end<=value.length){
+            if(!consume(view,offset+4,end))return;
+            offset=end;
+            continue;
+          }
+        }
+        // Only a split message needs storage, bounded by one full layout.
+        if(!storage){storage=new Uint8Array(capacity);carry=new DataView(storage.buffer);}
         const take=Math.min(needed-used,value.length-offset);
         storage.set(value.subarray(offset,offset+take),used);
         offset+=take;used+=take;
         if(used<needed)continue;
-        if(needed===4){
-          needed=4+packet.getUint32(0,true);
-          if(needed<5||needed>storage.length)throw new Error('invalid overlay size');
-          continue;
-        }
-        const kind=storage[4],now=performance.now();
-        if(kind<=1){
-          applyCompact(new DataView(storage.buffer,5,needed-5),kind===1,true,now);
-          perfFetch+=(now-last)*1000;perfFetches++;
-        }else if(needed!==5||kind>3)throw new Error('invalid overlay packet');
-        else if(kind===2)return;
-        if(started)streamFailures=0;
-        started=true;last=now;
+        if(needed===4){needed=length(carry,0);continue;}
+        if(!consume(carry,4,needed))return;
         used=0;needed=4;
       }
+      stats.batch_peak=Math.max(stats.batch_peak,perfFetches-before);
     }
   }finally{
     clearTimeout(timer);
@@ -714,11 +1000,11 @@ async function poll(fetchStart){
     if(response.headers.get('Content-Type')==='application/octet-stream'){
       const data=new DataView(await response.arrayBuffer());
       if(!cursor||!liveCursor.endsWith('&scene='+scene+(taps?'&taps=1':'')))throw new Error('overlay layout changed');
-      applyCompact(data,active,taps,performance.now());
+      applyCompact(data,active,taps,performance.now());stats.state_packets++;
     }else{
       const full=await response.json();
       if(!Array.isArray(full.keys))throw new Error('invalid overlay state');
-      if(sceneId!==scene){displayed.clear();firstChangeAt=null;}
+      if(sceneId!==scene){resetMotion=true;firstChangeAt=null;}
       sceneId=scene;
       latest=full;changedAt(performance.now());neutral=false;
       if(!active)releaseOverlay();
@@ -731,12 +1017,12 @@ async function poll(fetchStart){
     nextPollAt=fetchStart+lastRefreshMs;
     if(cursor&&taps&&allowStream&&performance.now()>=retryStreamAt&&response.headers.get('X-HallJoy-Stream')==='1'){
       try{
-        await streamUpdates(revision,scene);
+        await streamUpdates(revision,scene,response.headers.get('X-HallJoy-Delta')==='1');
       }catch(e){
         // Stream packets carry no revision. The initial /live cursor can
         // replay a tap already painted. Take a fresh snapshot first.
         retryStreamAt=performance.now()+Math.min(60000,1000*2**Math.min(6,streamFailures++));
-        stats.errors++;
+        stats.errors++;stats.stream_errors++;
       }
       liveCursor='';resync=true;
       nextPollAt=performance.now();
@@ -747,15 +1033,17 @@ async function poll(fetchStart){
     nextPollAt=performance.now()+Math.max(lastRefreshMs,Math.min(250,8*(2**Math.min(5,failures++))));
   }finally{clearTimeout(timer);polling=false;}
   if(resync)poll(performance.now());
-  else if(liveCursor)armReceive();
+  else if(liveCursor||failures)armReceive();
+  else requestPaint();
 }
 function armReceive(){
   const now=performance.now(),remaining=nextPollAt-now;
   if(remaining>0)setTimeout(armReceive,Math.ceil(remaining));
   else poll(now);
 }
-addEventListener('resize',()=>{resize();layoutKey='';});
-resize();poll(performance.now());requestAnimationFrame(render);
+addEventListener('resize',requestPaint);
+addEventListener('pageshow',requestPaint);
+resize();poll(performance.now());requestPaint();
 </script>
 </body>
 </html>

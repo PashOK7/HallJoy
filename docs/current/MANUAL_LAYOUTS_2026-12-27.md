@@ -21,8 +21,13 @@ a device. Vertical spacing of a separated function row is approximate.
 | Varmilo Minilo75 HE ANSI | 81 | [Minilo75 HE](https://varmilo.com/products/minilo75-he) |
 | EPOMAKER HE30 | 36 | [HE30](https://epomaker.com/products/epomaker-he30) |
 
-The **Super** key on EZ63 and EZ80 has no assigned code. The photo does not show
-what it sends, so it is drawn but cannot be bound.
+The [IQUNIX configurator](https://ez.iqunix.com/) places **Super** at
+`03/0B` on EZ63 (ShiftRight, usage 229) and `05/05` on EZ80 (MetaRight,
+usage 231). HallJoy uses these physical assignments for bindings. The
+[static application data](https://ez.iqunix.com/assets/index-DNzUMZzt.js)
+checked on 2026-12-28 had SHA-256
+`f191c5e30f684502a838341a1cd868e871ea5e900c4b0f5a238737df935ac17a`.
+The actual USB output of remapped keys can differ.
 
 Akko 3061S HE and IQUNIX EZ60 HE use the same drawing. They remain separate
 presets because they are different devices.

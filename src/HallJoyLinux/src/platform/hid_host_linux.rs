@@ -214,29 +214,86 @@ fn usb_identity(hid: &Path) -> Option<(&Path, &Path, (u16, u16))> {
     Some((usb, interface, (vendor, product)))
 }
 
+fn pad_event(path: &Path) -> Option<PathBuf> {
+    // Match the exact controller interface on this port, never the first
+    // joystick on the system or an input node on another USB interface.
+    let mut found = None;
+    for iface in fs::read_dir(path).ok()?.flatten().map(|e| e.path()) {
+        if hex(&iface.join("bInterfaceClass")) != Some(0xff)
+            || hex(&iface.join("bInterfaceSubClass")) != Some(0x5d)
+            || hex(&iface.join("bInterfaceProtocol")) != Some(1)
+        {
+            continue;
+        }
+        for input in fs::read_dir(iface.join("input")).ok()?.flatten() {
+            for event in fs::read_dir(input.path()).ok()?.flatten() {
+                let name = event.file_name();
+                let Some(num) = name.as_encoded_bytes().strip_prefix(b"event") else { continue };
+                if !num.is_empty() && num.iter().all(u8::is_ascii_digit) {
+                    if found.is_some() { return None; }
+                    found = Some(event.path());
+                }
+            }
+        }
+    }
+    found
+}
+
 pub(super) fn pad_attached(path: &Path) -> bool {
-    // An exposed vendor collection does not prove that the kernel accepted XInput.
-    fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .any(|iface| {
-            hex(&iface.join("bInterfaceClass")) == Some(0xff)
-                && hex(&iface.join("bInterfaceSubClass")) == Some(0x5d)
-                && hex(&iface.join("bInterfaceProtocol")) == Some(1)
-                && fs::read_dir(iface.join("input"))
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .any(|dev| {
-                        fs::read_dir(dev.path())
-                            .into_iter()
-                            .flatten()
-                            .flatten()
-                            .any(|e| e.file_name().as_encoded_bytes().starts_with(b"event"))
-                    })
-        })
+    pad_event(path).is_some()
+}
+
+/// Linux starts polling xpad when an input consumer opens it. Hold our own
+/// read-only, non-exclusive reference through STOP, including when a game
+/// closes. The firmware remains the sole source of native report values.
+pub(super) struct NativePad(evdev::raw_stream::RawDevice);
+
+impl NativePad {
+    pub(super) fn open(root: &Path) -> io::Result<Self> {
+        use crate::descriptor::{PID, VID};
+        use evdev::{AbsoluteAxisCode as Axis, BusType, KeyCode};
+        let changed = || io::Error::from(io::ErrorKind::NotFound);
+        let event = pad_event(root).ok_or_else(changed)?.canonicalize()?;
+        let name = event.file_name().ok_or_else(changed)?;
+        if !event.starts_with(root.canonicalize()?)
+            || hex(&root.join("idVendor")) != Some(VID)
+            || hex(&root.join("idProduct")) != Some(PID)
+            || hex(&root.join("bcdDevice")) != Some(0x1213)
+            || !crate::descriptor::is_hjo_serial(&attribute(root.join("serial"))?)
+        {
+            return Err(changed());
+        }
+        let file = OpenOptions::new().read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(Path::new("/dev/input").join(name))?;
+        let meta = file.metadata()?;
+        let dev = format!("{}:{}", libc::major(meta.rdev()), libc::minor(meta.rdev()));
+        if !meta.file_type().is_char_device()
+            || Path::new("/sys/dev/char").join(dev).canonicalize()? != event
+        {
+            return Err(changed());
+        }
+        let input = evdev::raw_stream::RawDevice::from_fd(file.into())?;
+        let id = input.input_id();
+        if (id.bus_type(), id.vendor(), id.product()) != (BusType::BUS_USB, VID, PID)
+            || !input.supported_keys().is_some_and(|k| k.contains(KeyCode::BTN_SOUTH))
+            || !input.supported_absolute_axes()
+                .is_some_and(|a| a.contains(Axis::ABS_X) && a.contains(Axis::ABS_Y))
+        {
+            return Err(changed());
+        }
+        Ok(Self(input))
+    }
+
+    pub(super) fn service(&mut self) -> io::Result<()> {
+        // One bounded, nonblocking read per monitor sample. SYN_DROPPED on
+        // this private queue cannot change the mirrored HJO1 report.
+        match self.0.fetch_events() {
+            Ok(_) => Ok(()),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -268,6 +325,14 @@ mod endpoint_tests {
         assert!(!pad_attached(&path));
         fs::create_dir_all(iface.join("input/input3/event5")).unwrap();
         assert!(pad_attached(&path));
+        let malformed = iface.join("input/input3/eventOther");
+        fs::create_dir(&malformed).unwrap();
+        assert_eq!(pad_event(&path), Some(iface.join("input/input3/event5")));
+        let ambiguous = iface.join("input/input4/event6");
+        fs::create_dir_all(&ambiguous).unwrap();
+        assert!(!pad_attached(&path));
+        fs::remove_dir(&ambiguous).unwrap();
+        assert!(NativePad::open(&path).is_err());
         fs::remove_file(b).unwrap();
         assert!(!pad_attached(&path));
         fs::remove_dir_all(path).unwrap();

@@ -149,9 +149,17 @@ impl Client {
         id: ViewportId,
         builder: ViewportBuilder,
     ) -> io::Result<Self> {
+        use winit::platform::windows::WindowExtWindows;
         let title = builder.title.clone();
+        let icon = builder.icon.clone();
         let window = egui_winit::create_window(ctx, events, &builder.with_visible(false))
             .map_err(io::Error::other)?;
+        // egui-winit sets only ICON_SMALL. Give the taskbar its own full-size image.
+        if let Some(icon) = icon {
+            let large = winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height)
+                .map_err(io::Error::other)?;
+            window.set_taskbar_icon(Some(large));
+        }
         let state = egui_winit::State::new(
             ctx.clone(),
             id,

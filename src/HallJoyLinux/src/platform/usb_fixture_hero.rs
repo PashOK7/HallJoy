@@ -212,7 +212,7 @@ fn usb_fixture_hero84_saved_adc_in_regular_log() -> io::Result<()> {
     let axes = pad.unwrap().get_abs_state()?;
     assert_eq!((axes[0].value, axes[5].value), (0, 0));
     engine.flush_pad_trace();
-    log.update(diagnostics::Status::default(), true)?;
+    log.update(diagnostics::Status::default(), crate::platform::diagnostics::LogAction::Open)?;
     drop(log);
     let text = fs::read_to_string(folder.join("HallJoy.log"))?;
     assert!(

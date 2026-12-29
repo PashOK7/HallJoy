@@ -420,7 +420,7 @@ mod tests {
         let mut log = Log::new(&root, false, recorder).unwrap();
         writer.publish(&profile, &Default::default(), None, None, false, true);
         assert!(!path.exists());
-        log.update(Status::default(), true).unwrap();
+        log.update(Status::default(), crate::platform::diagnostics::LogAction::Open).unwrap();
         drop(log);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("trace.pad p=0 lx=0 "));

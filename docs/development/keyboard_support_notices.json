@@ -1605,6 +1605,22 @@
           "model": "5075 V3 HE",
           "board": 2807,
           "vid": 12625
+        },
+        {
+          "token": "046A012D000009BE",
+          "pid": 301,
+          "brand": "CHERRY XTRFY",
+          "model": "MX 8.2 Pro TMR Wireless",
+          "board": 2494,
+          "vid": 1130
+        },
+        {
+          "token": "046A012D00000C1A",
+          "pid": 301,
+          "brand": "CHERRY XTRFY",
+          "model": "MX 8.2 Pro TMR Wireless",
+          "board": 3098,
+          "vid": 1130
         }
       ]
     },
@@ -2223,6 +2239,21 @@
           "pid": 36948,
           "brand": "CritHit",
           "model": "C-LAVA 81 PRO"
+        }
+      ]
+    },
+    {
+      "id": "Bloody",
+      "flag": 17179869184,
+      "protocol": 41,
+      "tokens": [
+        "1956BA4900000001"
+      ],
+      "models": [
+        {
+          "brand": "Bloody",
+          "model": "MS98 Plus",
+          "status": "Implemented; awaiting hardware testing"
         }
       ]
     }

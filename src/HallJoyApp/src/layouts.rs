@@ -1,12 +1,12 @@
+#[path = "layout_checks.rs"]
+pub(crate) mod checks;
+
 use crate::{
     profiles::{read_profile, read_profile_within},
     store::invalid,
 };
 #[cfg(test)]
 use crate::store;
-#[path = "layout_checks.rs"]
-pub(crate) mod checks;
-
 use halljoy_mapping::gamepad_profile::ProfileDocument;
 use std::{fs, io, path::Path};
 
@@ -31,8 +31,9 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/desktop_var
 
 // Keep the migration reference immutable. New native layouts register
 // once for the selector, profile resolver and catalog audit.
+use halljoy_mapping::nuphy::bloody;
 use halljoy_mapping::w669::{dharma, fizz};
-use halljoy_mapping::rongyuan::AKKO_TMR_PRESET;
+use halljoy_mapping::rongyuan::{AKKO_TMR_PRESET, MX82_ANSI, MX82_ISO};
 
 // Keep existing profile names stable. Only the combined caption changes.
 const AKKO_75_GROUP: &str = "Akko 5075 V3 HE + 5075 V5 HE ANSI";
@@ -48,6 +49,19 @@ fn aliases() -> impl Iterator<Item = (&'static str, &'static str)> {
 fn variants() -> impl Iterator<Item = (&'static str, &'static str, &'static [BuiltinKey])> {
     VARIANTS.iter().copied().chain([(AKKO_TMR_PRESET, "Akko", G_AKKO_5075_V3_HE_ANSI)])
 }
+
+static MS98_KEYS: [BuiltinKey; bloody::KEYS.len()] = {
+    let mut keys = [const { BuiltinKey {
+        label: "", hid: 0, row: 0, rect: [0; 4], notch: [0; 2],
+    } }; bloody::KEYS.len()];
+    let mut i = 0;
+    while i < keys.len() {
+        let (hid, label, rect) = bloody::KEYS[i];
+        keys[i] = BuiltinKey { label, hid, row: (rect[1] + 15) / 46, rect, notch: [0; 2] };
+        i += 1;
+    }
+    keys
+};
 
 static DHARMA_KEYS: [BuiltinKey; dharma::KEYS.len()] = {
     let mut keys = [const { BuiltinKey {
@@ -146,7 +160,80 @@ const fn rs8_ansi() -> [BuiltinKey; 87] {
     }
     keys
 }
+// MagCrate Common87 and Common88_de, 47-unit pitch. The legends on
+// ISO-DE change, but key identities remain the physical HID positions.
+const fn mx82_layout<const N: usize>(de: bool) -> [BuiltinKey; N] {
+    let mut keys = [const { BuiltinKey {
+        label: "", hid: 0, row: 0, rect: [0; 4], notch: [0; 2],
+    } }; N];
+    let mut i = 0;
+    let mut n = 0;
+    let mut x = 0;
+    while i < G_RY_LAYOUT_2703.len() {
+        let src = &G_RY_LAYOUT_2703[i];
+        let y = [0, 50, 97, 144, 191, 238][src.row as usize];
+        let width = match src.hid {
+            42 => 90,
+            43 => 66,
+            49 => 68,
+            57 => 75,
+            40 => 106,
+            225 => 100,
+            229 => 128,
+            44 => 288,
+            224 | 226 | 227 | 228 | 230 | 0x409 | 101 => 56,
+            _ => 44,
+        };
+        x = match src.hid {
+            41 | 53 | 43 | 57 | 225 | 224 => 0,
+            58 => 78, 62 => 297, 66 => 516,
+            70 | 73 | 76 | 80 => 707,
+            82 => 754,
+            _ => x,
+        };
+        let mut key = BuiltinKey { rect: [x, y, width, 44], ..*src };
+        if de {
+            key.label = match src.hid {
+                28 => "Z", 29 => "Y", 53 => "^", 45 => "ß", 46 => "´",
+                47 => "Ü", 48 => "+", 51 => "Ö", 52 => "Ä", 56 => "-",
+                _ => key.label,
+            };
+            match src.hid {
+                49 => key = BuiltinKey { label: "Enter", hid: 40, row: 2,
+                    rect: [633, 97, 68, 91], notch: [9, 44] },
+                40 => key = BuiltinKey { label: "#", hid: 50, row: 3,
+                    rect: [595, 144, 44, 44], notch: [0; 2] },
+                225 => {
+                    keys[n] = BuiltinKey { rect: [0, 191, 53, 44], ..key };
+                    n += 1;
+                    key = BuiltinKey { label: "<>", hid: 100, row: 4,
+                        rect: [56, 191, 44, 44], notch: [0; 2] };
+                }
+                _ => {}
+            }
+        }
+        keys[n] = key;
+        n += 1;
+        i += 1;
+        x += width + 3;
+    }
+    assert!(n == N);
+    keys
+}
+
 static NATIVE: &[Builtin] = &[
+    Builtin {
+        name: TK75_HE_V2_UK, label: TK75_HE_V2_UK, brand: "GamaKay", keys: TK75_HE_V2_UK_KEYS,
+    },
+    Builtin {
+        name: bloody::PRESET, label: bloody::PRESET, brand: "Bloody", keys: &MS98_KEYS,
+    },
+    Builtin {
+        name: MX82_ANSI, label: MX82_ANSI, brand: "CHERRY XTRFY", keys: &mx82_layout::<87>(false),
+    },
+    Builtin {
+        name: MX82_ISO, label: MX82_ISO, brand: "CHERRY XTRFY", keys: &mx82_layout::<88>(true),
+    },
     // Same Common83_SG9015 geometry as board 2335, distinct from Akko BY.
     Builtin {
         name: halljoy_mapping::rongyuan::TAC75_RY_PRESET,
@@ -156,9 +243,6 @@ static NATIVE: &[Builtin] = &[
     Builtin {
         name: halljoy_mapping::vendor_hid::RS8_ANSI, label: halljoy_mapping::vendor_hid::RS8_ANSI,
         brand: "ATK", keys: &rs8_ansi(),
-    },
-    Builtin {
-        name: TK75_HE_V2_UK, label: TK75_HE_V2_UK, brand: "GamaKay", keys: TK75_HE_V2_UK_KEYS,
     },
     Builtin {
         name: dharma::PRESET, label: dharma::PRESET, brand: "Redragon", keys: &DHARMA_KEYS,
@@ -726,67 +810,6 @@ fn catalog_budget_keeps_the_builtin_presets_when_exceeded() {
 
 #[cfg(test)]
 #[test]
-fn tk75_uk_iso_hit_regions_and_round_trip() {
-    let dir = std::env::temp_dir().join(format!("halljoy-layout-tk75-uk-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    let stock = Catalog::load(&dir).unwrap();
-    let mut board = stock.items[stock.index(TK75_HE_V2_UK).unwrap()].clone();
-
-    let at = |x: f32, y: f32| board.keys.iter()
-        .filter(|key| key.contains(x, y)).map(|key| key.hid).collect::<Vec<_>>();
-    assert_eq!(at(650., 120.), [40]); // Upper part of Enter
-    assert_eq!(at(670., 170.), [40]); // Lower part of Enter
-    assert_eq!(at(650., 170.), [50]); // # beside the cutout
-    assert!(at(657., 170.).is_empty()); // Gap between them
-
-    // Every drawn key has a channel on board 3138. Its factory map has one
-    // more usage, the ANSI backslash, which this keyboard has no key for.
-    let wired = halljoy_mapping::rongyuan::wired_profile(3138, 0x3151, 0x5030).unwrap();
-    let drawn: std::collections::BTreeSet<_> = board.keys.iter().map(|key| key.hid).collect();
-    let mut channels: std::collections::BTreeSet<_> =
-        wired.keys.iter().copied().filter(|&hid| hid != 0).collect();
-    assert_eq!(drawn.len(), board.keys.len());
-    assert!(channels.remove(&49));
-    assert_eq!(drawn, channels);
-    assert_eq!(wired.layout, Some(TK75_HE_V2_UK));
-
-    // A saved edit replaces the preset instead of adding a second entry.
-    board.keys[0].label = "Edited".into();
-    board.save(&dir.join(format!("{TK75_HE_V2_UK}.ini")), false).unwrap();
-    let saved = Catalog::load(&dir).unwrap();
-    assert_eq!(saved.items.len(), stock.items.len());
-    assert_eq!(saved.items[saved.index(TK75_HE_V2_UK).unwrap()].keys, board.keys);
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn manual_layouts_are_complete_and_never_selected_automatically() {
-    let counts: Vec<_> = MANUAL.iter().map(|item| (item.name, item.keys.len())).collect();
-    assert_eq!(counts, [
-        ("IQUNIX EZ75 HE ANSI", 82), ("IQUNIX EZ80 HE ANSI", 87),
-        ("Akko 3061S HE ANSI", 61), ("IQUNIX EZ60 HE ANSI", 61),
-        ("IQUNIX EZ63 HE ANSI", 64), ("MelGeek MADE84 Pro ANSI", 84),
-        ("Razer Huntsman V3 HE Magnetic Mini 65% ANSI", 68),
-        ("LUMINKEY Magger68 HE Performance ANSI", 68),
-        ("Varmilo Minilo75 HE ANSI", 81), ("EPOMAKER HE30", 36),
-    ]);
-    for item in MANUAL {
-        assert!(halljoy_mapping::verified_layout::presets().all(|name| name != item.name));
-        for (i, a) in item.keys.iter().enumerate() {
-            let [x, y, w, h] = a.rect;
-            for b in &item.keys[i + 1..] {
-                let [u, v, r, t] = b.rect;
-                assert!(x + w <= u || u + r <= x || y + h <= v || v + t <= y,
-                    "{}: {} overlaps {}", item.name, a.label, b.label);
-                assert!(a.hid == 0 || a.hid != b.hid, "{}: usage {} repeats", item.name, a.hid);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-#[test]
 fn shared_identity_presets_exist_in_desktop_catalog() {
     // Includes ANSI/ISO/JIS/ABNT2 and alternate wired and receiver tokens.
     let catalog = Catalog::load(&std::path::PathBuf::new()).unwrap();
@@ -889,4 +912,75 @@ fn unedited_legacy_alias_is_absorbed_and_an_edit_becomes_selectable(){
     assert_eq!(edited.index("Keychron K4 HE"),edited.index(REPLACEMENT_K4));
     fs::remove_file(file).unwrap();
     fs::remove_dir(path).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn tk75_uk_iso_hit_regions_and_round_trip() {
+    let dir = std::env::temp_dir().join(format!("halljoy-layout-tk75-uk-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let stock = Catalog::load(&dir).unwrap();
+    let mut board = stock.items[stock.index(TK75_HE_V2_UK).unwrap()].clone();
+
+    let at = |x: f32, y: f32| board.keys.iter()
+        .filter(|key| key.contains(x, y)).map(|key| key.hid).collect::<Vec<_>>();
+    assert_eq!(at(650., 120.), [40]); // Upper part of Enter
+    assert_eq!(at(670., 170.), [40]); // Lower part of Enter
+    assert_eq!(at(650., 170.), [50]); // # beside the cutout
+    assert!(at(657., 170.).is_empty()); // Gap between them
+
+    // Every drawn key has a channel on board 3138. Its factory map has one
+    // more usage, the ANSI backslash, which this keyboard has no key for.
+    let wired = halljoy_mapping::rongyuan::wired_profile(3138, 0x3151, 0x5030).unwrap();
+    let drawn: std::collections::BTreeSet<_> = board.keys.iter().map(|key| key.hid).collect();
+    let mut channels: std::collections::BTreeSet<_> =
+        wired.keys.iter().copied().filter(|&hid| hid != 0).collect();
+    assert_eq!(drawn.len(), board.keys.len());
+    assert!(channels.remove(&49));
+    assert_eq!(drawn, channels);
+    assert_eq!(wired.layout, Some(TK75_HE_V2_UK));
+
+    // A saved edit replaces the preset instead of adding a second entry.
+    board.keys[0].label = "Edited".into();
+    board.save(&dir.join(format!("{TK75_HE_V2_UK}.ini")), false).unwrap();
+    let saved = Catalog::load(&dir).unwrap();
+    assert_eq!(saved.items.len(), stock.items.len());
+    assert_eq!(saved.items[saved.index(TK75_HE_V2_UK).unwrap()].keys, board.keys);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn manual_layouts_are_complete_and_never_selected_automatically() {
+    let counts: Vec<_> = MANUAL.iter().map(|item| (item.name, item.keys.len())).collect();
+    assert_eq!(counts, [
+        ("IQUNIX EZ75 HE ANSI", 82), ("IQUNIX EZ80 HE ANSI", 87),
+        ("Akko 3061S HE ANSI", 61), ("IQUNIX EZ60 HE ANSI", 61),
+        ("IQUNIX EZ63 HE ANSI", 64), ("MelGeek MADE84 Pro ANSI", 84),
+        ("Razer Huntsman V3 HE Magnetic Mini 65% ANSI", 68),
+        ("LUMINKEY Magger68 HE Performance ANSI", 68),
+        ("Varmilo Minilo75 HE ANSI", 81), ("EPOMAKER HE30", 36),
+    ]);
+    for item in MANUAL {
+        assert!(halljoy_mapping::verified_layout::presets().all(|name| name != item.name));
+        for (i, a) in item.keys.iter().enumerate() {
+            assert_ne!(a.hid, 0, "{}: {}", item.name, a.label);
+            let [x, y, w, h] = a.rect;
+            for b in &item.keys[i + 1..] {
+                let [u, v, r, t] = b.rect;
+                assert!(x + w <= u || u + r <= x || y + h <= v || v + t <= y,
+                    "{}: {} overlaps {}", item.name, a.label, b.label);
+                assert!(a.hid != b.hid, "{}: usage {} repeats", item.name, a.hid);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn iqunix_super_uses_the_physical_position_of_each_model() {
+    for (keys, usage, row) in [(EZ63_HE_KEYS, 229, 3), (EZ80_HE_KEYS, 231, 5)] {
+        let key = keys.iter().find(|k| k.label == "Super").unwrap();
+        assert_eq!((key.hid, key.row), (usage, row));
+    }
 }

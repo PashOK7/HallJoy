@@ -38,7 +38,7 @@ pub(crate) fn choose(
     owner: isize,
     title: &str,
     filters: &[(&str, &str)],
-    export: Option<&str>,
+    export: Option<(&str, &str)>,
 ) -> io::Result<Option<PathBuf>> {
     let _sta = Apartment::new()?;
     let owner = owner as HWND;
@@ -51,9 +51,9 @@ pub(crate) fn choose(
     let title = wide(title)?;
     let filters = filter_text(filters)?;
     let mut path = vec![0_u16; 32768];
-    let extension = wide("hjprofile")?;
-    if let Some(name) = export {
-        let suggested = wide(format!("{name}.hjprofile"))?;
+    let extension = wide(export.map_or("", |(_, ext)| ext))?;
+    if let Some((name, ext)) = export {
+        let suggested = wide(format!("{name}.{ext}"))?;
         path.get_mut(..suggested.len()).ok_or(io::ErrorKind::InvalidInput)?
             .copy_from_slice(&suggested);
     }

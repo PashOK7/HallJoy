@@ -9,7 +9,7 @@ use evdev::{
 };
 use std::os::fd::AsRawFd;
 
-const MOUSE: &str = "HallJoy unbound pointer";
+pub(super) const MOUSE: &str = "HallJoy unbound pointer";
 const KEYBOARD: &str = "HallJoy unbound keyboard";
 
 include!("../../../HallJoyApp/src/platform/filter_policy.rs");

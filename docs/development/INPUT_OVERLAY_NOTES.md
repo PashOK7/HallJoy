@@ -1,5 +1,106 @@
 # Input Overlay Notes
 
+## Shared low-latency path, 2026-12-27
+
+The current path supersedes the older delivery descriptions below. The same
+Rust modules and embedded HTML serve Windows and Linux. Keep the existing
+Browser Source URL, size, transparency, effects, depth source, profiles and
+refresh setting. After an upgrade, reload the browser tab or refresh the OBS
+source cache once to pick up the embedded script. An already loaded older
+page can still use the host, but it keeps its original renderer.
+
+### Input and transfer
+
+- The mixer publishes a borrowed depth table to a 64-slot ring. A mask of
+  64-word blocks covers the whole table, including extended controls. A
+  clear bit means positive zero even on slot reuse. The sequence check and
+  atomic payload still protect readers that fall behind. There is no browser
+  work or socket wait on the controller path.
+- Wait for a change before applying the stream rate limit. At the deadline
+  take the newest snapshot. No pacing timer is armed after a lone report.
+  Retained history can recover complete taps within 40 ms between neutral
+  endpoints. A lost history, scene change or disconnect invalidates that
+  history. The current level always wins over a prior excursion.
+- Fetch the page to establish a local session and get the scene and revision
+  from `/state`. Request `/stream?after=<revision>&scene=<scene>&delta=1`
+  only if the host offers `X-HallJoy-Delta: 1`. Its response must confirm the
+  extension. The ordinary stream, long-poll `/live` and JSON remain usable.
+  Origin, cookie, host and concurrency rules still apply. A failed stream
+  restarts from an absolute state and uses bounded retries.
+- Each packet is a little-endian u32 body length, then a one-byte kind.
+  Kinds 0 and 1 carry the inactive or active absolute table of raw and
+  mapped u16 pairs in layout order. Kind 2 requests resynchronization.
+  Kind 3 is a heartbeat. Kind 4 contains a u16 count followed by that many
+  (layout index, raw, mapped) u16 triples. Its baseline is the requested
+  snapshot and then the preceding state on that connection. A missing
+  baseline, reactivation or dense change sends the full table. On 103 keys
+  a single changed key costs 13 bytes instead of 417, including framing
+  and excluding transport headers and taps.
+- Active packets can end with extra triples for measured tap peaks. A
+  zero-count delta can carry only taps. Layout indices must be in range
+  and strictly increasing within each list. Depths are 0 to 1000. The
+  client reads batches directly and buffers at most one split packet.
+  No stale press is replayed after a lost session. A complete unseen tap
+  can appear for one paint if still fresh. It does not delay an already
+  visible release or alter the gamepad.
+
+### Browser work
+
+A single pending animation callback covers intervening changes. Smoothing
+continues until settled. A final timing sample preserves the frame interval
+for the next transition after idle. The stream watchdog, retries and the
+five-second metrics report run independently. Idle scenes do not poll the
+display clock. The synthetic and legacy polling paths remain separate.
+
+Pack idle faces and labels in a device-pixel atlas, keeping the original
+face, reflected light and label order. Only changed bounds and intersecting
+contributors need redrawing. Include neighboring rims, the ISO notch,
+scaling and both the old and new glow. A saturated glow can be reused at
+its original gradient phase. Wide, dense and custom layouts can fall back
+to normal drawing. No resolution, strength or depth steps were removed.
+
+Cache limits per page use units of 1,048,576 pixels. The atlas has 8 units,
+key sprites have 12 (512 entries), labels 2 (256 entries) and saturated
+glows 4 (16 entries). Oversized images still draw. These limits cover
+retained bitmap dimensions. Temporary raster surfaces, the main canvas,
+browser bookkeeping and graphics driver copies have separate costs.
+
+### Regression and timing checks
+
+- `node tools/tests/overlay_latency.cjs` exercises the embedded script with a
+  controlled frame clock and fragmented, batched and malformed packets.
+- `python tools/check_overlay_rust.py --exe <binary>` checks the real local
+  server, 24 transitions each for long polling, full streaming and delta
+  streaming, connection limits, request framing and shutdown.
+- `node tools/tests/overlay_reconnect.cjs <binary>` replaces an isolated host
+  on the same port and checks release and renewal with the page kept alive.
+- Optional `node tools/tests/overlay_render.cjs <binary>` uses Node 22,
+  Playwright and a headless Chromium browser. Set `HALLJOY_CHROMIUM` for a
+  custom executable. The default Windows target is the Release candidate.
+  It checks the embedded script, idle behavior, acceptance of the real
+  metrics request, a 64-transition sequence and RGBA equality of partial
+  and full repaint on four styles at three scales. Timings include the JS-to-Node test signal and stdin pipe.
+  Submission and forced software readback answer different questions.
+  Neither measures USB, OBS composition or display scanout.
+  Add `--workload` to print five repeatable 1600 × 800 raster timings
+  (W, Space, WASD, five widely spaced controls, binary Space) in both
+  browser modes. Each case warms the caches for 80 frames, then replays
+  the same 80 inputs at scale 1. This isolated measurement uses full tables,
+  disables smoothing and forces a one-pixel readback. Compare like browser
+  versions and machines. No hardware-dependent time is a pass condition.
+
+Read `overlay.server` for input and socket timing, `overlay.browser` for
+first and latest pending updates and draw work, and `overlay.delivery` for
+packet kinds, failures, timeouts, longest active frame interval, gaps over
+33 ms and largest read batch. All are aggregate counters in the existing
+log. A batch or coalesced update alone does not establish a lost input.
+Fetch durations include idle time. Browser draw time can exclude GPU work.
+For high gaps with a healthy stream on a software-rendered browser, compare
+the same input with just Bloom disabled. Keep smoothing and other controls
+the same. This is an optional troubleshooting step. Defaults are unchanged.
+
+See the [local qualification record](../current/RUNTIME_WORK_2026-12-26.md#input-overlay-2026-12-27).
+
 ## OBS input delivery, 2026-12-21
 
 At 60 fps the old page could spend a whole extra 16.7 ms frame on a key

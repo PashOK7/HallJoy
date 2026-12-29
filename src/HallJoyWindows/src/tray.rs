@@ -3,7 +3,7 @@
 #[path="profile_notice.rs"]
 mod profile_notice;
 use super::{Dispatch,Event};
-use crate::os::icons::{self, Icon};
+use crate::os::icons::TrayIcons;
 use crate::os::{wide,Handle,raw};
 use halljoy_mapping::windows_host::Instance;
 use std::{io,path::Path,ptr,sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}},thread};
@@ -53,6 +53,7 @@ const NIN_KEYSELECT:u32=NIN_SELECT|1;
 const CALLBACK:u32=WM_APP+32;
 const ACTION:u32=WM_APP+33;
 const RELOAD:u32=WM_APP+34;
+const METRICS:u32=WM_APP+35;
 thread_local!{static TASKBAR:std::cell::Cell<u32>=const{std::cell::Cell::new(0)};}
 unsafe extern "system" fn window(hwnd:HWND,message:u32,wparam:usize,lparam:isize)->isize{
     if message==CALLBACK{
@@ -63,16 +64,20 @@ unsafe extern "system" fn window(hwnd:HWND,message:u32,wparam:usize,lparam:isize
         unsafe{PostMessageW(hwnd,RELOAD,0,0);}
         return 0;
     }
+    if matches!(message, WM_DPICHANGED | WM_SETTINGCHANGE | WM_DISPLAYCHANGE) {
+        unsafe { PostMessageW(hwnd, METRICS, 0, 0); }
+    }
     unsafe{DefWindowProcW(hwnd,message,wparam,lparam)}
 }
 struct Native{
     info:NOTIFYICONDATAW,
-    normal: Icon,
-    paused: Option<Icon>,
+    icons: TrayIcons,
+    paused: bool,
 }
 impl Native{
     fn create()->Option<Self>{
-        let image=crate::desktop::DESKTOP_ICON;
+        let mut icons = TrayIcons::load(unsafe { GetSystemMetrics(SM_CXSMICON) })?;
+        let icon = icons.handle(false);
         let instance=unsafe{GetModuleHandleW(ptr::null())};
         let class=w!("HallJoy.Rust.Tray");
         let wc=WNDCLASSW{lpfnWndProc:Some(window),hInstance:instance,lpszClassName:class,..Default::default()};
@@ -83,26 +88,21 @@ impl Native{
         let hwnd=unsafe{CreateWindowExW(WS_EX_TOOLWINDOW,class,w!("HallJoy tray"),WS_POPUP,0,0,0,0,
             ptr::null_mut(),ptr::null_mut(),instance,ptr::null())};
         if hwnd.is_null(){return None;}
-        let icon=unsafe{CreateIconFromResourceEx(image.as_ptr(),image.len() as u32,1,0x30000,
-            GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_DEFAULTCOLOR)};
-        if icon.is_null(){
-            unsafe{DestroyWindow(hwnd);}
-            return None;
-        }
         let mut tip=[0u16;128];
         for (a,b) in tip.iter_mut().zip("HallJoy".encode_utf16()){*a=b;}
         let info=NOTIFYICONDATAW{cbSize:size_of::<NOTIFYICONDATAW>() as u32,hWnd:hwnd,uID:1,
             uFlags:NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_SHOWTIP,uCallbackMessage:CALLBACK,hIcon:icon,
             szTip:tip,..Default::default()};
-        Some(Self{info, normal:Icon(icon), paused:None})
+        Some(Self{info, icons, paused:false})
+    }
+    fn resize_icon(&mut self) -> bool {
+        if !self.icons.resize(unsafe { GetSystemMetrics(SM_CXSMICON) }) { return false; }
+        self.info.hIcon = self.icons.handle(self.paused);
+        true
     }
     fn status(&mut self, paused: bool, tip: &str) {
-        if paused && self.paused.is_none() {
-            self.paused = icons::paused(self.normal.0);
-        }
-        self.info.hIcon = if paused {
-            self.paused.as_ref().map_or(self.normal.0, |icon| icon.0)
-        } else { self.normal.0 };
+        self.paused = paused;
+        self.info.hIcon = self.icons.handle(paused);
         let mut text = [0; 128];
         for (dst, src) in text.iter_mut().take(127).zip(tip.encode_utf16()) { *dst = src; }
         self.info.szTip = text;
@@ -186,7 +186,17 @@ impl Tray{
                 raw::drain(|m|{
                     if m.hwnd!=tray.info.hWnd{return;}
                     match m.message{
-                        RELOAD=>{refresh=true;s.wake.notify();}
+                        RELOAD => {
+                            tray.resize_icon();
+                            refresh = true;
+                            s.wake.notify();
+                        }
+                        METRICS => {
+                            if tray.resize_icon() && !refresh && unsafe { Shell_NotifyIconW(NIM_MODIFY, &tray.info) } == 0 {
+                                refresh = true;
+                                s.wake.notify();
+                            }
+                        }
                         ACTION=>match (m.lParam as u32)&0xffff{
                             NIN_SELECT|NIN_KEYSELECT|WM_LBUTTONDBLCLK|WM_LBUTTONUP=>dispatch.send(Event::Open),
                             WM_CONTEXTMENU|WM_RBUTTONUP=>{

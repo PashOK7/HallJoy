@@ -66,6 +66,7 @@ pub(crate) fn dedicated_vendor(mut bytes: &[u8]) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Rule {
     Gamepad,
+    K4Onboard,
     Vendor(Key, u16),
     Keyboard(Key, u16),
     Mouse(Key, u16),
@@ -79,6 +80,7 @@ impl Rule {
     pub fn selector(self) -> String {
         match self {
             Self::Gamepad => "uinput".into(),
+            Self::K4Onboard => "k4onboard".into(),
             Self::Vendor(key, rev) => format!("hid:{key}:{rev:04X}"),
             Self::Keyboard(key, rev) => format!("keyboard:{key}:{rev:04X}"),
             Self::Mouse(key, rev) => format!("mouse:{key}:{rev:04X}"),
@@ -87,6 +89,7 @@ impl Rule {
 
     pub fn parse(value: &str) -> Option<Self> {
         if value == "uinput" { return Some(Self::Gamepad); }
+        if value == "k4onboard" { return Some(Self::K4Onboard); }
         let (kind, fields) = value.split_once(':')?;
         let (key, rev) = fields.rsplit_once(':')?;
         let key = Key::parse(key)?;
@@ -113,6 +116,14 @@ impl Rule {
     pub fn body(self) -> String {
         let lines = match self {
             Self::Gamepad => "ACTION==\"add|change\", SUBSYSTEM==\"misc\", KERNEL==\"uinput\", TAG+=\"uaccess\"\n".into(),
+            // HJO1 appends a wired XInput interface and changes only the
+            // revision during a lease. Never authorize the keyboard or the
+            // entire USB device. Serial and interface have different parents.
+            Self::K4Onboard => concat!(
+                "ACTION==\"add|change\", SUBSYSTEM==\"hidraw\", SUBSYSTEMS==\"usb\", ATTRS{bInterfaceNumber}==\"01\", ATTRS{bInterfaceClass}==\"03\", ATTRS{bInterfaceSubClass}==\"00\", ATTRS{bInterfaceProtocol}==\"00\", IMPORT{builtin}=\"usb_id\", ENV{.HALLJOY_HJO1}=\"1\"\n",
+                "ACTION==\"add|change\", SUBSYSTEM==\"hidraw\", ENV{.HALLJOY_HJO1}==\"1\", ENV{ID_USB_VENDOR_ID}==\"3434\", ENV{ID_USB_MODEL_ID}==\"0e40\", ENV{ID_USB_REVISION}==\"1213\", ENV{ID_USB_INTERFACE_NUM}==\"01\", ATTRS{serial}==\"?*HJO1\", TAG+=\"uaccess\"\n",
+                "ACTION==\"add\", SUBSYSTEM==\"usb\", ENV{DEVTYPE}==\"usb_interface\", ATTR{bInterfaceClass}==\"ff\", ATTR{bInterfaceSubClass}==\"5d\", ATTR{bInterfaceProtocol}==\"01\", ATTR{bNumEndpoints}==\"02\", ATTRS{idVendor}==\"3434\", ATTRS{idProduct}==\"0e40\", ATTRS{bcdDevice}==\"1213\", ATTRS{serial}==\"?*HJO1\", RUN{builtin}+=\"kmod load xpad\", RUN{program}+=\"/usr/lib/halljoy/halljoy-access --bind-k4-xpad\"\n",
+            ).into(),
             Self::Vendor(key, rev) => key.format_rule(rev).lines()
                 .filter(|s| !s.starts_with('#')).map(|s| format!("{s}\n")).collect(),
             Self::Keyboard(Key(vid, pid, number), rev) | Self::Mouse(Key(vid, pid, number), rev) => {
@@ -223,6 +234,16 @@ mod tests {
         for bad in ["uinput/", "", "hid:3434:0E40:01:*", "keyboard:0000:0E40:01:ffff",
             "usb:3434:0E40:01:0001", "mouse:3434:0e40:01:0001\n", "../foo", "hid:3434:0e40:01:+123"] {
             assert_eq!(Rule::parse(bad), None);
+        }
+        let k4 = Rule::K4Onboard;
+        assert_eq!(Rule::parse(&k4.selector()), Some(k4));
+        assert_eq!(Rule::from_filename(&k4.filename()), Some(k4));
+        assert_eq!(k4.body().matches("TAG+=\"uaccess\"").count(), 1);
+        assert_eq!(k4.body().matches("RUN{program}").count(), 1);
+        for guard in ["ATTRS{serial}==\"?*HJO1\"", "ID_USB_REVISION}==\"1213\"",
+            "ATTR{bInterfaceSubClass}==\"5d\"", "ATTR{bInterfaceProtocol}==\"01\"",
+            "ID_USB_INTERFACE_NUM}==\"01\"", "/usr/lib/halljoy/halljoy-access --bind-k4-xpad"] {
+            assert!(k4.body().contains(guard));
         }
         let mouse = Rule::Mouse(key, 0x0102).body();
         assert!(mouse.contains("ENV{ID_INPUT_MOUSE}==\"1\", ENV{ID_INPUT_KEYBOARD}!=\"1\""));

@@ -671,3 +671,49 @@ probe when WAIT_DEVICE_READY returned 87. Only success=1 shows a completed
 attach, including acceptance of a neutral report. Failed probes preserve the
 original error even if cleanup also fails. The output timing row remains
 specific to the live child.
+
+## Yellow notices and tester scene timing, 2026-12-27
+
+Both review invitations and input/output warnings retain **Open log**
+and offer **Save log as...**. Red and gray notices keep their old actions.
+The two requests share the bounded report generator, current trace flush,
+privacy rules, deadline and stale-reply handling. Save As returns an
+in-memory snapshot to the application. It needs no successful write to the
+usual path, does not redirect future writes and does not change logging.
+Cancellation alone writes no report. Independent background logging, if
+enabled, continues. A desktop save can replace only an explicitly selected
+.log destination after the system picker handles confirmation. Adding a
+suffix or using the manual path fallback always requires a new file.
+Android uses the system document provider and keeps exports separate
+from profile import and activation.
+
+`tester.ui` is an aggregate over visible Gamepad Tester scenes containing
+a changed keyboard-driven gamepad state. Only timestamps already available
+to the mixer are collected. A pause, profile or mouse-only change without a
+sensor timestamp discards pending timing. Intervals use monotonic microseconds.
+`coalesced` counts additional changes covered by the same scene. Maximum
+first and latest ages span sensor acquisition through CPU command generation.
+The 4, 8 and 16 ms counters use the latest change. The two averages split
+that interval at UI capture. No device ID, key code or value is recorded
+by this measurement. No row is emitted until the first such draw. This
+excludes GPU execution, swap, desktop composition and scanout.
+
+## K4 onboard and Linux mouse routing
+
+The bounded `hid.onboard` event records a session generation, result
+(`cancel`, `handoff`, `error` or `restore_error`), stage and last command.
+`last_control_status` belongs to the last HJO1 control transaction. Sparse
+depth transfers have a different format. `commits` counts changed profiles
+after activation and `empty` counts temporary zero-filled report mirrors
+skipped while waiting for confirmation. `elapsed_ms` ends before STOP.
+`restore_ms` and `restored` describe the separate return to keyboard mode.
+Keep the stage and command from before cleanup. Never include a lease token,
+profile bytes, HID payload, serial number or path. Switching to a desktop
+profile that needs the mouse is a normal handoff.
+
+On Linux, `output.permissions` includes `mouse_motion` with values
+`inactive`, `unavailable`, `evdev`, `xinput2` or `evdev+xinput2`.
+It records which input path is available when the report is prepared.
+It does not prove that the mouse moved. `mouse_denied` can still be set
+for button and wheel access when XInput 2 handles motion. The report
+contains no mouse device names, event numbers or raw motion samples.

@@ -70,6 +70,9 @@ pub enum Proof {
 
 pub fn token(preset: &str) -> u64 {
     match preset {
+        crate::nuphy::bloody::PRESET => 0x1956ba4900000001,
+        crate::rongyuan::MX82_ANSI => 0x046a012d000009be,
+        crate::rongyuan::MX82_ISO => 0x046a012d00000c1a,
         crate::vendor_hid::RS8_ANSI => 0x373b12a000000001,
         // Original IDs from attackshark_pro_layout_identity.h, aula_rm_family.h
         // and the regional K617 overrides in the Windows W669 backend.
@@ -105,6 +108,12 @@ pub fn flags(protocol: u8, id: (u16, u16), preset: Option<&str>, proof: Proof) -
         (26, ..) => return Mad68DualLimited,
         (41, 0x19f5, 0x6130 | 0x6132 | 0x6112 | 0xa011) => return NuPhy,
         (3 | 30, ..) if preset.is_none() => return GenericProtocol,
+        // MX 8.2 shares one PID across two layouts. Only the matching wired
+        // identity may use the catalog's confirmed (preset token, PID) pair.
+        (22, ..) if matches!(preset, Some(crate::rongyuan::MX82_ANSI | crate::rongyuan::MX82_ISO))
+            && (id != crate::rongyuan::MX82_USB
+                || crate::rongyuan::wired_profile(board, vid.into(), pid.into())
+                    .and_then(|profile| profile.layout) != preset) => 0,
         _ => preset.map_or(0, token),
     };
     let mut flags = 0;
@@ -218,7 +227,9 @@ pub fn notice(mask: u64) -> Option<Notice> {
         EpomakerHe80 => ("{0}: hardware testing incomplete", "EPOMAKER HE80"),
         EpomakerMagcore87 => ("{0}: hardware testing incomplete", "EPOMAKER Magcore 87"),
         DarkProjectGamma => ("{0}: hardware testing incomplete", "Dark Project ALU87B Gamma"),
-        CritHit => ("{0}: hardware testing incomplete", "CritHit C-LAVA 81 PRO"),
+        // Shared by the two calibrated A0 readers. The live keyboard
+        // invitation is localized and deliberately independent of the model.
+        CritHit => ("{0}: hardware testing incomplete", "Keyboard"),
         Mad68DualLimited => ("{0}: low-quality firmware analog", "MAD 68 V2 Dual"),
         NuPhy => ("{0}: compatibility review incomplete", "NuPhy"),
         BoomTrial => ("BOOM68-USB: status analog; hardware validation pending", ""),
@@ -251,6 +262,41 @@ pub fn notice(mask: u64) -> Option<Notice> {
 mod tests {
     use super::*;
     use crate::verified_layout::find;
+
+    #[test]
+    fn every_support_banner_has_a_translated_title_and_body() {
+        use crate::language::{catalog_text, LANGUAGES};
+        let individual = (0..56).map(|i| 1u64 << i);
+        let inventory = (1..=255u64).map(|i| i << 56);
+        for mask in individual.chain(inventory).chain([REVIEW_ONLY, GenericProtocol | FamilyCandidate]) {
+            for active in [false, true] {
+                let Some(notice) = display_notice(mask, active) else { continue };
+                for key in [notice.title, notice.details] {
+                    for index in 0..LANGUAGES.len() {
+                        let text = catalog_text(index, key)
+                            .unwrap_or_else(|| panic!("mask={mask:x} language={index} missing {key}"));
+                        assert_eq!(text.contains("{0}"), key.contains("{0}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mx82_confirmation_requires_the_matching_wired_board_and_layout() {
+        use crate::rongyuan::{MX82_ANSI, MX82_ISO, MX82_USB};
+        for (board, name, other) in [(2494, MX82_ANSI, MX82_ISO), (3098, MX82_ISO, MX82_ANSI)] {
+            let proof = Proof::Stream(board);
+            let preset = Some(name);
+            assert_eq!(flags(22, MX82_USB, preset, proof), 0);
+            assert_eq!(flags(22, MX82_USB, preset, Proof::Standard), RongYuanStream);
+            assert_eq!(flags(22, MX82_USB, preset, Proof::Stream(2626)), RongYuanStream);
+            assert_eq!(flags(22, MX82_USB, Some(other), proof), RongYuanStream);
+            assert_eq!(flags(22, MX82_USB, None, proof), RongYuanStream);
+            assert_eq!(flags(22, (0x3151, MX82_USB.1), preset, proof), RongYuanStream);
+            assert_eq!(flags(22, (MX82_USB.0, 0x012e), preset, proof), RongYuanStream);
+        }
+    }
 
     #[test]
     fn akko_5075_tmr_confirmation_requires_the_wired_board_proof() {

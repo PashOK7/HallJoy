@@ -113,6 +113,49 @@ pub(crate) fn full()->io::Result<()>{
         require(vendor::rs8_layout(&rs8_desc).is_none(),"RS8 foreign descriptor")?;
         rs8_desc[index] ^= 1;
     }
+    {
+        use halljoy_mapping::nuphy::{bloody, passive_layout};
+        let (vid, pid) = bloody::USB;
+        let preset = passive_layout(vid, pid);
+        require(preset == Some(bloody::PRESET)
+            && preset == halljoy_mapping::verified_layout::find("nuphy-a0", "BLOODY-MS98-PLUS-1956-BA49")
+            && stock.index(bloody::PRESET).is_some_and(|i| {
+                let item = &stock.items[i];
+                item.keys.len() == 99 && item.keys.iter().map(|k| k.hid)
+                    .eq(bloody::KEYS.iter().map(|key| key.0))
+            })
+            && advisory::flags(41, bloody::USB, preset, advisory::Proof::Standard)
+                == advisory::CritHit, "Bloody MS98 Plus calibrated A0 layout and notice")?;
+    }
+    for (board, slots, marker, preset) in [
+        (2494, 87, "RY1B-2494", halljoy_mapping::rongyuan::MX82_ANSI),
+        (3098, 88, "RY1B-3098", halljoy_mapping::rongyuan::MX82_ISO),
+    ] {
+        let usb = halljoy_mapping::rongyuan::MX82_USB;
+        let mx = halljoy_mapping::rongyuan::wired_profile(board, usb.0.into(), usb.1.into())
+            .ok_or_else(|| io::Error::other("Missing CHERRY MX 8.2 Pro TMR"))?;
+        require(mx.layout == Some(preset)
+            && mx.layout == halljoy_mapping::verified_layout::find("rongyuan-stream", marker)
+            && stock.index(preset).is_some_and(|i| {
+                let item = &stock.items[i];
+                let has = |hid| item.keys.iter().any(|k| k.hid == hid);
+                let iso = board == 3098;
+                item.keys.len() == slots && has(0x409)
+                    && has(49) != iso && has(50) == iso && has(100) == iso
+                    && item.keys.iter().all(|k| k.hid != 0
+                        && mx.keys.iter().filter(|&&key| key == k.hid).count() == 1)
+                    && mx.keys.iter().filter(|&&k| k != 0).all(|k|
+                        item.keys.iter().any(|ui| ui.hid == *k))
+                    && item.keys.iter().any(|k| k.hid == 40 && if iso {
+                        k.rect == [633, 97, 68, 91] && k.notch == [9, 44]
+                    } else {
+                        k.rect == [595, 144, 106, 44] && k.notch == [0, 0]
+                    })
+            })
+            && advisory::flags(22, usb, mx.layout, advisory::Proof::Stream(board)) == 0
+            && advisory::flags(22, usb, mx.layout, advisory::Proof::Standard)
+                == advisory::RongYuanStream, "CHERRY physical layout and wired confirmation")?;
+    }
     let tac = halljoy_mapping::rongyuan::wired_profile(2782, 0x3151, 0x502d)
         .ok_or_else(|| io::Error::other("Missing TAC75 HE RongYuan"))?;
     require(tac.layout == Some("Akko TAC75 HE RongYuan ANSI")

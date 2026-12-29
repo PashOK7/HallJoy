@@ -76,6 +76,7 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 **ATK:** Hex80, RS6 V2, RS8 Air (wired ANSI)  
 **ATTACK SHARK:** R85 HE, R98 HE, X65 Pro, X82 HE  
 **AULA:** AG75, HERO84 HE, WIN 60 HE MAX, WIN 60 HE, KP-TE153, MINI 60 HE, MINI 60 HE Pro, MINI 60 HE MAX, WIN 68 HE  
+**CHERRY XTRFY:** MX 8.2 Pro TMR Wireless (USB)  
 **CORSAIR:** K70 PRO TKL  
 **CritHit:** C-LAVA 81 PRO  
 **Dark Project:** ALU87B Gamma  
@@ -125,6 +126,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **ATWO:** GK7 MX  
 **AULA:** HERO 68 Air, HERO 68 HE, HERO 68 HE PRO, HERO 68 MINI, HERO 99 HE, WIN 60 HE PRO, WIN 68 HE MAX, WIN 68 HE PRO, WIN 68 HE Ultra  
 **Blackstorm:** Renegade HE  
+**Bloody:** MS98 Plus (USB)  
 **BOYI:** H60 Pro  
 **CHERRY XTRFY:** K5 Pro TMR Compact  
 **Chilkey:** Slice75 HE  
@@ -177,7 +179,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **MEETION:** Magic A68, Magic A75  
 **MelGeek:** MADE68 Air  
 **MICROPACK:** K-68M  
-**MonsGeek:** FUN60 Max, FUN60 Pro (2.4 GHz, board 2785), FUN60 Ultra HE (board 2381), FUN75, M1 V5 HE, M3 V5 HE  
+**MonsGeek:** FUN60 Max, FUN60 Pro (2.4 GHz, boards 2463, 2600 and 2785), FUN60 Ultra HE (board 2381), FUN75, M1 V5 HE, M3 V5 HE  
 **MSI:** STRIKE 700 HE  
 **Neo:** Neo65 Sonic HE+  
 **Ninjadog:** Varna Atlas  
@@ -214,6 +216,22 @@ HallJoy also has layouts for keyboards it cannot read yet, such as IQUNIX EZ60 t
 EZ80 HE, Akko 3061S HE, MelGeek MADE84 Pro and Varmilo Minilo75 HE. They were drawn
 from manufacturer photos and only show the keys. Analog input still needs support
 for that keyboard. Ask for it on [Discord](https://discord.gg/X5QsZJdN5a).
+
+For a new keyboard, setup help or a game-specific question, join
+[HallJoy Discord](https://discord.gg/X5QsZJdN5a). For a keyboard request,
+include the exact model, connection mode and a reviewed **HallJoy.log** in
+**#keyboards**. Unknown compatibility means the model still needs investigation.
+
+[Report a reproducible bug](https://github.com/PashOK7/HallJoy/issues/new?template=bug_report.yml)
+or [propose a feature](https://github.com/PashOK7/HallJoy/issues/new?template=feature_request.yml).
+See the [keyboard guide for users and AI assistants](docs/KEYBOARD_SUPPORT.md)
+for compatibility checks and protocol reports.
+
+## Contributing
+
+I welcome focused keyboard implementations and bug fixes. Please discuss new
+features with me before writing code. Keep one logical change per PR and read
+the [contribution rules](.github/CONTRIBUTING.md) first.
 
 ## Input Overlay for OBS
 

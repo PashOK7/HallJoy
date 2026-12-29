@@ -9,12 +9,65 @@ thread_local! {
 
 /// Text for the interface. Pass it through `plain` before giving it to the system.
 pub(super) fn tr(key: &str) -> &str {
-    scripts::text(key).unwrap_or_else(|| language::translate(CURRENT.get(), key))
+    scripts::text(key).unwrap_or_else(|| native(key))
+}
+
+/// A single plural suffix is not grammatical in every locale. Use the
+/// translated group label with the count where the noun would change form.
+pub(super) fn game_count(n: usize) -> String {
+    match n {
+        0 => tr("No games").to_owned(),
+        1 => tr("1 game").to_owned(),
+        _ => match LANGUAGES[CURRENT.get()].0 {
+            "ru" | "uk" | "pl" | "ar" | "ro" | "ko" => format!("{} ({n})", tr("Games")),
+            _ => format!("{n}{}", tr(" games")),
+        },
+    }
+}
+
+/// Keep native dialogs, clipboard data and the system tray in real Unicode.
+pub(super) fn native(key: &str) -> &str {
+    language::translate(CURRENT.get(), key)
 }
 
 #[path = "desktop_scripts.rs"]
 mod scripts;
-pub(super) use scripts::{install, plain, unprepared};
+pub(super) use scripts::{install, plain};
+
+const SAFE_NOTICE: &str = "Could not complete the operation. Open the log for details.";
+
+pub(super) fn banner_text(key: &'static str) -> &'static str {
+    let index = CURRENT.get();
+    let safe = if language::catalog_text(index, key).is_some() { key } else { SAFE_NOTICE };
+    scripts::text(safe).or_else(|| language::catalog_text(index, safe)).unwrap_or("HallJoy")
+}
+
+impl RuntimeNotice {
+    pub(super) fn title(self) -> &'static str {
+        use crate::platform::waiting;
+        banner_text(match self {
+            Self::Hint(waiting::UNSTABLE) => "Keyboard communication is unstable",
+            Self::Hint(waiting::GAMEPAD) => "NuPhy: Virtual Gamepad is on",
+            Self::Hint(waiting::DRIVER) => return "Razer", // brand name
+            Self::Onboard(_) => "K4 HE onboard mode",
+            _ => "HallJoy input or output is unavailable",
+        })
+    }
+
+    pub(super) fn details(self) -> std::borrow::Cow<'static, str> {
+        let template = banner_text(self.key());
+        let Self::Output { slot, code } = self else { return template.into() };
+        let mut detail = match slot {
+            Some(slot) => template.replace("{0}", &slot.to_string()),
+            None => template.to_owned(),
+        };
+        if let Some(code) = code {
+            detail.push(' ');
+            detail.push_str(&banner_text("System error {0}").replace("{0}", &code.to_string()));
+        }
+        detail.into()
+    }
+}
 
 const HELP_DELAY: f64 = 1.8;
 /// Rows of the language list that are visible at once.
@@ -96,11 +149,16 @@ pub(super) fn initial(global: &mut ProfileDocument, store: &Store) -> io::Result
             store.save("Default", global)?;
         }
     }
+    use_language(index);
     Ok(index)
 }
 
+pub(super) fn prime(ctx: &egui::Context) {
+    faces::prime(ctx, CURRENT.get());
+}
+
 pub(super) fn use_language(index: usize) {
-    CURRENT.with(|language| language.set(index));
+    CURRENT.set(index);
     scripts::select(index);
 }
 
@@ -140,6 +198,9 @@ impl App {
                     if self.language != i {
                         let result = self.change_language(i).map_err(|error| invalid(format!("{}\n{error}",
                         tr("Could not save the language. Your previous language is still selected."))));
+                        if result.is_ok() {
+                            prime(ui.ctx());
+                        }
                         self.result(result);
                         ui.memory_mut(|m| if let Some(id) = m.focused() { m.surrender_focus(id); });
                         ui.ctx().request_repaint();
@@ -155,6 +216,60 @@ impl App {
 mod tests {
     use super::*;
     use super::host::{android_languages, preferred};
+
+    #[test]
+    fn profile_counts_handle_different_plural_forms() {
+        let old = CURRENT.get();
+        use_language(0);
+        assert_eq!(game_count(2), "2 games");
+        use_language(3);
+        assert_eq!(game_count(0), "Нет игр");
+        assert_eq!(game_count(1), "1 игра");
+        for n in [2, 5, 11, 21, 22] {
+            assert_eq!(game_count(n), format!("Игры ({n})"));
+        }
+        use_language(old);
+    }
+
+    #[test]
+    fn support_messages_require_a_translation_even_on_unknown_worker_errors() {
+        use crate::platform::waiting;
+        let old = CURRENT.get();
+        for index in 0..LANGUAGES.len() {
+            use_language(index);
+            let translated = |key| language::catalog_text(index, key)
+                .unwrap_or_else(|| panic!("missing translation in locale {index} for {key}"));
+            for key in [SAFE_NOTICE, "Open log", "Save log as...", "Join Discord", "Copy link",
+                "No supported analogue keyboard detected", "Want to help add support for your analogue keyboard?",
+                "Keyboard communication is unstable", "HallJoy input or output is unavailable",
+                "NuPhy: Virtual Gamepad is on", "K4 HE onboard mode", "System error {0}"] {
+                assert_eq!(banner_text(key), translated(key));
+            }
+            for key in ["K4 HE onboard: loading profile", "K4 HE onboard: active", "K4 HE onboard: reconnecting",
+                "K4 HE onboard: controller off", "K4 HE onboard: profile requires one pad and K4 keys, no mouse",
+                "K4 onboard mode cannot process mouse input.",
+                "HallJoy can read mouse movement. Mouse buttons and scrolling require read access to the mouse device.",
+                "HallJoy needs read access to the mouse input device (/dev/input/event*).",
+                "Allow HallJoy in System Settings > Privacy & Security > Input Monitoring."] {
+                assert_eq!(banner_text(key), translated(key));
+                if index != 0 { assert_ne!(banner_text(key), key); }
+            }
+            for raw in ["K4 native report not confirmed", "K4 profile activation failed (status 8)",
+                "device changed", "unauthorized private path /tmp/secret (os error 5)"] {
+                assert_eq!(RuntimeNotice::Hint(raw).details(), translated(SAFE_NOTICE));
+            }
+            for key in [waiting::GAMEPAD, waiting::DRIVER, waiting::UNSTABLE] {
+                assert_eq!(RuntimeNotice::Hint(key).details(), translated(key));
+                assert_ne!(RuntimeNotice::Hint(key).title(), translated(SAFE_NOTICE));
+            }
+            let error = RuntimeNotice::Output { slot: Some(3), code: Some(87) };
+            assert_eq!(error.details(), format!("{} {}", translated(error.key()).replace("{0}", "3"),
+                translated("System error {0}").replace("{0}", "87")));
+            assert!(error.details().contains('3') && error.details().contains("87"));
+            assert!(!error.details().contains("{0}"));
+        }
+        use_language(old);
+    }
 
     #[test]
     fn help_waits_for_a_continuous_hover_and_tracks_the_active_language() {

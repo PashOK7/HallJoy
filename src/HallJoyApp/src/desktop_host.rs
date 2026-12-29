@@ -65,7 +65,7 @@ mod dialogs;
 use crate::os::dialogs;
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn choose(owner: isize, title: &str, filters: &[(&str, &str)], export: Option<&str>)
+pub(super) fn choose(owner: isize, title: &str, filters: &[(&str, &str)], export: Option<(&str, &str)>)
     -> io::Result<Option<PathBuf>>
 {
     #[cfg(any(windows, target_os = "linux"))]
@@ -420,7 +420,7 @@ pub(super) fn restart() -> io::Result<()> {
     let restart = std::env::current_exe().and_then(|path| std::process::Command::new(path).spawn());
     #[cfg(windows)]
     if restart.is_err() {
-        crate::os::actions::fatal(&super::locale::plain(tr("HallJoy closed safely, but Windows could not restart it automatically.\n\nStart HallJoy again to finish the factory reset.")));
+        crate::os::actions::fatal(super::locale::native("HallJoy closed safely, but Windows could not restart it automatically.\n\nStart HallJoy again to finish the factory reset."));
     }
     restart.map(drop)
 }

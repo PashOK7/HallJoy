@@ -596,6 +596,9 @@ impl Mixer {
             depths_changed = combined != state.depths;
             trace_changed = depths_changed || state.frames != next;
             if trace_changed {
+                if let Some(changes) = &mut state.tester_changes && state.frames != next {
+                    changes.record(_sample.map(|(_, at)| at));
+                }
                 state.depths = combined;
                 state.frames = next.clone();
             }
@@ -685,6 +688,24 @@ fn with_mixer<T>(output: &Output, call: impl FnOnce(&mut Mixer) -> io::Result<T>
 struct Attachment {
     inode: u64,
     address: u8,
+}
+
+// An optional HID++ receiver may turn out to be a mouse. A failed
+// permission check is weaker than a negative feature lookup and expires
+// as soon as the current hidraw node becomes accessible.
+#[derive(Clone, Copy)]
+enum ReceiverExclusion {
+    NoAnalog(Attachment),
+    Inaccessible(Attachment),
+}
+
+impl ReceiverExclusion {
+    fn applies(self, current: Option<Attachment>, still_denied: impl FnOnce() -> bool) -> bool {
+        match self {
+            Self::NoAnalog(id) => current == Some(id),
+            Self::Inaccessible(id) => current == Some(id) && still_denied(),
+        }
+    }
 }
 
 fn replaced_ports(
@@ -789,7 +810,7 @@ impl Session {
                     hjo1.set(true);
                     let _ = with_mixer(&output, |mixer| {
                         if !stop() && mixer.inputs.contains_key(&key) {
-                            mixer.onboard.proof(&key, firmware);
+                            mixer.onboard.passive_profile(&key, firmware, &mixer.profile);
                             #[cfg(feature = "desktop")]
                             if let Some(state) = mixer.desktop.as_mut() { state.invalidate(); }
                             #[cfg(feature = "desktop")]
@@ -908,16 +929,39 @@ impl Session {
 }
 
 struct InputFailure {
+    optional_denied: bool,
     since: Instant,
     message: String,
     #[cfg(feature = "desktop")]
     hint: Option<&'static str>,
 }
 
+#[cfg(feature = "desktop")]
+#[derive(PartialEq)]
+struct InputNotice {
+    optional_denied: bool,
+    message: &'static str,
+}
+
+#[cfg(feature = "desktop")]
+impl InputNotice {
+    fn active(&self, has_input_owner: bool) -> Option<&'static str> {
+        (!self.optional_denied || !has_input_owner).then_some(self.message)
+    }
+}
+
 impl InputFailure {
+    fn optional_denial(optional: bool, proved: bool, kind: io::ErrorKind) -> bool {
+        optional && !proved && kind == io::ErrorKind::PermissionDenied
+    }
+
     #[cfg(feature = "desktop")]
-    fn notice(&self) -> String {
-        self.hint.map(str::to_owned).unwrap_or_else(|| self.message.clone())
+    fn notice(&self) -> InputNotice {
+        InputNotice {
+            optional_denied: self.optional_denied,
+            // The original message is for worker deduplication and stderr only.
+            message: self.hint.unwrap_or(desktop::INPUT_FAILED),
+        }
     }
 }
 
@@ -933,6 +977,7 @@ fn supervise(
     let mut attachments = BTreeMap::new();
     let mut activations=vendor::ActivationHistory::default();
     let mut denied = BTreeSet::<PathBuf>::new();
+    let mut proved_receivers = BTreeSet::<PathBuf>::new();
     let mut errors = BTreeMap::<PathBuf, InputFailure>::new();
     #[cfg(feature = "desktop")]
     let mut links = communication::Connections::default();
@@ -990,25 +1035,44 @@ fn supervise(
         // Preserve the last identity of denied ports during a pause. A
         // different keyboard on the same connector gets its own admission.
         let replaced = if paused {
-            attachments.retain(|port, _| denied.contains(port));
+            attachments.retain(|port, _| denied.contains(port) || proved_receivers.contains(port));
             BTreeSet::new()
         } else {
             replaced_ports(&mut attachments, &present, Attachment::at)
         };
-        // A HID++ mouse/receiver with a confirmed negative analog lookup
-        // does not need the mixer. Keep the exclusion bound to this exact
-        // attachment, even across a native USB descriptor change.
+        // Keep the receiver in diagnostics and in the attachment inventory.
+        // Never reinterpret a real keyboard's later access failure as a mouse.
+        proved_receivers.retain(|port| !replaced.contains(port)
+            && if paused { Attachment::at(port).is_some() } else { present.contains(port) });
         let mut excluded = BTreeMap::new();
         devices.retain(|(usb, device)| {
-            if matches!(device, Device::Vendor(d) if d.optional_logitech())
-                && denied.contains(usb) && !errors.contains_key(usb) && !replaced.contains(usb)
-                && let Some(&identity) = attachments.get(usb)
+            let Device::Vendor(receiver) = device else { return true };
+            if !receiver.optional_logitech() || sessions.contains_key(usb)
+                || replaced.contains(usb) || proved_receivers.contains(usb)
             {
-                excluded.insert(usb.clone(), identity);
-                return false;
+                return true;
             }
-            true
+            let Some(&id) = attachments.get(usb) else { return true };
+            let reason = match errors.get(usb) {
+                None if denied.contains(usb) => ReceiverExclusion::NoAnalog(id),
+                Some(e) if e.optional_denied => ReceiverExclusion::Inaccessible(id),
+                _ => return true,
+            };
+            if !reason.applies(Attachment::at(usb), || receiver.probe_still_denied()) {
+                return true;
+            }
+            excluded.insert(usb.clone(), reason);
+            false
         });
+        // A possible HID++ receiver must finish probing before any handoff.
+        // Don't announce a second keyboard just because we started the probe.
+        // Mode::ready still checks the entire unfiltered list of pending devices.
+        let conflict = devices.len() > 1 && devices.iter().filter(|(key, device)| {
+            !matches!(device, Device::Vendor(d) if d.optional_logitech())
+                || proved_receivers.contains(key)
+                || sessions.get(key).is_some_and(|s| s.proved.load(Relaxed))
+                || errors.get(key).is_some_and(|e| !e.optional_denied)
+        }).nth(1).is_some();
         // A USB descriptor change invalidates every hidraw node on that
         // device. Stop and join the passive readers before handing it over.
         // The sysfs/registry probe can block behind USB discovery. Take
@@ -1028,7 +1092,7 @@ fn supervise(
                 return Err(io::Error::other("K4 onboard requires one keyboard"));
             }
             if !paused {
-                mode.reconcile(&present, &replaced, devices.len() > 1);
+                mode.reconcile(&present, &replaced, conflict);
             }
             let ready = if paused || !mode.ready(&devices) { false } else {
                 match mode.preflight(&mixer.profile) {
@@ -1099,6 +1163,11 @@ fn supervise(
                 .worker
                 .join()
                 .map_err(|_| io::Error::other("keyboard worker panicked"))?;
+            if session.optional_logitech && session.proved.load(Relaxed)
+                && present.contains(&key) && !replaced.contains(&key)
+            {
+                proved_receivers.insert(key.clone());
+            }
             #[cfg(feature = "desktop")]
             if !paused && !session.cancelled.load(Relaxed) && present.contains(&key)
                 && (!session.optional_logitech || session.proved.load(Relaxed))
@@ -1125,7 +1194,10 @@ fn supervise(
                     continue;
                 }
                 if action.log != 0 { eprintln!("{message}"); }
+                let optional_denied = InputFailure::optional_denial(session.optional_logitech,
+                    proved || proved_receivers.contains(&key), error.kind());
                 errors.insert(key, InputFailure {
+                    optional_denied,
                     since: Instant::now(),
                     message,
                     #[cfg(feature = "desktop")]
@@ -1152,7 +1224,9 @@ fn supervise(
                     || denied.contains(&key)
                     || errors
                         .get(&key)
-                        .is_some_and(|prior| prior.since.elapsed() < device.retry_delay())
+                        .is_some_and(|prior| prior.since.elapsed() < device.retry_delay()
+                            || (prior.optional_denied
+                                && matches!(&device, Device::Vendor(d) if d.probe_still_denied())))
                 {
                     continue;
                 }
@@ -1199,8 +1273,11 @@ fn supervise(
                     state.inventory_advisory=_inventory_advisory;
                     state.invalidate();
                 }
-                let notice = errors.values().next().map(InputFailure::notice)
-                    .or_else(|| hint.map(str::to_owned));
+                // A denied, unproven receiver is the lowest priority hint.
+                // Preserve its origin until the UI takes a live snapshot.
+                let notice = errors.values().find(|e| !e.optional_denied).map(InputFailure::notice)
+                    .or_else(|| hint.map(|s| InputNotice { optional_denied: false, message: s }))
+                    .or_else(|| errors.values().next().map(InputFailure::notice));
                 if unstable != state.link_warning || notice != state.input_notice {
                     state.link_warning = unstable;
                     state.input_notice = notice;
@@ -1285,6 +1362,8 @@ pub(crate) mod midi;
 #[cfg(feature = "desktop")]
 pub use desktop::{Engine, Snapshot};
 #[cfg(feature = "desktop")]
+pub(crate) use desktop::RuntimeNotice;
+#[cfg(feature = "desktop")]
 mod overlay_updates;
 #[cfg(feature = "desktop")]
 pub(crate) use overlay_updates::{OverlayUpdates, OVERLAY_WINDOW};
@@ -1296,6 +1375,43 @@ use desktop::DesktopState;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn optional_receiver_does_not_mask_live_k4_or_required_errors() {
+        use io::ErrorKind::{PermissionDenied, TimedOut};
+        for (optional, proved, kind, visible) in [
+            (true, false, PermissionDenied, false),
+            (false, false, PermissionDenied, true),
+            (true, true, PermissionDenied, true),
+            (true, false, TimedOut, true),
+        ] {
+            let failure = InputFailure {
+                optional_denied: InputFailure::optional_denial(optional, proved, kind),
+                since: Instant::now(), message: String::new(), hint: None,
+            };
+            let notice = failure.notice();
+            assert!(notice.active(false).is_some());
+            assert_eq!(notice.active(true).is_some(), visible);
+            assert!(notice.active(false).is_some());
+        }
+    }
+
+    #[test]
+    fn onboard_receiver_exclusion_ends_on_access_grant_or_replacement() {
+        let id = Attachment { inode: 77, address: 12 };
+        let denied = ReceiverExclusion::Inaccessible(id);
+        let negative = ReceiverExclusion::NoAnalog(id);
+        assert!(denied.applies(Some(id), || true));
+        assert!(!denied.applies(Some(id), || false));
+        assert!(negative.applies(Some(id), || panic!("no access check for a negative probe")));
+        for other in [None, Some(Attachment { inode: 77, address: 13 }),
+            Some(Attachment { inode: 78, address: 12 })]
+        {
+            assert!(!denied.applies(other, || true));
+            assert!(!negative.applies(other, || true));
+        }
+    }
 
     #[test]
     fn hot_swap_between_scans_only_invalidates_the_replaced_port() {

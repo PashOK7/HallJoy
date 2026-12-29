@@ -16,7 +16,8 @@ def norm(s):return re.sub('[^a-z0-9]','',s.lower())
 
 
 def audit(catalog):
-    names={line.split('\t')[1] for line in Path(catalog).read_text(encoding='utf-8').splitlines()}
+    exported = [line.split('\t') for line in Path(catalog).read_text(encoding='utf-8').splitlines()]
+    names = {row[1] for row in exported}
     notices=json.loads((ROOT/'docs/development/keyboard_support_notices.json').read_bytes())
     specs=json.loads((ROOT/'tools/layout_catalog.json').read_bytes())['brands']
     tokens={p:m for spec in specs.values() for m in spec.get('models',[]) for p in m['products']}
@@ -27,8 +28,7 @@ def audit(catalog):
     assert tmr['identity']['protocol'] == 'rongyuan-stream' and 'RY1B-3800' not in tokens
     tokens['RY1B-3800'] = {'source':path}
     geometry = [(k['hid'],k['x'],k['y'],k['w'],k['h'],k['label']) for k in tmr['keys']]
-    compiled = [(*map(int, row[3:8]), row[10]) for row in
-                (line.split('\t') for line in Path(catalog).read_text(encoding='utf8').splitlines())
+    compiled = [(*map(int, row[3:8]), row[10]) for row in exported
                 if row[1] == tmr['name']]
     assert compiled == geometry and len(compiled) == 83, 'TMR compiled ANSI geometry'
     profiles=json.loads((ROOT/'docs/research/rongyuan-stream/profiles.json').read_bytes())
@@ -56,7 +56,14 @@ def audit(catalog):
         for model in group['models']:
             brand,label=model['brand'],model['model']
             r=dict(brand=brand,model=label,protocolGroup=group['id'])
-            if group['id']=='RongYuanStream':
+            if (brand, label) == ('Bloody', 'MS98 Plus'):
+                assert group['id'] == 'Bloody'
+                name = 'Bloody MS98 Plus ANSI'
+                keys = [row for row in exported if row[1] == name]
+                codes = {int(row[3]) for row in keys}
+                assert len(keys) == len(codes) == 99 and {0x46, 0x58, 0x62, 0x409} <= codes, name
+                r.update(coverage='complete', presets=[name])
+            elif group['id']=='RongYuanStream':
                 revisions=[p for p in profiles if norm(p['brand'])==norm(brand) and norm(p['model'])==norm(label)]
                 assert revisions,(brand,label)
                 covered=[p for p in revisions if p['product'] in tokens]

@@ -15,6 +15,65 @@ pub const TAC75_RY_PRESET: &str = "Akko TAC75 HE RongYuan ANSI";
 pub(crate) const TAC75_RY_ID: WiredIdentity = (2782, 0x3151, 0x502d);
 pub const AKKO_TMR_PRESET: &str = "Akko 5075 V5 TMR ANSI";
 
+pub const MX82_USB: (u16, u16) = (0x046a, 0x012d);
+pub const MX82_ANSI: &str = "CHERRY MX 8.2 Pro TMR Wireless ANSI";
+pub const MX82_ISO: &str = "CHERRY MX 8.2 Pro TMR Wireless ISO-DE";
+
+pub fn trace_wired(id: (u16, u16)) -> bool {
+    matches!(id, (0x38ee, 1) | (0x3151, 0x502d) | MX82_USB)
+}
+
+pub(crate) fn is_mx82(id: WiredIdentity) -> bool {
+    matches!(id, (2494 | 3098, 0x046a, 0x012d))
+}
+
+// MagCrate Common87 and Common88_de share 17 columns of six channels.
+// v321 uses board straps, not the USB product string or active remaps,
+// to distinguish ANSI and DE. Keep both holes in the shared scan order.
+#[cfg(any(feature = "portable-hid-catalog", test))]
+const fn mx82(iso: bool) -> WiredProfile {
+    let columns = [
+        [41, 53, 43, 57, 225, 224],
+        [0, 30, 20, 4, if iso { 100 } else { 0 }, 227],
+        [58, 31, 26, 22, 29, 226],
+        [59, 32, 8, 7, 27, 0],
+        [60, 33, 21, 9, 6, 0],
+        [61, 34, 23, 10, 25, 0],
+        [62, 35, 28, 11, 5, 44],
+        [63, 36, 24, 13, 17, 0],
+        [64, 37, 12, 14, 16, 0],
+        [65, 38, 18, 15, 54, 0],
+        [66, 39, 19, 51, 55, 230],
+        [67, 45, 47, 52, 56, 0x409],
+        [68, 46, 48, if iso { 50 } else { 0 }, 229, 101],
+        [69, 42, if iso { 0 } else { 49 }, 40, 0, 228],
+        [70, 73, 76, 0, 0, 80],
+        [71, 74, 77, 0, 82, 81],
+        [72, 75, 78, 0, 0, 79],
+    ];
+    let mut keys = [0; 128];
+    let mut i = 0;
+    while i < columns.len() * 6 {
+        keys[i] = columns[i / 6][i % 6];
+        i += 1;
+    }
+    WiredProfile {
+        board: if iso { 3098 } else { 2494 },
+        vendor: MX82_USB.0 as u32,
+        product: MX82_USB.1 as u32,
+        // The MagCrate travel monitor divides by maxCalibrationTravel (3 mm).
+        range_um: 3000,
+        precision_enum: false,
+        layout: Some(if iso { MX82_ISO } else { MX82_ANSI }),
+        keys,
+    }
+}
+
+#[cfg(any(feature = "portable-hid-catalog", test))]
+static CHERRY_ANSI: WiredProfile = mx82(false);
+#[cfg(any(feature = "portable-hid-catalog", test))]
+static CHERRY_DE: WiredProfile = mx82(true);
+
 // Ry5088 J8. Common82_SG9000 has 82 physical switches including Fn.
 // The encoder, layer functions and empty positions are not depth channels.
 #[cfg(any(feature = "portable-hid-catalog", test))]
@@ -66,6 +125,28 @@ pub struct WiredProfile {
 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/rongyuan_wired_catalog.rs"));
 
+// MonsGeek legacy wireless catalog (20518). F4a and kMa match the 61
+// switches of the reviewed 2785 profile, including Fn at slot 71. Use the
+// paired identities only on this radio, leaving wired USB admission unchanged.
+#[cfg(feature = "portable-hid-catalog")]
+pub(crate) fn fun60_radio(board: u32) -> Option<&'static WiredProfile> {
+    const fn model(board: u32, product: u32) -> WiredProfile {
+        let mut i = 0;
+        while MODELS[i].board != 2785 { i += 1; }
+        let base = &MODELS[i];
+        assert!(base.vendor == 0x3151 && base.product == 0x5030 && base.keys[71] == 0x409);
+        WiredProfile { board, product, ..*base }
+    }
+    static PRO_ARGB: WiredProfile = model(2463, 0x5030);
+    static PRO_B: WiredProfile = model(2600, 0x502f);
+    match board {
+        2463 => Some(&PRO_ARGB),
+        2600 => Some(&PRO_B),
+        2785 => wired_profile(2785, 0x3151, 0x5030),
+        _ => None,
+    }
+}
+
 // Akko Common83_SG9015. The shared firmware matrix also carries two
 // ISO placeholders. Preserve its slot numbering and the frozen ABI catalog.
 #[cfg(any(feature = "portable-hid-catalog", test))]
@@ -91,6 +172,9 @@ fn profile_index(id: WiredIdentity) -> Option<usize> {
 #[cfg(any(feature = "portable-hid-catalog", test))]
 pub fn wired_profile(board: u32, vendor: u32, product: u32) -> Option<&'static WiredProfile> {
     // Native additions have no index in the frozen C++ ABI table.
+    if is_mx82((board, vendor, product)) {
+        return Some(if board == 2494 { &CHERRY_ANSI } else { &CHERRY_DE });
+    }
     if (board, vendor, product) == AKKO_TMR_ID {
         return Some(&AKKO_TMR);
     }
@@ -102,7 +186,7 @@ pub fn wired_profile(board: u32, vendor: u32, product: u32) -> Option<&'static W
 
 #[cfg(feature = "portable-hid-catalog")]
 pub fn wired_usb_candidate(vendor: u16, product: u16) -> bool {
-    INDEX
+    (vendor, product) == MX82_USB || INDEX
         .iter()
         .any(|&((_, vid, pid), _)| (vid, pid) == (vendor.into(), product.into()))
 }
@@ -335,6 +419,16 @@ pub extern "C" fn halljoy_ry_units(
     required: bool,
     snapshot: bool,
 ) -> u32 {
+    // MX8.2 v321 has no E6 precision response. Never use a stale
+    // feature buffer as a scale, even on an earlier shared interface.
+    if !snapshot && is_mx82((board, vendor, product)) {
+        return match version {
+            0 | 0xffff => 0,
+            0x500.. => 200,
+            0x300.. => 100,
+            _ => 10,
+        };
+    }
     // The J8 class inherits Ry5088 version scaling, unlike V5 HE's E6 enum.
     if !snapshot && (board, vendor, product) == AKKO_TMR_ID {
         return match version {
@@ -453,13 +547,13 @@ pub unsafe extern "C" fn halljoy_ry_stream(
 pub extern "C" fn halljoy_ry_stream_first_rf(vid: u32, pid: u32, board: u32) -> bool {
     matches!(
         (vid, pid, board),
-        (0x3151, 0x5038, 2807 | 3365 | 4226) | (0x3151, 0x502b, 2306) | (0x3151, 0x5026, 2785)
+        (0x3151, 0x5038, 2807 | 3365 | 4226) | (0x3151, 0x502b, 2306) | (0x3151, 0x5026, 2463 | 2600 | 2785)
     )
 }
 
 #[test]
 fn stream_first_requires_the_exact_receiver_and_remote_board() {
-    for (pid, board) in [(0x5038, 2807), (0x5038, 4226), (0x5038, 3365), (0x502b, 2306), (0x5026, 2785)] {
+    for (pid, board) in [(0x5038, 2807), (0x5038, 4226), (0x5038, 3365), (0x502b, 2306), (0x5026, 2463), (0x5026, 2600), (0x5026, 2785)] {
         assert!(halljoy_ry_stream_first_rf(0x3151, pid, board));
         assert!(!halljoy_ry_stream_first_rf(0x3150, pid, board));
         assert!(!halljoy_ry_stream_first_rf(0x3151, 0x5030, board));

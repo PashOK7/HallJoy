@@ -27,8 +27,8 @@ from Japanese to Korean, Simplified Chinese and back to Japanese.
 
 The shared catalog also covers the portable layout picker,
 replacement and reload prompts, shortcut feedback, layout detection,
-profile and curve preset errors. Operating system errors and technical
-protocol diagnostics can still appear in the original language.
+profile and curve preset errors. Keep operating system and protocol
+diagnostics separate from the messages shown in support banners.
 
 | Language shown in the dropdown | Settings code |
 | --- | --- |
@@ -41,12 +41,23 @@ protocol diagnostics can still appear in the original language.
 | Français | `fr` |
 | Deutsch | `de` |
 | 简体中文 | `zh-CN` |
+| Українська | `uk` |
+| Polski | `pl` |
+| Português | `pt` |
+| 繁體中文 | `zh-TW` |
+| العربية | `ar` |
+| हिन्दी | `hi` |
+| Bahasa Indonesia | `id` |
+| Türkçe | `tr` |
+| Tiếng Việt | `vi` |
+| বাংলা | `bn` |
+| اردو | `ur` |
+| فارسی | `fa` |
+| Nederlands | `nl` |
+| Română | `ro` |
 
-The Windows dropdown uses HallJoy's existing PremiumCombo and dark retained-page
-renderer. A language change does not restart the engine or recreate the pages.
-It refreshes tab captions, marked control labels, combo display text and retained
-page caches. The language names always use their own script, so English can be
-selected even when another language is active.
+The shared language dropdown shows each name in its own script. Selecting a
+language refreshes cached pages and labels without restarting the engine.
 
 With a language other than English selected, hold the pointer still over these
 settings for about two seconds to see an explanation:
@@ -56,7 +67,7 @@ settings for about two seconds to see an explanation:
 - Configuration: Snap Stick, Last Key Priority, Block Bound Keys, axis inversion
   and the response-curve graph.
 
-Help uses a native tooltip with a 1,800 ms hover delay and no repeating app timer.
+Help uses a tooltip with a 1,800 ms hover delay and no repeating app timer.
 It hides when the pointer leaves, a button is pressed, the page scrolls or hides,
 capture changes, or the language changes. English retains the existing interface
 without these additional explanatory tooltips.
@@ -135,6 +146,23 @@ maintained in the project and remain open to native-speaker feedback.
 
 ## System fonts and readability
 
+Keep the installed Windows typeface when available. Bundle the exact
+[OFL subsets](../../src/HallJoyApp/fonts/README.md) needed by the catalog,
+including all language names. Never depend on a language pack installed by
+the OS to show a listed UI language. A system font can still extend coverage
+for user-supplied names outside the embedded repertoire.
+
+The shared renderer shapes Arabic, Persian, Urdu, Hindi and Bengali with
+rustybuzz. Each selected script language builds a cached word font. This
+keeps ordinary user data in Unicode and lets the renderer measure joined
+letters and wrap between words. Only use the prepared display text after
+the corresponding font becomes active. Use `locale::native` or
+`locale::plain` for operating-system surfaces, files and clipboard output.
+Right-to-left line order applies to translated text. The application layout
+and keyboard geometry keep their original orientation.
+
+### Historical GDI and GDI+ reference
+
 The Windows app uses the Input Overlay body font as the default for its own
 controls, labels, fields, and menus. Mouse text uses it both in the retained
 layer and during animations. The dropdown selection animation uses installed
@@ -184,7 +212,7 @@ ordinary hardware review, show "Help test your keyboard". The message
 describes the incoming travel and suggests binding a key to a gamepad
 control, pressing it, opening the log and sharing HallJoy.log on Discord
 with feedback on input latency and how reliably presses register. Use the exact localized Open log caption in each translation.
-HallJoy does not send files automatically. All nine languages use the same presentation
+HallJoy does not send files automatically. All 23 languages use the same presentation
 decision in [support_advisory.rs](../../src/HallJoyRust/src/support_advisory.rs).
 Model identification alone is insufficient. Preserve separate connection
 errors, unlisted protocols, firmware limitations and model-specific instructions.
@@ -192,7 +220,7 @@ There is no change to admission, status or the existing dismissal timer.
 
 Maintain the same nine fields in the [Rust catalog](../../src/HallJoyRust/catalog/ui_catalog.rs)
 and native translation source. The Rust table is sorted by English lookup key.
-The regression test uses TAC75 HE RongYuan board 2782 and covers all nine
+The regression test uses TAC75 HE RongYuan board 2782 and covers all 23
 locales, a missing travel snapshot, multiple keyboards and specific notices.
 
 ## Dismissing the keyboard community banner
@@ -234,7 +262,40 @@ restored. Profile-only loads ignore this key, including a manually inserted one.
 Factory reset removes the preference together with the other app settings and
 therefore runs system language selection again on restart.
 
+## Shared desktop notices
+
+Runtime notices carry a category, a catalog key or numeric arguments.
+Only the UI resolves them, using the active language on every draw.
+Do not pass an error's display string, a backend label or a formatted
+sentence to the banner. Use a typed failure and a localized template.
+For output errors substitute the gamepad slot and OS code after lookup.
+Keyboard support notices may substitute a model name. Keep the brand
+and model literal where those fields are names.
+
+Use `banner_text` for notices, their actions and K4 status messages.
+An unknown or empty entry falls back to a localized instruction to open
+the log, even in English. A missing key is a test failure. Verify every
+runtime category, waiting hint and support advisory in all 23 locales.
+The shared desktop and core tests also inject unknown backend messages
+to check that the original text cannot reach the user through this path.
+
 ## Adding or correcting UI text
+
+The working application uses the [shared Rust catalog](../../src/HallJoyRust/catalog/ui_catalog.rs).
+Maintain matching rows in the native reference catalog for comparison.
+Supply the same key in every [pack](../../src/HallJoyRust/catalog/languages).
+Run `python -B tools/language_packs.py` and the desktop locale tests. The
+release preflight validates argument order, named placeholders, embedded
+newlines, protected identifiers, pack order and shared key coverage. All
+packs must include the same keys, even for indirect messages. Keep the
+exact localized caption of Open log in the keyboard testing invitation.
+
+The desktop tests exercise every language name and UI translation with
+no installed fonts, verify complex-text round trips and measure support
+buttons at four DPIs. The automated checks cannot judge idiom, typography
+or the natural reading order of every possible interpolated label.
+
+### Native reference
 
 The source files are under `src/HallJoyProject/HallJoy/`:
 

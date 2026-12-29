@@ -29,7 +29,7 @@ pub(super) fn readable(bytes: &[u8], index: u32) -> bool {
     ab_glyph::FontRef::try_from_slice_and_index(bytes, index).is_ok()
 }
 #[cfg(target_os = "linux")]
-pub(super) fn fontconfig_matches(lang: &str) -> Vec<(std::path::PathBuf, u32)> {
+fn fontconfig_matches(lang: &str) -> Vec<(std::path::PathBuf, u32)> {
     let Ok(found) = std::process::Command::new("fc-match")
         .args([
             "-s",
@@ -64,70 +64,7 @@ pub(super) fn fontconfig_matches(lang: &str) -> Vec<(std::path::PathBuf, u32)> {
     files
 }
 
-// Installed fonts to try for a script that `scripts` has to shape.
-#[cfg(windows)]
-pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
-    let names: &[&str] = match tag {
-        "Arab" => &["segoeui.ttf", "tahoma.ttf", "arial.ttf"],
-        "Thai" => &["LeelawUI.ttf", "leelawad.ttf", "tahoma.ttf"],
-        "Mymr" => &["mmrtext.ttf"],
-        "Ethi" => &["ebrima.ttf", "nyala.ttf"],
-        // Nirmala UI covers every Indian script used here.
-        _ => &["Nirmala.ttc", "Nirmala.ttf", "NirmalaUI.ttf", "mangal.ttf", "vrinda.ttf", "gautami.ttf",
-            "latha.ttf", "shruti.ttf", "tunga.ttf", "kalinga.ttf", "kartika.ttf", "raavi.ttf"],
-    };
-    crate::os::desktop::font_files(names).map(|path| (path, 0)).collect()
-}
-
-#[cfg(target_os = "linux")]
-pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
-    let language = match tag {
-        "Arab" => "ar", "Deva" => "hi", "Beng" => "bn", "Telu" => "te", "Taml" => "ta", "Gujr" => "gu",
-        "Knda" => "kn", "Orya" => "or", "Mlym" => "ml", "Guru" => "pa", "Thai" => "th", "Mymr" => "my",
-        _ => "am",
-    };
-    fontconfig_matches(language)
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
-    let names: &[&str] = match tag {
-        "Arab" => &["GeezaPro", "ArialMT", "TimesNewRomanPSMT"],
-        "Deva" => &["KohinoorDevanagari-Regular", "DevanagariSangamMN"],
-        "Beng" => &["KohinoorBangla-Regular", "BanglaSangamMN"],
-        "Telu" => &["KohinoorTelugu-Regular", "TeluguSangamMN"],
-        "Taml" => &["TamilSangamMN"],
-        "Gujr" => &["KohinoorGujarati-Regular", "GujaratiSangamMN"],
-        "Knda" => &["NotoSansKannada-Regular", "KannadaSangamMN"],
-        "Orya" => &["NotoSansOriya", "OriyaSangamMN"],
-        "Mlym" => &["MalayalamSangamMN"],
-        "Guru" => &["GurmukhiMN", "GurmukhiSangamMN"],
-        "Thai" => &["Thonburi", "Ayuthaya"],
-        "Mymr" => &["NotoSansMyanmar-Regular", "MyanmarSangamMN"],
-        _ => &["Kefa-Regular"],
-    };
-    use super::super::fonts::apple;
-    names.iter().filter_map(|name| {
-        let path = apple::font_file(name)?;
-        let index = apple::face_index(&read_file(&path)?, name)?;
-        Some((path, index))
-    }).collect()
-}
-
-#[cfg(target_os = "android")]
-pub(super) fn script_fonts(tag: &str) -> Vec<(PathBuf, u32)> {
-    let name = match tag {
-        "Arab" => "NotoNaskhArabic", "Deva" => "NotoSansDevanagari", "Beng" => "NotoSansBengali",
-        "Telu" => "NotoSansTelugu", "Taml" => "NotoSansTamil", "Gujr" => "NotoSansGujarati",
-        "Knda" => "NotoSansKannada", "Orya" => "NotoSansOriya", "Mlym" => "NotoSansMalayalam",
-        "Guru" => "NotoSansGurmukhi", "Thai" => "NotoSansThai", "Mymr" => "NotoSansMyanmar",
-        _ => "NotoSansEthiopic",
-    };
-    ["-VF.ttf", "UI-VF.ttf", "UI-Regular.ttf", "-Regular.ttf", "UI-Regular.otf", "-Regular.otf"].into_iter()
-        .map(|end| (PathBuf::from("/system/fonts").join(format!("{name}{end}")), 0)).collect()
-}
-
-pub(super) fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
+fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
     const LIMIT: u64 = 128 * 1024 * 1024;
     let font = std::fs::File::open(path).ok()?;
     let meta = font.metadata().ok()?;
@@ -221,16 +158,10 @@ fn discover() -> Cache {
 pub(in crate::desktop) fn install_fonts(ctx: &egui::Context) {
     INSTALLED.get_or_init(discover);
     ctx.request_repaint();
-    super::scripts::discover_names();
-    ctx.request_repaint();
 }
 
 fn priority(language: usize) -> usize {
-    let code = match LANGUAGES.get(language).map_or("en", |v| v.0) {
-        // The simplified faces also contain the traditional characters.
-        "zh-TW" => "zh-CN",
-        code => code,
-    };
+    let code = LANGUAGES.get(language).map_or("en", |v| v.0);
     REGIONS
         .iter()
         .position(|tag| code.eq_ignore_ascii_case(tag))
@@ -251,35 +182,62 @@ fn selected(faces: &[Option<Face>; 3], first: usize) -> impl Iterator<Item = (us
     })
 }
 
-// Only called on a language change or until discovery has finished. The
-// bytes live in the once-per-process cache, including on activity recreation.
+// The fallback faces cover the actual catalog even on a minimal OS image.
+// Put the current CJK region first when system fonts are absent.
+fn add_fallbacks(fonts: &mut egui::FontDefinitions, region: usize) {
+    let faces: [(&str, &'static [u8]); 5] = [
+        ("ko", include_bytes!("../fonts/fallback/kr.ttf")),
+        ("ja", include_bytes!("../fonts/fallback/jp.ttf")),
+        ("zh-CN", include_bytes!("../fonts/fallback/sc.ttf")),
+        ("zh-TW", include_bytes!("../fonts/fallback/tc.ttf")),
+        ("latin", include_bytes!("../fonts/fallback/latin.ttf")),
+    ];
+    let mut order = [0, 1, 2, 3, 4];
+    order[..=region].rotate_right(1);
+    for i in order {
+        let (tag, bytes) = faces[i];
+        let name = format!("halljoy-fallback-{tag}");
+        let data = egui::FontData::from_static(bytes);
+        fonts.font_data.insert(name.clone(), std::sync::Arc::new(data));
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().push(name);
+    }
+}
+
 pub(in crate::desktop) fn apply(ctx: &egui::Context, language: usize, active: &mut Option<Applied>) -> bool {
     use super::scripts;
-    let Some(cache) = INSTALLED.get() else {
-        return false;
-    };
-    let pack = scripts::poll(ctx, language);
-    let wanted = Applied {
-        region: priority(language),
-        names: scripts::names_ready(),
-        words: pack.map(|_| language),
-    };
+    let installed = INSTALLED.get();
+    let wanted = Applied { language, installed: installed.is_some() };
     if active.replace(wanted) != Some(wanted) {
-        set_fonts(ctx, cache, wanted.region, pack);
+        queue(ctx, language, installed);
     }
+    let pack = scripts::pack(language);
     scripts::activate(ctx, pack)
 }
 
-/// What the current font set was built for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::desktop) struct Applied {
-    region: usize,
-    names: bool,
-    words: Option<usize>,
+// set_fonts is deferred until the next pass. Queue the embedded faces before
+// the first pass, and on the same pass that accepts a language selection.
+pub(super) fn prime(ctx: &egui::Context, language: usize) {
+    queue(ctx, language, INSTALLED.get());
 }
 
-fn set_fonts(ctx: &egui::Context, cache: &'static Cache, first: usize, pack: Option<&'static super::scripts::Pack>) {
+fn queue(ctx: &egui::Context, language: usize, installed: Option<&'static Cache>) {
+    static EMPTY: OnceLock<Cache> = OnceLock::new();
+    super::scripts::discover_names();
+    let cache = installed.unwrap_or_else(|| EMPTY.get_or_init(Cache::default));
+    set_fonts(ctx, cache, language, super::scripts::pack(language));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::desktop) struct Applied {
+    language: usize,
+    installed: bool,
+}
+
+fn set_fonts(ctx: &egui::Context, cache: &'static Cache, language: usize, pack: Option<&'static super::scripts::Pack>) {
     let mut fonts = super::super::fonts::proportional_fonts(cache.primary);
+    let first = priority(language);
+    let traditional = LANGUAGES[language].0 == "zh-TW";
+    if traditional { add_fallbacks(&mut fonts, 3); }
     for (slot, face) in selected(&cache.faces, first) {
         let mut data = egui::FontData::from_static(&cache.files[face.file].1);
         data.index = face.index;
@@ -293,6 +251,7 @@ fn set_fonts(ctx: &egui::Context, cache: &'static Cache, first: usize, pack: Opt
             .or_default()
             .push(name);
     }
+    if !traditional { add_fallbacks(&mut fonts, first); }
     super::scripts::add_fonts(&mut fonts, pack);
     ctx.set_fonts(fonts);
     ctx.request_repaint();
@@ -301,6 +260,37 @@ fn set_fonts(ctx: &egui::Context, cache: &'static Cache, first: usize, pack: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn embedded_fallbacks_cover_names_and_catalog_without_installed_fonts() {
+        use super::super::scripts;
+        scripts::discover_names();
+        let context = egui::Context::default();
+        for (index, (code, _)) in LANGUAGES.into_iter().enumerate() {
+            let mut fonts = super::super::super::fonts::proportional_fonts(None);
+            add_fallbacks(&mut fonts, priority(index));
+            let pack = scripts::pack(index);
+            scripts::add_fonts(&mut fonts, pack);
+            context.set_fonts(fonts);
+            let _ = context.run(Default::default(), |ctx| {
+                scripts::select(index);
+                scripts::activate(ctx, pack);
+                ctx.fonts_mut(|f| {
+                    let font = egui::FontId::proportional(14.);
+                    for i in 0..LANGUAGES.len() {
+                        assert!(f.has_glyphs(&font, scripts::name(i)), "{code} name {i}");
+                    }
+                    for &(key, _) in super::super::language::entries(9) {
+                        let text = scripts::text(key).unwrap_or_else(|| super::super::language::translate(index, key));
+                        let missing: Vec<_> = text.chars().filter(|c| !c.is_control() && !f.has_glyph(&font, *c)).collect();
+                        assert!(missing.is_empty(), "{code} {key}: {missing:?}");
+                    }
+                });
+            });
+        }
+        scripts::select(0);
+        scripts::activate(&context, None);
+    }
+
     #[test]
     fn regional_choice_precedes_collection_deduplication() {
         let mut faces = [1, 0, 2].map(|index| {
@@ -348,7 +338,8 @@ mod tests {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 ctx.fonts_mut(|fonts| {
                     let font = egui::FontId::proportional(14.);
-                    for (n, name) in LANGUAGES {
+                    for (i, (n, _)) in LANGUAGES.into_iter().enumerate() {
+                        let name = super::super::scripts::name(i);
                         assert!(
                             fonts.has_glyphs(&font, name),
                             "missing {n} while using {code}"

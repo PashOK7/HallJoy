@@ -14,6 +14,7 @@ enum Case{
     Stale,NoEcho,Pending,Echo,ReadyZero,FcZero,NewerLate,AllLate,Mailbox,ProgressFields,
     LostPage,RacingPage,ChangedBoard,LostAgain,BusyPage,
     NoReady,Corrupt,NoFc,ControlIo,CancelSend,CancelLate,LateBad,MissingVersion,Legacy,
+    SlowIdentity,IdentityInGap,RetryIdentity,SilentRadio,CancelRetry,BusyRadio,StaleRadio,
 }
 use Case::*;
 struct Receiver{
@@ -26,11 +27,17 @@ struct Receiver{
 }
 impl Receiver{
     fn new(b:u32,c:Case)->io::Result<Self>{
-        let id=match b{2785=>(0x3151,0x5026),2306=>(0x3151,0x502b),2807|4226|3365|3793=>(0x3151,0x5038),_=>(0x379a,0x1804)};
+        let id=match b{2463|2600|2785=>(0x3151,0x5026),2306=>(0x3151,0x502b),2807|4226|3365|3793=>(0x3151,0x5038),_=>(0x379a,0x1804)};
         let model=profile(id,b).ok_or(io::ErrorKind::NotFound)?;
         let mut output=[0;65];
-        if matches!(c,Stale|Abandoned){output[1]=0xf0;output[8]=0x81;}
-        Ok(Self{id,model,c,now:Cell::new(Duration::ZERO),board:b,output,inbox:None,
+        if matches!(c,Stale|Abandoned|StaleRadio){output[1]=0xf0;output[8]=0x81;}
+        let inbox = (c == StaleRadio).then(|| {
+            let mut old = [0; 65];
+            old[1] = 0x8f;
+            old[2..6].copy_from_slice(&0x7fffu32.to_le_bytes());
+            old
+        });
+        Ok(Self{id,model,c,now:Cell::new(Duration::ZERO),board:b,output,inbox,
            queued:None,input:Default::default(),progress:vec![],history:vec![],next:Duration::ZERO,reading:0,
            stop:c==Early,reads:0,gets:0,first:true,opened:false,closed:false,
            enabled_at:None,delayed:false,overwrite:false,pending_status:0,
@@ -122,7 +129,8 @@ impl Receiver{
                     a[1]=0;self.pending_status-=1;
                     if self.c==NoReady&&self.elapsed()>=Duration::from_millis(400){self.stop=true;}
                 }
-                a[6]=u8::from(!(self.c==BusyPage&&self.reads==7));
+                a[6]=u8::from(!(self.c==BusyPage&&self.reads==7)
+                    && !(self.c==BusyRadio && self.reading==0x8f));
                 a[7]=match self.c{Offline=>2,BadStatus=>7,_=>1};
                 a[9]=u8::from(self.c==Boot);
                 let lag=if matches!(self.c,Restart|SlowF7)&&!self.delayed{24}else{0};
@@ -166,6 +174,20 @@ impl Receiver{
                 match cmd{
                     0x8f=>{
                         if self.c==ControlIo{return Err(io::ErrorKind::BrokenPipe.into());}
+                        if self.id.1 == 0x5026 {
+                            ensure(r[8] == 0x70 && r[2..8] == [0; 6], "RF 8F checksum")?;
+                            let sent = self.history.iter().filter(|&&op| op == 0x8f).count();
+                            match self.c {
+                                SlowIdentity => self.pending_status = 4,
+                                IdentityInGap => self.pending_status = 7,
+                                SilentRadio | BusyRadio | CancelRetry | RetryIdentity
+                                    if self.c != RetryIdentity || sent < 3 => {
+                                        self.reading = cmd;
+                                        return Ok(());
+                                    }
+                                _ => {}
+                            }
+                        }
                         if self.opened && matches!(self.c,LostPage|RacingPage) {
                             // Newer stream value on page 2 must survive its reissue.
                             self.delta(66,self.maximum()/2);
@@ -226,7 +248,12 @@ impl Receiver{
 
 impl Transport for Receiver{
     fn wire(&self)->Wire{Wire{vendor:self.id.0,product:self.id.1,alternate_input:false}}
-    fn wireless(&mut self,event:Progress){self.progress.push(event);}
+    fn wireless(&mut self,event:Progress){
+        if self.c == CancelRetry && matches!(event, Progress::Probe { stage: "late_reply", .. }) {
+            self.stop = true;
+        }
+        self.progress.push(event);
+    }
     fn exchange(&mut self,_:Report)->io::Result<Report>{Err(io::ErrorKind::Unsupported.into())}
     fn send(&mut self,r:Report)->io::Result<()>{self.dispatch(r)}
     fn read(&mut self,_:bool)->io::Result<Input>{Ok(self.input.pop_front().unwrap_or(Input::Idle))}
@@ -244,7 +271,7 @@ impl Transport for Receiver{
         let n=if self.c==Short&&self.reading==0x8f{19}else if self.c==Long{65}else{64};
         Ok(*complete_feature(n,&self.output)?)
     }
-    fn receiver_input(&self)->bool{!self.table_only() && !(self.board==2785 && self.c==NoEcho)}
+    fn has_interrupt(&self)->bool{!self.table_only() && !(self.board==2785 && self.c==NoEcho)}
     fn receiver_wait(&self,t:Duration){self.now.set(self.now.get()+t);}
     fn elapsed(&self)->Duration{self.now.get()}
     fn request_depth_page(&mut self,_:Report)->io::Result<()>{Err(io::ErrorKind::Unsupported.into())}
@@ -276,6 +303,18 @@ fn session(io:&mut Receiver,positive:bool)->io::Result<Trace>{
     });
     ensure(!io.overwrite&&io.gets<30000&&io.elapsed()<Duration::from_secs(5),"RF mailbox overwritten or stuck")?;
     let probes=io.history.iter().filter(|&&op|op==0x8f).count();
+    if io.id.1 == 0x5026 {
+        let late = io.progress.iter().any(|e| matches!(e, Progress::Probe { stage: "late_reply", .. }));
+        match c {
+            SlowIdentity => ensure(probes == 1 && !late && io.elapsed() > TIMEOUT, "slow RF reply")?,
+            IdentityInGap => ensure(probes == 1 && late, "lost late RF reply")?,
+            RetryIdentity | SilentRadio => ensure(probes == 3 && late &&
+                io.history.iter().filter(|&&op| op == 0xf6).count() == probes, "RF retry bound")?,
+            CancelRetry | BusyRadio => ensure(probes == 1 && late, "RF cancel or busy during retry")?,
+            Boot | Offline | Early => ensure(probes == 0, "RF sent 8F on unavailable link")?,
+            _ => ensure(probes == 1 && !late, "unexpected RF probe")?,
+        }
+    }
     if c==NewerLate {
         ensure(probes==1 && !io.progress.iter().any(|e|matches!(e,Progress::Resync{..})),
             "RF recovery crossed a dispatched FC")?;
@@ -303,7 +342,7 @@ fn session(io:&mut Receiver,positive:bool)->io::Result<Trace>{
     if !positive{
         ensure(!io.opened||matches!(c,CancelLate),"unverified RF stream")?;
         if c==Early{ensure(io.history.is_empty(),"RF cancellation before proof")?;}
-        if io.board==2785 {
+        if io.id.1==0x5026 {
             ensure(!io.history.iter().any(|op| matches!(*op,0x1b|0xe5)), "FUN60 Pro rejected before analog")?;
             if c==Foreign {
                 ensure(io.progress.iter().any(|p|matches!(p,Progress::Identity{board:0x7fff,recognized:false}))
@@ -321,7 +360,7 @@ fn session(io:&mut Receiver,positive:bool)->io::Result<Trace>{
     tr.chord()?;
     ensure(chord&&layout==io.model.layout.map(|n|(n,io.board)),"RF verified layout")?;
     ensure(if io.table_only(){!io.opened&&!io.closed}else{io.opened&&io.closed},"RF stream cleanup")?;
-    if matches!(io.board,2807|2785) {
+    if matches!(io.board,2807|2785|2463|2600) {
         let logged = |event:fn(&Progress)->bool| io.progress.iter().any(event);
         ensure(io.progress.iter().any(|p| matches!(p,Progress::Identity{board,recognized:true} if *board==io.board)), "missing RF identity")?;
         ensure(io.progress.iter().any(|p|matches!(p,Progress::Scale{units_per_mm,..} if *units_per_mm==u32::from(io.units()))), "RF scale evidence")?;
@@ -436,8 +475,24 @@ fn run_suite(b:u32)->io::Result<Receipt>{
                 && io.model.layout==Some("MonsGeek FUN60 Pro ANSI"),"Pro physical profile")?;
             ensure(flags(22,io.id,io.model.layout,Proof::Stream(b))&RongYuanStream!=0,"Pro RF trial notice")?;
             ensure(flags(22,(0x3151,0x5030),io.model.layout,Proof::Stream(b))==0,"Pro USB confirmed")?;
-            r.refused([2304,2305,2306,2600,3722].into_iter().all(|other|profile(io.id,other).is_none()),
+            r.refused([2304,2305,2306,2464,3722].into_iter().all(|other|profile(io.id,other).is_none()),
                 "other FUN60 variants on shared 5026")?;
+            for board in [2463, 2600] {
+                let remote = profile(io.id, board).ok_or(io::ErrorKind::NotFound)?;
+                ensure(remote.board == board && remote.keys == io.model.keys
+                    && remote.layout == crate::verified_layout::find("rongyuan-stream", &format!("RY1B-{board}"))
+                    && flags(22, io.id, remote.layout, Proof::Stream(board)) == RongYuanStream,
+                    "legacy Pro matrix or RF notice")?;
+                for c in [Standard, Full] { exercise(&mut r, board, c, true)?; }
+            }
+            for c in [SlowIdentity, IdentityInGap, RetryIdentity, StaleRadio] {
+                exercise(&mut r, b, c, true)?;
+            }
+            for c in [SilentRadio, CancelRetry, BusyRadio] {
+                exercise(&mut r, b, c, false)?;
+            }
+            r.record("rf_boards", 3);
+            r.record("late_identity", 1);
             for key in ["independent_release","transport_notices","remote_board_proof"]{r.record(key,1);}
         }
         if b==3365{

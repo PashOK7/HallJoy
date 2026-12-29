@@ -112,6 +112,105 @@ fn gear_cursor_only_covers_the_override_in_configuration() {
     assert_ne!(cursor(&mut w, gear), CursorIcon::PointingHand);
 }
 
+#[test]
+fn inversion_remains_visible_when_one_opposite_binding_is_removed() {
+    let mut w = Window::new();
+    let mut doc = ProfileDocument::parse(
+        b"[Main]\nVirtualGamepads=1\n[Input]\nInvert=1\n[Pad1_Axes]\nLX_Minus=4\nLX_Plus=7\n"
+    ).unwrap();
+    let mut depth = [0.; halljoy_mapping::KEY_COUNT];
+    let lx = |doc: &ProfileDocument, d: Option<&halljoy_mapping::Depths>| {
+        GamepadProfile::from_ini(&doc.serialize(), None).unwrap().frames(d)[0].axes[0]
+    };
+    assert_eq!(lx(&doc, Some(&depth)), 0);
+    assert!(doc.unbind(0, 4).unwrap());
+    assert_eq!(lx(&doc, Some(&depth)), i16::MAX);
+    assert_eq!(lx(&doc, None), 0);
+    w.app.save(doc.clone()).unwrap();
+    w.app.live.depths = Some(depth);
+    w.settle();
+    let filled = |w: &mut Window, hid| {
+        let center = w.key(hid);
+        w.frame(vec![]).shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.fill == ACCENT && r.rect.contains(center)))
+    };
+    // Blue is the keyboard curve, including unbound keys. Green and the
+    // raw graph input must not be synthesized by applying an inverse.
+    assert!(filled(&mut w, 4) && filled(&mut w, 7));
+    assert_eq!(w.app.live.digital_preview, [0; 4]);
+    assert_eq!(w.app.live.depths.as_ref().unwrap()[7], 0.);
+    depth[7] = 1.;
+    assert_eq!(lx(&doc, Some(&depth)), 0);
+    w.app.live.depths = Some(depth);
+    assert!(filled(&mut w, 4) && !filled(&mut w, 7));
+    w.app.live.depths = None;
+    assert!(!filled(&mut w, 4) && !filled(&mut w, 7));
+
+    // Recompile when the active profile changes, including inherited
+    // versus per-key inversion. The layout geometry itself stays cached.
+    doc.set_keyboard_override(7, true).unwrap();
+    doc.set("KeyDeadzone", "7_Inv", 0);
+    w.app.save(doc.clone()).unwrap();
+    w.app.live.depths = Some([0.; halljoy_mapping::KEY_COUNT]);
+    assert!(filled(&mut w, 4) && !filled(&mut w, 7));
+    doc.set_keyboard_override(7, false).unwrap();
+    w.app.save(doc.clone()).unwrap();
+    assert!(filled(&mut w, 7));
+    doc.set("Input", "Invert", 0);
+    w.app.save(doc).unwrap();
+    assert!(!filled(&mut w, 4) && !filled(&mut w, 7));
+}
+
+#[test]
+fn key_preview_matches_mapped_axis_before_action_specific_curves() {
+    let doc = ProfileDocument::parse(
+        b"[Input]\nInvert=1\n[Pad1_Axes]\nLX_Plus=7\n[KeyDeadzone]\n7_Use=1\n7_Inv=0\n7_L=250\n7_H=820\n7_Mode=0\n"
+    ).unwrap();
+    let global = doc.keyboard_curve(None).unwrap();
+    for hid in [0, u16::MAX] {
+        assert_eq!(PreviewCurve::new(&doc, global, hid).unwrap().output(Some(0.)), 0.);
+    }
+    let curve = PreviewCurve::new(&doc, global, 7).unwrap();
+    let mut pad = GamepadProfile::from_ini(&doc.serialize(), None).unwrap();
+    let mut depth = [0.; halljoy_mapping::KEY_COUNT];
+    for raw in [0., 0.04, 0.2, 0.37, 0.52, 0.8, 0.94, 1.] {
+        depth[7] = raw;
+        let output = curve.output(Some(raw));
+        let axis = pad.frames(Some(&depth))[0].axes[0];
+        assert!((output * 32767. - f32::from(axis)).abs() <= 2., "{raw}: {axis} vs {output}");
+    }
+}
+
+#[test]
+fn keyboard_switch_ignores_label_and_drag_out_but_accepts_keyboard_activation() {
+    let ctx = egui::Context::default();
+    let mut value = false;
+    let mut frame = |events: Vec<Event>| {
+        let mut row = Rect::NOTHING;
+        let _ = ctx.run(RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let r = ui.halljoy_toggle(&mut value, "Invert axis (press to release)");
+                // A pointer click does not give a button keyboard focus by
+                // default. Exercise keyboard activation with explicit focus.
+                if r.changed() { r.request_focus(); }
+                row = r.rect;
+            });
+        });
+        (row, value)
+    };
+    let (row, _) = frame(vec![]);
+    let track = row.left_center() + Vec2::new(20., 0.);
+    let label = row.left_center() + Vec2::new(65., 0.);
+    let click = |p| vec![Event::PointerMoved(p), button(p, true), button(p, false)];
+    assert!(!frame(click(label)).1);
+    frame(vec![Event::PointerMoved(track), button(track, true)]);
+    assert!(!frame(vec![Event::PointerMoved(label), button(label, false)]).1);
+    assert!(frame(click(track)).1);
+    let enter = Event::Key { key: egui::Key::Enter, physical_key: None,
+        pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    assert!(!frame(vec![enter]).1);
+}
+
 fn smooth_curve() -> (Window, Rect, Pos2) {
     use halljoy_mapping::curve_graph::Bounds;
     let mut w = Window::new();
@@ -236,4 +335,56 @@ fn keyboard_marker_shows_rest_only_when_a_key_is_selected() {
     w.app.key = None;
     w.settle();
     assert!(!marker(w.frame(vec![])));
+}
+
+#[test]
+fn yellow_banners_dispatch_open_and_save_as_independently() {
+    use halljoy_mapping::support_advisory as notice;
+
+    let mut w = Window::new();
+    for (flags, connected, failure, yellow) in [
+        (notice::Redragon, true, false, true),
+        (0, false, true, true),
+        (0, false, false, false),
+        (notice::NuPhy, false, false, false),
+        (notice::Mad68DualLimited, true, false, false),
+    ] {
+        let ctx = egui::Context::default();
+        w.app.live.advisory = flags;
+        w.app.live.depths = connected.then_some([0.; halljoy_mapping::KEY_COUNT]);
+        w.app.live.link_warning = failure;
+        w.app.live.notice = None;
+        let frame = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, w.size)),
+                events,
+                ..Default::default()
+            };
+            let mut action = LogAction::Poll;
+            let mut id = egui::Id::NULL;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    id = ui.id();
+                    action = App::support_banner(ui, &w.app.live, !failure, true).1;
+                });
+            });
+            (action, id)
+        };
+        let (idle, id) = frame(vec![]);
+        assert!(idle == LogAction::Poll);
+        // Button IDs use the English key, so they do not depend on the language.
+        let hit = |name: &str| ctx.read_response(id.with(name)).map(|r| r.rect);
+        let open = hit("Open log").unwrap();
+        let save = hit("Save log as...");
+        assert_eq!(save.is_some(), yellow, "mask {flags}, failure {failure}");
+        let click = |p| {
+            assert!(frame(vec![Event::PointerMoved(p), button(p, true)]).0 == LogAction::Poll);
+            frame(vec![button(p, false)]).0
+        };
+        assert!(click(open.center()) == LogAction::Open);
+        if let Some(save) = save {
+            assert!(!open.intersects(save));
+            assert!(click(save.center()) == LogAction::SaveAs);
+        }
+    }
 }

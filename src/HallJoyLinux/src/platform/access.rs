@@ -117,6 +117,9 @@ pub fn diagnose() -> io::Result<()> {
                 writeln!(out, "device_setup={} managed_rules={} suggested={} optional_keyboard={} optional_mouse={}",
                     u8::from(plan.authorized_tool), plan.installed.len(), plan.defaults().len(), keyboard, mouse)?;
                 for rule in plan.available {
+                    if rule == Rule::K4Onboard {
+                        writeln!(out, "Optional K4 HE onboard mode: review the native USB and xpad rule under Device access.")?;
+                    }
                     if let Rule::Vendor(key, _) = rule {
                         writeln!(out, "Review optional active-user HID rule with: halljoy-linux --print-hid-rule {key}")?;
                     }

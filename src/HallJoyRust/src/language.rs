@@ -100,18 +100,20 @@ pub fn entries(index: usize) -> &'static [(&'static str, &'static str)] {
 
 #[cfg(any(feature = "portable-hid-catalog", test))]
 pub fn translate(index: usize, key: &str) -> &str {
-    if index == 0 || index >= LANGUAGES.len() {
-        return key;
+    if index == 0 { return key; }
+    catalog_text(index, key).unwrap_or(key)
+}
+
+/// Support messages require an actual row, even in English. Never expose a raw OS error.
+#[cfg(any(feature = "portable-hid-catalog", test))]
+pub fn catalog_text(index: usize, key: &str) -> Option<&'static str> {
+    if let Some(slot) = index.checked_sub(CATALOG_LANGUAGES) {
+        let pack = PACKS.get(slot)?;
+        let i = pack.binary_search_by_key(&key, |row| row.0).ok()?;
+        return Some(pack[i].1).filter(|text| !text.trim().is_empty());
     }
-    if let Some(pack) = index.checked_sub(CATALOG_LANGUAGES).map(|slot| PACKS[slot]) {
-        return pack.binary_search_by_key(&key, |row| row.0).map_or(key, |i| pack[i].1);
-    }
-    CATALOG
-        .binary_search_by_key(&key, |row| row[0])
-        .ok()
-        .map(|i| CATALOG[i][index])
-        .filter(|text| !text.is_empty())
-        .unwrap_or(key)
+    let i = CATALOG.binary_search_by_key(&key, |row| row[0]).ok()?;
+    CATALOG[i].get(index).copied().filter(|text| !text.trim().is_empty())
 }
 
 #[cfg(test)]

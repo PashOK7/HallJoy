@@ -1,30 +1,16 @@
-//! Draw languages whose script the interface renderer cannot compose itself.
-//!
-//! A worker shapes the translation of the selected language with an installed
-//! font. Until it is ready, or if no installed font covers the language, the
-//! interface stays in English instead of showing empty boxes.
+//! Shape translated words with bundled fonts so choosing a language does not
+//! depend on OS font packs. Normal input and native strings stay Unicode.
 use super::{LANGUAGES, egui, faces, language};
 use halljoy_mapping::script_shaping::{self as shaping, Face, WordFont};
-use std::{borrow::Cow, cell::Cell, collections::HashMap, sync::{Arc, Mutex, OnceLock}};
+use std::{borrow::Cow, cell::Cell, collections::HashMap, sync::{Arc, OnceLock}};
 
-/// Script tag of a language that needs preparation, and its direction.
-fn script(code: &str) -> Option<(&'static str, bool)> {
-    Some(match code {
-        "ar" | "fa" | "ur" | "sd" => ("Arab", true),
-        "hi" | "mr" | "bho" | "mai" => ("Deva", false),
-        "bn" => ("Beng", false),
-        "te" => ("Telu", false),
-        "ta" => ("Taml", false),
-        "gu" => ("Gujr", false),
-        "kn" => ("Knda", false),
-        "or" => ("Orya", false),
-        "ml" => ("Mlym", false),
-        "pa" => ("Guru", false),
-        "th" => ("Thai", false),
-        "my" => ("Mymr", false),
-        "am" => ("Ethi", false),
-        _ => return None,
-    })
+fn script(code: &str) -> Option<(&'static [u8], bool)> {
+    match code {
+        "ar" | "fa" | "ur" => Some((include_bytes!("../fonts/fallback/arabic.ttf"), true)),
+        "hi" => Some((include_bytes!("../fonts/fallback/devanagari.ttf"), false)),
+        "bn" => Some((include_bytes!("../fonts/fallback/bengali.ttf"), false)),
+        _ => None,
+    }
 }
 
 /// A shaped translation. Kept for the process: a language is prepared once.
@@ -42,8 +28,7 @@ struct Names {
 }
 
 static NAMES: OnceLock<Names> = OnceLock::new();
-/// `None` after a failed search: do not repeat it on every frame.
-static PACKS: Mutex<Vec<(usize, Option<&'static Pack>)>> = Mutex::new(Vec::new());
+static PACKS: [OnceLock<Pack>; LANGUAGES.len()] = [const { OnceLock::new() }; LANGUAGES.len()];
 const NAMES_FONT: &str = "halljoy-language-names";
 const WORDS_FONT: &str = "halljoy-language-words";
 
@@ -52,33 +37,30 @@ thread_local! {
     static ACTIVE: Cell<Option<&'static Pack>> = const { Cell::new(None) };
 }
 
-/// Run `use_face` with installed fonts of the script until one succeeds.
-fn with_face<T>(tag: &str, mut use_face: impl FnMut(&Face) -> Option<T>) -> Option<T> {
-    faces::script_fonts(tag).into_iter().find_map(|(path, index)| {
-        let bytes = faces::read_file(&path)?;
-        use_face(&Face::from_slice(&bytes, index)?)
-    })
-}
-
 fn prepare(index: usize) -> Option<Pack> {
-    let (tag, rtl) = script(LANGUAGES.get(index)?.0)?;
-    with_face(tag, |face| {
-        let mut words = WordFont::new(shaping::FIRST_WORD, super::super::fonts::discover());
-        let texts = language::entries(index).iter()
-            .map(|&(key, text)| Some((key, words.text(face, text, rtl)?)))
-            .collect::<Option<HashMap<_, _>>>()?;
-        Some(Pack { language: index, rtl, font: words.font(), words, texts })
-    })
+    let (bytes, rtl) = script(LANGUAGES.get(index)?.0)?;
+    let face = Face::from_slice(bytes, 0)?;
+    let mut words = WordFont::new(shaping::FIRST_WORD, None);
+    let mut texts = HashMap::new();
+    for &(key, text) in language::entries(index) {
+        // A bad new label must never invalidate the rest of the language.
+        if let Some(rendered) = words.text(&face, text, rtl) {
+            texts.insert(key, rendered);
+        }
+    }
+    let font = words.font();
+    faces::readable(&font, 0).then_some(Pack { language: index, rtl, font, words, texts })
 }
 
-/// Shape the names shown in the language list. Called by the font worker.
+/// Shape the names shown in the language list. Shared across all language switches.
 pub(super) fn discover_names() {
     NAMES.get_or_init(|| {
-        let mut words = WordFont::new(shaping::FIRST_NAME, super::super::fonts::discover());
+        let mut words = WordFont::new(shaping::FIRST_NAME, None);
         let mut texts = HashMap::new();
         for (code, name) in LANGUAGES {
-            if let Some((tag, rtl)) = script(code)
-                && let Some(text) = with_face(tag, |face| words.text(face, name, rtl))
+            if let Some((bytes, rtl)) = script(code)
+                && let Some(face) = Face::from_slice(bytes, 0)
+                && let Some(text) = words.text(&face, name, rtl)
             {
                 texts.insert(code, text);
             }
@@ -86,8 +68,6 @@ pub(super) fn discover_names() {
         Names { font: words.font(), texts }
     });
 }
-
-pub(super) fn names_ready() -> bool { NAMES.get().is_some() }
 
 /// Name of a language for the list.
 pub(super) fn name(index: usize) -> &'static str {
@@ -107,13 +87,8 @@ pub(super) fn select(index: usize) {
 /// Shaped text, or `None` if the selected language needs no preparation.
 pub(super) fn text<'a>(key: &'a str) -> Option<&'a str> {
     let wanted = WANTED.get()?;
-    Some(ACTIVE.get().filter(|pack| pack.language == wanted)
-        .and_then(|pack| pack.texts.get(key)).map_or(key, String::as_str))
-}
-
-/// Text shown before a worker has prepared the language.
-pub(in crate::desktop) fn unprepared(index: usize, key: &str) -> &str {
-    if script(LANGUAGES[index].0).is_some() { key } else { language::translate(index, key) }
+    ACTIVE.get().filter(|pack| pack.language == wanted)
+        .and_then(|pack| pack.texts.get(key)).map(String::as_str)
 }
 
 /// Ordinary text for the system: titles, dialogs, notices and the clipboard.
@@ -125,24 +100,14 @@ pub(in crate::desktop) fn plain(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Start shaping if needed. Returns the finished translation once.
-pub(super) fn poll(ctx: &egui::Context, index: usize) -> Option<&'static Pack> {
+// A single in-memory preparation per selected language. No filesystem
+// access, retries or background process needed for missing system fonts.
+pub(super) fn pack(index: usize) -> Option<&'static Pack> {
     script(LANGUAGES.get(index)?.0)?;
-    let mut packs = PACKS.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some((_, pack)) = packs.iter().find(|(known, _)| *known == index) { return *pack; }
-    packs.push((index, None));
-    let wake = ctx.clone();
-    let worker = move || {
-        if let Some(pack) = prepare(index) {
-            let mut packs = PACKS.lock().unwrap_or_else(|error| error.into_inner());
-            if let Some(slot) = packs.iter_mut().find(|(known, _)| *known == index) {
-                slot.1 = Some(Box::leak(Box::new(pack)));
-            }
-            wake.request_repaint();
-        }
-    };
-    let _ = std::thread::Builder::new().name("halljoy-language".into()).spawn(worker);
-    None
+    let cell = PACKS.get(index)?;
+    if let Some(pack) = cell.get() { return Some(pack); }
+    let _ = cell.set(prepare(index)?);
+    cell.get()
 }
 
 /// Add the generated fonts as the last fallbacks.
@@ -237,20 +202,19 @@ mod tests {
     fn unprepared_language_stays_readable() {
         let index = LANGUAGES.iter().position(|row| row.0 == "ar").unwrap();
         select(index);
-        assert_eq!(text("Keyboard"), Some("Keyboard"));
+        assert_eq!(text("Keyboard"), None);
+        assert_eq!(super::super::language::translate(index, "Keyboard"), "لوحة المفاتيح");
         assert_eq!(plain("Keyboard"), "Keyboard");
         select(0);
         assert_eq!(text("Keyboard"), None);
     }
 
-    /// Needs installed fonts of every listed script (Noto Sans on Linux).
-    #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "requires Fontconfig and fonts of all supported scripts"]
-    fn installed_fonts_cover_every_translation() {
+    fn bundled_fonts_cover_every_translation() {
         for (index, (code, _)) in LANGUAGES.into_iter().enumerate() {
             let Some((_, rtl)) = script(code) else { continue };
             let pack = prepare(index).unwrap_or_else(|| panic!("{code}: no complete font"));
+            assert_eq!(pack.texts.len(), language::entries(index).len(), "{code}");
             for &(key, text) in language::entries(index) {
                 let spoken: String = text.chars().filter(|&c| c != '\u{200b}').collect();
                 assert_eq!(pack.words.plain(&pack.texts[key], rtl), spoken, "{code}: {key}");

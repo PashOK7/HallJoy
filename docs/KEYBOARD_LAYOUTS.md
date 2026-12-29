@@ -8,6 +8,16 @@
 
 # Built-in keyboard layouts
 
+The [ten additional manual presets](current/MANUAL_LAYOUTS_2026-12-27.md)
+describe keyboard geometry. They do not enable analog input. For automatic
+TK75 HE V2 selection see the [USB guide](TK75_HE_V2_SETUP.md).
+
+When keys overlap, the editor outlines the affected keys and shows a pair
+count in place of the key properties heading. Click the count to cycle through
+those keys. Saving is allowed. Touching edges and the cutout of ISO Enter
+are clear space. Original AULA HERO 99 HE ANSI factory intersections are
+excluded from the warning.
+
 > 2026-11-05: Keydous NJ98-CP V4S TMR ANSI (97), exact official geometry and automatic selection for wired board3793. Calculator/encoder actions excluded. [Evidence](current/KEYDOUS_NJ98_V4S_2026-11-05.md).
 
 Catalog for the current 1.6.0 development build, audited against the actual

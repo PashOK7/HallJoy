@@ -412,7 +412,7 @@
     },
     {
       "id": "fun60-pro-2785-rf",
-      "model": "MonsGeek FUN60 Pro 2.4 GHz ANSI (2785)",
+      "model": "MonsGeek FUN60 Pro 2.4 GHz ANSI (2785, 2463, 2600)",
       "argument": "--halljoy-fun60-pro-rf-self-test",
       "marker": "FUN60_PRO_RF_SELF_TEST",
       "positive_cases": [
@@ -427,7 +427,15 @@
         "unprimed_feature_get",
         "feature_with_id",
         "precision_report",
-        "delayed_identity"
+        "delayed_identity",
+        "legacy_argb_stream",
+        "legacy_argb_table",
+        "legacy_prob_stream",
+        "legacy_prob_table",
+        "identity_after_200_ms",
+        "identity_during_gap",
+        "third_identity_attempt",
+        "stale_mailbox_before_identity"
       ],
       "negative_cases": [
         "foreign_remote_board",
@@ -441,12 +449,15 @@
         "cancelled_before_io",
         "identity_io_failure",
         "no_safe_input",
-        "other_fun60_board"
+        "other_fun60_board",
+        "silent_radio",
+        "cancelled_during_retry",
+        "busy_radio"
       ],
       "hard_refusals": [
         {
           "condition": "foreign_remote_board",
-          "basis": "The shared 5026 receiver must return board 2785 in a remote 8F response before any depth commands."
+          "basis": "The shared 5026 receiver must return board 2785, 2463 or 2600 in a remote 8F response before any depth commands."
         },
         {
           "condition": "receiver_offline",
@@ -490,7 +501,19 @@
         },
         {
           "condition": "other_fun60_board",
-          "basis": "A similar model name does not authorize the 2785 sensor matrix for an ISO or Max keyboard."
+          "basis": "A similar name does not authorize the 61-key sensor matrix for an ISO or Max keyboard."
+        },
+        {
+          "condition": "silent_radio",
+          "basis": "Three unanswered 8F requests cannot establish a peer."
+        },
+        {
+          "condition": "cancelled_during_retry",
+          "basis": "A cancelled operation cannot own the mailbox."
+        },
+        {
+          "condition": "busy_radio",
+          "basis": "A busy receiver cannot safely retire and reissue a pending identity request."
         }
       ],
       "metadata_only": [
@@ -499,8 +522,8 @@
         "feature_response_marker_with_valid_stream"
       ],
       "required_receipt": {
-        "scenarios": 12,
-        "negatives": 12,
+        "scenarios": 20,
+        "negatives": 15,
         "proof_to_subscribe": 1,
         "first_sample": 1,
         "multikey": 1,
@@ -512,7 +535,9 @@
         "stream_before_table": 1,
         "remote_board_proof": 1,
         "transport_notices": 1,
-        "independent_release": 1
+        "independent_release": 1,
+        "rf_boards": 3,
+        "late_identity": 1
       },
       "files": [
         "src/HallJoyRust/src/rongyuan.rs",
@@ -521,7 +546,8 @@
         "src/HallJoyRust/src/qualification.rs",
         "src/HallJoyApp/src/platform/hidraw.rs",
         "src/HallJoyApp/src/platform/release_catalog.rs",
-        "src/HallJoyRust/catalog/rongyuan_wired_catalog.rs"
+        "src/HallJoyRust/catalog/rongyuan_wired_catalog.rs",
+        "src/HallJoyRust/src/verified_layout.rs"
       ]
     },
     {
@@ -4850,6 +4876,253 @@
       ]
     },
     {
+      "id": "cherry-mx82",
+      "model": "CHERRY MX 8.2 Pro TMR Wireless USB ANSI and ISO-DE",
+      "argument": "--halljoy-cherry-mx82-self-test",
+      "marker": "CHERRY_MX82_SELF_TEST",
+      "positive_cases": [
+        "ansi_factory",
+        "ansi_scale_0500",
+        "ansi_missing",
+        "ansi_sparse",
+        "ansi_duplicate",
+        "ansi_unbound",
+        "ansi_malformed",
+        "ansi_full_matrix_trigger",
+        "ansi_usb_version",
+        "ansi_page_recovery",
+        "ansi_remap",
+        "ansi_mixed",
+        "ansi_unknown",
+        "ansi_extra",
+        "ansi_partial",
+        "iso_factory",
+        "iso_scale_0500",
+        "iso_missing",
+        "iso_sparse",
+        "iso_duplicate",
+        "iso_unbound",
+        "iso_malformed",
+        "iso_full_matrix_trigger",
+        "iso_usb_version",
+        "iso_page_recovery",
+        "iso_remap",
+        "iso_mixed",
+        "iso_unknown",
+        "iso_extra",
+        "iso_partial",
+        "ansi_e5_only",
+        "ansi_e5_disconnect_neutral",
+        "iso_e5_only",
+        "iso_e5_disconnect_neutral"
+      ],
+      "negative_cases": [
+        "ansi_foreign_board",
+        "ansi_bad_identity",
+        "ansi_invalid_version",
+        "ansi_control_open",
+        "ansi_input_open",
+        "ansi_control_claim",
+        "ansi_input_claim",
+        "ansi_enable",
+        "ansi_cancel",
+        "ansi_bad_travel",
+        "ansi_alternate_input",
+        "ansi_access_denied",
+        "ansi_absent_switch",
+        "ansi_receiver",
+        "ansi_foreign_usb",
+        "iso_foreign_board",
+        "iso_bad_identity",
+        "iso_invalid_version",
+        "iso_control_open",
+        "iso_input_open",
+        "iso_control_claim",
+        "iso_input_claim",
+        "iso_enable",
+        "iso_cancel",
+        "iso_bad_travel",
+        "iso_alternate_input",
+        "iso_access_denied",
+        "iso_absent_switch",
+        "iso_receiver",
+        "iso_foreign_usb",
+        "wrong_usage",
+        "ansi_e5_corrupt",
+        "iso_e5_corrupt"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "ansi_foreign_board",
+          "basis": "The product ID is shared by boards. Only 2494 and 3098 have the reviewed v321 layout."
+        },
+        {
+          "condition": "ansi_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "ansi_invalid_version",
+          "basis": "Zero or reserved versions with no independent scale cannot be normalized."
+        },
+        {
+          "condition": "ansi_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "ansi_input_open",
+          "basis": "An advertised interrupt interface that fails to open may have been removed or claimed. The feature-only route is for devices with no matching interrupt collection."
+        },
+        {
+          "condition": "ansi_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "ansi_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "ansi_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "ansi_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "ansi_bad_travel",
+          "basis": "Reject impossible travel above 6 mm and clean up without publishing."
+        },
+        {
+          "condition": "ansi_alternate_input",
+          "basis": "Only a 32-byte ID 5 report on FFFF:0001 carries the verified MX 8.2 travel event."
+        },
+        {
+          "condition": "ansi_access_denied",
+          "basis": "An inaccessible control cannot identify or subscribe."
+        },
+        {
+          "condition": "ansi_absent_switch",
+          "basis": "The shared firmware reserves alternate ANSI and ISO slots which are absent from this layout."
+        },
+        {
+          "condition": "ansi_receiver",
+          "basis": "The separate receiver does not identify a direct USB keyboard."
+        },
+        {
+          "condition": "ansi_foreign_usb",
+          "basis": "These board numbers apply only to 046A:012D."
+        },
+        {
+          "condition": "iso_foreign_board",
+          "basis": "The product ID is shared by boards. Only 2494 and 3098 have the reviewed v321 layout."
+        },
+        {
+          "condition": "iso_bad_identity",
+          "basis": "The normal identity reply must contain the command echo and an admitted board ID."
+        },
+        {
+          "condition": "iso_invalid_version",
+          "basis": "Zero or reserved versions with no independent scale cannot be normalized."
+        },
+        {
+          "condition": "iso_control_open",
+          "basis": "The control collection must be accessible to prove identity and subscribe."
+        },
+        {
+          "condition": "iso_input_open",
+          "basis": "An advertised interrupt interface that fails to open may have been removed or claimed. The feature-only route is for devices with no matching interrupt collection."
+        },
+        {
+          "condition": "iso_control_claim",
+          "basis": "The control collection cannot be shared with an incompatible backend."
+        },
+        {
+          "condition": "iso_input_claim",
+          "basis": "The same interrupt collection cannot be used by competing backends."
+        },
+        {
+          "condition": "iso_enable",
+          "basis": "A failed subscription cannot yield a verified live route."
+        },
+        {
+          "condition": "iso_cancel",
+          "basis": "The engine must respect cancellation before sending the stream enable command."
+        },
+        {
+          "condition": "iso_bad_travel",
+          "basis": "Reject impossible travel above 6 mm and clean up without publishing."
+        },
+        {
+          "condition": "iso_alternate_input",
+          "basis": "Only a 32-byte ID 5 report on FFFF:0001 carries the verified MX 8.2 travel event."
+        },
+        {
+          "condition": "iso_access_denied",
+          "basis": "An inaccessible control cannot identify or subscribe."
+        },
+        {
+          "condition": "iso_absent_switch",
+          "basis": "The shared firmware reserves alternate ANSI and ISO slots which are absent from this layout."
+        },
+        {
+          "condition": "iso_receiver",
+          "basis": "The separate receiver does not identify a direct USB keyboard."
+        },
+        {
+          "condition": "iso_foreign_usb",
+          "basis": "These board numbers apply only to 046A:012D."
+        },
+        {
+          "condition": "wrong_usage",
+          "basis": "An unrelated usage cannot supply the confirmed interrupt report."
+        },
+        {
+          "condition": "ansi_e5_corrupt",
+          "basis": "A malformed or uncalibrated E5 page cannot establish an analog frame."
+        },
+        {
+          "condition": "iso_e5_corrupt",
+          "basis": "A malformed or uncalibrated E5 page cannot establish an analog frame."
+        }
+      ],
+      "metadata_only": [
+        "assignments",
+        "duplicates",
+        "unbound",
+        "layout_cache",
+        "extra_slots",
+        "missing_interrupt_with_exact_control"
+      ],
+      "required_receipt": {
+        "scenarios": 34,
+        "negatives": 33,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "ansi_keys": 87,
+        "iso_keys": 88,
+        "rt_binding": 1,
+        "page_recovery": 1,
+        "control_only": 1,
+        "neutral_first": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/rongyuan.rs",
+        "src/HallJoyRust/src/rongyuan_stream.rs",
+        "src/HallJoyRust/src/qualification/wired.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyRust/src/verified_layout.rs",
+        "src/HallJoyApp/src/platform/hidraw.rs",
+        "src/HallJoyApp/src/platform/diagnostics.rs",
+        "src/HallJoyApp/src/layouts.rs",
+        "src/HallJoyApp/src/platform/release_catalog.rs"
+      ]
+    },
+    {
       "id": "akko-5075-v5-he",
       "model": "Akko 5075 V5 HE wired ANSI and ISO",
       "argument": "--halljoy-akko-5075-v5-self-test",
@@ -5777,6 +6050,106 @@
         "docs/research/crithit_c_lava_81_pro_ansi.json",
         "src/HallJoyRust/src/qualification/a0.rs",
         "src/HallJoyRust/src/qualification.rs"
+      ]
+    },
+    {
+      "id": "bloody-ms98-plus",
+      "model": "Bloody MS98 Plus USB ANSI",
+      "argument": "--halljoy-bloody-ms98-plus-self-test",
+      "marker": "BLOODY_MS98_SELF_TEST",
+      "positive_cases": [
+        "windows_report_zero_and_chord",
+        "hidraw_vendor_page_and_chord"
+      ],
+      "negative_cases": [
+        "foreign_usb",
+        "other_interface",
+        "ordinary_hid",
+        "shape",
+        "status",
+        "reply",
+        "mask",
+        "truncated",
+        "no_scale",
+        "sentinel",
+        "absent"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "foreign_usb",
+          "basis": "Shared vendor, receiver and adjacent model IDs do not identify MS98 Plus."
+        },
+        {
+          "condition": "other_interface",
+          "basis": "Only MI_01 carries the device-specific 64-byte travel messages."
+        },
+        {
+          "condition": "ordinary_hid",
+          "basis": "Ordinary keyboard, pointer and consumer controls are not travel streams."
+        },
+        {
+          "condition": "shape",
+          "basis": "The unnumbered 64-byte A0 payload must be complete and unambiguous."
+        },
+        {
+          "condition": "status",
+          "basis": "A1 is a profile status notification, not travel."
+        },
+        {
+          "condition": "reply",
+          "basis": "AA A0 belongs to configurator replies and must not affect held keys."
+        },
+        {
+          "condition": "mask",
+          "basis": "A multibit modifier mask cannot identify one physical switch."
+        },
+        {
+          "condition": "truncated",
+          "basis": "Short reads must never admit a partial or mixed report."
+        },
+        {
+          "condition": "no_scale",
+          "basis": "Stroke minus five must give a positive range."
+        },
+        {
+          "condition": "sentinel",
+          "basis": "FFFF is not a calibrated travel measurement."
+        },
+        {
+          "condition": "absent",
+          "basis": "A code without a physical position cannot prove a key event."
+        }
+      ],
+      "metadata_only": [
+        "version_number",
+        "product_name",
+        "legacy_depth_field",
+        "output_report_size"
+      ],
+      "required_receipt": {
+        "scenarios": 2,
+        "negatives": 11,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "automatic_layout": 1,
+        "hardware_opened": 0,
+        "keys": 99,
+        "writes": 0
+      },
+      "files": [
+        "src/HallJoyRust/src/bloody.rs",
+        "src/HallJoyRust/src/nuphy.rs",
+        "src/HallJoyRust/src/descriptor.rs",
+        "src/HallJoyRust/src/qualification/a0.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyRust/src/verified_layout.rs",
+        "src/HallJoyApp/src/platform/hidraw.rs",
+        "src/HallJoyApp/src/platform/diagnostics.rs",
+        "src/HallJoyApp/src/layouts.rs",
+        "src/HallJoyApp/src/platform/release_catalog.rs"
       ]
     },
     {

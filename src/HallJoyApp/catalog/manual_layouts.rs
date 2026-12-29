@@ -1,5 +1,6 @@
 // Layouts drawn from manufacturer photos on a 48 px pitch, for manual selection.
 // They describe geometry only and do not identify or enable a keyboard.
+// IQUNIX EZ configurator positions: EZ63 03/0B is ShiftRight, EZ80 05/05 is MetaRight.
 // Sources and open questions: docs/current/MANUAL_LAYOUTS_2026-12-27.md.
 static EZ75_HE_KEYS: &[BuiltinKey] = &[
 BuiltinKey { label: "Esc", hid: 41, row: 0, rect: [0,0,42,42], notch: [0,0] },
@@ -167,7 +168,7 @@ BuiltinKey { label: "Win", hid: 227, row: 5, rect: [60,256,54,42], notch: [0,0] 
 BuiltinKey { label: "Alt", hid: 226, row: 5, rect: [120,256,54,42], notch: [0,0] },
 BuiltinKey { label: "Space", hid: 44, row: 5, rect: [180,256,294,42], notch: [0,0] },
 BuiltinKey { label: "Alt", hid: 230, row: 5, rect: [480,256,54,42], notch: [0,0] },
-BuiltinKey { label: "Super", hid: 0, row: 5, rect: [540,256,54,42], notch: [0,0] },
+BuiltinKey { label: "Super", hid: 231, row: 5, rect: [540,256,54,42], notch: [0,0] },
 BuiltinKey { label: "Fn", hid: 1033, row: 5, rect: [600,256,54,42], notch: [0,0] },
 BuiltinKey { label: "Ctrl", hid: 228, row: 5, rect: [660,256,54,42], notch: [0,0] },
 BuiltinKey { label: "Left", hid: 80, row: 5, rect: [732,256,42,42], notch: [0,0] },
@@ -290,7 +291,7 @@ BuiltinKey { label: "M", hid: 16, row: 3, rect: [384,144,42,42], notch: [0,0] },
 BuiltinKey { label: ",", hid: 54, row: 3, rect: [432,144,42,42], notch: [0,0] },
 BuiltinKey { label: ".", hid: 55, row: 3, rect: [480,144,42,42], notch: [0,0] },
 BuiltinKey { label: "/", hid: 56, row: 3, rect: [528,144,42,42], notch: [0,0] },
-BuiltinKey { label: "Super", hid: 0, row: 3, rect: [576,144,42,42], notch: [0,0] },
+BuiltinKey { label: "Super", hid: 229, row: 3, rect: [576,144,42,42], notch: [0,0] },
 BuiltinKey { label: "Up", hid: 82, row: 3, rect: [624,144,42,42], notch: [0,0] },
 BuiltinKey { label: "Del", hid: 76, row: 3, rect: [672,144,42,42], notch: [0,0] },
 BuiltinKey { label: "Ctrl", hid: 224, row: 4, rect: [0,192,54,42], notch: [0,0] },

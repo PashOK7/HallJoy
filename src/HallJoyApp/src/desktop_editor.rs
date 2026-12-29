@@ -227,16 +227,14 @@ impl LayoutEdit {
     fn native_question(&mut self, ctx: &egui::Context) -> Option<LayoutAnswer> {
         let owner = ctx.data(|d| d.get_temp::<isize>(egui::Id::new("editor-owner"))).unwrap_or(0);
         if self.question.is_none() && owner != 0 && !self.use_inline {
-            let question = if self.confirming { format!("{} «{}»?", tr("Replace"), self.name.trim()) }
-                else { tr("Save changes to this layout?").to_owned() };
+            let question = if self.confirming { format!("{} «{}»?", locale::native("Replace"), self.name.trim()) }
+                else { locale::native("Save changes to this layout?").to_owned() };
             let detail = if self.confirming { String::new() } else {
-                format!("{}\n{}", self.name, tr("This layout is shared by HallJoy and Input Overlay."))
+                format!("{}\n{}", self.name, locale::native("This layout is shared by HallJoy and Input Overlay."))
             };
             let save = if self.confirming { "Replace" } else { "Save changes" };
-            let labels = ["HallJoy", &question, &detail, tr(save), tr("Discard changes"), tr("Cancel")]
-                .map(locale::plain);
             self.question = prompts::layout(ctx, owner, self.confirming,
-                labels.each_ref().map(|label| &**label)).ok();
+                ["HallJoy", &question, &detail, locale::native(save), locale::native("Discard changes"), locale::native("Cancel")]).ok();
             self.use_inline = self.question.is_none();
         }
         let answer = self.question.as_ref()?.poll()?;

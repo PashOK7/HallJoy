@@ -14,10 +14,9 @@ HallJoy's [recorded investigation](current/GAMAKAY_2026-10-23.md) distinguishes:
 | 3138 | UK / ISO | Experimental over USB; implemented analog route. The built-in `GamaKay TK75 HE V2 UK ISO` layout is selected automatically. |
 
 Use **Open log** to check the board identity when it is present in the log; the
-RongYuan connection record identifies the board as 3138 or 3167. Keep the physical
-key arrangement in view. Do not select the ANSI preset solely to remove an ISO
-layout limitation. A generic layout is not proof that every displayed key matches
-the physical board. The yellow notice for 3138 is expected under current support.
+RongYuan connection record identifies the board as 3138 or 3167.
+The yellow testing request for 3138 is expected. On older builds without the
+UK preset, use a matching custom layout or a build containing the UK preset.
 
 ## Establish a baseline
 
@@ -31,8 +30,10 @@ the physical board. The yellow notice for 3138 is expected under current support
    in the [quick start](../README.md#quick-start).
 4. Preserve your current configuration using the [backup guide](PORTABLE.md).
    Use a separate test profile before changing bindings, curves or blocking.
-5. Leave **Automatic layout** enabled and compare the selected preset with the
-   actual keyboard. HallJoy 1.7.1 and older have no automatic layout for 3138.
+5. Leave **Automatic layout** enabled and check the preset against the table.
+   On 3138, press **#**, **Enter** and the key between **left Shift** and **Z**
+   separately. Each should light up at its own position. Verify previously
+   remapped keys too, since the drawing follows factory assignments.
 6. Use the intended bindings on **Remap**, a simple response curve in
    **Configuration**, and **Gamepad Tester** to inspect the output. The
    [driving example](DRIVING_SETUP.md) maps A/D to left-stick X and W/S to RT/LT.

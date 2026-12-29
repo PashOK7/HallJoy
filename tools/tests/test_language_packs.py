@@ -33,6 +33,11 @@ class LanguagePackTests(unittest.TestCase):
         for pack in ([["C", "c"]], [["A", "a"], ["A", "b"]], [["B", "b"], ["A", "a"]], [["A", ""]], [["A"]]):
             self.assertTrue(packs.pack_errors("xx", pack, known), pack)
 
+    def test_base_catalog_rejects_broken_translations_even_in_matching_copies(self):
+        for bad in ["missing", "USB {0}\x00", "{0}", "USB {1}"]:
+            table = [row("USB {0}", c3=bad)]
+            self.assertTrue(packs.catalog_errors(table, table), bad)
+
     def test_escapes_are_decoded_like_the_sources(self):
         self.assertEqual(packs.rows(r'    ("a\n\"b\"\\", "c"),', '("'), [['a\n"b"\\', "c"]])
 

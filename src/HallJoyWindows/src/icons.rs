@@ -69,8 +69,50 @@ impl Pixels {
     }
 }
 
-pub(crate) fn paused(source: HICON) -> Option<Icon> {
-    let n = unsafe { GetSystemMetrics(SM_CXSMICON) };
+// Group 107 is the multi-size HallJoy.ico linked by build_resources.rs.
+// Resizing the 256 px window PNG with CreateIconFromResourceEx discards
+// the prepared small artwork and aliases thin strokes in the tray.
+pub(crate) struct TrayIcons {
+    normal: Icon,
+    badge: Option<Icon>,
+    size: i32,
+}
+
+impl TrayIcons {
+    pub(crate) fn load(size: i32) -> Option<Self> {
+        use windows_sys::Win32::{System::LibraryLoader::GetModuleHandleW, UI::Controls::LoadIconWithScaleDown};
+        if !(1..=256).contains(&size) { return None; }
+        let module = unsafe { GetModuleHandleW(ptr::null()) };
+        if module.is_null() { return None; }
+        let group = 107usize as *const u16;
+        let mut handle = ptr::null_mut();
+        // Prefer an exact frame. For intermediate DPI, shrink the next larger one.
+        if unsafe { LoadIconWithScaleDown(module, group, size, size, &mut handle) } < 0 {
+            handle = unsafe { LoadImageW(module, group, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) };
+        }
+        if handle.is_null() { return None; }
+        Some(Self { normal: Icon(handle), badge: None, size })
+    }
+
+    pub(crate) fn resize(&mut self, size: i32) -> bool {
+        if self.size == size { return false; }
+        let Some(next) = Self::load(size) else { return false };
+        *self = next;
+        true
+    }
+
+    pub(crate) fn handle(&mut self, is_paused: bool) -> HICON {
+        if is_paused {
+            if self.badge.is_none() {
+                self.badge = paused(self.normal.0, self.size);
+            }
+            if let Some(icon) = &self.badge { return icon.0; }
+        }
+        self.normal.0
+    }
+}
+
+fn paused(source: HICON, n: i32) -> Option<Icon> {
     let mut image = Pixels::new(n.try_into().ok()?)?;
     if !image.draw(source, 0) { return None; }
     let pixels = image.pixels();
@@ -117,6 +159,44 @@ pub(crate) fn extract(path: &str) -> Option<egui::ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_uses_native_frames_and_rebuilds_the_pause_badge_at_new_dpi() {
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        fn read(icon: HICON, size: i32) -> Vec<u32> {
+            let mut info = ICONINFO::default();
+            assert_ne!(unsafe { GetIconInfo(icon, &mut info) }, 0);
+            let (_mask, color) = (Bitmap(info.hbmMask), Bitmap(info.hbmColor));
+            let mut bm = BITMAP::default();
+            assert_ne!(unsafe { GetObjectW(color.0, size_of::<BITMAP>() as i32, (&mut bm as *mut BITMAP).cast()) }, 0);
+            assert_eq!((bm.bmWidth, bm.bmHeight), (size, size));
+            let mut dib = Pixels::new(size as usize).unwrap();
+            assert!(dib.draw(icon, 0xff000000));
+            dib.pixels().to_vec()
+        }
+
+        let mut icons = TrayIcons::load(16).unwrap();
+        for size in [16, 20, 24, 28, 32, 40, 48, 16] {
+            icons.resize(size);
+            let normal = icons.handle(false);
+            let data = read(normal, size);
+            if matches!(size, 16 | 24 | 32 | 48) {
+                // Independent direct load of the exact-size resource, no PNG scaling.
+                let exact = Icon(unsafe {
+                    LoadImageW(GetModuleHandleW(ptr::null()), 108usize as *const u16,
+                        IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
+                });
+                assert_eq!(data, read(exact.0, size));
+            }
+            let badge = icons.handle(true);
+            assert_ne!(badge, normal);
+            assert!(read(badge, size).iter().any(|pixel| pixel & 0xffffff == 0xffc447));
+            assert!(!icons.resize(size));
+            assert!(!icons.resize(0));
+            assert_eq!(icons.handle(true), badge);
+            assert_eq!(icons.handle(false), normal);
+        }
+    }
+
     #[test]
     fn icon_extraction_skips_remote_files_and_non_executables() {
         for name in [r"\\server\share\game.exe", "C:\\Games\\game.dll", "relative.exe"] {

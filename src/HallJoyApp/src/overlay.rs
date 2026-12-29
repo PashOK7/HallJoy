@@ -13,12 +13,12 @@ use std::{
 
 use halljoy_mapping::{
     Depths,
-    curve_graph::RuntimeCurve,
     gamepad_profile::ProfileDocument,
     overlay_http::{self, MAX_REQUEST, ParseError, Request},
     overlay_state::{LayoutKey, Settings, halljoy_overlay_refresh_interval_v1, write_layout_state},
 };
 
+use super::PreviewCurve;
 use crate::{layouts::Layout, platform::{OverlayUpdates, OVERLAY_WINDOW, diagnostics::overlay as perf}};
 
 #[path = "overlay_stream.rs"]
@@ -148,7 +148,7 @@ struct Key {
     hid: u16,
     rect: [u32; 4],
     notch: [u32; 2],
-    curve: Option<RuntimeCurve>,
+    curve: PreviewCurve,
 }
 
 pub(crate) struct Scene {
@@ -165,17 +165,7 @@ impl Scene {
             .keys
             .iter()
             .map(|key| {
-                let curve = if key.hid == 0 {
-                    None
-                } else if profile.keyboard_override(key.hid) {
-                    Some(RuntimeCurve::new(
-                        profile
-                            .keyboard_curve(Some(key.hid))
-                            .map_err(crate::store::invalid)?,
-                    ))
-                } else {
-                    Some(RuntimeCurve::new(default))
-                };
+                let curve = PreviewCurve::new(profile, default, key.hid)?;
                 Ok(Key {
                     label: key.label.clone(),
                     hid: key.hid,
@@ -193,7 +183,7 @@ impl Scene {
     fn values(key: &Key, depths: Option<&Depths>) -> [u16; 2] {
         let milli = |value: f32| (value.clamp(0.0, 1.0) * 1000.0).round() as u16;
         let sample = depths.and_then(|values| values.get(key.hid as usize)).copied();
-        let output = sample.zip(key.curve.as_ref()).map_or(0.0, |(raw, curve)| curve.apply(raw));
+        let output = key.curve.output(sample);
         [milli(sample.unwrap_or(0.0)), milli(output)]
     }
 
@@ -360,8 +350,17 @@ fn serve(listener: TcpListener, shared: &Arc<Shared>) -> io::Result<()> {
                     if slot.is_some() { occupied |= 1 << i; }
                 }
                 let index = overlay_http::halljoy_overlay_slot_v1(occupied, shared.stop.load(Relaxed).into());
-                let Some(slot) = clients.get_mut(index as usize) else { continue };
                 if accept::detach(&socket).is_err() { continue; }
+                let Some(slot) = clients.get_mut(index as usize) else {
+                    // Never wait on a saturated client in the accept loop.
+                    // Make one best-effort write, then close without reading.
+                    if !shared.stop.load(Relaxed) && socket.set_nonblocking(true).is_ok() {
+                        let _ = (&socket).write(
+                            b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n"
+                        );
+                    }
+                    continue;
+                };
                 let Ok(control) = socket.try_clone() else { continue };
                 let state = Arc::clone(shared);
                 if let Ok(job) = thread::Builder::new()
@@ -515,7 +514,7 @@ impl<'a> Reply<'a> {
             connection,
         )?;
         if let Some((revision, scene, active)) = self.version {
-            write!(header, "X-HallJoy-Stream: 1\r\nX-HallJoy-Taps: 1\r\nX-HallJoy-Active: {}\r\n", active as u8)?;
+            write!(header, "X-HallJoy-Stream: 1\r\nX-HallJoy-Delta: 1\r\nX-HallJoy-Taps: 1\r\nX-HallJoy-Active: {}\r\n", active as u8)?;
             write!(header, "X-HallJoy-Revision: {revision}\r\nX-HallJoy-Scene: {scene}\r\n")?;
         }
         if let Some(port) = origin {
@@ -580,10 +579,12 @@ fn respond(
         return Reply::error("401 Unauthorized", b"session required").send(socket, header, origin);
     }
     if path == b"/stream" {
-        let Some(position) = request.target.get(cut + 1..).and_then(cursor) else {
+        let query = request.target.get(cut + 1..).unwrap_or_default();
+        let delta = query.strip_suffix(b"&delta=1");
+        let Some(position) = cursor(delta.unwrap_or(query)) else {
             return Reply::error("400 Bad Request", b"invalid cursor").send(socket, header, origin);
         };
-        return stream::run(socket, shared, origin, position, json, missed);
+        return stream::run(socket, shared, origin, position, delta.is_some(), json, missed);
     }
     if path == b"/client_perf" {
         let query = request.target.get(cut + 1..).unwrap_or_default();
@@ -825,7 +826,15 @@ mod tests {
         let (denied, _) = request(&mut connect(), port, &path, None);
         assert!(denied.starts_with("HTTP/1.1 401"));
         assert!(headers.contains("X-HallJoy-Stream: 1"));
+        assert!(headers.contains("X-HallJoy-Delta: 1"));
         let stream_path = path.replace("/live?", "/stream?");
+        let delta = format!("{stream_path}&delta=1");
+        let (denied, _) = request(&mut connect(), port, &delta, None);
+        assert!(denied.starts_with("HTTP/1.1 401"));
+        for suffix in ["&delta=2", "&delta=1&delta=1", "&delta=1&extra"] {
+            let (bad, _) = request(&mut connect(), port, &format!("{stream_path}{suffix}"), Some(cookie));
+            assert!(bad.starts_with("HTTP/1.1 400"));
+        }
         let (denied, _) = request(&mut connect(), port, &stream_path, None);
         assert!(denied.starts_with("HTTP/1.1 401"));
         let (bad, _) = request(&mut connect(), port, "/stream?after=-1&scene=0", Some(cookie));

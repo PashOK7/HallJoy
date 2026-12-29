@@ -21,9 +21,6 @@ pub(crate) fn ui_fonts(bold:bool)->impl Iterator<Item=PathBuf>{
     let names=if bold{["segoeuib.ttf","arialbd.ttf"]}else{["segoeui.ttf","arial.ttf"]};
     font_directory().into_iter().flat_map(move|dir|names.map(|font|dir.join(font)))
 }
-pub(crate) fn font_files(names:&'static [&'static str])->impl Iterator<Item=PathBuf>{
-    font_directory().into_iter().flat_map(move|dir|names.iter().map(move|name|dir.join(name)))
-}
 pub(crate) fn fallback_fonts(language:&str)->impl Iterator<Item=(PathBuf,u32)>{
     let names=match language{
         "ko"=>["malgun.ttf","gulim.ttc","batang.ttc"],

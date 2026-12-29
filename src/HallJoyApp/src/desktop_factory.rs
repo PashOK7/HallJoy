@@ -43,7 +43,7 @@ impl App {
         painter.rect(rect, 7., ink(108,35,43), Stroke::new(1.0_f32, ink(222,78,91)), egui::StrokeKind::Inside);
         paint_caption(painter, rect, name, 14., ink(255,238,240), CENTER_CAPTION);
         if enabled && reply.clicked() {
-            match prompts::reset(ui.ctx(), &locale::plain(tr("Reset all HallJoy settings")), &locale::plain(tr(CONFIRM))) {
+            match prompts::reset(ui.ctx(), locale::native("Reset all HallJoy settings"), locale::native(CONFIRM)) {
                 Ok(dialog) => self.settings_dialogs.reset = Some(dialog),
                 Err(error) => self.result(Err(error)),
             }

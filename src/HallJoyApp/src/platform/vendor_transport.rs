@@ -26,6 +26,19 @@ impl Endpoint {
 }
 
 impl VendorDevice {
+    // Check only after a real failed open. Re-evaluate the current node
+    // every scan so an ACL grant needs neither a restart nor a replug.
+    pub(in crate::platform) fn probe_still_denied(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            use crate::platform::access::Access;
+            self.optional_logitech() && matches!(self.node.access(),
+                Access::Denied | Access::Read | Access::Write)
+        }
+        #[cfg(not(target_os = "linux"))]
+        { false }
+    }
+
     /// Only the dedicated command channel is always opened read/write.
     /// USBFS routes and MAD68 Pro R have a passive or conditional path.
     #[cfg(target_os = "linux")]

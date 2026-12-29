@@ -10557,7 +10557,7 @@ static void MouseCustom_RebuildLayout(HWND hWnd, MouseCustomState* st)
     st->bindingsStart = y;
     st->building = MouseCustomSection::Bindings;
     y += S(hWnd, 6);
-    MouseCustom_AddSliderRow(hWnd, st, text, y, x, w, L"Wheel press duration", MOUSE_ID_WHEEL_PRESS,
+    MouseCustom_AddSliderRow(hWnd, st, text, y, x, w, L"Wheel scroll pulse duration", MOUSE_ID_WHEEL_PRESS,
         1, kMouseWheelMaxPressMs);
     MouseCustom_AddSliderRow(hWnd, st, text, y, x, w, L"Wheel analog step", MOUSE_ID_WHEEL_STEP,
         1, 100);

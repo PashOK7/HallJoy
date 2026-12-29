@@ -46,6 +46,7 @@ are under `tools/`. The focused command prints verified repository-relative path
   [X82 HE retry](current/X82HE_BUSY_INVENTORY_2026-10-26.md).
 - [Unreleased notes](releases/RELEASE_NOTES_NEXT.md) and [published notes](releases/README.md).
   Draft notes alone are not a complete ledger of changes since the last release.
+- [CHERRY MX 8.2 Pro TMR, Bloody MS98 Plus, FUN60 Pro wireless](current/USB_RADIO_2026-12-28.md) · [CHERRY USB confirmation and packages](current/LINUX_READINESS_2026-12-26.md#cherry-mx-82-pro-tmr-wired-confirmation-and-local-packages-2026-12-28)
 - [Product README](../README.md), [hardware evidence](SUPPORTED_HARDWARE.md),
   [public Sheet](https://docs.google.com/spreadsheets/d/1ueQ4labXpuBOmGjCkUcJllNJ68Jzx4py2MuQm-p-R7c/edit).
 - [Codex migration and connection verification](current/CODEX_WORKFLOW_2026-10-31.md).

@@ -89,12 +89,9 @@
 - Одна обычная выдача: `build/bin/Release/x64/HallJoy.exe`, все одобренные функции,
   включая limited MAD68 V2 Dual с red warning без forced logging. Полный каталог
   проверяется независимо в самом кандидате, не ожиданием из того же manifest.
-- Закрывать HallJoy для сборки/замены/диагностики/автотестов уже разрешено. Обычно
-  кандидат собирается/проверяется при открытом старом приложении, затем штатный
-  `build_release.ps1` закрывает точный EXE, атомарно заменяет и восстанавливает его,
-  если он работал. Не создавать папки выдачи ради занятого EXE. При зависании
-  допустимо завершить проверенный процесс и детей; elevated access denied —
-  taskkill через UAC без /F, как в AGENTS.md. Не восстанавливать интерактивный UI Hidden.
+- Для сборки, замены, диагностики и тестов разрешено закрыть HallJoy по AGENTS.md.
+  Кандидат проверяется при открытом приложении. Скрипт заменяет точный EXE
+  и возвращает открытое окно. Не создавать дубль и не скрывать обычный UI.
 - Обычное изменение: `build_release.ps1 -RunNativeChecks`. Кеш включён.
   Не повторять PASS без относящегося изменения.
   `research_reference_checks.py --record` только при изменении pinned source.
@@ -117,7 +114,7 @@
 
 ## Текущий baseline и отложенные направления
 
-Публикация по локальной записи: [1.7.1](RELEASE_1.7.1_PUBLICATION_2026-12-25.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
+Публикация по локальной записи: [1.7.2](RELEASE_1.7.2_PUBLICATION_2026-12-28.md); latest проверять live. EXE/хеш: `project_context.py --hash-exe`; версия: `version.h`.
 [CritHit C-LAVA 81 PRO](CRITHIT_C_LAVA_81_PRO_2026-12-16.md) USB 19F5:9054 Supported, подтверждена в игре.
 [Версии](../releases/README.md#versioning-and-roadmap) 1.7.x — клавиатуры и исправления. 1.8 — Linux. 1.9 — скорость и размер без потери функций.
 2026-12-25 [1.7.1](RELEASE_1.7.1_PUBLICATION_2026-12-25.md): published; EXE b7afaa8f.
@@ -209,7 +206,7 @@ mode and restore only owned changes. Yellow, tester log pending.
 [Magcore 87](EPOMAKER_MAGCORE_87_2026-12-09.md): USB ANSI Supported.
 
 [5075 V3 HE](AKKO_5075_V3_HE_2026-12-05.md) 2807 USB ANSI Supported, RF trial.
-[FUN60 Pro](FUN60_PRO_2304_2026-10-07.md) USB Supported, RF trial 3151:5026 + 2785 ANSI.
+[FUN60 Pro RF, Bloody MS98 Plus](USB_RADIO_2026-12-28.md) trial. FUN60 Pro, CHERRY MX8.2 TMR USB Supported.
 ALU87B Gamma + HATOR Skyfall 80 MAG Ultra 8K ANSI USB Supported.
 [Otiim](REDRAGON_OTIIM_K729_2026-12-14.md) USB Supported, ANSI tested. Auto, byte 7 mask 08 only. [HS65](EVOFOX_RONIN_HS65_3934_2026-12-16.md) USB Experimental.
 2026-12-14 Fire Phoenix BK-X68 USB No firmware, [ATK RS6 V2](ATK_RS6_V2_2026-12-12.md) USB ANSI Supported, [TK75 TMR](GAMAKAY_2026-10-23.md) 4226 ANSI USB + 2.4 GHz Supported.
@@ -218,3 +215,4 @@ ALU87B Gamma + HATOR Skyfall 80 MAG Ultra 8K ANSI USB Supported.
 
 Redragon USB [K556RGB-M](REDRAGON_K556RGB_M_2026-12-22.md) ABNT2 Supported, [K617 HE](REDRAGON_K617_HE_2026-12-22.md) ANSI/ISO/ABNT2 Supported.
 [Frame 83 Grim/Fable](DARK_PROJECT_FRAME83_2026-12-22.md) USB 1.19/1.21 red.
+2026-12-28 [1.7.2](RELEASE_1.7.2_PUBLICATION_2026-12-28.md): published; EXE d85518c8.

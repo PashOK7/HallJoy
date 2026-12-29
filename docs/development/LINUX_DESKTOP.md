@@ -208,6 +208,12 @@ the desktop work area. If the display scale changes, HallJoy adjusts the size
 and keeps the top left corner in place as far as the work area allows.
 Changing the interface zoom does not change the saved display scale.
 On native Wayland, the compositor chooses the position.
+
+HallJoy asks for dark window decorations. The desktop controls how the
+frame looks. The installed application leaves your system theme alone.
+On X11 with an active compositor HallJoy requests a nonblocking swap
+and limits bursts of redraws to 360 Hz. An X11 session without a detected
+compositor keeps display synchronization. Neither setting caps USB input.
 If settings recovery failed or a factory reset is pending, the window does
 not write settings at exit.
 
@@ -241,6 +247,11 @@ closing a session does not repeat the prompt.
 ## Diagnostics
 
 Use **Open log** to save and open HallJoy.log. Continuous logging is optional.
+Yellow notices also have **Save log as...**. Choose a folder and a .log
+filename to save a fresh copy without opening a viewer. Cancel leaves the
+destination alone. Without a file portal, enter a new absolute path. Saving
+a copy works even if the usual log directory cannot be written. It leaves
+the logging preference and default destination unchanged.
 The report includes the build version, uinput access and the access mode of
 each listed USB HID interface. `read_only` may suffice for passive devices.
 Active protocols generally need `rw`. The `descriptor` flag records whether
@@ -263,6 +274,12 @@ configuration directory untouched.
 If saving HallJoy.log fails, **Global settings** displays a warning below
 **Enable logging**. Correct the destination or permissions. Running a new
 **Open log** request or a successful background write clears the warning.
+
+During visible **Gamepad Tester** use, the optional `tester.ui` line summarizes
+changed keyboard-driven pad frames. It separates average time to the UI
+snapshot from average time to prepare the tester drawing commands. The
+first and latest sample maxima show how changes were combined. These
+figures end before GPU presentation, composition and display scanout.
 
 The report lists the 44 Linux route groups, including quiet groups.
 A listed route alone does not mean the corresponding hardware is connected.
@@ -310,6 +327,9 @@ failure. Review the selection before making changes.
   forwarding unblocked input while using the blocking options.
 * **USB keyboard control** is limited to a specific vendor interface.
   Check the vendor, product, interface number and revision shown.
+* **K4 HE onboard mode** is a separate opt-in for a wired ANSI model with
+  HJO1 firmware. Select it with **USB keyboard control** while the keyboard
+  is in its normal USB mode if you want to use its built-in controller.
 * **Keyboard input** and **Mouse input** are optional and initially off.
   Enable only the matching node if you need digital feedback in the
   background, MIDI control keys, mouse bindings or input blocking.
@@ -393,7 +413,29 @@ K4 layout cannot be sent to this firmware. Linux needs access to the
 vendor HID interface in both USB modes, plus a kernel driver that exposes
 the keyboard's XInput interface as an input device. USB re-enumeration
 takes a moment. The tester displays the last report submitted by the K4.
-The analog preview continues to use travel samples.
+The keyboard preview applies the configured key curve to travel samples.
+
+The optional rule grants access to the HJO1 control interface when the K4
+changes from USB revision `1212` to `1213`. If needed, the installed helper
+loads the Linux xpad driver through udev and temporarily registers the
+matching vendor interface. It checks the device, firmware marker, revision,
+interface and endpoints before registration, removes its registration after
+the probe and leaves existing registrations alone. A kernel with xpad
+support is required. The driver creates a gamepad input node.
+
+HallJoy opens that exact controller for shared, read-only access during
+the lease. On Linux, xpad starts polling when an input consumer opens it.
+Keeping the controller open lets the keyboard deliver updates before a
+game starts and after a tester closes. The firmware still sends gamepad
+reports directly to the host. HallJoy never grabs or replays this pad.
+A live profile commit invalidates the firmware's report mirror until the
+next submission. HallJoy skips that temporary empty reply and checks the
+next report. A real neutral report takes effect immediately.
+
+A generic HID++ receiver that denied access before proving analog capability
+does not by itself count as a second analog keyboard. HallJoy rechecks access
+and the attachment during the session. A second confirmed source still
+requires software output.
 
 Turn the switch off to return to host output. Pause and normal exit also
 request keyboard mode. If native activation fails, check the message in
@@ -542,9 +584,18 @@ input speed in dots/s and the preview shows the mouse contribution to the
 stick. **Hold stick position** keeps the stick displaced when the mouse
 stops moving.
 
-This uses the mouse's relative evdev reports and works with the keyboard
-preview hidden and with no analog keyboard attached. Pause, profile changes
-and mouse removal clear the motion state. The desktop pointer stays active.
+Mouse to Stick works with the preview hidden and without an analog keyboard.
+HallJoy reads relative evdev reports where available. In a native X11 session,
+if the desktop owns a mouse and denies direct read access, HallJoy can use
+XInput 2.1 raw motion for that same device. This needs no extra device rule.
+The fallback reads only relative X and Y movement. Mouse button bindings,
+wheel bindings and blocking still need direct access. Wayland sessions
+require evdev access for motion as well.
+
+Pause, profile changes and mouse removal clear the motion state. The desktop
+pointer stays active. Mouse input requires the software gamepad. Enabling
+it with K4 onboard mode active returns the K4 to keyboard mode. The saved
+onboard preference can take effect again when the profile is compatible.
 
 ## Keyboard response curve
 
@@ -553,6 +604,12 @@ limits. Drag the two inner points to shape the response. In **Smooth** mode,
 hover over an inner point and use the wheel to change its weight. Right-click
 the graph for **Undo** and **Redo**. The reset button straightens the response
 between the current endpoints.
+
+The blue key fill in the main preview includes the global or per-key
+curve, dead zones and inversion. With the default inverted curve, released
+keys fill blue and pressing a key empties it. The green digital indicator
+still follows the switch. The graph shows the original input position.
+Use the switch itself to change inversion or the per-key override.
 
 The graph edits the global curve by default. Select a key in the preview and
 enable **Per-key curve override** to edit that key independently. If the key

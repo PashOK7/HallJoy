@@ -20,6 +20,8 @@ pub fn complete_feature(n:usize,bytes:&[u8])->io::Result<&Report>{
 pub enum Progress{
     Discovery{vid:u16,pid:u16,mi02_ffff_0002_controls:usize,interrupts:usize},
     Bootstrap{confirmed:bool},
+    Probe { attempt: u8, stage: &'static str },
+    ProbeStatus { reading: bool, valid: bool, online: bool, writable: bool, readable: bool, boot: bool },
     Identity{board:u32,recognized:bool},
     Scale{version:u32,units_per_mm:u32},
     Route{interrupt:bool,synchronized_pages:bool},
@@ -65,6 +67,7 @@ fn profile(id: (u16, u16), board: u32) -> Option<&'static WiredProfile> {
         // Its physical matrix and version scale belong to the 502F USB profile.
         ((0x3151, 0x5038), 2807) => wired_profile(board, 0x3151, 0x502f),
         ((0x3151, 0x5038), 3793) => wired_profile(board, 0x3151, 0x5030),
+        ((0x3151, 0x5026), _) => crate::rongyuan::fun60_radio(board),
         _ if stream_first(id, board) => wired_profile(board, 0x3151, 0x5030),
         ((0x379a, 0x1804), 2800 | 2857 | 2858 | 3627 | 3628 | 3629) => {
             wired_profile(board, 0x379a, 0x1803)
@@ -189,6 +192,11 @@ impl<T: Transport> Link<'_, T> {
         }
         self.pump()?;
         let result = self.io.send(report);
+        if result.is_ok() && matches!(report[1], 0xf7 | 0xfc) && self.startup_5026() {
+            // On untagged receivers, an immediate GET can return the prior
+            // status instead of the newly requested F7 or cached 8F reply.
+            self.admission_wait(HANDOFF)?;
+        }
         if !matches!(report[1], 0xf0 | 0xf7 | 0xfc) {
             self.last_dispatch = self.io.elapsed() + self.dispatch;
         }
@@ -266,14 +274,78 @@ impl<T: Transport> Link<'_, T> {
         Ok(packet)
     }
 
+    fn startup_5026(&self) -> bool {
+        let wire = self.io.wire();
+        self.live.is_none() && (wire.vendor, wire.product) == (0x3151, 0x5026)
+    }
+
+    // Only during 5026 admission. Stop promptly even inside the OEM's
+    // longer retry gap. The live interrupt and table loops never use it.
+    fn admission_wait(&mut self, delay: Duration) -> io::Result<()> {
+        let until = self.io.elapsed() + delay;
+        loop {
+            self.check()?;
+            let left = until.saturating_sub(self.io.elapsed());
+            if left.is_zero() {
+                return Ok(());
+            }
+            self.io.receiver_wait(left.min(HANDOFF));
+        }
+    }
+
+    fn identity(&mut self) -> io::Result<Report> {
+        let request = self.keyboard(0x8f, 0, 0, 0);
+        if !self.startup_5026() {
+            return self.query(request);
+        }
+        // The OEM waits for a writable F7, selects the keyboard with F6,
+        // polls for the remote reply and retries a missing 8F up to twice.
+        // Never repeat a pending FC or retry a foreign board, failed SET,
+        // short report, offline link, or bootloader response.
+        for attempt in 1..=3 {
+            self.io.wireless(Progress::Probe { attempt, stage: "wait_writable" });
+            self.prepare()?;
+            self.io.wireless(Progress::Probe { attempt, stage: "send_8f" });
+            self.send(request)?;
+            self.pending = true;
+            self.io.wireless(Progress::Probe { attempt, stage: "wait_reply" });
+            match self.ready(true) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::TimedOut && attempt < 3 => {
+                    self.io.wireless(Progress::Probe { attempt, stage: "late_reply" });
+                    self.admission_wait(Duration::from_millis(500))?;
+                    // Consume a delayed reply first. Only a fresh, writable
+                    // and empty mailbox can retire this read-only request.
+                    if !self.wait_ready(true, true)? {
+                        self.pending = false;
+                        self.selected = false;
+                        continue;
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+            self.io.wireless(Progress::Probe { attempt, stage: "fetch_8f" });
+            return self.fetch();
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    }
+
     fn ready(&mut self, reading: bool) -> io::Result<()> {
         self.wait_ready(reading, false).map(|_| ())
     }
 
-    // Only the Keydous page watchdog can ask for the alternative result:
-    // a synchronized online, writable mailbox with no readable response.
+    // The Keydous watchdog and the 5026 identity retry may also accept
+    // an online, writable mailbox with no readable response.
     fn wait_ready(&mut self, reading: bool, offer_resync: bool) -> io::Result<bool> {
-        let deadline = self.bound();
+        let startup = self.startup_5026();
+        // Five 100 ms OEM polls with 10 ms gaps on both sides of each F7.
+        // Our first poll can succeed immediately. Only slow peers need the rest.
+        let deadline = if startup {
+            self.io.elapsed() + Duration::from_millis(650)
+        } else {
+            self.bound()
+        };
+        let mut first = true;
         if self.marker.is_some() {
             self.mark(false)?;
         }
@@ -281,7 +353,16 @@ impl<T: Transport> Link<'_, T> {
             self.send(control(0xf7, 0))?;
             let report = self.replacement(self.marker)?;
             let mut fields = [0; 6];
-            if halljoy_ry_receiver_status(&report, &mut fields) {
+            let valid = halljoy_ry_receiver_status(&report, &mut fields);
+            if startup && (first || self.expired(deadline)) {
+                let [online, send, read, boot, ..] = fields;
+                self.io.wireless(Progress::ProbeStatus {
+                    reading, valid, online: online != 0, writable: send != 0,
+                    readable: read != 0, boot: boot != 0,
+                });
+                first = false;
+            }
+            if valid {
                 let [online, send, read, boot, ..] = fields;
                 if online == 0 || boot != 0 {
                     return Err(io::Error::new(
@@ -312,7 +393,11 @@ impl<T: Transport> Link<'_, T> {
             if self.expired(deadline) {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            self.pause()?;
+            if startup {
+                self.admission_wait(Duration::from_millis(100).min(deadline.saturating_sub(self.io.elapsed())))?;
+            } else {
+                self.pause()?;
+            }
         }
     }
 
@@ -546,7 +631,7 @@ mod tests {
             self.time.set(self.time.get() + duration);
         }
 
-        fn receiver_input(&self) -> bool {
+        fn has_interrupt(&self) -> bool {
             true
         }
         fn request_depth_page(&mut self, _: Report) -> io::Result<()> {
@@ -689,7 +774,7 @@ pub(super) fn drive(
         if !confirmed{link.abandon_metadata();}
         link.io.wireless(Progress::Bootstrap{confirmed});
     }
-    let identity = link.query(link.keyboard(0x8f, 0, 0, 0)).map_err(|e| {
+    let identity = link.identity().map_err(|e| {
         io::Error::new(e.kind(), format!("RongYuan RF {:04X}:{:04X} remote 8F identity: {e}", id.0, id.1))
     })?;
     let board = halljoy_ry_board(&identity);
@@ -745,7 +830,7 @@ pub(super) fn drive(
         link.abandon_metadata();
     }
     let use_table = id.0 == 0x379a || link.marker.is_some();
-    let can_listen = link.io.receiver_input();
+    let can_listen = link.io.has_interrupt();
     link.io.wireless(Progress::Route{interrupt:can_listen,synchronized_pages:use_table});
     if !use_table && !can_listen {
         return Err(io::Error::new(

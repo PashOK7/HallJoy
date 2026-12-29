@@ -100,10 +100,10 @@ use std::{io, path::PathBuf, time::Duration};
 use crate::autostart;
 use crate::{
     layouts::{self, Catalog, Key, Layout},
-    platform::{Engine, MouseSettings, Phase, Snapshot, Source, midi::Destination as MidiDestination},
+    platform::{Engine, MouseSettings, Phase, RuntimeNotice, Snapshot, Source, midi::Destination as MidiDestination},
     store::{self, Store, invalid},
 };
-use crate::platform::egui;
+use crate::platform::{diagnostics::LogAction, egui};
 use egui::{Color32, CursorIcon, Frame, Pos2, Rect, Sense, Stroke, Vec2};
 use halljoy_mapping::gamepad_profile::{GAMEPAD_ACTIONS, GamepadProfile, ProfileDocument};
 use halljoy_mapping::remap_drop::{self, DragPose};
@@ -149,7 +149,7 @@ impl SettingsPage {
 }
 fn mouse_toggle(ui: &mut egui::Ui, control: i32, value: &mut bool, label: &str) {
     let mut display = *value;
-    if ui.halljoy_switch_row(&mut display, tr(label), 28).clicked() {
+    if ui.halljoy_switch_row(&mut display, tr(label), 28, false).clicked() {
         *value = settings_ui::halljoy_mouse_action_v1(control, *value).value;
     }
 }
@@ -373,11 +373,47 @@ mod threshold;
 mod layout_editor;
 use layout_editor::LayoutEdit;
 
+// Both the main keyboard and the overlay's mapped channel show the key's
+// curve. A single physical key may drive several different action curves.
+// Compile only on layout/profile changes, never in the HID or paint loop.
+#[derive(Default)]
+struct PreviewCurve {
+    overridden: bool,
+    curve: Option<halljoy_mapping::curve_graph::RuntimeCurve>,
+}
+
+impl PreviewCurve {
+    fn new(
+        profile: &ProfileDocument,
+        global: halljoy_mapping::curve_graph::Definition,
+        hid: u16,
+    ) -> io::Result<Self> {
+        if hid == 0 || usize::from(hid) >= halljoy_mapping::KEY_COUNT {
+            return Ok(Self::default());
+        }
+        let overridden = profile.keyboard_override(hid);
+        let definition = if overridden {
+            profile.keyboard_curve(Some(hid)).map_err(invalid)?
+        } else {
+            global
+        };
+        Ok(Self {
+            overridden,
+            curve: Some(halljoy_mapping::curve_graph::RuntimeCurve::new(definition)),
+        })
+    }
+
+    fn output(&self, sample: Option<f32>) -> f32 {
+        // Absence of a sample must remain dark even with inversion enabled.
+        sample.zip(self.curve.as_ref()).map_or(0.0, |(raw, curve)| curve.apply(raw))
+    }
+}
+
 #[derive(Default)]
 struct PreviewCache {
     extent: Option<(usize, halljoy_mapping::ui_scene::Rect)>,
     regions: Option<(halljoy_mapping::ui_scene::Rect, u32, u32)>,
-    overrides: Vec<bool>,
+    curves: Vec<PreviewCurve>,
     gears: Vec<(bool, u32)>,
     spin: remap_scene::GearSpin,
     spin_key: usize,
@@ -458,6 +494,8 @@ struct App {
     browser: games::Browser,
     #[cfg(not(target_os = "android"))]
     file_dialog: Option<games::FileDialog>,
+    #[cfg(not(target_os = "android"))]
+    manual_log: Option<(String, Vec<u8>)>,
     automatic: games::Automatic,
     #[cfg(not(target_os = "android"))]
     autostart: bool,
@@ -547,6 +585,7 @@ fn configure_context(ctx: &egui::Context) {
     themes::install(ctx);
     locale::install(ctx);
     fonts::initialize(ctx);
+    locale::prime(ctx);
     let fonts_ctx = ctx.clone();
     let _ = std::thread::Builder::new().name("halljoy-fonts".into())
         .spawn(move || locale::faces::install_fonts(&fonts_ctx));
@@ -695,6 +734,8 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         #[cfg(not(target_os = "android"))]
         file_dialog: None,
         #[cfg(not(target_os = "android"))]
+        manual_log: None,
+        #[cfg(not(target_os = "android"))]
         autostart,
         typing: Vec::new(),
         overlay: overlay_panel::OverlayPanel::new(&global),
@@ -771,7 +812,7 @@ impl App {
                 self.tab_indicator.reset(self.tab_index());
             }
         }
-        self.preview_cache.overrides.clear();
+        self.preview_cache.curves.clear();
         self.mouse_stick = MouseStickSettings::read(&doc);
         self.document = doc;
         if change_layout {
@@ -1078,14 +1119,23 @@ impl App {
             );
             cache.extent = Some((self.layout, extent));
             cache.regions = None;
-            cache.overrides.clear();
+            cache.curves.clear();
             cache.gears.clear();
             cache.spin = Default::default();
             self.drop_hover.clear();
             extent
         };
-        if cache.overrides.is_empty() {
-            cache.overrides.extend(layout.keys.iter().map(|k| self.document.keyboard_override(k.hid)));
+        if cache.curves.is_empty() {
+            let result = self.document.keyboard_curve(None).map_err(invalid).and_then(|global| {
+                layout.keys.iter().try_for_each(|k| {
+                    cache.curves.push(PreviewCurve::new(&self.document, global, k.hid)?);
+                    Ok(())
+                })
+            });
+            if let Err(error) = result {
+                self.notice = Some((true, error.to_string()));
+                cache.curves.resize_with(layout.keys.len(), PreviewCurve::default);
+            }
             cache.gears.resize(layout.keys.len(), (false, 0));
         }
         let pixels = ui.ctx().pixels_per_point();
@@ -1100,7 +1150,7 @@ impl App {
         let now = ui.input(|input| (input.time * 1000.0) as u64 as u32);
         if cache.spin.hid != 0 {
             if self.tab != Tab::Configuration || self.key != Some(cache.spin.hid)
-                || !cache.overrides[cache.spin_key]
+                || !cache.curves[cache.spin_key].overridden
             {
                 remap_scene::halljoy_remap_spin_v1(&mut cache.spin, 2, 0, now);
             }
@@ -1280,12 +1330,8 @@ impl App {
             let show_note = badges.midi != 0;
             let count = badges.gamepads as usize + usize::from(show_note);
             let press = if key.is_some() {
-                self.live
-                    .depths
-                    .as_ref()
-                    .and_then(|depths| depths.get(usize::from(hid)))
-                    .copied()
-                    .unwrap_or(0.0)
+                let sample = self.live.depths.as_ref().and_then(|d| d.get(usize::from(hid))).copied();
+                cache.curves[index].output(sample)
             } else {
                 self.live.mouse_depths[mouse_slot]
             }
@@ -1437,7 +1483,7 @@ impl App {
                     inner.left += notch_x;
                     paint_digital_indicator(painter, to_screen(inner), dpi, pixels);
                 }
-                let enabled = cache.overrides[index];
+                let enabled = cache.curves[index].overridden;
                 let (previous, since) = &mut cache.gears[index];
                 if *previous != enabled {
                     *previous = enabled;
@@ -1468,7 +1514,7 @@ impl App {
             if hit == Some(index) && key.is_some() {
                 // An overridden key takes focus and starts spinning on press,
                 // even if the pointer subsequently leaves the key.
-                let on_press = self.tab == Tab::Configuration && cache.overrides[index];
+                let on_press = self.tab == Tab::Configuration && cache.curves[index].overridden;
                 let clicked = if on_press {
                     started_at.is_some() && response.is_pointer_button_down_on()
                         || (response.clicked() && ui.input(|i| i.pointer.primary_pressed()))
@@ -1492,7 +1538,7 @@ impl App {
                 self.curve_action = None;
                 self.threshold.cancel();
                 self.keyboard_curve.change_key(ui);
-                if cache.overrides[index] {
+                if cache.curves[index].overridden {
                     cache.spin_key = index;
                     remap_scene::halljoy_remap_spin_v1(&mut cache.spin, 1, hid, now);
                 }
@@ -1868,7 +1914,7 @@ impl App {
             self.notice = Some((true, reason));
         }
         self.shell_frame(context);
-        self.update_support(context, false);
+        self.update_support(context, LogAction::Poll);
         if self.live.stopping {
             // Console termination and Unix session shutdown have no save
             // prompt. Use the same transaction as the native session query.
@@ -1891,6 +1937,8 @@ impl App {
             self.shell.visible() && self.edit.is_none() && !self.secondary_dialog() && !self.browser.busy()) {
             self.result(Err(e));
         }
+        #[cfg(not(target_os = "android"))]
+        self.manual_log_dialog(context);
         self.settings_dialogs(context);
         self.save_close_dialog(context);
         self.sync_commands(context);
@@ -1988,9 +2036,9 @@ fn paint_pause(ui: &egui::Ui, card: Rect, now: u32, phase: Phase) -> bool {
 }
 
 impl Snapshot {
-    fn banner_notice(&self) -> Option<&str> {
-        if self.link_warning { Some(crate::platform::waiting::UNSTABLE) }
-        else { self.notice.as_deref() }
+    fn banner_notice(&self) -> Option<RuntimeNotice> {
+        if self.link_warning { Some(RuntimeNotice::Hint(crate::platform::waiting::UNSTABLE)) }
+        else { self.notice }
     }
 
     fn pause_visible(&self) -> bool {
@@ -2007,10 +2055,10 @@ impl App {
                 let (ready, wait) = close_state(self.banner_started.elapsed(), dismissible);
                 // Show the close button on time even in an idle window.
                 if let Some(wait) = wait { ui.ctx().request_repaint_after(wait); }
-                let (close, open) = Self::support_banner(
+                let (close, log_action) = Self::support_banner(
                     ui, &self.live, dismissible, ready);
                 if close { self.dismissed_banner = true; }
-                if open { self.update_support(ui.ctx(), true); }
+                if log_action != LogAction::Poll { self.update_support(ui.ctx(), log_action); }
             }
         }
         self.navigation(ui);
@@ -2052,7 +2100,7 @@ impl App {
         show_section(ui, 0, open, settings.visible, |ui| {
             for (label, value, range, unit) in [
                 (
-                    "Wheel press duration",
+                    "Wheel scroll pulse duration",
                     &mut settings.press_ms,
                     mouse_range(7820),
                     " ms",
@@ -2067,7 +2115,7 @@ impl App {
                 ui.add_space(4.);
                 let label = tr("Block Bound Mouse Buttons");
                 let mut enabled = self.document.get("Input", "BlockBoundMouseButtons") == Some("1");
-                if ui.halljoy_switch_row(&mut enabled, label, 28).changed() {
+                if ui.halljoy_switch_row(&mut enabled, label, 28, false).changed() {
                     let mut doc = self.document.clone();
                     doc.set("Input", "BlockBoundMouseButtons", u8::from(enabled));
                     let result = self.save(doc);
@@ -2086,10 +2134,8 @@ impl App {
         }
         ui.add_space(12.0);
         let enabled = self.mouse_stick_panel(ui);
-        if (settings.visible || enabled) && self.live.mouse_denied {
-            widgets::label(ui,tr(if cfg!(target_os = "macos") {
-                "Allow HallJoy in System Settings > Privacy & Security > Input Monitoring."
-            } else { "HallJoy needs read access to the mouse input device (/dev/input/event*)." }));
+        if (settings.visible || enabled) && let Some(message) = self.live.mouse_access_hint() {
+            widgets::label(ui, locale::banner_text(message));
         }
     }
 
@@ -2109,7 +2155,7 @@ impl App {
         #[cfg(any(windows, target_os = "linux"))]
         if self.driver.active() {return true;}
         #[cfg(not(target_os = "android"))]
-        if self.file_dialog.is_some() {return true;}
+        if self.file_dialog.is_some() || self.manual_log.is_some() {return true;}
         self.licenses.visible()||self.shell.failed_close||self.settings_dialogs.active()
     }
     fn draw(&mut self, context: &egui::Context) {
@@ -2279,9 +2325,9 @@ enum GamepadTexture {
 trait PageControls {
     fn halljoy_button(&mut self, label: impl AsRef<str>) -> egui::Response;
     fn halljoy_toggle(&mut self, value: &mut bool, label: &str) -> egui::Response {
-        self.halljoy_switch_row(value, label, 26)
+        self.halljoy_switch_row(value, label, 26, true)
     }
-    fn halljoy_switch_row(&mut self, value: &mut bool, label: &str, height: i32) -> egui::Response;
+    fn halljoy_switch_row(&mut self, value: &mut bool, label: &str, height: i32, switch_only: bool) -> egui::Response;
     fn halljoy_check(&mut self, value: &mut bool, label: &str) -> egui::Response;
 }
 
@@ -2304,7 +2350,7 @@ impl PageControls for egui::Ui {
         response
     }
 
-    fn halljoy_switch_row(&mut self, value: &mut bool, label: &str, height: i32) -> egui::Response {
+    fn halljoy_switch_row(&mut self, value: &mut bool, label: &str, height: i32, switch_only: bool) -> egui::Response {
         use halljoy_mapping::{configuration_layout::halljoy_config_curve_switch, ui_scene};
         let pixels = self.ctx().pixels_per_point();
         let color = color32(halljoy_mapping::ui_palette::TEXT);
@@ -2316,15 +2362,23 @@ impl PageControls for egui::Ui {
             (self.available_width() - left).max(1.));
         let width = text.size().x;
         let size = Vec2::new(w + 10.0 + width, (height as f32).max(text.size().y));
-        let (row, mut response) = self.allocate_exact_size(size, Sense::click());
-        if response.clicked() {
+        let (row, area) = self.allocate_exact_size(size, Sense::hover());
+        let track = Rect::from_center_size(pos(row.left()+w*0.5, row.center().y), Vec2::new(w,h));
+        // Like ToggleSwitchOnly in the original keyboard settings, reserve
+        // the whole label for localized help but hit-test only the switch.
+        // Mouse settings retain their existing full-row targets.
+        let hit = if switch_only { track } else { area.rect };
+        let mut response = self.interact(hit, area.id.with("toggle"), Sense::click());
+        response.rect = area.rect;
+        if response.clicked() && (!switch_only || !response.clicked_by(egui::PointerButton::Primary)
+            || response.interact_pointer_pos().is_some_and(|p| track.contains(p)))
+        {
             *value = !*value;
             response.mark_changed();
         }
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, self.is_enabled(), *value, label));
         if self.is_rect_visible(row) {
             let at = self.ctx().animate_bool_with_time(response.id, *value, 0.12);
-            let track = Rect::from_center_size(pos(row.left()+w*0.5, row.center().y), Vec2::new(w,h));
             let ink = Color32::from_gray(68).lerp_to_gamma(ACCENT, at);
             self.painter().rect_filled(track, h*0.5, ink);
             let center = pos(row.left()+h*0.5+(w-h)*at, row.center().y);
@@ -2550,6 +2604,14 @@ fn paint_caption(
     );
 }
 
+// An egui Area seeds the next frame with its last measured size. Give dynamic
+// lists fresh room to grow, while letting short results shrink to their content.
+fn prepare_list_surface(ui: &mut egui::Ui, max_height: f32) {
+    ui.set_max_height(max_height.max(1.));
+    // Keep partially scrolled rows out of fixed search fields and footer actions.
+    ui.visuals_mut().clip_rect_margin = 0.;
+}
+
 fn combo_popup(
     response: &egui::Response,
     minimum_width: f32,
@@ -2562,15 +2624,21 @@ fn combo_popup(
     let scale = response.ctx.pixels_per_point();
     let anchor = (response.rect.height() * scale).round() as i32;
     let height = halljoy_combo_item_height_v1(anchor, 0, (28.0 * scale).round() as i32);
+    let screen = response.ctx.content_rect();
+    let border = 1.0 / scale;
+    let width = response.rect.width().max(minimum_width).min(screen.width());
+    let room = (screen.bottom() - response.rect.bottom()).max(response.rect.top() - screen.top());
     egui::Popup::menu(response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(response.rect.width().max(minimum_width))
+        .width(width)
         .frame(
             Frame::new()
                 .fill(PANEL)
-                .stroke(Stroke::new(1.0 / scale, BORDER)),
+                .stroke(Stroke::new(border, BORDER)),
         )
         .show(|ui| {
+            ui.set_width((width - 2. * border).max(1.));
+            prepare_list_surface(ui, room - 2. * border);
             ui.spacing_mut().item_spacing.y = 0.0;
             draw(ui, height as f32 / scale);
         });
@@ -3338,6 +3406,66 @@ mod tests {
         };
         assert!(!frame(Color32::WHITE).textures_delta.set.is_empty());
         assert!(frame(ACCENT).textures_delta.set.is_empty());
+    }
+
+    #[test]
+    fn shared_combo_resizes_after_filtering_and_clips_scrolled_rows() {
+        for searchable in [false, true] {
+            let context = egui::Context::default();
+            let frame = |width, count| {
+                let mut geometry = None;
+                let _ = context.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900., 720.))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let (bounds, _) =
+                                ui.allocate_exact_size(Vec2::new(width, 26.), Sense::hover());
+                            let anchor = combo_face(ui, bounds, "resizing", "Test");
+                            egui::Popup::open_id(ctx, egui::Popup::default_response_id(&anchor));
+                            combo_popup(&anchor, 200., |ui, h| {
+                                let w = ui.available_width();
+                                if searchable {
+                                    ui.allocate_space(Vec2::new(w, 28.));
+                                }
+                                let mut clip = Rect::NOTHING;
+                                let scroll = egui::ScrollArea::vertical()
+                                    .vertical_scroll_offset(if count > 10 { 13. } else { 0. })
+                                    .max_height(h * 10.);
+                                let mut draw = |ui: &mut egui::Ui, rows: std::ops::Range<usize>| {
+                                    clip = ui.clip_rect();
+                                    for _ in rows {
+                                        combo_item(ui, h, false, "Item");
+                                    }
+                                };
+                                let list = if searchable {
+                                    scroll.show_rows(ui, h, count, draw)
+                                } else {
+                                    scroll.show(ui, |ui| draw(ui, 0..count))
+                                };
+                                // inner_rect is the available space before auto-shrink.
+                                let mut used = list.inner_rect;
+                                used.max.y = ui.min_rect().bottom();
+                                geometry = Some((w, h, used, clip));
+                            });
+                        });
+                    },
+                );
+                geometry.unwrap()
+            };
+            frame(245., 2);
+            let (_, h, short, _) = frame(245., 2);
+            assert_eq!(short.height(), 2. * h);
+            let (width, _, long, clip) = frame(565., 80);
+            assert_eq!(long.height(), 10. * h);
+            assert_eq!(width, 565. - 2.);
+            assert!(clip.top() >= long.top() && clip.bottom() <= long.bottom());
+            let (width, _, short, _) = frame(245., 1);
+            assert_eq!(short.height(), h);
+            assert_eq!(width, 245. - 2.);
+        }
     }
 
     #[test]

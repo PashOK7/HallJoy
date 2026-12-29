@@ -486,9 +486,22 @@ Copy-Item -LiteralPath $thirdPartyNoticesPath -Destination $releaseDir -Force
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $releaseDir -Force
 $releaseHash = Get-FileHash -LiteralPath (Join-Path $releaseDir 'HallJoy.exe') -Algorithm SHA256
 "$($releaseHash.Hash)  HallJoy.exe" | Set-Content -LiteralPath (Join-Path $releaseDir 'SHA256SUMS.txt') -Encoding ASCII
+
+# The setup program from the same EXE. An outdated one must not stay in build/,
+# and a missing NSIS must not fail a finished build.
+$setup = Join-Path $root 'build\HallJoy-setup.exe'
+if (Test-Path -LiteralPath $setup) { Remove-Item -LiteralPath $setup }
+try {
+    $package = Join-Path $root ('build\packages\windows-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    & (Join-Path $PSScriptRoot 'build_windows_installer.ps1') -PythonPath $buildEnvironment.PythonPath -OutputDirectory $package
+    Copy-Item -Path (Join-Path $package '*-Windows-x64-setup.exe') -Destination $setup
+    Write-Host "Setup program: $setup" -ForegroundColor Green
+} catch {
+    Write-Warning "HallJoy.exe is ready, but the setup program was not created: $($_.Exception.Message)"
+}
 Write-Host ''
 Write-Host 'Build completed:' -ForegroundColor Green
-Write-Host "  $(Join-Path $releaseDir ($targetName + '.exe'))" -ForegroundColor Green
+Write-Host "  $(Join-Path $root 'build\HallJoy.exe')" -ForegroundColor Green
 Write-Host "  SHA256 $($releaseHash.Hash)" -ForegroundColor Green
 Write-Host 'Final production profile: continuous telemetry is disabled; crash-only reporting is retained.' -ForegroundColor Green
 exit 0

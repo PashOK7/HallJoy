@@ -13,6 +13,9 @@ import socket
 import time
 
 
+LIMIT_ATTEMPTS = 3
+
+
 class ResponseReader:
     def __init__(self, connection: socket.socket) -> None:
         self.connection = connection
@@ -150,6 +153,48 @@ def wait_for_state(address: tuple[str, int], port: int, cookie: str) -> None:
     raise RuntimeError(f"overlay did not recover after slow clients closed: {last_error}")
 
 
+def lost_clients(clients: list[socket.socket]) -> bool:
+    """A slow client never completes its request, so any answer ends it."""
+    return bool(select.select(clients, [], [], 0)[0])
+
+
+def probe_client_limit(
+    address: tuple[str, int], port: int, cookie: str, deadline_ms: int
+) -> str | None:
+    """Return how the extra client was rejected, or None if a slot became free.
+
+    A connection of an earlier check can hold a slot until its idle timeout.
+    The last slow client is then rejected, and the slot is free again when that
+    connection ends. Only a full set of live clients proves the limit.
+    """
+    print("[overlay-concurrency] phase=client-limit", flush=True)
+    saturated = open_slow_clients(address, port, 16, cookie)
+    try:
+        print("[overlay-concurrency] phase=client-limit-probe", flush=True)
+        time.sleep(0.15)
+        rejection_started = time.perf_counter()
+        rejection = "503"
+        try:
+            status, headers, _, elapsed_ms = transact(
+                address, request(port, "/state", cookie), 2.0
+            )
+            if " 503 " not in status and lost_clients(saturated):
+                return None
+            expect_code(status, 503)
+            if headers.get("connection", "").lower() != "close":
+                raise RuntimeError("client-limit 503 did not require connection close")
+        except (ConnectionResetError, ConnectionAbortedError):
+            # Winsock may reset a saturated connection because the accept worker
+            # intentionally does not block to consume attacker-controlled input.
+            elapsed_ms = (time.perf_counter() - rejection_started) * 1000.0
+            rejection = "reset"
+        if elapsed_ms > deadline_ms:
+            raise RuntimeError("client-limit rejection was not prompt")
+        return rejection
+    finally:
+        close_all(saturated)
+
+
 def run_origin_and_concurrency(address: tuple[str, int], port: int, deadline_ms: int) -> None:
     print("[overlay-concurrency] phase=session-bootstrap", flush=True)
     cookie = bootstrap(address, port)
@@ -221,29 +266,14 @@ def run_origin_and_concurrency(address: tuple[str, int], port: int, deadline_ms:
     print("[overlay-concurrency] phase=parallel-recovery", flush=True)
     wait_for_state(address, port, cookie)
 
-    print("[overlay-concurrency] phase=client-limit", flush=True)
-    saturated = open_slow_clients(address, port, 16, cookie)
-    try:
-        print("[overlay-concurrency] phase=client-limit-probe", flush=True)
-        time.sleep(0.15)
-        rejection_started = time.perf_counter()
-        rejection = "503"
-        try:
-            status, headers, _, elapsed_ms = transact(
-                address, request(port, "/state", cookie), 2.0
-            )
-            expect_code(status, 503)
-            if headers.get("connection", "").lower() != "close":
-                raise RuntimeError("client-limit 503 did not require connection close")
-        except (ConnectionResetError, ConnectionAbortedError):
-            # Winsock may reset a saturated connection because the accept worker
-            # intentionally does not block to consume attacker-controlled input.
-            elapsed_ms = (time.perf_counter() - rejection_started) * 1000.0
-            rejection = "reset"
-        if elapsed_ms > deadline_ms:
-            raise RuntimeError("client-limit rejection was not prompt")
-    finally:
-        close_all(saturated)
+    for attempt in range(1, LIMIT_ATTEMPTS + 1):
+        rejection = probe_client_limit(address, port, cookie, deadline_ms)
+        if rejection:
+            break
+        print(f"[overlay-concurrency] client-limit attempt {attempt} lost its clients", flush=True)
+        wait_for_state(address, port, cookie)
+    else:
+        raise RuntimeError(f"slow clients did not stay connected in {LIMIT_ATTEMPTS} attempts")
     print("[overlay-concurrency] phase=client-limit-recovery", flush=True)
     wait_for_state(address, port, cookie)
 

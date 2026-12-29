@@ -306,7 +306,7 @@ Quick-start translations: [Русский](docs/translations/README.ru.md), [Esp
 
 Install Visual Studio 2022 C++ Build Tools with x64 Clang, Python 3.12, Git, the
 MSVC toolchain of Rust, and PowerShell. Then run `BUILD.cmd`. The result is
-`build\bin\Release\x64\HallJoy.exe`. The [build guide](docs/development/BUILD_README.txt)
+`build\HallJoy.exe`, the same file as `build\bin\Release\x64\HallJoy.exe`. The [build guide](docs/development/BUILD_README.txt)
 covers incremental builds.
 
 ## License

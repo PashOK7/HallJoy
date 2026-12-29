@@ -106,6 +106,9 @@ fn contrast(a: Rgb, b: Rgb) -> f32 {
 }
 
 impl Theme {
+    /// Background, accent and signal, enough to recognize the theme in a list.
+    pub fn samples(&self) -> [Rgb; 3] { [self.panel, self.accent, self.signal] }
+
     /// The original white check mark would disappear on this accent color.
     pub fn dark_mark(&self) -> bool {
         let contrast = |level: Rgb| contrast(self.color(level), self.accent);

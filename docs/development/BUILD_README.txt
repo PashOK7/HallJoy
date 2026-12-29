@@ -21,7 +21,7 @@ Never HALLJOY_NO_TEST_CACHE=1; do not repeat PASS without a relevant change.
 
 Compatibility alias for the incremental build without the native suite
   powershell -NoProfile -File tools/build_rust_mapping.ps1
-The working image is build/bin/Release/x64/HallJoy.exe. Both entries use
+Start build/HallJoy.exe, a copy of build/bin/Release/x64/HallJoy.exe. Both entries use
 src/HallJoyWindows/Cargo.toml, the shared src/HallJoyApp/src/main.rs and
 src/HallJoyRust. Cargo builds the intermediate executable in
 build/obj/HallJoyWindows/x86_64-pc-windows-msvc/release. Only HallJoy.exe

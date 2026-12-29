@@ -34,7 +34,7 @@ Non occorre installare separatamente Wooting Analog SDK o Universal Analog Plugi
 È possibile [compilare un installer Windows facoltativo](../development/WINDOWS_INSTALLER.md)
 con icona, collegamenti e disinstallazione che conserva i dati. Questo non significa
 che un installer sia già disponibile nelle release ufficiali.
-In un clone, `command/UpdatePortable.cmd` scarica l'EXE ufficiale in `.local/portable` e `Start.cmd`
+In un clone, `command/UpdatePortable.cmd` scarica l'EXE ufficiale in `.local/portable` e `command/StartPortable.cmd`
 lo avvia. Questa cartella è esclusa da Git; gli aggiornamenti conservano i profili.
 La copia installata usa normalmente `%LOCALAPPDATA%\HallJoy`.
 

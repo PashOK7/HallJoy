@@ -34,7 +34,7 @@ Wooting Analog SDK या Universal Analog Plugin अलग से स्था�
 [वैकल्पिक इंस्टॉलर बनाया जा सकता है](../development/WINDOWS_INSTALLER.md)। इसका अर्थ
 यह नहीं है कि आधिकारिक रिलीज़ में इंस्टॉलर पहले से उपलब्ध है।
 रिपॉज़िटरी के क्लोन में `command/UpdatePortable.cmd` आधिकारिक EXE को `.local/portable` में डाउनलोड
-करता है और `Start.cmd` उसे चलाता है। यह फ़ोल्डर Git से बाहर रहता है और अपडेट
+करता है और `command/StartPortable.cmd` उसे चलाता है। यह फ़ोल्डर Git से बाहर रहता है और अपडेट
 प्रोफ़ाइल सुरक्षित रखते हैं। स्थापित कॉपी सामान्यतः `%LOCALAPPDATA%\HallJoy` में डेटा रखती है।
 
 अंग्रेज़ी मार्गदर्शिकाएँ: [डेटा और बैकअप](../PORTABLE.md),

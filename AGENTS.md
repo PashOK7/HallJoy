@@ -70,7 +70,8 @@ status on Linux. Use saved reports and transport tests for parity. Physical
 checks are optional and representative of the platform path. See the
 [Rust migration plan](docs/development/RUST_MIGRATION_PLAN.md#удаление-uap-из-сборок).
 
-Use one working HallJoy.exe at `build/bin/Release/x64/HallJoy.exe`.
+Start HallJoy from `build/HallJoy.exe`. Every successful build replaces it with
+the verified `build/bin/Release/x64/HallJoy.exe`, which the release scripts read.
 `tools/build_rust_mapping.ps1` builds and checks a candidate in `build/obj`
 while HallJoy stays open. The shared publisher closes the working copy only
 for atomic replacement and restores the previous window when it was open.
@@ -155,7 +156,8 @@ HallJoy must remain runnable as a standalone EXE without installation. Ordinary
 BUILD.cmd/build_release.ps1 produce build/bin/Release/x64/HallJoy.exe and must not
 require NSIS or package setup. Installer packaging is an explicit separate command
 using an existing verified EXE; preserve the ordinary EXE and previous packages
-on failure. Do not publish a duplicate application/setup pair in the build root.
+on failure. The full build also tries to write `build/HallJoy-setup.exe` from the
+same EXE and only warns if NSIS is missing.
 Uninstall must offer deletion of settings, profiles, logs, dumps and cached data
 through an unchecked-by-default checkbox; silent deletion requires explicit opt-in.
 See docs/development/WINDOWS_INSTALLER.md.

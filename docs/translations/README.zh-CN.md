@@ -31,7 +31,7 @@ HallJoy 在 Windows 上将受支持的模拟键盘的真实按键行程转换为
 可[构建可选的 Windows 安装程序](../development/WINDOWS_INSTALLER.md)，提供图标、
 快捷方式和保留用户数据的卸载功能。这并不表示官方发布中已经包含安装程序。
 在仓库克隆中，`command/UpdatePortable.cmd` 将官方 EXE 下载到 `.local/portable`，
-`Start.cmd` 启动该副本。Git 会忽略此文件夹，更新会保留设置和配置文件。
+`command/StartPortable.cmd` 启动该副本。Git 会忽略此文件夹，更新会保留设置和配置文件。
 安装版通常将数据保存在 `%LOCALAPPDATA%\HallJoy`。
 
 英文指南：[数据与备份](../PORTABLE.md)、[输入与隐私](../INPUT_AND_PRIVACY.md)、

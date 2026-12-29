@@ -34,7 +34,7 @@ Wooting Analog SDK나 Universal Analog Plugin을 따로 설치할 필요는 없�
 [선택적 설치 프로그램을 빌드](../development/WINDOWS_INSTALLER.md)할 수 있습니다.
 공식 릴리스에 설치 프로그램이 이미 배포되었다는 뜻은 아닙니다.
 저장소 복제본에서 `command/UpdatePortable.cmd`는 공식 EXE를 `.local/portable`에 다운로드하고,
-`Start.cmd`는 해당 복사본을 실행합니다. 이 폴더는 Git에서 제외되며 업데이트 시
+`command/StartPortable.cmd`는 해당 복사본을 실행합니다. 이 폴더는 Git에서 제외되며 업데이트 시
 프로필이 보존됩니다. 설치형은 보통 `%LOCALAPPDATA%\HallJoy`에 데이터를 저장합니다.
 
 영문 안내: [데이터 및 백업](../PORTABLE.md), [개인정보](../INPUT_AND_PRIVACY.md),

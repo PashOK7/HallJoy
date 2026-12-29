@@ -119,6 +119,17 @@ impl Choice {
     }
 }
 
+/// Sample colors at the right edge of a list row, the same in every theme.
+fn swatches(ui: &egui::Ui, row: Rect, theme: &ui_themes::Theme) {
+    const RADIUS: f32 = 5.;
+    for (i, [r, g, b]) in theme.samples().into_iter().rev().enumerate() {
+        let center = pos(row.right() - 14. - i as f32 * 14., row.center().y);
+        let dot = Shape::circle_filled(center, RADIUS, Color32::from_rgb(r, g, b));
+        let ring = Shape::circle_stroke(center, RADIUS, Stroke::new(1.0_f32, Color32::from_gray(128)));
+        ui.painter().add(original(Shape::Vec(vec![dot, ring])));
+    }
+}
+
 impl App {
     /// Switch between frames, so that shapes and cached images always match.
     pub(super) fn apply_theme(&mut self, ctx: &egui::Context) {
@@ -143,16 +154,39 @@ impl App {
         Ok(())
     }
 
+    /// The list is a ring: the last theme is followed by the first one.
+    pub(super) fn step_theme(&mut self, forward: bool) -> io::Result<()> {
+        let step = if forward { 1 } else { THEMES.len() - 1 };
+        self.change_theme((self.theme.saved + step) % THEMES.len())
+    }
+
     pub(super) fn theme_control(&mut self, ui: &mut egui::Ui) {
         let (_, title) = ui.allocate_space(Vec2::new(ui.available_width(), 20.));
         widgets::caption(ui, title, tr("Theme"));
         ui.add_space(5.);
-        let (_, face) = ui.allocate_space(Vec2::new(ui.available_width().min(260.), 26.));
+        const STEP: f32 = 30.;
+        const GAP: f32 = 6.;
+        let (_, row) = ui.allocate_space(Vec2::new(ui.available_width().min(340.), 26.));
+        let face = row.shrink2(Vec2::new(STEP + GAP, 0.));
+        let left = Rect::from_min_max(row.min, pos(row.left() + STEP, row.bottom()));
+        let right = Rect::from_min_max(pos(row.right() - STEP, row.top()), row.max);
+        for (rect, id, label, forward) in [
+            (left, "previous-theme", "<", false), (right, "next-theme", ">", true),
+        ] {
+            if widgets::button(ui, rect, id, label, true) {
+                let result = self.step_theme(forward);
+                self.result(result);
+            }
+        }
         let response = combo_face(ui, face, "theme", THEMES[self.theme.saved].name);
         combo_popup(&response, face.width(), |ui, height| {
             egui::ScrollArea::vertical().max_height(height * 10.).show(ui, |ui| {
                 for (i, theme) in THEMES.iter().enumerate() {
                     let item = combo_item(ui, height, self.theme.saved == i, theme.name);
+                    swatches(ui, item.rect, theme);
+                    if response.clicked() && self.theme.saved == i {
+                        item.scroll_to_me(Some(egui::Align::Center));
+                    }
                     // Hovering shows the theme and saves nothing.
                     if item.hovered() {
                         self.theme.preview = Some(i);

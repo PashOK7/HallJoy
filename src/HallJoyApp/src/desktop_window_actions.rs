@@ -154,7 +154,7 @@ impl App {
         for action in actions {
             let result = match action {
                 Action::OpenTester => { self.tab = Tab::Tester; Ok(()) }
-                Action::NextTheme => self.change_theme((self.theme.saved + 1) % halljoy_mapping::ui_themes::THEMES.len()),
+                Action::NextTheme => self.step_theme(true),
             };
             self.result(result);
             ctx.request_repaint();

@@ -149,6 +149,8 @@ try {
         throw 'Candidate changed during release verification.'
     }
     & (Join-Path $PSScriptRoot 'publish_halljoy_build.ps1') -CandidatePath $candidate -TargetPath $target -ExpectedCandidateHash $candidateHash -ExpectedTargetHash $installedBefore
+    # The copy to start: always the newest verified build, directly in build/.
+    & (Join-Path $PSScriptRoot 'publish_halljoy_build.ps1') -CandidatePath $candidate -TargetPath (Join-Path $root 'build\HallJoy.exe') -ExpectedCandidateHash $candidateHash
     if ((Get-HallJoyImageHash $target) -ne $candidateHash) { throw 'Installed image differs from the verified Rust image.' }
     Write-Output "RUST_DESKTOP=PASS sha256=$candidateHash exe=$target"
 } finally {

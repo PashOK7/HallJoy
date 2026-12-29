@@ -1,6 +1,6 @@
 # Personal portable copy inside a checkout
 
-The optional `Start.cmd` / `command/UpdatePortable.cmd` helpers keep a personal runnable copy in
+The optional `command/StartPortable.cmd` / `command/UpdatePortable.cmd` helpers keep a personal runnable copy in
 `.local/portable/`. This directory is ignored by Git. Source files and public
 documentation can be committed without committing keyboard settings or logs.
 The normal standalone EXE and Windows installer remain available.
@@ -11,7 +11,7 @@ From the repository root, run `command/UpdatePortable.cmd` to download the lates
 HallJoy EXE. The helper accepts only the upstream GitHub release URL and verifies
 the asset's published SHA-256 before installing it. Without a digest it fails.
 It creates the `HallJoy.portable` marker so HallJoy stores data beside that EXE.
-Run `Start.cmd` to launch this copy with an explicit working directory.
+Run `command/StartPortable.cmd` to launch this copy with an explicit working directory.
 
 PowerShell 5.1+ is sufficient for these helpers. Check without downloading or
 replacing the executable:
@@ -46,7 +46,7 @@ existing portable folder into `.local/portable/`:
 - `GlobalProfiles/`, `Layouts/`, and `CurvePresets/`.
 
 Keep or create an empty `.local/portable/HallJoy.portable` marker. Use a matching
-or newer HallJoy EXE, then launch through `Start.cmd`. Do not copy logs, crash
+or newer HallJoy EXE, then launch through `command/StartPortable.cmd`. Do not copy logs, crash
 dumps or temporary `*.halljoy-new-*` files as configuration. The Default profile
 can be stored in settings.ini even if the three data folders are empty.
 

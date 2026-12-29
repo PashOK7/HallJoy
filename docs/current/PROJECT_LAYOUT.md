@@ -22,9 +22,12 @@ clone от очищенного remote main, сверяя `.local/release-state.
 - `LICENSE` and `THIRD_PARTY_NOTICES.md` — root legal notices; the latter is
   consumed by build/package scripts and shipped with releases.
 - `BUILD.cmd`, `AGENTS.md` and dotfiles — build entry point and repository rules.
-- Optional `Start.cmd` / `command/UpdatePortable.cmd` manage a personal `.local/portable/` copy.
+- Optional `command/StartPortable.cmd` / `command/UpdatePortable.cmd` manage a personal `.local/portable/` copy.
+- `Start.cmd` starts the newest build, `build/HallJoy.exe`.
 - `command/Update.cmd` merges the author's current `main` into the checked out branch.
   It never rebases or pushes, and undoes the merge if files conflict.
+- `command/Packages.cmd` waits for the Linux and macOS packages that GitHub builds after
+  a push and puts them into `build/`. It needs GitHub CLI.
 - `command/Test.cmd` runs the checks and writes `build/test-report.txt`. New helper
   commands go to `command/`, not to the root.
 - Setup packaging is an explicit `tools/build_windows_installer.ps1` action; it
@@ -55,7 +58,8 @@ Use `tools/build_release.ps1` for an incremental ordinary build.
 `BUILD.cmd` / `tools/build.ps1` run the full release checks. Both stage the EXE under `build/obj/ReleaseCandidate/x64`
 and use the same final atomic replacement helper.
 
-**Ordinary delivery: `build/bin/Release/x64/HallJoy.exe`.**
+**Copy to start: `build/HallJoy.exe`**, replaced by every successful build.
+The release scripts read the same file at `build/bin/Release/x64/HallJoy.exe`.
 The historical `build/release` path is superseded. Internal candidate files and
 backups are build artifacts, not additional distribution packages.
 
@@ -74,7 +78,9 @@ Interactive/device tests still require their explicit environment contract.
 
 | Path | Purpose |
 |---|---|
-| build/bin/Release/x64/ | Ordinary delivery; full build also updates notices/hash manifest |
+| build/HallJoy.exe | Newest verified build, the copy to start |
+| build/HallJoy-setup.exe | Windows setup program of the same build, if NSIS is installed |
+| build/bin/Release/x64/ | Input of the release and installer scripts; full build also updates notices/hash manifest |
 | build/obj/ReleaseCandidate/x64/ | Verified candidate EXE before replacement |
 | build/obj/replacement-backups/ | Previous EXEs retained by atomic replacement |
 | build/bin/<variant>/<configuration>/<platform>/ | Isolated diagnostic/simulator targets |

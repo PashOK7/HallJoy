@@ -78,7 +78,7 @@ try {
     @{ version = $release.tag_name; sha256 = $expected; url = $uri.AbsoluteUri } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directoryPath 'release.json') -Encoding UTF8
     Write-Output ('Updated portable HallJoy. Previous files: ' + $backup)
-    Write-Output 'Settings and profiles were preserved. Run Start.cmd.'
+    Write-Output 'Settings and profiles were preserved. Run command/StartPortable.cmd.'
 } catch {
     if ($replaced) { Write-Error ('The EXE was updated, but recording release metadata failed: ' + $_.Exception.Message) }
     else { Write-Error ('Portable update failed: ' + $_.Exception.Message) }

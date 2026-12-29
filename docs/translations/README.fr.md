@@ -35,7 +35,7 @@ Un [installateur Windows facultatif peut être compilé](../development/WINDOWS_
 Il fournit une icône, des raccourcis et une désinstallation qui conserve les données.
 Cela ne signifie pas qu'un installateur figure déjà dans les versions officielles.
 Dans un clone, `command/UpdatePortable.cmd` télécharge l'EXE officiel dans `.local/portable` et
-`Start.cmd` le lance. Ce dossier est exclu de Git ; les mises à jour conservent les
+`command/StartPortable.cmd` le lance. Ce dossier est exclu de Git ; les mises à jour conservent les
 profils. La copie installée utilise normalement `%LOCALAPPDATA%\HallJoy`.
 
 Guides en anglais : [données et sauvegardes](../PORTABLE.md),

@@ -17,6 +17,6 @@ if not "%~1"=="" exit /b 0
 
 echo.
 echo Build complete.
-echo Output: build\bin\Release\x64\HallJoy.exe
+echo Output: build\HallJoy.exe
 pause
 exit /b 0

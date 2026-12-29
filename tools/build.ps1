@@ -525,7 +525,10 @@ Write-Host ''
 Write-Host 'Build completed:' -ForegroundColor Green
 Write-Host "  new      HallJoy.exe" -ForegroundColor Green
 foreach ($name in 'HallJoy-portable.zip', 'HallJoy-setup.exe',
-    'HallJoy-Linux-amd64.deb', 'HallJoy-Linux-x86_64.tar.gz', 'HallJoy-macOS.dmg') {
+    'HallJoy-Linux-x86_64.AppImage', 'HallJoy-Linux-amd64.deb', 'HallJoy-Linux-x86_64.rpm',
+    'HallJoy-Linux-x86_64.pkg.tar.zst', 'HallJoy-Linux-x86_64.tar.gz',
+    'HallJoy-Linux-aarch64.AppImage', 'HallJoy-Linux-arm64.deb', 'HallJoy-Linux-aarch64.rpm',
+    'HallJoy-Linux-aarch64.pkg.tar.zst', 'HallJoy-Linux-aarch64.tar.gz', 'HallJoy-macOS.dmg') {
     $file = Get-Item -LiteralPath (Join-Path $root "build\$name") -ErrorAction SilentlyContinue
     if (-not $file) { Write-Host "  missing  $name" -ForegroundColor Yellow }
     elseif ($file.LastWriteTime -lt $buildStarted) { Write-Host ('  old      {0}  {1:dd.MM.yyyy HH:mm}' -f $name, $file.LastWriteTime) -ForegroundColor Yellow }

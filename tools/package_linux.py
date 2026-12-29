@@ -10,11 +10,11 @@ import tarfile
 
 
 if __package__:
-    from . import linux_artifacts, package_rpm
+    from . import linux_artifacts, package_appimage, package_arch, package_rpm
     from .rust_notices import for_package
     from .package_common import ROOT, bundled_guide, icon_png, project_version, publish
 else:
-    import linux_artifacts, package_rpm
+    import linux_artifacts, package_appimage, package_arch, package_rpm
     from rust_notices import for_package
     from package_common import ROOT, bundled_guide, icon_png, project_version, publish
 
@@ -168,23 +168,30 @@ def debian_archive(files):
     ))
 
 
-def package(binary, output=None, deb=None, notices=None, helper=None, rpm=None, release_set=None):
+def package(binary, output=None, deb=None, notices=None, helper=None, rpm=None, release_set=None,
+            all_formats=None):
+    if all_formats is not None and any(p is not None for p in (output, deb, rpm, release_set)):
+        raise ValueError("--all-formats selects the standard paths")
     if release_set is not None and any(p is not None for p in (output, deb, helper, rpm)):
         raise ValueError("--release-set selects the standard paths and both executables")
     before = linux_artifacts.source_id() if release_set is not None else None
     helper = helper or binary.with_name("halljoy-access")
     files = payload(binary, helper)
     arch, _ = architecture(files["halljoy-linux"][0])
-    stamp = None
+    stamp = pacman = appimage = None
+    if all_formats is not None:
+        output, deb, rpm = (all_formats / name for name in linux_artifacts.names(arch))
+        pacman = all_formats / f"HallJoy-Linux-{arch}.pkg.tar.zst"
+        appimage = all_formats / f"HallJoy-Linux-{arch}.AppImage"
     if release_set is not None:
         output, deb, rpm = (release_set / name for name in linux_artifacts.names(arch))
         stamp = release_set / linux_artifacts.receipt_name(arch)
     if output is None:
         output = ROOT / f"build/packages/HallJoy-Linux-{arch}.tar.gz"
-    paths = [p for p in (binary, helper, output, deb, rpm, stamp, notices) if p is not None]
+    paths = [p for p in (binary, helper, output, deb, rpm, pacman, appimage, stamp, notices) if p is not None]
     if len({p.resolve() for p in paths}) != len(paths):
         raise ValueError("Sources and output archives must differ")
-    for dest in (output, deb, rpm, stamp):
+    for dest in (output, deb, rpm, pacman, appimage, stamp):
         if dest and (dest.is_symlink() or (dest.exists() and not dest.is_file())):
             raise ValueError(f"Expected a regular archive file at {dest}")
     if notices is not None:
@@ -196,11 +203,18 @@ def package(binary, output=None, deb=None, notices=None, helper=None, rpm=None, 
     if rpm:
         packages[rpm] = package_rpm.archive(arch, project_version().removesuffix(".0"),
                                             glibc_floor(files), install_tree(files))
+    if pacman:
+        packages[pacman] = package_arch.archive(arch, project_version().removesuffix(".0"),
+                                                glibc_floor(files), install_tree(files))
+    if appimage:
+        packages[appimage] = package_appimage.archive(arch, glibc_floor(files), files, install_tree(files))
     if stamp:
         packages[stamp] = linux_artifacts.receipt(arch, binary, files, packages, before)
-    # Finish all packaging and RPM checks before replacing any output.
+    # Finish all packaging and checks before replacing any output.
     for path, data in packages.items():
         publish(path, data)
+    if appimage:
+        appimage.chmod(0o755)
     return output
 
 
@@ -212,6 +226,8 @@ def main():
     )
     parser.add_argument("--release-set", type=Path, metavar="DIR",
                         help="Write tar.gz, DEB, RPM and a build receipt from the two Cargo release images")
+    parser.add_argument("--all-formats", type=Path, metavar="DIR",
+                        help="Write tar.gz, DEB, RPM, Arch Linux package and AppImage")
     parser.add_argument("--helper", type=Path, help="Override the sibling halljoy-access executable")
     parser.add_argument("--rpm", type=Path, help="Also write a Fedora desktop package (requires rpmbuild)")
     parser.add_argument("--deb", type=Path, help="Also write a Debian/Ubuntu desktop package")
@@ -219,7 +235,8 @@ def main():
     args = parser.parse_args()
     try:
         with for_package("Linux", args.notices) as appendix:
-            print(package(args.binary, args.output, args.deb, appendix, args.helper, args.rpm, args.release_set))
+            print(package(args.binary, args.output, args.deb, appendix, args.helper, args.rpm, args.release_set,
+                          args.all_formats))
         if args.deb:
             print(args.deb)
         if args.rpm:

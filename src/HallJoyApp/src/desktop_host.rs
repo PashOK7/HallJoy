@@ -523,7 +523,11 @@ pub(super) fn recovery_message() -> &'static str {
 #[cfg(not(target_os = "android"))]
 pub(super) fn restart() -> io::Result<()> {
     // Never replay import, helper, startup or hardware-selection arguments.
-    let restart = std::env::current_exe().and_then(|path| std::process::Command::new(path).spawn());
+    #[cfg(target_os = "linux")]
+    let program = crate::autostart::program();
+    #[cfg(not(target_os = "linux"))]
+    let program = std::env::current_exe();
+    let restart = program.and_then(|path| std::process::Command::new(path).spawn());
     #[cfg(windows)]
     if restart.is_err() {
         crate::os::actions::fatal(super::locale::native("HallJoy closed safely, but Windows could not restart it automatically.\n\nStart HallJoy again to finish the factory reset."));

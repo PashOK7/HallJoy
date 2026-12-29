@@ -1,9 +1,23 @@
-use std::{env, fs, io, path::Path};
+use std::{env, ffi::OsString, fs, io, path::{Path, PathBuf}};
 
 use crate::store;
 
 const OWNER: &str = "X-HallJoy-Autostart=true";
 const FILE: &str = "halljoy-start.desktop";
+
+/// The file that starts this copy again. An AppImage runs from a temporary
+/// mount that disappears on exit, so its own file is used instead.
+pub fn program() -> io::Result<PathBuf> {
+    let executable = env::current_exe()?;
+    Ok(appimage(&executable, env::var_os("APPDIR"), env::var_os("APPIMAGE")).unwrap_or(executable))
+}
+
+/// Both variables may be inherited from another AppImage that started HallJoy.
+fn appimage(executable: &Path, mount: Option<OsString>, image: Option<OsString>) -> Option<PathBuf> {
+    let mount = fs::canonicalize(mount?).ok()?;
+    let image = PathBuf::from(image?);
+    (executable.starts_with(mount) && image.is_absolute() && image.is_file()).then_some(image)
+}
 
 fn entry(executable: &Path) -> io::Result<String> {
     let path = executable
@@ -49,7 +63,7 @@ pub fn set(config: &Path, enabled: bool) -> io::Result<()> {
     let path = file(config);
     let managed = managed(&path)?;
     if enabled {
-        let contents = entry(&env::current_exe()?)?;
+        let contents = entry(&program()?)?;
         // Existing entries without our marker are left in the user's control.
         store::write(&path, contents.as_bytes(), managed)
     } else if managed {
@@ -70,5 +84,16 @@ mod tests {
         assert!(text.lines().any(|line| line.starts_with("Exec=") && line.ends_with(" --startup")));
         assert!(text.lines().any(|line| line == OWNER));
         assert!(entry(Path::new("/tmp/line\nbreak")).is_err());
+    }
+
+    #[test]
+    fn restarts_an_appimage_by_its_file_and_ignores_a_foreign_one() {
+        let executable = env::current_exe().unwrap();
+        let folder = executable.parent().unwrap().as_os_str().to_owned();
+        let image = executable.as_os_str().to_owned();
+        assert_eq!(appimage(&executable, Some(folder.clone()), Some(image.clone())), Some(executable.clone()));
+        assert_eq!(appimage(Path::new("/usr/bin/halljoy-linux"), Some(folder.clone()), Some(image)), None);
+        assert_eq!(appimage(&executable, Some(folder.clone()), Some("/missing/HallJoy.AppImage".into())), None);
+        assert_eq!(appimage(&executable, Some(folder), None), None);
     }
 }

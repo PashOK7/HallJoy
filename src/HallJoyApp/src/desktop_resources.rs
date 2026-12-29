@@ -29,8 +29,9 @@ pub(super) fn dependency_notices() -> io::Result<String> {
         #[cfg(target_os = "macos")]
         let path = root.join("../Resources/THIRD_PARTY_NOTICES.md");
         #[cfg(not(target_os = "macos"))]
-        let path = if root == std::path::Path::new("/usr/bin") {
-            std::path::PathBuf::from("/usr/share/doc/halljoy/THIRD_PARTY_NOTICES.md")
+        // Installed packages and the AppImage share this layout.
+        let path = if root.ends_with("usr/bin") {
+            root.join("../share/doc/halljoy/THIRD_PARTY_NOTICES.md")
         } else {
             root.join("THIRD_PARTY_NOTICES.md")
         };

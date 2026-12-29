@@ -53,6 +53,8 @@
 - `HallJoy-portable.zip` keeps settings and profiles beside the program on Windows.
 - The macOS test build is a disk image for Apple Silicon and Intel. It is not signed by
   Apple, and macOS does not let it create a gamepad yet.
+- Linux has an AppImage, a DEB, an RPM, an Arch Linux package and a portable archive, for
+  x86-64 and ARM64. The AppImage needs no installation.
 
 ## Under the hood
 

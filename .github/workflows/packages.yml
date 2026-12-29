@@ -12,21 +12,37 @@ permissions:
 
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    # Ubuntu 22.04 keeps the packages usable on systems with glibc 2.35 or later.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/build/obj/HallJoyLinux
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the stable Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install the packaging tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends rpm squashfs-tools zstd libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1
       - name: Build and package
         run: |
+          python3 -m unittest discover -s tools/tests -p test_package_linux_formats.py
           cargo fetch --locked --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu --manifest-path src/HallJoyLinux/Cargo.toml
           cargo build --locked --release --bins --manifest-path src/HallJoyLinux/Cargo.toml
-          python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux" --deb build/packages/HallJoy-Linux-amd64.deb
+          python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux" --all-formats build/packages
+      - name: Start the AppImage
+        run: APPIMAGE_EXTRACT_AND_RUN=1 build/packages/HallJoy-Linux-${{ matrix.arch }}.AppImage --version
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: HallJoy-Linux
+          name: HallJoy-Linux-${{ matrix.arch }}
           path: build/packages/HallJoy-Linux-*
           if-no-files-found: error
 

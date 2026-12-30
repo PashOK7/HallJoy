@@ -28,6 +28,7 @@ core-graphics = { version = "=0.23.2", optional = true }
 objc2 = { version = "=0.6.5", optional = true }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "std", "libc", "NSApplication", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem",
+    "NSBitmapImageRep", "NSGraphicsContext", "NSImageRep", "objc2-core-graphics",
     "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton",
     "NSStatusItem", "NSView", "NSWorkspace", "objc2-core-foundation",
 ], optional = true }

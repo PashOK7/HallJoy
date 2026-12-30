@@ -21,6 +21,9 @@ impl GamepadProfile {
         if self.mouse_stick().is_some() || self.has_mouse_bindings() {
             return Err("K4 onboard mode cannot map the mouse");
         }
+        if !self.button_ranges.is_empty() {
+            return Err("K4 HE: button ranges require software mode");
+        }
         let slot = |hid: u16| -> Result<u8, &'static str> {
             if hid == 0 {
                 return Ok(255);
@@ -160,6 +163,10 @@ mod tests {
         assert_eq!((v1[6], v1[12], v1[13]), (4, 5, 255));
         let v2 = encode(&format!("{base}LX_Minus2=5"), 32).unwrap();
         assert_eq!((v2.len(), v2[6], v2[5040]), (5100, 12, 6));
+        assert_eq!(encode("[Input]\nButtonReleaseThreshold=700\n[Pad1_Buttons]\nA=4", 0),
+            Err("K4 HE: button ranges require software mode"));
+        assert_eq!(encode("[RapidTrigger]\nGlobal=1\n[Pad1_Buttons]\nA=4", 0),
+            Err("K4 HE: button ranges require software mode"));
         let v3 = encode("[Input]\nButtonPressThreshold=375\n[Pad1_Buttons]\nA=4", 0).unwrap();
         assert_eq!(v3.len(), 5328);
         assert_eq!(&v3[5106..5108], &375u16.to_le_bytes());

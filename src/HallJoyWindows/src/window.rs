@@ -125,6 +125,7 @@ struct Client {
     // Drop the swap chain before destroying its HWND.
     surface: Option<Surface>,
     window: Window,
+    icons: crate::os::icons::WindowIcons,
     state: egui_winit::State,
     title: Option<String>,
     info: ViewportInfo,
@@ -154,7 +155,7 @@ impl Client {
         let icon = builder.icon.clone();
         let window = egui_winit::create_window(ctx, events, &builder.with_visible(false))
             .map_err(io::Error::other)?;
-        // egui-winit sets only ICON_SMALL. Give the taskbar its own full-size image.
+        // Keep the PNG as a fallback if Windows cannot load an ICO resource.
         if let Some(icon) = icon {
             let large = winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height)
                 .map_err(io::Error::other)?;
@@ -180,7 +181,8 @@ impl Client {
                 .as_ref()
                 .and_then(MonitorHandle::refresh_rate_millihertz),
         );
-        Ok(Self {
+        let mut client = Self {
+            icons: Default::default(),
             monitor,
             clock,
             surface: None,
@@ -198,7 +200,9 @@ impl Client {
             lost_capture: false,
             last_scale: 1.0,
             last_size: [0; 2],
-        })
+        };
+        client.icons.apply(client.hwnd(), client.window.scale_factor());
+        Ok(client)
     }
 
     fn hwnd(&self) -> windows_sys::Win32::Foundation::HWND {
@@ -228,6 +232,9 @@ impl Client {
     }
 
     fn handle(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+            self.icons.apply(self.hwnd(), *scale_factor);
+        }
         if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)
             | WindowEvent::Focused(_) | WindowEvent::CursorEntered { .. }
             | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(_))

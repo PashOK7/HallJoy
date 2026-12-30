@@ -281,6 +281,9 @@ pub(super) fn describe(out: &mut Vec<u8>, time: u128) -> &'static str {
         access::uinput().label(), super::mouse::motion_path()).unwrap();
     #[cfg(target_os = "macos")]
     {
+        writeln!(out, "uptime_ms={time} macos.runtime macos_version={} process_arch={}",
+            access::system_version(), std::env::consts::ARCH).unwrap();
+        uinput::write_status(out, time);
         let (listen, post) = access::permissions();
         writeln!(out, "uptime_ms={time} output.permissions virtual_hid=unchecked input_monitoring={} post_events={}",
             listen as u8, post as u8).unwrap();

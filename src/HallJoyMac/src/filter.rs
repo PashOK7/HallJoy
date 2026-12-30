@@ -107,9 +107,10 @@ pub(super) fn run(output: Output, wake: input_wake::Wake) {
                     .map(|(p, _)| p.clone())
                     .collect();
             }
+            let policy = Policy::active(m);
             Ok((
-                Policy::active(m),
-                state.filter_focus || state.pending.is_some(),
+                policy,
+                policy.passthrough(state.filter_focus) || state.pending.is_some(),
                 changed,
                 state.filter_error,
             ))

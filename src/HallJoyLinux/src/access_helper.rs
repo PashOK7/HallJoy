@@ -127,7 +127,42 @@ fn update(root: &Path, rules: &BTreeSet<Rule>, action: Action, reload: impl Fn()
     result
 }
 
-fn configure(action: Action, rules: BTreeSet<Rule>) -> io::Result<bool> {
+// The optional onboard rule must survive unplug/replug after the AppImage
+// exits. Keep a copy of this exact running helper only for that rule.
+// Never install from a caller-supplied path or overwrite a package file.
+fn install_for_reconnect() -> io::Result<fs::Metadata> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Path::new("/usr/lib/halljoy");
+    trusted_directory(Path::new("/usr/lib"))?;
+    match fs::create_dir(dir) {
+        Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e),
+    }
+    trusted_directory(dir)?;
+    let temp = dir.join(format!(".access-{}.tmp", std::process::id()));
+    let mut image = File::open("/proc/self/exe")?;
+    let mut out = OpenOptions::new().create_new(true).write(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW).open(&temp)?;
+    let result = (|| {
+        let size = image.metadata()?.len();
+        if !(1..=4 * 1024 * 1024).contains(&size) || io::copy(&mut image, &mut out)? != size {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        out.set_permissions(fs::Permissions::from_mode(0o755))?;
+        out.sync_all()?;
+        let identity = out.metadata()?;
+        drop(out);
+        fs::hard_link(&temp, RECONNECT)?;
+        Ok(identity)
+    })();
+    let _ = fs::remove_file(temp);
+    result
+}
+
+const RECONNECT: &str = "/usr/lib/halljoy/halljoy-access";
+
+fn configure(action: Action, rules: BTreeSet<Rule>, portable: bool) -> io::Result<bool> {
     let root = Path::new(RULES);
     trusted_directory(root)?;
     // Serialize HallJoy transactions without leaving a lock file behind.
@@ -142,7 +177,16 @@ fn configure(action: Action, rules: BTreeSet<Rule>) -> io::Result<bool> {
         }
         for &rule in &rules { paths.push(targets(rule)?); }
     }
-    update(root, &rules, action, || run(UDEVADM, &["control", "--reload-rules"], &[]))?;
+    let saved = (portable && action == Action::Allow && rules.contains(&Rule::K4Onboard))
+        .then(install_for_reconnect).transpose()?;
+    if let Err(e) = update(root, &rules, action, || run(UDEVADM, &["control", "--reload-rules"], &[])) {
+        if let Some(saved) = saved && fs::symlink_metadata(RECONNECT)
+            .is_ok_and(|m| (m.dev(), m.ino()) == (saved.dev(), saved.ino()))
+        {
+            let _ = fs::remove_file(RECONNECT);
+        }
+        return Err(e);
+    }
     // A disconnected device may need reconnection. Its persistent rule is
     // valid even when the kernel node disappears before this narrow refresh.
     Ok(paths.is_empty() || run(UDEVADM, &["trigger", "--action=change", "--settle"], &paths).is_ok())
@@ -175,11 +219,13 @@ fn main() -> ExitCode {
             Err(e) => { eprintln!("HallJoy K4 XInput: {e}"); ExitCode::FAILURE }
         };
     }
+    let portable = action == "--halljoy-access";
+    let action = if portable { input.next().unwrap_or_default() } else { action };
     let Ok((action, rules)) = args(std::iter::once(action).chain(input).map(|s| s.into_string().unwrap_or_default()))
         else { return ExitCode::from(2); };
     // SAFETY: geteuid has no arguments or preconditions.
     if unsafe { libc::geteuid() } != 0 { return ExitCode::from(3); }
-    match configure(action, rules) {
+    match configure(action, rules, portable) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(4),
         Err(e) => { eprintln!("HallJoy device access: {e}"); ExitCode::FAILURE }

@@ -4,7 +4,39 @@ The Linux desktop build uses the same native keyboard protocols and gamepad
 mapping as HallJoy's shared Rust engine. See [keyboard route coverage](LINUX_KEYBOARD_ROUTES.md)
 and [desktop parity](RUST_MIGRATION_PLAN.md#окно-halljoy-в-linux) for current limits.
 
-## Run HallJoy
+## AppImage
+
+Download **HallJoy-x86_64.AppImage** for a typical Intel or AMD PC, or
+**HallJoy-aarch64.AppImage** for a 64-bit ARM desktop. Keep the file in
+its final location before enabling launch at login. In the file manager,
+open Properties → Permissions and allow running the file as a program
+if necessary. Double-click to start HallJoy. No terminal or package
+installation is needed on a supported desktop.
+
+Connect the keyboard by USB and close its configurator. If access is
+missing, HallJoy offers [Device access](#device-access). Review the
+device list, choose **Allow access** and confirm the system prompt. You
+can cancel and reopen **Global settings → Device access** later. The
+system may show `/proc/self/fd/0 --halljoy-access` in the prompt details.
+Only approve a prompt you initiated from a trusted copy of HallJoy.
+The main window keeps running as your usual user. Existing access
+needs no new approval.
+
+The AppImage extracts itself to temporary storage at launch. Neither
+Python nor FUSE is needed. The desktop must allow execution from this
+location. Automatic setup uses udev, systemd-logind, pkexec and a desktop
+authorization agent. If the installed helper is absent, HallJoy checks
+the embedded Rust helper against its build digest and seals a copy in
+memory before requesting authorization. This consistency check does
+not authenticate the AppImage itself. The helper validates device choices
+again before applying permissions.
+
+The optional K4 onboard rule also needs its helper at USB reconnect.
+Selecting it retains the non-setuid helper at `/usr/lib/halljoy/halljoy-access`.
+Before deleting the AppImage use **Remove HallJoy rules** for permissions
+you no longer want. Deleting the image leaves profiles and grants intact.
+
+## Run HallJoy from a package or portable archive
 
 Run `uname -m` to choose the package for your system.
 
@@ -64,6 +96,28 @@ put the executable in a directory on your desktop session's `PATH` and install
 `~/.local/share/icons/hicolor/256x256/apps/`. For a desktop session without that
 directory on its PATH, replace `Exec` in the installed entry with the absolute
 path to the executable.
+
+### Build an AppImage on Linux
+
+Install the native Rust build prerequisites and squashfs-tools with zstd.
+Python 3 is a build tool only. Download the
+[uruntime v0.8.5 release](https://github.com/VHSgunzo/uruntime/releases/tag/v0.8.5)
+asset `uruntime-appimage-squashfs-lite-{arch}` as `runtime-{arch}` and
+the matching upstream LICENSE into a separate directory. Use x86_64 or
+aarch64 for the architecture. The packager verifies the launcher and
+license digests before setting [URUNTIME_EXTRACT=1](https://github.com/VHSgunzo/uruntime/blob/v0.8.5/docs/CONFIGURATION.md).
+No external runtime is downloaded at application startup.
+
+```sh
+python3 tools/package_appimage.py --arch x86_64 --runtime-dir /path/to/verified-runtime
+```
+
+For a native ARM64 builder select `--arch aarch64`. The script first builds
+the narrow device helper, then embeds it and its SHA-256 into the AppImage
+desktop build. The installed and portable package formats keep their
+existing setup paths. The executable and notices live inside the image.
+Test launch as an unprivileged user without FUSE or Python, cancellation and retry,
+then test an actual keyboard and a gamepad before release.
 
 ## Language and profiles
 
@@ -312,7 +366,7 @@ HallJoy rules**, select the rules and choose **Remove selected rules**.
 Restart Linux to clear existing access. Files edited outside HallJoy are
 left alone.
 
-This flow needs the installed helper, [polkit](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html)
+For DEB and RPM, this flow needs the installed helper, [polkit](https://polkit.pages.freedesktop.org/polkit/pkexec.1.html)
 with a desktop authentication agent, systemd-logind and udev. The portable
 archive does not elevate an executable from a user-writable directory.
 Where automatic setup is unavailable, choose **Copy rules** for an
@@ -495,12 +549,11 @@ to hear changes in key depth after the attack.
 
 In **Keyboard** or **MIDI**, enable **Block Bound Keys** separately for
 gamepad and MIDI bindings. Each section can leave Alt and Tab unblocked.
-Blocking is off by default. It runs outside the HallJoy window, while the
-corresponding output is active. With blocking enabled, HallJoy can prepare
-a virtual device in the foreground. The physical device stays available to
-other apps. Returning to HallJoy releases forwarded presses and exclusive
-access. Switching back to a game reuses the prepared device once all keys
-are up. Pausing or exiting releases the devices.
+Blocking is off by default. While the corresponding output is active,
+blocking also applies in the main HallJoy window. Blocked presses still
+show analog travel, with no green digital dot. Editing a field, capturing a
+shortcut or opening a dialog restores ordinary keyboard input. Release
+held keys to allow the relay to rearm. Pausing or exiting releases the devices.
 
 The desktop needs access to the matching physical evdev node and uinput.
 HallJoy grabs only keyboard interfaces belonging to an active USB input,
@@ -529,8 +582,10 @@ in the background. If the Mouse tab reports a permission problem, open
 [Device access](#device-access) and check only the relevant device. **Block Bound Mouse
 Buttons** optionally filters assigned buttons and wheel directions on
 physical relative mice. **Keep left mouse button unblocked** is on by default.
-Motion and unassigned actions continue through a virtual pointer. The same
-focus, pause and uinput requirements apply as for keyboard blocking.
+Motion and unassigned actions continue through a virtual pointer. Mouse
+buttons remain available while HallJoy has focus, including on combined
+keyboard and pointer devices. The keyboard relay's pause and uinput
+requirements also apply to pointer blocking.
 
 ## Editing numeric settings
 

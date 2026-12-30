@@ -1,5 +1,38 @@
 # HallJoy Custom UI Architecture
 
+## Compact caption clipping, 2026-12-30
+
+The 16-point Discord title row exposed a clipped lowercase y at 100% DPI.
+In [desktop lettering](../../src/HallJoyApp/src/desktop_lettering.rs), the
+row still determines width, alignment and line pitch. Extend the local
+vertical clip only to the actual galley mesh bounds after device-pixel
+rounding. The painter still intersects with its parent clip, so scroll
+viewports, tab transitions and reveals retain their boundaries. Fitted
+masks, paragraphs, keycaps and the community card geometry are unchanged.
+The headless regression covers left and centered captions, Cyrillic and
+Latin descenders, horizontal bounds and a clipped parent at five scales.
+
+## Keyboard layout and group indicators, 2026-12-30
+
+The shared settings geometry uses the visible layout heading and measured
+status lines. The heading is painted 24 logical points above its reference
+rectangle. The following combo captions start 26 points above their faces.
+The spacing test covers one, two and four lines at five DPI settings.
+
+[Layout previews](../../src/HallJoyApp/src/desktop_layout_preview.rs) paint
+into a pointer-transparent tooltip layer from the existing key rectangles
+and ISO notches. Leave space beside or above/below the list. Only show text
+that fits. The picker supplies the concrete layout under the pointer.
+Brand and model queries stay outside the scrolling rows and use the same
+normalization. Overlay custom actions share editor delete confirmation and
+the curve preset pencil geometry. Catalog writes happen after popup drawing.
+See [layout selection](../current/LAYOUT_BRAND_MODEL.md).
+
+[Remap badges](../../src/HallJoyApp/src/desktop_badges.rs) collect visible
+link indicators first, then draw them with one hover identity per gamepad and
+action. This keeps the highlight independent of key order and follows moving
+badge bounds without changing their hit areas.
+
 ## Shared desktop as of 2026-12-20
 
 Windows, Linux and macOS compile the same Rust [entry](../../src/HallJoyApp/src/main.rs)
@@ -19,8 +52,21 @@ runs only during motion inside the page. A failed presentation cannot reset
 the host's previous display time. Resize discards cached page geometry. The
 keyboard preview, tab header and foreground popups remain sharp.
 
+The transition starts on primary press. While the pointer is held, the
+[tab strip](../../src/HallJoyApp/src/desktop.rs) interpolates between the
+measured centers of adjacent translated tabs in the current row. The initial
+flight follows this changing destination without restarting its clock.
+After arrival, the indicator and viewport follow the pointer directly.
+The shutter includes the additional page displacement caused by moving
+the cursor during a frame. Repeated passes at the same timestamp retain
+that displacement. A blurred frame requests a final sharp redraw.
+A stationary fractional view retains both clipped pages with a closed
+shutter and does not request animation frames. Release settles on the tab
+under the pointer. The ends clamp to the outer centers in each row.
+A press that began outside the tabs cannot start this gesture.
+
 The indicator and the page plan sample the same trajectory, including a
-second click during motion. If the view reverses near an end, only the
+second press during motion. If the view reverses near an end, only the
 duration of the inherited tangent is shortened. Its maximum contribution
 is 16/81 of speed times duration. This keeps the camera in the strip
 without changing the position or incoming speed. If the new target lies
@@ -216,6 +262,8 @@ text at different sizes of keycap, with exact clipping kept for tight bounds.
 The main keyboard preview renders two independent signals. Blue fill is analog
 travel. A green dot in the lower left of the inner key shows digital actuation.
 Use the assigned HID usage (1 through 255), including keys without bindings.
+Hide the green dot when the [active keyboard filter](../current/MAIN_WINDOW_KEYBOARD_POLICY.md)
+blocks that usage. The blue analog depth stays visible.
 Move the anchor inside the lower leg on notched Enter. Draw after the label
 and binding badges, before the override gear. Match the original diameter of
 7 pixels at 96 DPI, bounded to 5–12 physical pixels, with a 1.2 pixel rim.
@@ -272,13 +320,99 @@ and reset easing. It persists edits to the active Windows-compatible profile.
 A dragged curve point commits when released. The worker parks when mouse
 bindings, Mouse to bind and Mouse to stick are all inactive.
 
-The Linux Keyboard and Mouse tabs share one curve editor view. Both use the
+### Keyboard selection and Remap, 2026-12-30
+
+The [Keyboard panel](../../src/HallJoyApp/src/desktop_panels.rs) uses
+the 210 ms settings reveal for Override. The row slides and fades as its
+height changes. Clearing the selection immediately targets global settings.
+The old key label remains visible during collapse with input disabled.
+A new selection reverses the transition at its current height. Switching
+directly between keys keeps the row open.
+
+The [preview](../../src/HallJoyApp/src/desktop.rs) tracks each selected
+override gear by HID. A gear can coast for 320 ms while the next spins up.
+After the motion ends the final angle persists without requesting frames.
+Reselecting the key resumes rotation from that angle.
+
+[Badge motion](../../src/HallJoyApp/src/desktop_badges.rs) follows the
+visible bindings on each key and mouse slot. The identity combines the
+pad with the action or MIDI code. Each layout change starts at the last
+displayed size and location. The same interpolated rectangles drive drawing
+and picking. This includes lifting an icon, changing Ctrl, returning it,
+adding with Shift, replacing, swapping and removing. Both ends of a move
+use the same timing. The four-slot cap and binding order stay unchanged.
+
+A dragged icon starts at its tile size. The landing layer owns the moving
+icon and reserves its destination. Escape, capture loss and same-key drops
+can return the icon without writing the profile. A copy whose original is
+still visible shrinks away. Displaced badges shrink at their old positions.
+A quick second drop can carry earlier landings through an in-place save.
+Profile and layout resets discard the transient poses.
+
+The [Remap layout](../../src/HallJoyRust/src/remap_layout.rs) fits the grid
+inside the card margins in physical pixels. When 13 columns no longer fit,
+the right part of both rows moves below the first seven columns. This keeps
+the controls paired in four rows. Only narrower cards shrink the tiles.
+Painting, pointer lookup, subsequent cards and scroll extent use that layout.
+MIDI notes wrap at the same column count above their own action row.
+
+### Gamepad palette and response grid, 2026-12-30
+
+In Remap only the gamepad palette cells attract their icons toward the
+pointer. Offset is 16% of the pointer delta, capped at three UI points.
+The displayed side approaches the midpoint between the physical cell
+size and the free drag size. The cell hit box stays fixed. Hover reuses
+the same cached texture and a fractional destination rectangle.
+
+On cancellation the palette uses the last rendered source cell. If the
+cell was empty the dragged icon returns to its current location, including
+after a resize. If another copy was visible the dragged icon shrinks at
+release and the source finishes growing. Neither path edits the profile.
+
+The [response graph](../../src/HallJoyApp/src/desktop_plot.rs) uses six
+pixel-aligned quads for its quarter grid. Each guide is one physical pixel
+wide at every scale. The backdrop is shared by the moving and stationary
+pages. The threshold and control guides retain their own dash patterns.
+
+### Tab drag and badge motion verification, 2026-12-30
+
+The full Windows build passed native checks, 509 core tests, one integration
+test and 309 application tests. Eleven tests were ignored. The gesture tests
+cover press timing, a stationary half-page view, wrapped tab rows, return to
+the same key, Escape during motion, reordered bindings and a second pickup.
+The installed 1.7.2.0 image passed 57 image checks, 59 tester cases and
+19 recovery scenarios with repeated startup. SHA-256
+`8b2c8f9196063e7b68d5d98b0fcf81b990c138d9427f6456d2f51a368c2e6352`.
+The original files and executable are in `.local/backups/20261230-tab-drag-badges/`.
+The new module is `desktop_badges.rs`. Visual review remains with the owner.
+
+### Slider handles, 2026-12-30
+
+The [desktop field renderer](../../src/HallJoyApp/src/desktop_fields.rs)
+draws every slider handle with a permanent center dot in its action color.
+Hover or drag expands the dot and fades in a matching halo over 120 ms.
+Each handle has its own animation state. Disabled sliders keep the dot
+without a halo. DKS, Last Key Priority, mouse and wheel settings, Input
+Overlay, the MIDI filter and the two MIDI travel markers share this renderer.
+DKS keeps its red release marker, and MIDI keeps violet for note start.
+
+For single sliders the [paint plan](../../src/HallJoyRust/src/page_controls.rs)
+returns the rail and handle coordinates separately, including the original
+half-pixel raster offset. The cached rail is independent of hover progress.
+The hit areas, value conversion and commit rules are unchanged.
+
+### Curve editor
+
+The shared Keyboard and Mouse tabs use one curve editor view. Both use the
 common Rust graph and handle geometry. Keyboard adds live filtered travel,
-the button threshold and a right-click history menu. Its profile document
+a [two-handle button range](../current/GAMEPAD_BUTTON_THRESHOLD_2026-11-16.md)
+and a right-click history menu. A single key override controls the curve
+and range. Without it both editors target global settings. The blue and red
+markers use the same easing and duration as the curve when changing keys. Its profile document
 reads and writes the same global, per-key and per-action INI fields used by the
 mapping runtime. Separate mode uses the shared action selector rules and
 gamepad glyphs. Each action curve is keyed by HID, pad and action. The graph
-caches the sampled paths of sibling bindings. The digital threshold appears
+caches the sampled paths of sibling bindings. The digital range appears
 when the active target uses buttons or the shared curve. Each editable
 target has its own bounded shared Rust history. A draft belongs to its
 original target, is discarded on focus or tab loss, and is written once on
@@ -1205,6 +1339,14 @@ The idle editor uses the same caption mask even on hover. Focused text input,
 selection, clipboard and IME remain host controls. Layout browsing groups variants
 by brand and model without changing the saved layout identifier. Profile card
 selection is separate from activating a profile.
+
+On desktop, a profile card uses the first assigned game in rule order.
+The 28-point icon sits between the active dot and both text lines. Empty
+profiles keep their original text bounds. Cards and rule rows resolve the
+same saved path, recent executable or filename. Windows, Linux and macOS
+share a bounded background loader across selections. A 140 ms fade replaces
+the initial letter when pixels arrive. The letter remains visible when
+no icon is available. The icon has no independent input target.
 
 Both desktop hosts use editor_canvas.rs for fitting, zoom about the cursor
 and pixel grid generation. Four golden cases cover the previous Windows raster

@@ -25,6 +25,20 @@ Build tooling uses a capability window property and registered explicit-exit
 message, with WM_CLOSE retained for older builds. This avoids treating an enabled
 close-to-tray preference as failed shutdown. Automatic restoration remains enabled.
 
+## Window icons, 2026-12-30
+
+The Windows main window and layout editor now choose separate small and
+large frames from the same embedded HallJoy.ico group as the tray. The
+previous window path gave both sizes the 256 px PNG. WindowIcons loads
+the system caption and taskbar sizes at the window DPI, with scale-down
+between available frames and the original PNG as fallback. Each client
+retains its own handles and replaces them on a DPI change. The tray
+keeps its independent pause badge.
+
+Automated resource checks cover the resulting bitmap dimensions and
+partial alpha at 100, 125, 150, 175, 200, 250 and 300 percent. The tray
+regression also compares native sizes and tests badge regeneration.
+
 ## Validation and delivery
 
 - Production-linked profile tests PASS: preference roundtrip, profile isolation,

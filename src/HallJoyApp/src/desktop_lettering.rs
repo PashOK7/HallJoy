@@ -29,7 +29,15 @@ pub(super) fn paint(p: &Painter, rect: egui::Rect, text: &str, color: Color32, c
     let glyphs = line(p, text, rect.width());
     let x = if centered { rect.center().x - glyphs.size().x * 0.5 } else { rect.left() };
     let origin = Pos2::new(x, rect.center().y - glyphs.size().y * 0.5);
-    p.with_clip_rect(rect).galley(origin, glyphs, color);
+    // A compact row sets the baseline and width. Its nominal height can
+    // cut off descenders after egui snaps the text origin to device pixels.
+    // Keep the parent clip (scrolling, transitions) and horizontal elision.
+    use egui::emath::GuiRounding;
+    let y = origin.y.round_to_pixels(p.ctx().pixels_per_point());
+    let mut clip = rect;
+    clip.min.y = clip.min.y.min(y + glyphs.mesh_bounds.top());
+    clip.max.y = clip.max.y.max(y + glyphs.mesh_bounds.bottom());
+    p.with_clip_rect(clip).galley(origin, glyphs, color);
 }
 
 pub(super) struct Paragraph(Arc<Galley>);
@@ -53,6 +61,41 @@ impl Paragraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_captions_keep_descenders_and_obey_the_parent_clip() {
+        use egui::{Rect, emath::GuiRounding};
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts::proportional_fonts(super::super::fonts::discover()));
+        for pixels in [1., 1.25, 1.5, 1.75, 2.] {
+            let mut input = egui::RawInput::default();
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap()
+                .native_pixels_per_point = Some(pixels);
+            let area = Rect::from_min_size(Pos2::new(10., 26.), Vec2::new(225., 16.));
+            let parent = Rect::from_min_max(Pos2::ZERO, Pos2::new(300., 40.));
+            let out = ctx.run(input, |ctx| {
+                let p = ctx.layer_painter(egui::LayerId::background());
+                paint(&p, area, "HallJoy в Discord", Color32::WHITE, false);
+                paint(&p, area, "gjpqy Ёруф", Color32::WHITE, true);
+                paint(&p.with_clip_rect(parent), area, "HallJoy", Color32::WHITE, false);
+            });
+            let mut count = 0;
+            for shape in out.shapes {
+                let egui::Shape::Text(text) = shape.shape else { continue };
+                let clip = shape.clip_rect;
+                assert_eq!(clip.x_range(), area.x_range());
+                if count < 2 {
+                    let y = text.pos.y.round_to_pixels(pixels);
+                    assert!(clip.top() <= y + text.galley.mesh_bounds.top());
+                    assert!(clip.bottom() >= y + text.galley.mesh_bounds.bottom());
+                } else {
+                    assert_eq!(clip.bottom(), parent.bottom());
+                }
+                count += 1;
+            }
+            assert_eq!(count, 3);
+        }
+    }
+
     #[test]
     fn body_and_editor_use_the_same_font_and_keep_dpi_rounded_widths() {
         let ctx = egui::Context::default();

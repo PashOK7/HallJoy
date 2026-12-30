@@ -841,13 +841,17 @@ impl App {
                 0,
                 violet.gamma_multiply(0.41),
             );
-            for (v, color, y) in [(release, ACCENT, bar.bottom() + 4.), (attack, violet, bar.top() - 4.)] {
+            let hot = ui.data(|d| d.get_temp::<bool>(id)).or_else(|| {
+                hit.hover_pos().map(|at| start_handle(bar, at, attack, release, ui.ctx().pixels_per_point()))
+            });
+            for (start, v, color, y) in [(false, release, ACCENT, bar.bottom() + 4.),
+                                         (true, attack, violet, bar.top() - 4.)] {
                 let x = bar.left() + bar.width() * v as f32 / 1000.;
                 p.line_segment(
                     [pos(x, bar.top() - 6.), pos(x, bar.bottom() + 6.)],
                     Stroke::new(2., color),
                 );
-                p.circle_filled(pos(x, y), 5., color);
+                fields::slider_handle(ui, id.with(start), pos(x, y), 5., color, hot == Some(start));
             }
             ui.add_space(12.);
             // The two editable percentages share a translated line. Keep the
@@ -889,10 +893,8 @@ impl App {
                 (track.width() * scale).round() as i32,
                 (track.height() * scale).round() as i32,
             );
-            if let Some(at) = ui
-                .interact(track, id.with("noise"), Sense::click_and_drag())
-                .interact_pointer_pos()
-            {
+            let filter = ui.interact(track, id.with("noise"), Sense::click_and_drag());
+            if let Some(at) = filter.interact_pointer_pos() {
                 noise = halljoy_mapping::page_controls::halljoy_page_slider_value_v1(
                     &bounds,
                     0,
@@ -900,15 +902,7 @@ impl App {
                     ((at.x - track.left()) * scale).round() as i32,
                 ) as u32;
             }
-            fields::paint_track(
-                ui,
-                track,
-                id.with("track"),
-                bounds,
-                0,
-                filter_max,
-                noise as i32,
-            );
+            fields::paint_track(ui, &filter, bounds, 0, filter_max, noise as i32);
             let caption = Rect::from_min_size(track_area.min, Vec2::new(track_area.width(), 23.));
             let label = tr("Motion filter: {0}").replace("{0}", &format!("{:.1}%", noise as f32 / 10.));
             if let Some(n) = fields::caption_number(ui, &mut self.typing, caption, id.with("filter-number"),

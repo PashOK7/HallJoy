@@ -113,12 +113,15 @@ pub extern "C" fn halljoy_global_layout_v1(m: &GlobalMetrics, out: &mut Global) 
             .max(p(80))
             .max(m.community_height + p(24)),
     );
-    out.layout = row(out.community.bottom + p(24) + p(18) + p(6), 18);
+    // Both hosts draw the heading 24 points above the reference rectangle.
+    // Its bottom is 6 points above layout.top, not at layout.bottom.
+    out.layout = row(out.community.bottom + p(24) + p(24), 18);
     let check = |y, text| Rect::new(0, y, w, y + p(28).max(text + p(6)));
-    out.automatic = check(out.layout.bottom + p(10), m.auto_text);
+    out.automatic = check(out.layout.top + p(4), m.auto_text);
     let y = out.automatic.bottom + p(4);
-    out.status = Rect::new(0, y, w, y + p(54).max(m.status_height));
-    let y = out.status.bottom + p(24);
+    out.status = Rect::new(0, y, w, y + p(20).max(m.status_height));
+    // The brand and model captions begin 26 points above the combo faces.
+    let y = out.status.bottom + p(12) + p(26);
     let variants = m.variants != 0;
     let wrap = w < p(if variants { 416 } else { 300 });
     let brand = if wrap { w } else { p(160).min((w - p(10)) / 2) };
@@ -512,6 +515,23 @@ mod tests {
                 assert!(access.top > with.start.bottom);
                 assert!(access.bottom < if flags & TRAY != 0 { with.close.top } else { with.logging.top });
                 assert_eq!(with.height - original.height, scale(dpi, 28) + scale(dpi, 6));
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_layout_fits_the_measured_status_without_extra_blank_lines() {
+        for dpi in [96, 120, 144, 192, 240] {
+            let px = |n| scale(dpi, n);
+            for lines in [1, 2, 4] {
+                let mut g = Global::default();
+                let m = GlobalMetrics {
+                    width: px(302), dpi, status_height: px(20 * lines), ..Default::default()
+                };
+                halljoy_global_layout_v1(&m, &mut g);
+                assert_eq!(g.automatic.top - (g.layout.top - px(6)), px(4) + px(6));
+                assert_eq!(g.status.height(), m.status_height);
+                assert_eq!(g.brand.top - px(26) - g.status.bottom, px(12));
             }
         }
     }

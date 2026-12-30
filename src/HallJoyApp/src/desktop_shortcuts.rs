@@ -221,6 +221,17 @@ struct Hardware {
 }
 
 impl App {
+    fn keyboard_reserved(&self, ctx: &egui::Context) -> bool {
+        self.secondary_dialog() || self.edit.is_some()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some() || self.typing.iter().any(|id| m.has_focus(*id)))
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(in crate::desktop) fn keyboard_gameplay(&self, ctx: &egui::Context) -> bool {
+        self.automatic.shortcuts.capture.is_none() && !self.keyboard_reserved(ctx)
+    }
+
     // Reconcile after drawing: the very click that arms capture, opens a text
     // field or cancels an edit must invalidate any events for the previous plan.
     pub(in crate::desktop) fn sync_commands(&mut self, ctx: &egui::Context) {
@@ -229,9 +240,7 @@ impl App {
             && self.automatic.shortcuts.capture.is_none()
             && !self.automatic.shortcuts.hardware.enabled
         { return; }
-        let blocked = self.secondary_dialog() || self.edit.is_some()
-            || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some() || self.typing.iter().any(|id| m.has_focus(*id)));
+        let blocked = self.keyboard_reserved(ctx);
         let bindings = &self.automatic.rules.shortcuts;
         let runtime = &mut self.automatic.shortcuts;
         if blocked || !ctx.input(|i| i.focused) { runtime.capture = None; }

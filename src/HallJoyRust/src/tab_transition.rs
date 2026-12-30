@@ -114,6 +114,9 @@ impl Motion {
 pub struct Indicator {
     motion: Motion,
     started: f64,
+    // Time and extra displacement (pages) from changing the endpoint
+    // during this held frame. The flight already accounts for its own speed.
+    held: Option<(f64, f64)>,
 }
 
 impl Default for Indicator {
@@ -126,6 +129,7 @@ impl Default for Indicator {
                 duration: 0.0,
             },
             started: 0.0,
+            held: None,
         }
     }
 }
@@ -137,13 +141,45 @@ impl Indicator {
         self.motion.target = selected as f64;
     }
 
+    pub fn held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    pub fn animating(&self, now: f64) -> bool {
+        now - self.started < self.motion.duration
+    }
+
+    /// Fly to the press once, then follow the cursor exactly. Updating the
+    /// endpoint must not restart the clock on every pointer event.
+    pub fn hold(&mut self, now: f64, cursor: f32, count: usize) -> f32 {
+        let target = f64::from(cursor).clamp(0., count.saturating_sub(1) as f64);
+        let from = self.motion.sample_in_strip(now - self.started, count);
+        if !self.held() {
+            self.motion = Motion::from_sample(from, target);
+            if from == (target, 0.) {
+                self.motion.duration = 0.;
+            }
+            self.started = now;
+        }
+        self.motion.target = target;
+        let position = self.motion.sample_in_strip(now - self.started, count).0;
+        // A repeated UI pass at the same timestamp must use the same shutter.
+        let previous = self.held.filter(|&(at, _)| at == now).map_or(0., |(_, d)| d);
+        self.held = Some((now, previous + (position - from.0)));
+        position as f32
+    }
+
     pub fn frame(&self, now: f64, dt: f64, width: f32, gap: f32, count: usize) -> Option<Frame> {
         let elapsed = now - self.started;
-        (elapsed < self.motion.duration).then(|| {
+        (self.held() || elapsed < self.motion.duration).then(|| {
+            let (position, mut speed) = self.motion.sample_in_strip(elapsed, count);
+            if let Some((at, distance)) = self.held && at == now {
+                speed += distance / exposure_interval(dt);
+            }
             Frame::at(
                 &self.motion,
                 elapsed,
-                self.motion.sample_in_strip(elapsed, count),
+                (position, speed),
                 dt,
                 width,
                 width + gap.clamp(0.0, width * 0.125),
@@ -153,6 +189,7 @@ impl Indicator {
     }
 
     pub fn position(&mut self, now: f64, selected: usize, count: usize) -> Option<f32> {
+        self.held = None;
         let target = selected as f64;
         let elapsed = now - self.started;
         if self.motion.target != target {
@@ -163,6 +200,51 @@ impl Indicator {
         (elapsed < self.motion.duration)
             .then(|| self.motion.sample_in_strip(elapsed, count).0 as f32)
     }
+}
+
+#[test]
+fn cursor_motion_exposes_one_frame_and_stops_sharp_at_any_refresh_rate() {
+    for hz in [60., 144., 240.] {
+        let dt = 1. / hz;
+        let mut camera = Indicator::default();
+        camera.hold(0., 0., 7);
+        let sample = |camera: &mut Indicator, now: f64, cursor| {
+            assert_eq!(camera.hold(now, cursor, 7), cursor);
+            camera.frame(now, dt, 800., 24., 7).unwrap().blur_sigma()
+        };
+        let expected = 0.125 * 824. * 0.175;
+        for (frame, cursor) in [(1., 0.125), (2., 0.25), (3., 0.125)] {
+            let now = dt * frame;
+            assert!((sample(&mut camera, now, cursor) - expected).abs() < 0.001);
+            assert!((sample(&mut camera, now, cursor) - expected).abs() < 0.001);
+        }
+        assert_eq!(sample(&mut camera, dt * 4., 0.125), 0.);
+        assert_eq!(sample(&mut camera, dt * 5., 5.), MAX_BLUR_SIGMA);
+        assert!(camera.position(dt * 6., 5, 7).is_none());
+    }
+}
+
+#[test]
+fn held_camera_stays_fractional_and_snaps_from_the_presented_position() {
+    let mut camera = Indicator::default();
+    assert_eq!(camera.hold(1., 1., 7), 0.);
+    let mid = camera.hold(1.1, 1., 7);
+    assert!((mid - 0.5).abs() < 0.001);
+    for (time, cursor) in [(1.3, 1.25), (1.31, 2.5), (1.32, 1.5), (4., 1.5)] {
+        assert_eq!(camera.hold(time, cursor, 7), cursor);
+        assert!(!camera.animating(time));
+    }
+    let frame = camera.frame(4., 0.016, 800., 24., 7).unwrap();
+    assert_eq!(frame.visible_pages().collect::<Vec<_>>(), [(1, -412.), (2, 412.)]);
+    assert_eq!(frame.blur_sigma(), 0.);
+    assert_eq!(camera.position(4., 2, 7), Some(1.5));
+    assert!(!camera.held());
+    assert!((camera.position(4.1, 2, 7).unwrap() - 1.75).abs() < 0.001);
+    assert!(camera.frame(4.21, 0.016, 800., 24., 7).is_none());
+    assert_eq!(camera.hold(5., 2., 7), 2.);
+    assert_eq!(camera.hold(5.01, 2.125, 7), 2.125);
+    camera.reset(1);
+    assert!(!camera.held());
 }
 
 #[derive(Clone, Copy, Default)]
@@ -184,6 +266,10 @@ pub struct Frame {
     prefetch_step: i32,
     draw_count: u32,
     pages: [DrawPage; 2],
+}
+
+fn exposure_interval(seconds: f64) -> f64 {
+    seconds.clamp(1.0 / 240.0, 1.0 / 30.0)
 }
 
 impl Frame {
@@ -226,7 +312,7 @@ impl Frame {
         stride: f32,
         page_count: i32,
     ) -> Self {
-        let frame_seconds = frame_seconds.clamp(1.0 / 240.0, 1.0 / 30.0);
+        let frame_seconds = exposure_interval(frame_seconds);
         let exposure = speed.abs() * f64::from(stride) * frame_seconds * SHUTTER;
         let floor = position.floor() as i32;
         let ceil = position.ceil() as i32;

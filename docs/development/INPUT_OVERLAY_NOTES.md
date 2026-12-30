@@ -1,5 +1,25 @@
 # Input Overlay Notes
 
+## Layout selection, 2026-12-30
+
+The [layout selector](../current/LAYOUT_BRAND_MODEL.md) writes the existing
+InputOverlay LayoutPresetName. Only a committed change updates a running
+scene. The empty value follows the main window including assigned keys.
+Each compact choice uses normal editor geometry, profile curves and the
+existing stream format. No restart or change to the main keyboard is needed.
+
+| Choice | Keys |
+| --- | --- |
+| WASD only | W above A, S, D |
+| Arrow keys only | Up above Left, Down, Right |
+| WASD + Space | Movement and a wide jump key |
+| WASD + Shift + Ctrl + Space | Movement, left Shift, left Ctrl and Space |
+| QWER + DF | Q, W, E, R above D and F |
+| DFJK | Four adjacent rhythm lanes |
+
+A preset removed in the editor is omitted from the selector for that session.
+The model browser keeps custom layouts available and omits compact choices.
+
 ## Shared low-latency path, 2026-12-27
 
 The current path supersedes the older delivery descriptions below. The same

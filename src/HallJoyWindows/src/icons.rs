@@ -78,8 +78,8 @@ pub(crate) struct TrayIcons {
     size: i32,
 }
 
-impl TrayIcons {
-    pub(crate) fn load(size: i32) -> Option<Self> {
+impl Icon {
+    fn load(size: i32) -> Option<Self> {
         use windows_sys::Win32::{System::LibraryLoader::GetModuleHandleW, UI::Controls::LoadIconWithScaleDown};
         if !(1..=256).contains(&size) { return None; }
         let module = unsafe { GetModuleHandleW(ptr::null()) };
@@ -90,8 +90,43 @@ impl TrayIcons {
         if unsafe { LoadIconWithScaleDown(module, group, size, size, &mut handle) } < 0 {
             handle = unsafe { LoadImageW(module, group, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) };
         }
-        if handle.is_null() { return None; }
-        Some(Self { normal: Icon(handle), badge: None, size })
+        (!handle.is_null()).then_some(Self(handle))
+    }
+}
+
+// WM_SETICON borrows both handles. Each window retains its own pair until
+// replacement or destruction. Never destroy the previous handles owned by winit.
+#[derive(Default)]
+pub(crate) struct WindowIcons {
+    small: Option<Icon>,
+    large: Option<Icon>,
+}
+
+fn window_sizes(scale: f64) -> [i32; 2] {
+    use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+    let dpi = (scale * 96.).round().clamp(48., 768.) as u32;
+    [SM_CXSMICON, SM_CXICON].map(|metric| unsafe { GetSystemMetricsForDpi(metric, dpi) })
+}
+
+impl WindowIcons {
+    pub(crate) fn apply(&mut self, hwnd: windows_sys::Win32::Foundation::HWND, scale: f64) {
+        if hwnd.is_null() { return; }
+        let [small, large] = window_sizes(scale);
+        for (slot, kind, size) in [
+            (&mut self.small, ICON_SMALL, small), (&mut self.large, ICON_BIG, large)
+        ] {
+            if let Some(icon) = Icon::load(size) {
+                // Both the window and its ICON resources belong to this UI thread.
+                unsafe { SendMessageW(hwnd, WM_SETICON, kind as usize, icon.0 as isize); }
+                *slot = Some(icon);
+            }
+        }
+    }
+}
+
+impl TrayIcons {
+    pub(crate) fn load(size: i32) -> Option<Self> {
+        Some(Self { normal: Icon::load(size)?, badge: None, size })
     }
 
     pub(crate) fn resize(&mut self, size: i32) -> bool {
@@ -159,6 +194,26 @@ pub(crate) fn extract(path: &str) -> Option<egui::ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn caption_and_taskbar_load_distinct_dpi_sized_antialiased_frames() {
+        for scale in [1., 1.25, 1.5, 1.75, 2., 2.5, 3.] {
+            let [small, large] = window_sizes(scale);
+            assert!(small > 0 && large > small);
+            for size in [small, large] {
+                let icon = Icon::load(size).unwrap();
+                let mut info = ICONINFO::default();
+                assert_ne!(unsafe { GetIconInfo(icon.0, &mut info) }, 0);
+                let (_mask, color) = (Bitmap(info.hbmMask), Bitmap(info.hbmColor));
+                let mut bm = BITMAP::default();
+                assert_ne!(unsafe { GetObjectW(color.0, size_of::<BITMAP>() as i32, (&mut bm as *mut BITMAP).cast()) }, 0);
+                assert_eq!((bm.bmWidth, bm.bmHeight), (size, size));
+                let mut pixels = Pixels::new(size as usize).unwrap();
+                assert!(pixels.draw(icon.0, 0));
+                assert!(pixels.pixels().iter().any(|px| (1..255).contains(&(px >> 24))), "{size}");
+            }
+        }
+    }
+
     #[test]
     fn tray_uses_native_frames_and_rebuilds_the_pause_badge_at_new_dpi() {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;

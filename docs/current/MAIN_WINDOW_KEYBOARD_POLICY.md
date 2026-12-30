@@ -1,5 +1,24 @@
 # Main-window keyboard policy / compound rendering — 2026-09-09
 
+## Focused keyboard blocking, 2026-12-30
+
+In the shared desktop, **Block Bound Keys** also applies while the main
+HallJoy window has focus. The [binding policy](../../src/HallJoyApp/src/platform/filter_policy.rs)
+uses the connected gamepad slots, MIDI connection and per-output Alt/Tab
+exceptions. The native keyboard filter and preview use the same live mask.
+A blocked key retains analog depth. Its digital dot is hidden. Physical
+key ownership and release events remain available to the input readers.
+
+The [UI](../../src/HallJoyApp/src/desktop_shortcuts.rs) passes normal key
+input through during text or numeric editing, shortcut capture, popups,
+modal dialogs and layout editing. Mouse blocking retains its own focus
+exception. Windows keeps the route chosen on the initial key press through
+repeat and release. An unknown foreground window still passes input through.
+The Linux combined relay forwards mouse buttons while filtering assigned
+keyboard keys. The macOS keyboard tap uses the same editing exception.
+
+## Original main-window policy, 2026-09-09
+
 Owner report: Enter after selecting a layout reopened its combo. Keyboard testing
 must not operate the main UI. Owner explicitly preserved text/number input in
 fields opened with the mouse. Backup: `.local/backups/main-keyboard-input-20260909-193036/`.

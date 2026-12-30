@@ -1184,6 +1184,7 @@ dependencies = [
  "ksni",
  "libc",
  "raw-window-handle",
+ "sha2",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",

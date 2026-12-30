@@ -243,8 +243,11 @@ impl PointerSource for Evdev {
         self.combined = combined;
         self.motion = mixer.profile.mouse_stick().map(|_| state.mouse_generation.motion);
         self.need_buttons = state.mouse_settings.visible || mixer.profile.has_mouse_bindings();
-        self.focused = state.filter_focus || state.pending.is_some();
         self.policy = filter::Policy::active(mixer);
+        // Combined interfaces can filter keys while all pointer buttons
+        // remain available to operate HallJoy.
+        self.focused = self.policy.passthrough(state.filter_focus) || state.pending.is_some();
+        if state.filter_focus { self.policy.mouse = 0; }
     }
 
     fn read(&mut self, request: PollRequest, reports: &mut Vec<(u8, i32)>) -> Reading {

@@ -17,6 +17,24 @@ use std::{
     ptr::{self, NonNull},
 };
 
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
+
+// Session totals. No per-frame work on the successful delivery path.
+// A null creation result does not identify a particular missing permission.
+static API_MISSING: AtomicU32 = AtomicU32::new(0);
+static CREATE_FAILED: AtomicU32 = AtomicU32::new(0);
+static READY: AtomicU32 = AtomicU32::new(0);
+static REPORT_FAILED: AtomicU32 = AtomicU32::new(0);
+static LAST_REPORT_ERROR: AtomicI32 = AtomicI32::new(0);
+
+#[cfg(feature = "desktop")]
+pub(super) fn write_status(out: &mut Vec<u8>, time: u128) {
+    use std::io::Write;
+    writeln!(out, "uptime_ms={time} macos.virtual_hid scope=session api_missing={} create_failed={} initial_report_accepted={} report_failed={} last_report_error={:#010x}",
+        API_MISSING.load(Relaxed), CREATE_FAILED.load(Relaxed), READY.load(Relaxed),
+        REPORT_FAILED.load(Relaxed), LAST_REPORT_ERROR.load(Relaxed)).unwrap();
+}
+
 type Create = unsafe extern "C" fn(*const c_void, *const c_void) -> *mut c_void;
 type Submit = unsafe extern "C" fn(*mut c_void, *const u8, isize) -> i32;
 
@@ -40,6 +58,7 @@ impl Pad {
             let create = libc::dlsym(libc::RTLD_DEFAULT, c"IOHIDUserDeviceCreate".as_ptr());
             let submit = libc::dlsym(libc::RTLD_DEFAULT, c"IOHIDUserDeviceHandleReport".as_ptr());
             if create.is_null() || submit.is_null() {
+                API_MISSING.fetch_add(1, Relaxed);
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
                     "macOS virtual HID API unavailable",
@@ -90,10 +109,14 @@ impl Pad {
         ]);
         // SAFETY: the dictionary and every retained value live through creation.
         let device = NonNull::new(unsafe { create(ptr::null(), props.as_CFTypeRef()) })
-            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied,
-                "macOS did not create the virtual gamepad. Check app signing and virtual HID permission."))?;
+            .ok_or_else(|| {
+                CREATE_FAILED.fetch_add(1, Relaxed);
+                io::Error::new(io::ErrorKind::PermissionDenied,
+                    "macOS did not create the virtual gamepad. Check app signing and virtual HID permission.")
+            })?;
         let mut pad = Self { device, submit };
         pad.deliver(&Frame::default())?;
+        READY.fetch_add(1, Relaxed);
         Ok(pad)
     }
 
@@ -103,6 +126,8 @@ impl Pad {
         let status =
             unsafe { (self.submit)(self.device.as_ptr(), bytes.as_ptr(), bytes.len() as isize) };
         if status != 0 {
+            LAST_REPORT_ERROR.store(status, Relaxed);
+            REPORT_FAILED.fetch_add(1, Relaxed);
             return Err(io::Error::other(format!(
                 "IOHIDUserDeviceHandleReport failed ({status:#x})"
             )));

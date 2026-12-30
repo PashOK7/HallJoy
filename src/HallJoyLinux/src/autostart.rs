@@ -5,6 +5,26 @@ use crate::store;
 const OWNER: &str = "X-HallJoy-Autostart=true";
 const FILE: &str = "halljoy-start.desktop";
 
+#[cfg(feature = "appimage")]
+fn launcher() -> io::Result<std::path::PathBuf> {
+    use std::{io::Read, os::unix::fs::PermissionsExt, path::PathBuf};
+    let missing = || store::invalid("Cannot locate the original HallJoy AppImage.");
+    let path = PathBuf::from(env::var_os("APPIMAGE").ok_or_else(missing)?);
+    let dir = PathBuf::from(env::var_os("APPDIR").ok_or_else(missing)?);
+    if !path.is_absolute() || !dir.is_absolute() || env::current_exe()? != dir.join("AppRun").canonicalize()? {
+        return Err(missing());
+    }
+    let metadata = path.metadata()?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 { return Err(missing()); }
+    let mut magic = [0; 11];
+    fs::File::open(&path)?.read_exact(&mut magic)?;
+    if &magic[..4] != b"\x7fELF" || &magic[8..] != b"AI\x02" { return Err(missing()); }
+    Ok(path)
+}
+
+#[cfg(not(feature = "appimage"))]
+fn launcher() -> io::Result<std::path::PathBuf> { env::current_exe() }
+
 fn entry(executable: &Path) -> io::Result<String> {
     let path = executable
         .to_str()
@@ -49,7 +69,7 @@ pub fn set(config: &Path, enabled: bool) -> io::Result<()> {
     let path = file(config);
     let managed = managed(&path)?;
     if enabled {
-        let contents = entry(&env::current_exe()?)?;
+        let contents = entry(&launcher()?)?;
         // Existing entries without our marker are left in the user's control.
         store::write(&path, contents.as_bytes(), managed)
     } else if managed {

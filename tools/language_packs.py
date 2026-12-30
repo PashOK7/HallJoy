@@ -104,10 +104,19 @@ def read_pack(path: Path) -> list[list[str]]:
     return [list(pair) for pair in pairs]
 
 
+def language_codes(language: str) -> list[str]:
+    listed = re.search(r"pub const LANGUAGES:.*?;\s*(\d+)\]\s*=\s*\[(.*?)\];", language, re.S)
+    if not listed:
+        raise ValueError("Missing Rust language table")
+    codes = [cells[0] for cells in rows(listed[2], "(") if cells]
+    if not codes or len(codes) != int(listed[1]) or len(set(codes)) != len(codes):
+        raise ValueError("Incomplete or duplicate language codes")
+    return codes
+
+
 def load(root: Path):
     language = (root / "src/HallJoyRust/src/language.rs").read_text(encoding="utf-8")
-    listed = re.search(r"pub const LANGUAGES.*?\];", language, re.S)[0]
-    codes = [cells[0] for cells in rows(listed, "(")]
+    codes = language_codes(language)
     number = lambda name: int(re.search(rf"const {name}: usize = (\d+);", language)[1])
     native = rows((root / "src/HallJoyProject/HallJoy/ui_translations.inc").read_text(encoding="utf-8-sig"), "{L\"")
     shared = rows((root / "src/HallJoyRust/catalog/ui_catalog.rs").read_text(encoding="utf-8"), "[\"")

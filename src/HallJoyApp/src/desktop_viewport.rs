@@ -155,7 +155,11 @@ impl App {
             });
         }
         super::blur::paint(ui, bounds, frame.blur_sigma());
-        ui.ctx().request_repaint();
+        // The last pointer move needs one more sharp frame even if the
+        // cursor stops between tabs and the initial flight has finished.
+        if self.tab_indicator.animating(now) || frame.blur_sigma() >= 0.5 {
+            ui.ctx().request_repaint();
+        }
     }
 
     // PageScroll reads raw input independently of egui's ScrollArea. Only

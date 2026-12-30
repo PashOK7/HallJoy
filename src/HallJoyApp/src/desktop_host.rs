@@ -85,18 +85,14 @@ use crate::os::icons;
 #[cfg(target_os = "linux")]
 #[path = "../../HallJoyLinux/src/desktop_icons.rs"]
 mod icons;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(target_os = "macos")]
+#[path = "../../HallJoyMac/src/desktop_icons.rs"]
+mod icons;
+#[cfg(not(target_os = "android"))]
 #[path = "desktop_app_icons.rs"]
 mod app_icons;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(not(target_os = "android"))]
 pub(super) use app_icons::AppIcons;
-#[cfg(target_os = "macos")]
-#[derive(Default)]
-pub(super) struct AppIcons;
-#[cfg(target_os = "macos")]
-impl AppIcons {
-    pub(super) fn lookup(&mut self, _: &egui::Context, _: &str) -> Option<egui::TextureId> { None }
-}
 
 pub(super) fn device_settings() -> Option<fn(&mut App)> {
     #[cfg(target_os = "linux")]

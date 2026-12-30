@@ -211,7 +211,7 @@ impl Monitor {
                 Ok(())
             })?;
         }
-        Ok((policy, roots, focused || pending_edit))
+        Ok((policy, roots, policy.passthrough(focused) || pending_edit))
     }
 
     pub(super) fn wait(&self, wake: &input_wake::Wake, fds: &mut Vec<libc::pollfd>, timeout: i32) {

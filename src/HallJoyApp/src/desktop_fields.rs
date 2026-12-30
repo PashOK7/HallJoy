@@ -289,17 +289,32 @@ pub(super) fn integer(
     }
 }
 
-pub(super) fn paint_track(ui: &Ui, rect: Rect, id: Id, bounds: ui_scene::Rect, lo: i32, hi: i32, ticks: i32) {
-    if !ui.is_rect_visible(rect) || bounds.width() < 1 {
-        return;
+/// All slider handles use the DKS release handle's timing and proportions.
+/// Only the lightweight circle shapes change while the pointer is stationary.
+pub(super) fn slider_handle(ui: &Ui, id: Id, at: Pos2, radius: f32, ink: Color32, hot: bool) {
+    let glow = if ui.is_enabled() {
+        ui.ctx().animate_bool_with_time(id.with("slider-glow"), hot, 0.12)
+    } else { 0. };
+    let p = ui.painter();
+    if glow > 0. {
+        p.circle_filled(at, radius + 3. * glow, ink.gamma_multiply(0.20 * glow));
     }
-    type Track = ([i32; 5], images::Image);
+    p.circle(at, radius, Color32::from_gray(235),
+        Stroke::new(1.5 / ui.ctx().pixels_per_point(), Color32::from_black_alpha(220)));
+    p.circle_filled(at, radius * (0.36 + 0.1 * glow), ink);
+}
+
+pub(super) fn paint_track(ui: &Ui, response: &egui::Response, bounds: ui_scene::Rect, lo: i32, hi: i32, ticks: i32) {
+    let rect = response.rect;
+    if !ui.is_rect_visible(rect) || bounds.width() < 1 { return; }
+    let id = response.id.with("rail");
+    type Track = ([i32; 5], images::Image, [f32; 3]);
     let key = [bounds.right, bounds.bottom, lo, hi, ticks];
     let cached = ui
         .data(|d| d.get_temp::<Track>(id))
         .filter(|entry| entry.0 == key);
-    let texture = if let Some((_, texture)) = cached {
-        texture
+    let (_, texture, [x, y, radius]) = if let Some(track) = cached {
+        track
     } else {
         let mut plan = PaintPlan::default();
         halljoy_page_slider_plan_v1(
@@ -311,7 +326,7 @@ pub(super) fn paint_track(ui: &Ui, rect: Rect, id: Id, bounds: ui_scene::Rect, l
             ticks,
             &mut plan,
         );
-        let Some(pixels) = plan.rasterize_slider(bounds) else {
+        let Some((pixels, knob)) = plan.slider_rail(bounds) else {
             return;
         };
         let image = egui::ColorImage::from_rgba_premultiplied(
@@ -319,10 +334,14 @@ pub(super) fn paint_track(ui: &Ui, rect: Rect, id: Id, bounds: ui_scene::Rect, l
             pixels.data(),
         );
         let handle = images::Image::load(ui.ctx(),"HallJoy slider",image,egui::TextureOptions::LINEAR);
-        ui.data_mut(|d| d.insert_temp(id, (key, handle.clone())));
-        handle
+        let track = (key, handle, knob);
+        ui.data_mut(|d| d.insert_temp(id, track.clone()));
+        track
     };
-    texture.view().paint(ui.painter(),rect,Color32::WHITE);
+    texture.view().paint(ui.painter(), rect, Color32::WHITE);
+    let scale = ui.ctx().pixels_per_point();
+    slider_handle(ui, response.id, rect.min + Vec2::new(x, y) / scale, radius / scale,
+        ACCENT, response.hovered() || response.is_pointer_button_down_on());
 }
 
 impl App {
@@ -453,7 +472,7 @@ impl App {
                 *value = T::from_f64(f64::from(shown) / scale);
             }
         }
-        paint_track(&child, rect, id.with("texture"), bounds, lo, hi, shown);
+        paint_track(&child, &response, bounds, lo, hi, shown);
         if let Some(next) = numeric_input(
             &mut child,
             &mut self.typing,
@@ -473,6 +492,43 @@ impl App {
 mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers, PointerButton, RawInput};
+
+    #[test]
+    fn slider_dot_stays_visible_and_only_the_active_handle_glows() {
+        let ctx = egui::Context::default();
+        let sample = |time: f64, hot: bool, enabled: bool| {
+            let out = ctx.run(RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if !enabled { ui.disable(); }
+                    for (i, ink) in [ACCENT, threshold::RED].into_iter().enumerate() {
+                        slider_handle(ui, Id::new(i), pos(30. + i as f32 * 40., 30.), 7., ink, i == 0 && hot);
+                    }
+                });
+            });
+            let mut dots = [0.; 2];
+            let mut halos = 0;
+            for shape in out.shapes {
+                if let egui::Shape::Circle(c) = shape.shape {
+                    if c.radius > 7. { halos += 1; }
+                    if c.radius < 7. {
+                        dots[usize::from(c.center.x > 50.)] = c.radius;
+                    }
+                }
+            }
+            (dots, halos)
+        };
+        let idle = sample(0., false, true);
+        assert!(idle.0[0] > 0. && idle.0[0] == idle.0[1] && idle.1 == 0);
+        let first = sample(0.01, true, true);
+        for i in 2..16 { sample(i as f64 * 0.01, true, true); }
+        let active = sample(0.16, true, true);
+        assert!(idle.0[0] < first.0[0] && first.0[0] < active.0[0]);
+        assert_eq!(active.0[1], idle.0[1]);
+        assert_eq!(active.1, 1);
+        assert_eq!(sample(0.17, true, false), idle);
+        for i in 18..34 { sample(i as f64 * 0.01, false, true); }
+        assert_eq!(sample(0.34, false, true), idle);
+    }
 
     fn frame(ctx: &egui::Context, value: &mut i32, events: Vec<Event>, enabled: bool) {
         let _ = ctx.run(

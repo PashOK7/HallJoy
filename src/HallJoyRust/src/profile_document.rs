@@ -182,6 +182,34 @@ impl ProfileDocument {
         }
         settings_doc.check_midi()?;
         settings_doc.upgrade_piano_controls();
+        // Old profiles could override only a threshold. Start the unified
+        // editor with the curve the player was actually using, even when
+        // there is a dormant key curve or a previously disabled action set.
+        let legacy: Vec<u16> = settings_doc.0.get("keydeadzone").into_iter()
+            .flat_map(|fields| fields.iter())
+            .filter(|(_, v)| v.parse::<u32>().is_ok_and(|v| v != 0))
+            .filter_map(|(name, _)| name.strip_suffix("_buttonuse")?.parse().ok())
+            .filter(|&key| key != 0 && usize::from(key) < KEY_COUNT && !settings_doc.keyboard_override(key))
+            .collect();
+        for key in legacy {
+            settings_doc.set_keyboard_curve(Some(key), settings_doc.keyboard_curve(None)?);
+            settings_doc.set("KeyDeadzone", &format!("{key}_Use"), 1);
+            settings_doc.set("KeyDeadzone", &format!("{key}_SeparateBindings"), 0);
+        }
+        // Old curve-only overrides initially used the global threshold.
+        // Snapshot that effective value so future global edits stay global.
+        let curves: Vec<u16> = settings_doc.0.get("keydeadzone").into_iter()
+            .flat_map(|fields| fields.iter())
+            .filter(|(_, v)| v.parse::<u32>().is_ok_and(|v| v != 0))
+            .filter_map(|(name, _)| name.strip_suffix("_use")?.parse().ok())
+            .filter(|&key| key != 0 && usize::from(key) < KEY_COUNT
+                && settings_doc.get("KeyDeadzone", &format!("{key}_ButtonRelease")).is_none())
+            .collect();
+        for key in curves {
+            let target = CurveTarget::Key(key);
+            crate::button_threshold_ui::Setting::read(&settings_doc, target)
+                .assign(&mut settings_doc, target);
+        }
         Ok(settings_doc)
     }
 
@@ -489,6 +517,26 @@ impl ProfileDocument {
             .is_some_and(|value| value != 0)
     }
 
+    pub fn rapid_trigger(&self, target: CurveTarget) -> bool {
+        let read = |field: &str| self.get("RapidTrigger", field).map(|s| s == "1");
+        match target {
+            CurveTarget::Global => read("Global").unwrap_or(false),
+            CurveTarget::Key(key) => read(&key.to_string())
+                .unwrap_or_else(|| self.rapid_trigger(CurveTarget::Global)),
+            CurveTarget::Binding(key, action) => read(&format!("{key}_{}_{}", action.pad, action.action))
+                .unwrap_or_else(|| self.rapid_trigger(CurveTarget::Key(key))),
+        }
+    }
+
+    pub fn set_rapid_trigger(&mut self, target: CurveTarget, enabled: bool) {
+        let name = match target {
+            CurveTarget::Global => "Global".to_owned(),
+            CurveTarget::Key(key) => key.to_string(),
+            CurveTarget::Binding(key, action) => format!("{key}_{}_{}", action.pad, action.action),
+        };
+        self.set("RapidTrigger", &name, u32::from(enabled));
+    }
+
     pub fn set_keyboard_override(&mut self, key: u16, enabled: bool) -> Result<()> {
         let field = format!("{key}_Use");
         if enabled
@@ -499,6 +547,15 @@ impl ProfileDocument {
         {
             self.set_keyboard_curve(Some(key), self.keyboard_curve(None)?);
         }
+        use crate::button_threshold_ui::Setting;
+        if enabled && self.get("RapidTrigger", &key.to_string()).is_none() {
+            self.set_rapid_trigger(CurveTarget::Key(key), self.rapid_trigger(CurveTarget::Global));
+        }
+        if enabled && self.get("KeyDeadzone", &format!("{key}_ButtonRelease")).is_none() {
+            let initial = Setting::read(self, CurveTarget::Key(key));
+            initial.assign(self, CurveTarget::Key(key));
+        }
+        self.set("KeyDeadzone", &format!("{key}_ButtonUse"), u32::from(enabled));
         self.set("KeyDeadzone", &field, u32::from(enabled));
         Ok(())
     }
@@ -512,25 +569,24 @@ impl ProfileDocument {
             return Ok(());
         }
 
-        // Move each pad and its action-specific curves together.
-        let mut curves = self.0.get("bindingcurves").cloned().unwrap_or_default();
-        let original = std::mem::take(&mut curves);
-        for (name, value) in original {
-            let mut fields = name.split('_');
-            let key = fields.next().unwrap_or_default();
-            let index = fields.next().and_then(|part| part.parse::<usize>().ok());
-            let action = fields.next();
-            let name = match (index, action, fields.next()) {
-                (Some(index), Some(_), None) if index == pad => continue,
-                (Some(index), Some(action), None) if index > pad && index < count => {
-                    format!("{key}_{}_{action}", index - 1)
-                }
-                _ => name,
-            };
-            curves.insert(name, value);
-        }
-        if self.0.contains_key("bindingcurves") {
-            self.0.insert("bindingcurves".into(), curves);
+        // Move per-action settings with their gamepad.
+        for section in ["bindingcurves", "buttonranges", "rapidtrigger"] {
+            let Some(curves) = self.0.get_mut(section) else { continue; };
+            let original = std::mem::take(curves);
+            for (name, value) in original {
+                let mut fields = name.split('_');
+                let key = fields.next().unwrap_or_default();
+                let index = fields.next().and_then(|part| part.parse::<usize>().ok());
+                let action = fields.next();
+                let name = match (index, action, fields.next()) {
+                    (Some(index), Some(_), None) if index == pad => continue,
+                    (Some(index), Some(action), None) if index > pad && index < count => {
+                        format!("{key}_{}_{action}", index - 1)
+                    }
+                    _ => name,
+                };
+                curves.insert(name, value);
+            }
         }
         for suffix in ["axes", "triggers", "buttons"] {
             for next in pad + 1..count {

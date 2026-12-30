@@ -18,6 +18,61 @@ those keys. Saving is allowed. Touching edges and the cutout of ISO Enter
 are clear space. Original AULA HERO 99 HE ANSI factory intersections are
 excluded from the warning.
 
+## Factory Enter geometry
+
+The keyboard preview, layout editor and Input Overlay use the same Rust
+catalog. A two-row Enter has a wide upper section that ends level with
+the key to its left. The stem ends level with the lower neighbour. Leave
+the gap between rows clear, including for clicks and key assignments.
+
+The catalog export checks these edges in preset coordinates before DPI
+scaling. This runs in the Rust inventory test and against the actual build
+via `tools/check_app_layouts.py`. It covers main Enter (HID 40), including
+ISO, JIS and ABNT2, independently of the numpad Enter (HID 88). A missing
+step, one-unit vertical drift or zero clearance fails the check. If a board
+really has different geometry, verify its region and revision against a
+product photo or manufacturer drawing and document a narrow exception
+with a regression test. Keep user-edited files outside this check.
+
+The main preview transforms the shoulder and stem as absolute edges
+with the same DPI and zoom rounding as neighbouring keys. Rendering and
+pointer hits share this region. A fractional-scale regression test checks
+the Skyfall 65 shoulder at 45 through 175 percent and five DPI values.
+
+### Review of the 1.7.2 catalog
+
+The reference imports describe vendor hit areas, sometimes as a single
+rectangle. Keep those data immutable. Apply reviewed adjustments in
+[factory_enter.rs](../src/HallJoyApp/src/factory_enter.rs) when copying the
+factory keys. The native [TK75 HE V2 UK preset](../src/HallJoyApp/catalog/gamakay_tk75_uk.rs)
+stores its own corrected step.
+
+| Finding | Variants |
+| --- | --- |
+| Rectangular two-row key | EPOMAKER HE68 Lite ISO and G84 HE JIS, GamaKay TK75 TMR ISO, HATOR Skyfall 65 and 80 MAG Ultima 8K Wireless ISO, Royal Kludge RK68 HE ISO |
+| Step at the next row | Akko 5075 V5 HE ISO, MCHOSE Ace 60 Pro Nordic ISO, GamaKay TK75 HE V2 UK ISO |
+| Step inside the gap | Redragon Otiim Magnetic K729RGB-M ABNT2, Corsair VANGUARD PRO 96 ISO and JIS, SteelSeries Apex Pro TKL Gen 3 JIS |
+| Bottom edge drift only | DrunkDeer A75 ISO and G75 JIS, SteelSeries Apex Pro TKL Gen 3 ISO |
+
+The [Skyfall 65 DE photo](https://cdn.shopify.com/s/files/1/0930/5253/5122/files/HATOR_Skyfall_65_MAG_ULTIMA_8K_wireless_DEU.jpg?v=1764240644)
+shows the offset missing from the vendor rectangles for Tab and Caps Lock.
+The [Skyfall 80 ISO photo](https://cdn.shopify.com/s/files/1/0930/5253/5122/files/HATOR_Skyfall_80_MAG_ULTIMA_8K_wireless_FRA_B.jpg?v=1796988105)
+and [G84 JIS photo](https://cdn.shopify.com/s/files/1/0280/3931/5529/files/EPOMAKERG84HEJIS_01.webp?v=1792746370)
+also show a stepped key. On these three layouts, HE68 Lite ISO, TK75 TMR
+ISO and 5075 V5 HE ISO the two row offsets are normalized to approximately
+a quarter of their local letter pitch. This is a drawing convention. It
+preserves letter widths, within-row spacing, key identities and order.
+Other corrections use the adjacent key edges from the regional vendor
+maps in the [layout reviews](exports/layout-pipeline/) and the
+[DrunkDeer extraction](current/DRUNKDEER_LAYOUTS.md). No hardware test is implied.
+
+Board 3703 now displays as `EPOMAKER G84 HE JIS`. The old doubled suffix
+remains accepted for device identification, saved profiles, overlay
+selection and previously edited files. Loading an existing file preserves
+its on-disk filename and edits.
+
+## Historical catalog
+
 > 2026-11-05: Keydous NJ98-CP V4S TMR ANSI (97), exact official geometry and automatic selection for wired board3793. Calculator/encoder actions excluded. [Evidence](current/KEYDOUS_NJ98_V4S_2026-11-05.md).
 
 Catalog for the current 1.6.0 development build, audited against the actual

@@ -269,6 +269,12 @@ impl std::fmt::Display for PadOpen {
 impl std::error::Error for PadOpen {}
 
 impl Snapshot {
+    pub(crate) fn digital_down(&self, hid: u16) -> bool {
+        let word = usize::from(hid / 64);
+        word < self.digital_preview.len()
+            && (self.digital_preview[word] & !self.blocked_preview[word]) & (1u64 << (hid % 64)) != 0
+    }
+
     pub(crate) fn mouse_access_hint(&self) -> Option<&'static str> {
         self.mouse_denied.then(host::mouse_access_hint)
     }
@@ -276,6 +282,7 @@ impl Snapshot {
 
 pub struct Snapshot {
     pub(crate) digital_preview: [u64; 4],
+    pub(crate) blocked_preview: [u64; 4],
     pub(crate) native_preview: bool,
     #[cfg(any(windows, target_os = "linux"))]
     pub setup_needed: bool,
@@ -899,6 +906,14 @@ impl Engine {
             let input_notice = mixer.input_hint(state.input_notice.as_ref());
             (Snapshot {
                 digital_preview: state.preview.as_ref().map_or([0; 4], |p| p.snapshot(visible)),
+                #[cfg(not(target_os = "android"))]
+                blocked_preview: if visible && state.depths.is_some() && state.pending.is_none()
+                    && !state.filter_error && !STOP.load(Relaxed)
+                {
+                    filter::Policy::active(mixer).preview_mask(state.filter_focus)
+                } else { [0; 4] },
+                #[cfg(target_os = "android")]
+                blocked_preview: [0; 4],
                 native_preview: state.preview.is_some(),
                 #[cfg(any(windows, target_os = "linux"))]
                 setup_needed: host::setup_needed(mixer.output_error.as_ref(), input_notice),

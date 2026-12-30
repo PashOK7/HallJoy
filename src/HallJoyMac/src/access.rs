@@ -14,6 +14,28 @@ pub(super) fn permissions() -> (bool, bool) {
     unsafe { (CGPreflightListenEventAccess(), CGPreflightPostEventAccess()) }
 }
 
+// Include only the numeric product version. Avoid host names, hardware
+// identifiers, the kernel build string and spawning a child process.
+pub(super) fn system_version() -> String {
+    let mut buffer = [0u8; 64];
+    let mut length = buffer.len();
+    // SAFETY: sysctlbyname is passed the writable buffer and its length.
+    // The null new-value pointer makes this a read-only query.
+    let result = unsafe {
+        libc::sysctlbyname(c"kern.osproductversion".as_ptr(), buffer.as_mut_ptr().cast(),
+            &mut length, std::ptr::null_mut(), 0)
+    };
+    if result == 0
+        && let Some(data) = buffer.get(..length)
+        && let Ok(text) = std::str::from_utf8(data.strip_suffix(&[0]).unwrap_or(data))
+        && (2..=3).contains(&text.split('.').count())
+        && text.split('.').all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return text.to_owned();
+    }
+    "unknown".to_owned()
+}
+
 pub fn diagnose() -> io::Result<()> {
     use std::io::Write;
     let mut out = io::stdout().lock();
@@ -23,6 +45,7 @@ pub fn diagnose() -> io::Result<()> {
         env!("HALLJOY_VERSION"),
         std::env::consts::ARCH
     )?;
+    writeln!(out, "macos_version={}", system_version())?;
     let (listen, post) = permissions();
     writeln!(
         out,

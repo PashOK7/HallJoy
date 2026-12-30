@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "meaning": "Red Sheet rows: HallJoy will not support these keyboards. Every red row is listed. A row is detected only from an exact USB identity (VID:PID plus the USB product string when the PID is shared or the product string is known); otherwise 'undetected' says why. The generated runtime catalog shows a red 'not supported' banner for detected rows when no analog source is connected.",
+  "meaning": "Red Sheet rows cover unsupported models and documented research blockers. Every red row is listed. A row is detected only from an exact USB identity (VID:PID plus the USB product string when the PID is shared or the product string is known); otherwise 'undetected' says why. The generated runtime catalog shows a red 'not supported' banner for detected rows when no analog source is connected.",
   "models": [
     {
       "brand": "AJAZZ",
@@ -91,11 +91,32 @@
       ]
     },
     {
+      "brand": "Dark Project",
+      "model": "Frame 83 Fable",
+      "status": "No usable analog found",
+      "evidence": "DARK_PROJECT_FRAME83_2026-12-22.md",
+      "undetected": "Grim and Fable share 0C45:80F4. The reviewed decision keeps both as catalog entries only, without a new device notice."
+    },
+    {
+      "brand": "Dark Project",
+      "model": "Frame 83 Grim",
+      "status": "No usable analog found",
+      "evidence": "DARK_PROJECT_FRAME83_2026-12-22.md",
+      "undetected": "Grim and Fable share 0C45:80F4. The reviewed decision keeps both as catalog entries only, without a new device notice."
+    },
+    {
       "brand": "Fantech",
       "model": "ATOM HE68 (MK811)",
       "status": "No usable analog found",
       "evidence": "FIRMWARE_TRIAGE_2026-09-30.md",
       "undetected": "USB identity not established: the updater image keeps the runtime VID/PID compressed, and the devices in log 48 (2E3C:C365, 30FA:1440) are unidentified."
+    },
+    {
+      "brand": "Fire Phoenix",
+      "model": "BK-X68",
+      "status": "No firmware",
+      "evidence": "FIRE_PHOENIX_BK_X68_2026-12-12.md",
+      "undetected": "The firmware image is unavailable for review. Keep the existing diagnostic reader and its dedicated warning. Excluding this device would prevent that diagnostic path."
     },
     {
       "brand": "IO",

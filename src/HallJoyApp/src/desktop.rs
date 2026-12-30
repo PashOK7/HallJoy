@@ -25,6 +25,8 @@ use locale::tr;
 mod links;
 #[path = "desktop_input.rs"]
 mod gestures;
+#[path = "desktop_badges.rs"]
+mod badge_motion;
 #[path = "desktop_factory.rs"]
 mod factory;
 #[cfg(not(target_os = "android"))]
@@ -149,7 +151,7 @@ fn mouse_range(id: i32) -> std::ops::RangeInclusive<u32> {
     let limits = settings_ui::halljoy_mouse_limits_v1(id);
     limits.min as u32..=limits.max as u32
 }
-fn mouse_section(ui: &mut egui::Ui, reveal: &mut settings_ui::PresentedReveal, enabled: bool) -> f32 {
+fn section_progress(ui: &mut egui::Ui, reveal: &mut settings_ui::PresentedReveal, enabled: bool) -> f32 {
     let open = reveal.sample((ui.input(|i| i.time) * 1000.) as u64, enabled);
     if open != if enabled { 1. } else { 0. } {
         ui.ctx().request_repaint();
@@ -159,7 +161,7 @@ fn mouse_section(ui: &mut egui::Ui, reveal: &mut settings_ui::PresentedReveal, e
 }
 fn show_section(
     ui: &mut egui::Ui,
-    index: usize,
+    name: &str,
     open: f32,
     enabled: bool,
     body: impl FnOnce(&mut egui::Ui),
@@ -168,8 +170,10 @@ fn show_section(
         return;
     }
     let page = SettingsPage::new(ui);
-    let id = ui.id().with(("mouse-section", index));
-    let full = ui.data(|d| d.get_temp::<i32>(id)).unwrap_or_default();
+    let id = ui.id().with(("settings-section", name));
+    let full = ui.data(|d| d.get_temp::<i32>(id)).unwrap_or_else(|| {
+        if name == "key-override" { (26. * page.pixels).ceil() as i32 } else { 0 }
+    });
     let part = settings_ui::halljoy_section_v1(page.dpi, full, open);
     let start = page.rect.min;
     let width = page.rect.width();
@@ -188,14 +192,17 @@ fn show_section(
         child.disable();
         child.set_opacity(ui.opacity());
     }
-    child.add_space(6.);
     body(&mut child);
     let actual = (child.min_rect().height() * page.pixels).ceil() as i32;
     if actual != full {
         ui.data_mut(|d| d.insert_temp(id, actual));
     }
     let h = settings_ui::halljoy_section_v1(page.dpi, actual, open).height;
+    // Include the gap below the row in the reveal, even on the first frame.
+    let gap = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = gap * open;
     ui.allocate_space(Vec2::new(width, h as f32 / page.pixels));
+    ui.spacing_mut().item_spacing.y = gap;
 }
 
 const fn color32([red, green, blue]: [u8; 3]) -> Color32 {
@@ -242,7 +249,11 @@ struct Drag {
     pose: DragPose,
     origin: Rect,
     scale: remap_scene::SourceScale,
+    source_drawn: bool,
 }
+
+// Retain earlier landings during rapid successive drops. A swap takes two slots.
+const LANDINGS: usize = 1 + 4;
 
 #[derive(Clone, Copy)]
 struct Landing {
@@ -260,17 +271,17 @@ enum RemovedGlyph {
 struct Removal {
     glyph: RemovedGlyph,
     center: Pos2,
+    size: f32,
+    padding: f32,
     started: u32,
 }
 
 impl Drag {
     fn new(pad: usize, action: usize, source: u16, area: Rect, pixels: f32) -> Self {
-        let pose = if source == 0 {
-            drag_pose(area.center(), 0.0, pixels)
-        } else {
-            drag_pose(area.min, area.width(), pixels)
-        };
-        Self { pad, action, source, pose, origin: area, scale: Default::default() }
+        // Lift the actual tile, including a scaled-down compact palette tile.
+        let mut pose = drag_pose(area.min, area.width(), pixels);
+        if source == 0 { pose.padding = 0.135; }
+        Self { pad, action, source, pose, origin: area, scale: Default::default(), source_drawn: false }
     }
 
     fn note(self) -> Option<u16> {
@@ -319,14 +330,48 @@ impl Drag {
     }
 }
 
+const FREE_DRAG_SIDE: f32 = 46.;
+
 // Use the Windows surface geometry in physical pixels, then keep motion in points.
 fn drag_pose(anchor: Pos2, slot_size: f32, pixels: f32) -> DragPose {
     let px = |v: f32| (v * pixels).round() as i32;
-    let size = px(46.0);
+    let size = px(FREE_DRAG_SIDE);
     let pose = remap_drop::halljoy_remap_drag_target(
         px(anchor.x), px(anchor.y), px(slot_size), size, size,
     );
     DragPose { x: pose.x / pixels, y: pose.y / pixels, size: pose.size / pixels, ..pose }
+}
+
+#[derive(Clone, Copy, Default)]
+struct PaletteHover {
+    offset: Vec2,
+    amount: f32,
+    missing: f32,
+}
+
+impl PaletteHover {
+    fn sample(&mut self, area: Rect, pointer: Option<Pos2>, pixels: f32, dt: f32) -> (Rect, bool) {
+        if pointer.is_none() && self.amount == 0. && self.missing == 0. && self.offset == Vec2::ZERO {
+            return (area, false);
+        }
+        let target = pointer.map_or(Vec2::ZERO, |p| {
+            let pull = (p - area.center()) * 0.16;
+            pull * (3. / pull.length().max(3.))
+        });
+        let active = f32::from(u8::from(pointer.is_some()));
+        let blend = -(-30. * dt.clamp(0., 0.05)).exp_m1();
+        self.offset += (target - self.offset) * blend;
+        self.amount += (active - self.amount) * blend;
+        self.missing *= 1. - blend;
+        if self.missing < 0.002 { self.missing = 0.; }
+        if (self.offset - target).length_sq() < 0.0004 { self.offset = target; }
+        if (self.amount - active).abs() < 0.002 { self.amount = active; }
+        let side = area.width();
+        let held = (FREE_DRAG_SIDE * pixels).round() / pixels;
+        let size = (side + (held - side) * (0.5 * self.amount)) * (1. - self.missing);
+        (Rect::from_center_size(area.center() + self.offset, Vec2::splat(size)),
+            self.offset != target || self.amount != active || self.missing > 0.)
+    }
 }
 
 #[derive(Default)]
@@ -400,14 +445,67 @@ impl PreviewCurve {
     }
 }
 
+// One spin per clicked HID. A key can coast to a stop while another
+// accelerates. The animation clock resets on completion, the pose does not.
+#[derive(Default)]
+struct PreviewSpin {
+    motion: remap_scene::GearSpin,
+    angle: f32,
+}
+
+impl PreviewSpin {
+    fn start(&mut self, hid: u16, now: u32) {
+        remap_scene::halljoy_remap_spin_v1(&mut self.motion, 1, hid, now);
+        self.motion.angle = self.angle;
+    }
+
+    fn advance(&mut self, selected: bool, now: u32) -> bool {
+        if self.motion.hid == 0 { return false; }
+        if !selected {
+            remap_scene::halljoy_remap_spin_v1(&mut self.motion, 2, 0, now);
+        }
+        remap_scene::halljoy_remap_spin_v1(&mut self.motion, 0, 0, now);
+        if self.motion.hid == 0 { return false; }
+        self.angle = self.motion.angle;
+        true
+    }
+}
+
+#[test]
+fn gear_selection_change_keeps_the_final_angle_until_reselected() {
+    let mut gears = PreviewCache::default();
+    let a = gears.spins.entry(4).or_default();
+    a.start(4, 1000);
+    assert!(a.advance(true, 1080));
+    let selected = a.angle;
+    assert!(a.advance(false, 1100));
+    gears.spins.entry(5).or_default().start(5, 1100);
+    for now in (1120..1420).step_by(20) {
+        for (&hid, spin) in &mut gears.spins {
+            assert!(spin.advance(hid == 5, now));
+        }
+    }
+    let a = gears.spins.get_mut(&4).unwrap();
+    let stopped = a.angle;
+    assert!(stopped > selected);
+    assert!(!a.advance(false, 1420));
+    assert!(!a.advance(false, 9000));
+    assert_eq!(a.angle, stopped);
+    a.start(4, 9001);
+    assert_eq!(a.motion.angle, stopped);
+    assert!(a.advance(true, 9041));
+    assert!(a.angle > stopped);
+    assert_eq!(gears.spins[&5].motion.hid, 5);
+}
+
 #[derive(Default)]
 struct PreviewCache {
     extent: Option<(usize, halljoy_mapping::ui_scene::Rect)>,
     regions: Option<(halljoy_mapping::ui_scene::Rect, u32, u32)>,
     curves: Vec<PreviewCurve>,
     gears: Vec<(bool, u32)>,
-    spin: remap_scene::GearSpin,
-    spin_key: usize,
+    spins: std::collections::BTreeMap<u16, PreviewSpin>,
+    badges: Vec<badge_motion::Row>,
     #[cfg(test)]
     rebuilds: usize,
 }
@@ -421,7 +519,7 @@ struct App {
     midi: Option<MidiSettings>,
     keep: [bool; 3],
     #[cfg(not(target_os = "android"))]
-    filter_focus: bool,
+    filter_focus: (bool, bool),
     filter_dirty: bool,
     #[cfg(not(target_os = "android"))]
     retry_filter_at: Option<std::time::Instant>,
@@ -456,12 +554,16 @@ struct App {
     preview_glow: halljoy_mapping::preview_glow::GlowState,
     mouse: MouseSettings,
     mouse_stick: MouseStickSettings,
+    override_reveal: settings_ui::PresentedReveal,
+    override_key: Option<u16>,
     mouse_stick_reveal: settings_ui::PresentedReveal,
     block_reveal: [settings_ui::PresentedReveal; 3],
     mouse_visibility: halljoy_mapping::mouse_preview::Visibility,
     drop_hover: Vec<DropHover>,
-    landings: [Option<Landing>; 2],
-    removal: Option<Removal>,
+    palette_hover: [[PaletteHover; GAMEPAD_ACTIONS.len()]; 4],
+    palette_return: Option<Drag>,
+    landings: [Option<Landing>; LANDINGS],
+    removals: Vec<Removal>,
     mouse_motion_visible: bool,
     mouse_curve: panels::CurveEditor,
     keyboard_curve: panels::CurveEditor,
@@ -647,7 +749,7 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
             global.get("Window", "MouseKeepLeftButton") != Some("0"),
         ],
         #[cfg(not(target_os = "android"))]
-        filter_focus: true,
+        filter_focus: (true, false),
         filter_dirty: true,
         #[cfg(not(target_os = "android"))]
         retry_filter_at: None,
@@ -658,6 +760,8 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         checkpoint: document.clone(),
         edited: false,
         mouse_stick: MouseStickSettings::read(&document),
+        override_reveal: Default::default(),
+        override_key: None,
         mouse_stick_reveal: Default::default(),
         block_reveal: Default::default(),
         store,
@@ -693,8 +797,10 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         mouse,
         mouse_visibility: halljoy_mapping::mouse_preview::Visibility::new(mouse.visible),
         drop_hover: Vec::new(),
-        landings: [None; 2],
-        removal: None,
+        palette_hover: Default::default(),
+        palette_return: None,
+        landings: [None; LANDINGS],
+        removals: Vec::new(),
         mouse_motion_visible: false,
         mouse_curve: Default::default(),
         keyboard_curve: Default::default(),
@@ -748,6 +854,27 @@ fn layout_for(catalog: &Catalog, doc: &ProfileDocument, matched: Option<&str>, w
         index(doc.get("KeyboardLayout", "PresetName")),
         catalog.index(layouts::DEFAULT).unwrap_or(0) as i32,
     ) as usize
+}
+
+// Invert TabChrome's interpolation using the actual localized tab centers.
+// Each wrapped row has its own horizontal range. Clamp outside the strip.
+fn tab_cursor(tabs: &[halljoy_mapping::ui_scene::Rect], at: Vec2) -> (usize, f32) {
+    let center = |i: usize| (tabs[i].left + tabs[i].right) as f32 * 0.5;
+    let row = tabs.iter().min_by(|a, b| {
+        let dy = |t: &halljoy_mapping::ui_scene::Rect| ((t.top + t.bottom) as f32 * 0.5 - at.y).abs();
+        dy(a).total_cmp(&dy(b))
+    }).unwrap().top;
+    let first = tabs.iter().position(|t| t.top == row).unwrap();
+    let last = tabs.iter().rposition(|t| t.top == row).unwrap();
+    let selected = (first..last).find(|&i| at.x < tabs[i].right as f32).unwrap_or(last);
+    let mut position = first as f32;
+    for i in first..last {
+        let span = (center(i + 1) - center(i)).max(0.5);
+        let t = ((at.x - center(i)) / span).clamp(0., 1.);
+        position = i as f32 + t;
+        if t < 1. { break; }
+    }
+    (selected, position)
 }
 
 impl App {
@@ -806,8 +933,11 @@ impl App {
         }
         self.configs = config;
         self.filter_dirty = true;
-        self.landings = [None; 2];
-        self.removal = None;
+        self.palette_return = None;
+        self.palette_hover = Default::default();
+        self.landings = [None; LANDINGS];
+        self.removals.clear();
+        self.preview_cache.badges.clear();
         self.overlay.invalidate();
     }
 
@@ -869,6 +999,8 @@ impl App {
         self.browser = Default::default();
         self.pages.clear();
         self.mouse_curve = Default::default();
+        self.override_reveal = Default::default();
+        self.override_key = None;
         self.mouse_stick_reveal = Default::default();
         self.block_reveal = Default::default();
         self.keyboard_curve = Default::default();
@@ -897,8 +1029,10 @@ impl App {
         self.threshold.cancel();
         self.drag = None;
         self.hint = None;
-        self.landings = [None; 2];
-        self.removal = None;
+        self.palette_return = None;
+        self.palette_hover = Default::default();
+        self.landings = [None; LANDINGS];
+        self.removals.clear();
         self.overlay.invalidate();
     }
 
@@ -961,9 +1095,66 @@ impl App {
         Ok(())
     }
 
-    fn remove_binding(&mut self, hid: u16, clear_pad: bool, removal: Removal) -> io::Result<()> {
+    // Only in-place binding edits preserve the presented preview. Loading a
+    // profile or replacing a layout must never animate unrelated assignments.
+    fn save_bindings(&mut self, doc: ProfileDocument) -> io::Result<()> {
+        let previous = std::mem::take(&mut self.preview_cache.badges);
+        let removals = std::mem::take(&mut self.removals);
+        let flights = self.landings;
+        let layout = self.layout;
+        let result = self.save(doc);
+        if layout == self.layout {
+            self.preview_cache.badges = previous;
+            self.removals = removals;
+            self.landings = flights;
+        }
+        result
+    }
+
+    fn land(&mut self, drag: Drag, target: u16) {
+        for slot in &mut self.landings {
+            if slot.is_some_and(|l| l.target == target && l.drag.pad == drag.pad && l.drag.action == drag.action) {
+                *slot = None;
+            }
+        }
+        self.landings.rotate_right(1);
+        self.landings[0] = Some(Landing { drag, target });
+    }
+
+    fn return_drag(&mut self, drag: Drag, now: u32) {
+        if drag.source == 0 && drag.note().is_none() {
+            // The release frame runs before the palette. Use what the last
+            // frame actually drew, including the tail of a detach animation.
+            if drag.source_drawn {
+                self.palette_hover[drag.pad][drag.action].missing = 1. - drag.scale.value;
+                self.shrink_drag(drag, now);
+            } else {
+                self.palette_return = Some(drag);
+            }
+            return;
+        }
+        // Ctrl-copy can leave the original badge visible throughout the drag.
+        let present = self.preview_cache.badges.iter()
+            .any(|row| row.hid == drag.source
+                && row.slot(badge_motion::Id::from_drag(drag)).is_some());
+        if drag.source != 0 && !present {
+            self.land(drag, drag.source);
+        } else {
+            self.shrink_drag(drag, now);
+        }
+    }
+
+    fn shrink_drag(&mut self, drag: Drag, now: u32) {
+        self.removals.push(Removal {
+            glyph: badge_motion::Id::from_drag(drag).glyph(),
+            center: pos(drag.pose.x + 23., drag.pose.y + 23.),
+            size: drag.pose.size, padding: drag.pose.padding, started: now,
+        });
+    }
+
+    fn remove_binding(&mut self, hid: u16, clear_pad: bool, glyph: RemovedGlyph) -> io::Result<()> {
         let mut doc = self.document.clone();
-        let changed = match removal.glyph {
+        let changed = match glyph {
             RemovedGlyph::Midi(code) => midi::apply_drop(&mut doc, hid, 0, code, false, false),
             RemovedGlyph::Gamepad { pad, action } => {
                 if clear_pad {
@@ -975,34 +1166,35 @@ impl App {
             }
         };
         if changed {
-            self.save(doc)?;
-            self.removal = Some(removal);
+            self.save_bindings(doc)?;
         }
         Ok(())
     }
 
     fn paint_removal(&mut self, ctx: &egui::Context) {
-        let Some(removal) = self.removal else { return };
+        if self.removals.is_empty() { return; }
         let now = ctx.input(|i| (i.time * 1000.0) as u64 as u32);
         let pixels = ctx.pixels_per_point();
-        let size = (37.0 * pixels).round().clamp(12.0, 128.0) as i32;
-        let diameter = remap_index::halljoy_remap_remove_size_v1(size, now.wrapping_sub(removal.started));
-        if diameter == 0 {
-            self.removal = None;
-            return;
-        }
         let mut top = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Tooltip, egui::Id::new("binding-removal"),
         ));
-        top.set_opacity(225.0 / 255.0);
-        let area = Rect::from_center_size(removal.center, Vec2::splat(diameter as f32 / pixels));
-        match removal.glyph {
-            RemovedGlyph::Midi(code) => midi::badge(&top, area, code, true, 0.075),
-            RemovedGlyph::Gamepad { pad, action } => {
-                paint_shared_gamepad_icon(&top, area, action, self.icon_style(pad), true, 0.075);
+        let multi = pad_count(&self.document) > 1;
+        self.removals.retain(|removal| {
+            let size = (removal.size * pixels).round() as i32;
+            let diameter = remap_index::halljoy_remap_remove_size_v1(size, now.wrapping_sub(removal.started));
+            if diameter == 0 { return false; }
+            top.set_opacity((diameter as f32 / size as f32).sqrt());
+            let area = Rect::from_center_size(removal.center, Vec2::splat(diameter as f32 / pixels));
+            match removal.glyph {
+                RemovedGlyph::Midi(code) => midi::badge(&top, area, code, false, removal.padding),
+                RemovedGlyph::Gamepad { pad, action } => {
+                    let style = if multi { self.pad_styles[pad] } else { 0 };
+                    paint_shared_gamepad_icon(&top, area, action, style, false, removal.padding);
+                }
             }
-        }
-        ctx.request_repaint();
+            true
+        });
+        if !self.removals.is_empty() { ctx.request_repaint(); }
     }
 
     fn palette_area(&self, pad: usize, action: usize, area: Rect) -> Option<Rect> {
@@ -1010,6 +1202,28 @@ impl App {
         else { return Some(area) };
         let size = area.size() * drag.scale.value;
         (size.min_elem() > 1.).then(|| Rect::from_center_size(area.center(), size))
+    }
+
+    fn palette_tile(&mut self, ui: &egui::Ui, response: &egui::Response, pad: usize, action: usize, area: Rect) -> Rect {
+        let pixels = ui.ctx().pixels_per_point();
+        let dt = ui.input(|i| i.stable_dt);
+        let returning = self.palette_return.as_mut().filter(|d| d.pad == pad && d.action == action);
+        let target = if self.drag.is_none() && returning.is_none() && ui.is_enabled() {
+            response.hover_pos()
+        } else { None };
+        let (shown, moving) = self.palette_hover[pad][action].sample(area, target, pixels, dt);
+        if moving { ui.ctx().request_repaint(); }
+        if let Some(drag) = returning {
+            let mut goal = drag_pose(area.min, area.width(), pixels);
+            goal.padding = 0.135;
+            if drag.advance(goal, dt, true) {
+                self.palette_return = None;
+                return area;
+            }
+            // The flight owns the only visible copy until it lands.
+            return Rect::from_center_size(area.center(), Vec2::ZERO);
+        }
+        shown
     }
 
     fn paint_hint(&mut self, ctx: &egui::Context) {
@@ -1034,7 +1248,12 @@ impl App {
 
     fn finish_drag(
         &mut self, drag: Drag, target: u16, mods: egui::Modifiers, reverse: Option<Drag>,
+        now: u32,
     ) -> io::Result<()> {
+        if drag.source == 0 && target == 0 && drag.note().is_none() {
+            self.return_drag(drag, now);
+            return Ok(());
+        }
         let mut doc = self.document.clone();
         let changed = if let Some(code) = drag.note() {
             midi::apply_drop(&mut doc, drag.source, target, code, mods.ctrl, mods.shift)
@@ -1043,18 +1262,22 @@ impl App {
                 .map_err(invalid)?
         };
         if changed {
-            self.save(doc)?;
+            self.save_bindings(doc)?;
             let bound = if let Some(code) = drag.note() {
                 self.midi.as_ref().is_some_and(|m| m.binding(target) == code)
             } else {
                 self.action_indexes[drag.pad].mask(target) & (1 << drag.action) != 0
             };
-            if target != 0 && bound {
-                self.landings[0] = Some(Landing { drag, target });
-            }
             if let Some(other) = reverse {
-                self.landings[1] = Some(Landing { drag: other, target: drag.source });
+                self.land(other, drag.source);
             }
+            if target != 0 && bound {
+                self.land(drag, target);
+            } else {
+                self.shrink_drag(drag, now);
+            }
+        } else {
+            self.return_drag(drag, now);
         }
         Ok(())
     }
@@ -1064,7 +1287,7 @@ impl App {
             keyboard_paint::{KeyPaintPlan, halljoy_key_paint_plan_v1},
             keyboard_window_layout::{
                 KEY_MIN_DIM, KeyHitRegion, halljoy_keyboard_hit_region_v1,
-                halljoy_keyboard_surface_key_rect_v1, hit_test, preview_surface,
+                hit_test, preview_surface, surface_key_region,
             },
             mouse_preview::FIRST_HID,
             preview_glow::{
@@ -1101,7 +1324,8 @@ impl App {
             cache.regions = None;
             cache.curves.clear();
             cache.gears.clear();
-            cache.spin = Default::default();
+            cache.spins.clear();
+            cache.badges.clear();
             self.drop_hover.clear();
             extent
         };
@@ -1128,15 +1352,6 @@ impl App {
             px(ui.ctx().content_rect().height()),
         );
         let now = ui.input(|input| (input.time * 1000.0) as u64 as u32);
-        if cache.spin.hid != 0 {
-            if self.tab != Tab::Configuration || self.key != Some(cache.spin.hid)
-                || !cache.curves[cache.spin_key].overridden
-            {
-                remap_scene::halljoy_remap_spin_v1(&mut cache.spin, 2, 0, now);
-            }
-            remap_scene::halljoy_remap_spin_v1(&mut cache.spin, 0, 0, now);
-            if cache.spin.hid != 0 { ui.ctx().request_repaint(); }
-        }
         let show_mouse = self.mouse.visible;
         let (mouse_progress, mouse_animating) = self.mouse_visibility.sample(now, show_mouse);
         let surface = preview_surface(client, dpi, extent, mouse_progress);
@@ -1191,17 +1406,12 @@ impl App {
                 .resize(layout.keys.len(), KeyHitRegion::default());
             for (key, region) in layout.keys.iter().zip(&mut self.key_regions) {
                 let [x, y, w, h] = key.rect;
-                let [cut, lower] = key.notch;
-                let mut bounds = ui_scene::Rect::default();
-                halljoy_keyboard_surface_key_rect_v1(
+                *region = surface_key_region(
                     &surface.metrics.transform,
-                    x - extent.left,
-                    y - extent.top,
-                    w.max(KEY_MIN_DIM),
-                    h.max(KEY_MIN_DIM),
-                    &mut bounds,
+                    [x - extent.left, y - extent.top, w, h],
+                    key.notch,
+                    u32::from(key.hid),
                 );
-                halljoy_keyboard_hit_region_v1(&bounds, w, h, cut, lower, u32::from(key.hid), region);
             }
             if mouse_painter.is_some() {
                 for (slot, bounds) in surface.mouse.slots.iter().enumerate() {
@@ -1267,9 +1477,15 @@ impl App {
             None => ui.input(|input| input.modifiers),
         };
         let dt = ui.input(|input| input.stable_dt);
-        let mut visible = [false; 2];
+        let mut visible = [false; LANDINGS];
+        let mut matched = [false; LANDINGS];
+        let remapping = self.tab == Tab::Remap;
+        if remapping {
+            cache.badges.resize_with(self.key_regions.len(), Default::default);
+        }
         let active = pad_count(&self.document);
         let indexes = &self.action_indexes[..active];
+        let mut links = badge_motion::Links::default();
         self.drop_hover.resize_with(self.key_regions.len(), DropHover::default);
         self.key_motion.resize(self.key_regions.len(), Default::default());
         for (index, region) in self.key_regions.iter().enumerate() {
@@ -1296,7 +1512,7 @@ impl App {
                 ui.interact(rect, id, sense)
             };
             let masks = remap_index::masks(indexes, hid);
-            let held = self.drag.filter(|d| d.source == hid
+            let held = self.drag.filter(|d| d.source != 0 && d.source == hid
                 && remap_scene::halljoy_remap_hide_source_v1(d.action as u32, mods.ctrl));
             let note = if held.and_then(Drag::note).is_some() {
                 0
@@ -1373,6 +1589,39 @@ impl App {
                 painter
             };
             let icons = plan.icon_count as usize;
+            let identity = |slot: usize| {
+                let action = if slot == badges.gamepads as usize && show_note {
+                    MIDI_BASE + note as usize - 1
+                } else { badges.actions[slot] as usize };
+                badge_motion::Id(badges.pads[slot] as usize, action)
+            };
+            // Both the painter and hit testing use the current on-screen
+            // rectangles. A flight owns its destination until it lands.
+            if remapping {
+                let mut ids = [badge_motion::Id(0, 0); 4];
+                for (i, id) in ids[..icons].iter_mut().enumerate() { *id = identity(i); }
+                let flights = &self.landings;
+                cache.badges[index].hid = hid;
+                let moving = cache.badges[index].layout(
+                    &mut plan.icons[..icons], &ids[..icons], dt,
+                    |id| flights.iter().flatten().any(|l| l.target == hid
+                        && badge_motion::Id::from_drag(l.drag) == id),
+                    |old| {
+                        if held.is_some_and(|d| badge_motion::Id::from_drag(d) == old.id)
+                            || flights.iter().flatten().any(|l| (l.drag.source == hid || l.target == hid)
+                                && badge_motion::Id::from_drag(l.drag) == old.id)
+                        {
+                            return;
+                        }
+                        let area = to_screen(old.bounds());
+                        self.removals.push(Removal {
+                            glyph: old.id.glyph(), center: area.center(),
+                            size: area.width(), padding: 0.075, started: now,
+                        });
+                    },
+                );
+                if moving { ui.ctx().request_repaint(); }
+            }
             let pick = |pos: Pos2, remove| {
                 let local = pos - rect.min;
                 remap_index::halljoy_remap_pick_v1(
@@ -1396,17 +1645,7 @@ impl App {
                     if response.secondary_clicked() && self.drag.is_none() {
                         let picked = pick(point, true);
                         let slot = picked.slot as usize;
-                        let glyph = if slot < badges.gamepads as usize {
-                            RemovedGlyph::Gamepad {
-                                pad: badges.pads[slot] as usize,
-                                action: badges.actions[slot] as usize,
-                            }
-                        } else {
-                            RemovedGlyph::Midi(note)
-                        };
-                        unbind = Some((hid, picked.clear_pad, Removal {
-                            glyph, center: rect.center(), started: now,
-                        }));
+                        unbind = Some((hid, picked.clear_pad, identity(slot).glyph()));
                     } else if response.hovered() {
                         hover = pick(point, false).slot;
                     }
@@ -1414,8 +1653,7 @@ impl App {
             }
             for (slot, area) in plan.icons[..icons].iter().enumerate() {
                 let is_note = slot == badges.gamepads as usize && show_note;
-                let pad = badges.pads[slot] as usize;
-                let action = if is_note { MIDI_BASE + note as usize - 1 } else { badges.actions[slot] as usize };
+                let badge_motion::Id(pad, action) = identity(slot);
                 let area = to_screen(*area);
                 let outgoing = self.drag.is_some_and(|d| {
                     if is_note {
@@ -1430,15 +1668,23 @@ impl App {
                 let mut moving = false;
                 for (i, flight) in self.landings.iter_mut().enumerate() {
                     if let Some(landing) = flight
-                        && !visible[i] && landing.target == hid
+                        && !matched[i] && landing.target == hid
                         && landing.drag.pad == pad && landing.drag.action == action
                     {
+                        matched[i] = true;
                         let destination = drag_pose(area.min, area.width(), pixels);
                         visible[i] = !landing.drag.advance(destination, dt, true);
                         moving |= visible[i];
                     }
                 }
-                if !moving && !outgoing {
+                let visible_here = !moving && !outgoing && grab != slot as i32;
+                let group = if !is_note && action < halljoy_mapping::SIDE_COUNT {
+                    let count = badge_motion::group_size(&self.configs[pad], action, hid);
+                    links.add(ui, identity(slot), hid, area, visible_here, count > 1,
+                        hover == slot as i32, if key.is_some() { 1. } else { mouse_progress });
+                    count
+                } else { 0 };
+                if visible_here {
                     if is_note {
                         midi::badge(painter, area, note, false, 0.075);
                     } else {
@@ -1446,18 +1692,29 @@ impl App {
                     }
                 }
                 if grab == slot as i32 {
-                    new_drag = Some(Drag::new(pad, action, hid, area, pixels));
+                    let mut picked = Drag::new(pad, action, hid, area, pixels);
+                    for (i, flight) in self.landings.iter().enumerate() {
+                        if let Some(l) = flight && l.target == hid && l.drag.pad == pad && l.drag.action == action {
+                            picked.pose = l.drag.pose;
+                            visible[i] = false;
+                        }
+                    }
+                    new_drag = Some(picked);
                 }
                 if hover == slot as i32 {
                     let hover = response.clone().on_hover_cursor(CursorIcon::Grab);
-                    if !is_note { hover.on_hover_text(GAMEPAD_ACTIONS[action]); }
+                    if group > 1 {
+                        hover.on_hover_text(format!("{}  ·  1/{group}", tr(GAMEPAD_ACTIONS[action])));
+                    } else if !is_note {
+                        hover.on_hover_text(GAMEPAD_ACTIONS[action]);
+                    }
                 }
             }
             if key.is_some() {
                 // The assigned usage, including an unbound key, is independent
                 // of analog travel. Paint over the badge and below the gear.
                 if (1..256).contains(&hid)
-                    && self.live.digital_preview[usize::from(hid / 64)] & (1u64 << (hid % 64)) != 0
+                    && self.live.digital_down(hid)
                 {
                     let mut inner = plan.inner;
                     inner.left += notch_x;
@@ -1472,10 +1729,14 @@ impl App {
                 let elapsed = now.wrapping_sub(*since);
                 if enabled || (*since != 0 && elapsed < 160) {
                     let inner = plan.inner;
+                    let angle = cache.spins.get_mut(&hid).map_or(0., |spin| {
+                        if spin.advance(selected && enabled, now) { ui.ctx().request_repaint(); }
+                        spin.angle
+                    });
                     let gear = remap_scene::halljoy_remap_gear_v1(
                         dpi, inner.left, inner.top, inner.right,
                         if enabled { 1 } else { 2 }, elapsed,
-                        if cache.spin.hid == hid { cache.spin.angle } else { 0. },
+                        angle,
                     );
                     if enabled && self.tab == Tab::Configuration && hit == Some(index)
                         && response.hovered() && let Some(at) = pointer
@@ -1506,6 +1767,7 @@ impl App {
                 }
             }
         }
+        links.paint(ui);
         let target = target_index.map_or(0, |index| {
             layout.keys.get(index).map_or_else(
                 || FIRST_HID + (index - layout.keys.len()) as u16,
@@ -1519,8 +1781,7 @@ impl App {
                 self.threshold.cancel();
                 self.keyboard_curve.change_key(ui);
                 if cache.curves[index].overridden {
-                    cache.spin_key = index;
-                    remap_scene::halljoy_remap_spin_v1(&mut cache.spin, 1, hid, now);
+                    cache.spins.entry(hid).or_default().start(hid, now);
                 }
                 ui.ctx().request_repaint();
             } else if hit.is_none() && pointer.is_some_and(|p| space.contains(p))
@@ -1542,22 +1803,28 @@ impl App {
         {
             self.hint = Some((now, from, to, style));
         }
-        if let Some((hid, clear_pad, removal)) = unbind {
-            let result = self.remove_binding(hid, clear_pad, removal);
+        if let Some((hid, clear_pad, glyph)) = unbind {
+            let result = self.remove_binding(hid, clear_pad, glyph);
             self.result(result);
+            ui.ctx().request_repaint();
         }
-        for (flight, visible) in self.landings.iter_mut().zip(visible) {
-            if !visible {
-                *flight = None;
+        for i in 0..LANDINGS {
+            if !visible[i] && let Some(l) = self.landings[i].take() && !matched[i] {
+                // A fifth assignment may commit without a visible destination.
+                self.shrink_drag(l.drag, now);
             }
         }
         if let Some(drag) = new_drag {
             self.drag = Some(drag);
+            ui.ctx().request_repaint();
         }
         // The card is above the keys. A drop onto it cancels the gesture,
         // just like leaving a drag over an unrelated control.
-        if over_card && ui.input(|i| i.pointer.primary_released()) {
-            self.drag = None;
+        if over_card && ui.input(|i| i.pointer.primary_released())
+            && let Some(drag) = self.drag.take()
+        {
+            self.return_drag(drag, now);
+            ui.ctx().request_repaint();
         }
         if let Some(drag) = &mut self.drag {
             let direct = match finish {
@@ -1570,27 +1837,25 @@ impl App {
                 let target = if let Some(hid) = direct {
                     mods.shift = false;
                     hid
+                } else if drag.source == 0 && drag.note().is_none()
+                    && pointer.is_some_and(|p| drag.origin.contains(p))
+                {
+                    // Returning to the original tile also cancels a Shift drag.
+                    0
                 } else if drag.source == 0 {
                     let drop = remap_drop::halljoy_remap_palette_drop(target, FIRST_HID, mods.shift);
                     mods.shift = drop.append;
                     drop.target
                 } else { target };
                 let reverse = if direct.is_some() { None } else { reverse };
-                let result = self.finish_drag(drag, target, mods, reverse);
-                if target == 0 && result.is_ok() && !(drag.source != 0 && mods.ctrl) {
-                    let glyph = drag.note().map(RemovedGlyph::Midi).unwrap_or(RemovedGlyph::Gamepad {
-                        pad: drag.pad, action: drag.action,
-                    });
-                    self.removal = Some(Removal {
-                        glyph, center: pos(drag.pose.x + 23., drag.pose.y + 23.), started: now,
-                    });
-                }
+                let result = self.finish_drag(drag, target, mods, reverse, now);
+                if result.is_err() { self.return_drag(drag, now); }
                 self.result(result);
                 ui.ctx().request_repaint();
             } else if let Some(pos) = pointer {
                 if drag.source == 0 {
                     let t = remap_scene::halljoy_remap_detach_v1(
-                        dpi, px(46.), px(drag.origin.width().max(drag.origin.height())),
+                        dpi, px(FREE_DRAG_SIDE), px(drag.origin.width().max(drag.origin.height())),
                     );
                     drag.scale = remap_scene::halljoy_remap_source_v1(
                         t, pos.distance(drag.origin.center()) * pixels, drag.scale, dt,
@@ -1657,24 +1922,40 @@ impl App {
             self.pages.selected = previous as usize;
             self.pages.clear();
         }
+        let (now, focused, pressed, down, released, pointer) = ui.input(|i| (
+            i.time, i.focused && !i.key_pressed(egui::Key::Escape),
+            i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.primary_released(),
+            i.pointer.interact_pos(),
+        ));
+        let mut captured = self.tab_indicator.held();
         for ((tab, title), bounds) in order.iter().copied().zip(tabs.iter().copied()) {
             let rect = at(bounds);
             let response = ui.interact(
                 rect,
                 egui::Id::new(("halljoy-tab", tab as u8)),
-                Sense::click(),
+                Sense::click_and_drag(),
             );
-            if response.clicked() {
-                self.tab = tab;
+            if pressed && (response.is_pointer_button_down_on()
+                || response.clicked_by(egui::PointerButton::Primary))
+            {
+                captured = true;
             }
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(title)));
         }
+        let mut held = None;
+        if captured && focused && ui.is_enabled() && (down || released)
+            && let Some(point) = pointer
+        {
+            let (index, cursor) = tab_cursor(tabs, (point - strip.min) * pixels);
+            self.tab = order[index].0;
+            if down {
+                held = Some(self.tab_indicator.hold(now, cursor, order.len()));
+            }
+        }
         let selected = self.tab_index();
-        let camera = self
-            .tab_indicator
-            .position(ui.input(|input| input.time), selected, order.len());
-        if camera.is_some() {
+        let camera = held.or_else(|| self.tab_indicator.position(now, selected, order.len()));
+        if self.tab_indicator.animating(now) {
             ui.ctx().request_repaint();
         }
         let chrome = TabChrome::new(tabs, selected as i32, camera.unwrap_or(-1.0));
@@ -1800,12 +2081,14 @@ impl App {
             }
             self.pages.scroll[previous as usize].stop();
             self.pages.selected = self.tab as usize;
-            self.tab_indicator.position(ui.input(|i| i.time), self.tab_index(), self.order().len());
             egui::Popup::close_all(ui.ctx());
             ui.ctx().request_repaint();
             self.drag = None;
-            self.landings = [None; 2];
-            self.removal = None;
+            self.palette_return = None;
+            self.palette_hover = Default::default();
+            self.landings = [None; LANDINGS];
+            self.removals.clear();
+            self.preview_cache.badges.clear();
             self.edit = None;
         }
         if let Some(profile) = profile {
@@ -1921,13 +2204,15 @@ impl App {
         #[cfg(not(target_os = "android"))]
         let focused = context.input(|i| i.focused);
         #[cfg(not(target_os = "android"))]
-        if self.filter_dirty || self.filter_focus != focused
+        let filter_focus = (focused, focused && self.keyboard_gameplay(context));
+        #[cfg(not(target_os = "android"))]
+        if self.filter_dirty || self.filter_focus != filter_focus
             || self.retry_filter_at.is_some_and(|at| std::time::Instant::now() >= at) {
             let policy = crate::platform::filter::Plan::from_profile(&self.document,
                 &self.action_indexes[..pad_count(&self.document)], self.midi.as_ref(), self.keep);
-            let result = self.engine.set_filter(policy, focused);
+            let result = self.engine.set_filter(policy.in_main_window(filter_focus.1), focused);
             self.filter_dirty = false;
-            self.filter_focus = focused;
+            self.filter_focus = filter_focus;
             self.retry_filter_at = result.is_err().then(|| {
                 context.request_repaint_after(Duration::from_secs(2));
                 std::time::Instant::now() + Duration::from_secs(2)
@@ -2071,7 +2356,8 @@ impl App {
         if settings.visible != self.mouse.visible {
             ui.ctx().request_repaint();
         }
-        show_section(ui, 0, open, settings.visible, |ui| {
+        show_section(ui, "mouse", open, settings.visible, |ui| {
+            ui.add_space(6.);
             for (label, value, range, unit) in [
                 (
                     "Wheel scroll pulse duration",
@@ -2114,7 +2400,13 @@ impl App {
     }
 
     fn cancel_pointer(&mut self, context: &egui::Context) {
-        self.drag = None;
+        if self.tab_indicator.held() {
+            self.tab_indicator.position(context.input(|i| i.time), self.tab_index(), self.order().len());
+        }
+        if let Some(drag) = self.drag.take() {
+            self.return_drag(drag, context.input(|i| (i.time * 1000.) as u64 as u32));
+            context.request_repaint();
+        }
         self.mouse_curve.cancel();
         self.keyboard_curve.cancel();
         self.threshold.cancel();
@@ -2152,7 +2444,7 @@ impl App {
         if self.drag.is_some()
             && !context.input(|i| i.focused && (i.pointer.primary_down() || i.pointer.primary_released()))
         {
-            self.drag = None;
+            self.cancel_pointer(context);
         }
         let accepts_text =
             context.memory(|memory| self.typing.iter().any(|&id| memory.has_focus(id)));
@@ -2234,14 +2526,14 @@ impl App {
                 if self.drag.is_some() {
                     context.set_cursor_icon(CursorIcon::Grabbing);
                 }
-                for drag in self.landings.iter().flatten().map(|l| l.drag).chain(self.drag) {
+                for drag in self.landings.iter().flatten().map(|l| l.drag).chain(self.palette_return).chain(self.drag) {
                     let top = context.layer_painter(egui::LayerId::new(
                         egui::Order::Tooltip,
                         egui::Id::new("binding-drag"),
                     ));
                     let pose = drag.pose;
                     let pixels = context.pixels_per_point();
-                    let inset = ((46.0 * pixels).round() - (pose.size * pixels).round()) * 0.5;
+                    let inset = ((FREE_DRAG_SIDE * pixels).round() - (pose.size * pixels).round()) * 0.5;
                     let min = pos(
                         ((pose.x * pixels).round() + inset.trunc()) / pixels,
                         ((pose.y * pixels).round() + inset.trunc()) / pixels,
@@ -2255,7 +2547,7 @@ impl App {
                         );
                     }
                 }
-                if self.landings.iter().any(Option::is_some) {
+                if self.palette_return.is_some() || self.landings.iter().any(Option::is_some) {
                     context.request_repaint();
                 }
             });
@@ -2687,6 +2979,12 @@ fn paint_remap_power(painter: &egui::Painter, rect: egui::Rect, dpi: u32) {
 }
 
 fn paint_remap_texture(painter: &egui::Painter, rect: egui::Rect, glyph: GamepadTexture) {
+    paint_remap_texture_at(painter, rect, glyph, None);
+}
+
+// A hovered palette tile reuses its resting texture at a fractional
+// destination. This keeps small movements smooth and the cache bounded.
+fn paint_remap_texture_at(painter: &egui::Painter, rect: Rect, glyph: GamepadTexture, dest: Option<Rect>) {
     use halljoy_mapping::remap_icons::{GamepadIcon, power_glyph};
 
     let context = painter.ctx();
@@ -2836,7 +3134,7 @@ fn paint_remap_texture(painter: &egui::Painter, rect: egui::Rect, glyph: Gamepad
         });
         draw
     };
-    texture.paint(painter,target,Color32::WHITE);
+    texture.paint(painter, dest.unwrap_or(target), Color32::WHITE);
 }
 
 fn bgra_texture(
@@ -3287,6 +3585,12 @@ mod tests {
         let has_fill = |out: &egui::FullOutput| out.shapes.iter().any(|s| matches!(&s.shape,
             egui::Shape::Rect(r) if r.fill == ACCENT && r.rect.contains(center)));
         assert!(dot(&both).is_some() && has_fill(&both));
+        app.live.blocked_preview[0] = 1 << 26;
+        let blocked = draw(&mut app);
+        assert!(dot(&blocked).is_none() && has_fill(&blocked));
+        assert_eq!(app.live.digital_preview[0], 1 << 26);
+        app.live.blocked_preview[0] = 1 << 4;
+        assert!(dot(&draw(&mut app)).is_some());
         app.live.digital_preview = [0; 4];
         let analog = draw(&mut app);
         assert!(dot(&analog).is_none() && has_fill(&analog));
@@ -3601,6 +3905,93 @@ mod tests {
     }
 
     #[test]
+    fn palette_hover_tracks_the_pointer_and_returns_to_rest() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            for side in [30., 43.] {
+                let area = Rect::from_min_size(pos(20., 50.), Vec2::splat(side));
+                let mut hover = PaletteHover::default();
+                let cursor = Some(area.center() + Vec2::new(14., -10.));
+                let (first, moving) = hover.sample(area, cursor, scale, 0.016);
+                assert!(moving && first.width() > side);
+                for _ in 0..24 { hover.sample(area, cursor, scale, 0.016); }
+                let (raised, moving) = hover.sample(area, cursor, scale, 0.016);
+                assert!(!moving && raised.width() > first.width());
+                let held = drag_pose(area.center(), 0., scale).size;
+                assert!((raised.width() - (side + held) * 0.5).abs() < 0.001);
+                assert!(raised.center().x > area.center().x && raised.center().y < area.center().y);
+                assert!(raised.center().distance(area.center()) <= 3.01);
+                for _ in 0..24 { hover.sample(area, None, scale, 0.016); }
+                assert_eq!(hover.sample(area, None, scale, 0.016), (area, false));
+            }
+        }
+    }
+
+    #[test]
+    fn tab_cursor_tracks_unequal_widths_and_clamps_to_the_hovered_row() {
+        use halljoy_mapping::ui_scene::Rect;
+        let tabs = [Rect::new(0, 0, 60, 24), Rect::new(60, 0, 200, 24),
+                    Rect::new(0, 24, 80, 48), Rect::new(80, 24, 160, 48)];
+        for (x, y, tab, camera) in [
+            (-10., -4., 0, 0.), (80., 12., 1, 0.5), (105., 12., 1, 0.75),
+            (300., 12., 1, 1.), (40., 25., 2, 2.), (100., 36., 3, 2.75),
+            (300., 60., 3, 3.),
+        ] {
+            assert_eq!(tab_cursor(&tabs, Vec2::new(x, y)), (tab, camera));
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn tab_press_hold_and_release_drive_the_page_camera() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let ctx = egui::Context::default();
+        fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) {
+            let _ = ctx.run(RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(850., 870.))),
+                events, ..Default::default()
+            }, |context| app.draw(context));
+        }
+        let press = |pos, button, pressed| Event::PointerButton {
+            pos, button, pressed, modifiers: Modifiers::NONE,
+        };
+        // The tab strip owns only presses that begin on a tab.
+        frame(&ctx, &mut app, vec![]);
+        let tab_center = |tab: Tab| ctx.read_response(egui::Id::new(("halljoy-tab", tab as u8)))
+            .unwrap().rect.center();
+        let keyboard_tab = tab_center(Tab::Configuration);
+        let mouse_tab = tab_center(Tab::Mouse);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(keyboard_tab),
+            press(keyboard_tab, PointerButton::Primary, true)]);
+        assert!(app.tab == Tab::Configuration && app.tab_indicator.held());
+        for _ in 0..15 { frame(&ctx, &mut app, vec![]); }
+        let between = keyboard_tab.lerp(mouse_tab, 0.5);
+        let held_frame = |app: &mut App, events| ctx.run(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(850., 870.))),
+            events, ..Default::default()
+        }, |context| app.draw(context));
+        let blurred = |out: egui::FullOutput| out.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Callback(_)));
+        assert!(blurred(held_frame(&mut app, vec![Event::PointerMoved(between)])));
+        assert!(!blurred(held_frame(&mut app, vec![])));
+        assert!(app.tab_indicator.held());
+        let plan = app.tab_indicator.frame(10., 0.016, 800., 24., app.order().len()).unwrap();
+        assert_eq!(plan.visible_pages().collect::<Vec<_>>(), [(1, -412.), (2, 412.)]);
+        let near = keyboard_tab.lerp(mouse_tab, 0.82);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(near)]);
+        assert!(app.tab == Tab::Mouse);
+        frame(&ctx, &mut app, vec![press(near, PointerButton::Primary, false)]);
+        assert!(app.tab == Tab::Mouse && !app.tab_indicator.held());
+        for _ in 0..15 { frame(&ctx, &mut app, vec![]); }
+        assert!(app.pages.bounds.is_none());
+        let remap = tab_center(Tab::Remap);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(remap),
+            press(remap, PointerButton::Primary, true), press(remap, PointerButton::Primary, false)]);
+        assert!(app.tab == Tab::Remap && !app.tab_indicator.held());
+        for _ in 0..15 { frame(&ctx, &mut app, vec![]); }
+
+    }
+
+    #[test]
     #[cfg(not(target_os = "android"))]
     fn remap_pointer_gesture_updates_the_profile_on_disk() {
         let temp = isolated::Directory::new().unwrap();
@@ -3716,7 +4107,8 @@ mod tests {
         let saved = app.store.read("Default").unwrap().configurations().unwrap();
         assert!(ProfileDocument::actions(&saved[0], 41).next().is_none());
         assert_eq!(ProfileDocument::actions(&saved[1], 41).next(), Some(13));
-        assert!(app.removal.is_some());
+        frame_at(&ctx, &mut app, 400.0, vec![]);
+        assert!(!app.removals.is_empty());
         for down in [true, false] {
             frame_at(&ctx, &mut app, 400.0, vec![press(resized_key, PointerButton::Secondary, down)]);
         }
@@ -3726,9 +4118,104 @@ mod tests {
                 .iter()
                 .all(|pad| ProfileDocument::actions(pad, 41).next().is_none())
         );
+        let original = app.document.clone();
+        // Shift-append a lower-numbered action. The resident must shrink
+        // towards its new slot from the full-size pose, not jump there.
+        let mut single = original.clone();
+        single.drop_binding(0, 13, 0, 41, false, true).unwrap();
+        app.save(single).unwrap();
+        for _ in 0..4 { frame(&ctx, &mut app, vec![]); }
+        let origin = ctx.read_response(egui::Id::new(("gamepad-control", 10_usize))).unwrap().rect.center();
+        let key = esc_center(&app);
+        let before_return = app.document.bundle().unwrap();
+        for (offset, wait, duplicate) in [(0., 14, false), (26., 14, false), (0., 0, true)] {
+            let at = origin + Vec2::new(offset, 0.);
+            frame(&ctx, &mut app, vec![Event::PointerMoved(origin)]);
+            for _ in 0..18 { frame(&ctx, &mut app, vec![]); }
+            assert_eq!(ctx.read_response(egui::Id::new(("gamepad-control", 10_usize))).unwrap().rect.center(), origin);
+            frame(&ctx, &mut app, vec![press(origin, PointerButton::Primary, true)]);
+            frame(&ctx, &mut app, vec![Event::PointerMoved(key)]);
+            for _ in 0..8 { frame(&ctx, &mut app, vec![]); }
+            frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+            for _ in 0..wait { frame(&ctx, &mut app, vec![]); }
+            let held = app.drag.unwrap();
+            assert_eq!(held.source_drawn, duplicate);
+            frame(&ctx, &mut app, vec![press(at, PointerButton::Primary, false)]);
+            assert!(app.drag.is_none());
+            if duplicate {
+                assert!(app.palette_return.is_none());
+                assert_eq!(app.removals.len(), 1);
+                assert_eq!(app.removals[0].size, held.pose.size);
+            } else {
+                assert!(app.removals.is_empty());
+                let home = app.palette_return.unwrap();
+                assert_eq!((home.pad, home.action), (0, 10));
+                frame(&ctx, &mut app, vec![]);
+                let distance = |d: Drag| pos(d.pose.x + 23., d.pose.y + 23.).distance(origin);
+                assert!(distance(app.palette_return.unwrap()) <= distance(home));
+            }
+            for _ in 0..32 { frame(&ctx, &mut app, vec![]); }
+            assert!(app.palette_return.is_none() && app.removals.is_empty());
+            assert_eq!(app.document.bundle().unwrap(), before_return);
+        }
+        frame(&ctx, &mut app, vec![Event::PointerMoved(origin)]);
+        frame(&ctx, &mut app, vec![press(origin, PointerButton::Primary, true)]);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(key)]);
+        frame(&ctx, &mut app, vec![Event::PointerButton {
+            pos: key, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::SHIFT,
+        }]);
+        assert_eq!(app.landings[0].unwrap().drag.action, 10);
+        let resident = |app: &App, action| {
+            let i = app.catalog.items[app.layout].keys.iter().position(|k| k.hid == 41).unwrap();
+            app.preview_cache.badges[i].slot(badge_motion::Id(0, action)).unwrap()
+        };
+        let old = resident(&app, 13);
+        frame(&ctx, &mut app, vec![]);
+        let mid = resident(&app, 13);
+        assert!(mid.width() < old.width() && mid.width() > old.width() * 2 / 5);
+        assert!(mid.left > old.left);
+        for _ in 0..32 { frame(&ctx, &mut app, vec![]); }
+        assert!(app.landings.iter().all(Option::is_none));
+        assert!(ProfileDocument::actions(&app.configs[0], 41).eq([10, 13]));
+
+        let compact = resident(&app, 13);
+        let picked = resident(&app, 10);
+        let point = key + Vec2::new((picked.left - compact.left) as f32 * 0.5, 0.);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(point)]);
+        frame(&ctx, &mut app, vec![press(point, PointerButton::Primary, true)]);
+        assert_eq!(app.drag.unwrap().action, 10);
+        frame(&ctx, &mut app, vec![]);
+        let expanding = resident(&app, 13);
+        assert!(compact.width() < expanding.width() && expanding.width() < old.width());
+        for _ in 0..20 { frame(&ctx, &mut app, vec![]); }
+        assert_eq!(resident(&app, 13), old);
+        frame(&ctx, &mut app, vec![press(point, PointerButton::Primary, false)]);
+        assert_eq!(app.landings[0].unwrap().target, 41);
+        frame(&ctx, &mut app, vec![]);
+        assert!(resident(&app, 13).width() < old.width() && resident(&app, 13).width() > compact.width());
+        for _ in 0..20 { frame(&ctx, &mut app, vec![]); }
+        assert_eq!(resident(&app, 13), compact);
+        assert!(ProfileDocument::actions(&app.configs[0], 41).eq([10, 13]));
+        // Escape while moving another badge back into its original slot.
+        frame(&ctx, &mut app, vec![press(point, PointerButton::Primary, true)]);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(point + Vec2::new(80., 0.))]);
+        assert!(resident(&app, 13).width() > compact.width());
+        frame(&ctx, &mut app, vec![Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(app.drag.is_none());
+        assert_eq!(app.landings[0].unwrap().target, 41);
+        frame(&ctx, &mut app, vec![press(point, PointerButton::Primary, false), Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..20 { frame(&ctx, &mut app, vec![]); }
+        assert_eq!(resident(&app, 13), compact);
+        assert!(ProfileDocument::actions(&app.configs[0], 41).eq([10, 13]));
+
         // A four-way key has two bindings on pad one, one on pad two and a note.
         // The saved profile must retain everything the pointer missed.
-        let original = app.document.clone();
         let mut mixed = original.clone();
         for (pad, action) in [(0, 0), (0, 8), (1, 13)] {
             mixed.drop_binding(pad, action, 0, 41, false, true).unwrap();
@@ -3797,17 +4284,29 @@ mod tests {
             frame(&ctx, &mut app, vec![press(dest, PointerButton::Primary, true)]);
             frame(&ctx, &mut app, vec![press(dest, PointerButton::Primary, false)]);
             assert_eq!(app.key, Some(4));
-            assert_eq!(app.preview_cache.spin.hid, 4);
+            assert_eq!(app.preview_cache.spins[&4].motion.hid, 4);
         }
+        assert_eq!(app.override_key, Some(4));
+        let progress = |app: &App| {
+            let mut clock = app.override_reveal;
+            clock.sample(0, app.key.is_some())
+        };
         let background = pos(3., dest.y);
         frame(&ctx, &mut app, vec![Event::PointerMoved(background)]);
-        for down in [true, false] {
-            frame(&ctx, &mut app, vec![press(background, PointerButton::Primary, down)]);
-        }
+        let entering = progress(&app);
+        assert!(entering > 0. && entering < 1.);
+        frame(&ctx, &mut app, vec![press(background, PointerButton::Primary, true)]);
         assert_eq!(app.key, None);
+        assert_eq!(progress(&app), entering, "reverse at the displayed height");
+        frame(&ctx, &mut app, vec![press(background, PointerButton::Primary, false)]);
+        assert_eq!(app.override_key, Some(4));
+        assert!(progress(&app) > 0. && progress(&app) < entering);
+        for _ in 0..18 { frame(&ctx, &mut app, vec![]); }
+        assert_eq!(app.override_key, None);
+        assert_eq!(progress(&app), 0.);
         app.tab = Tab::Remap;
         app.save(original).unwrap();
-        assert!(app.removal.is_none());
+        assert!(app.removals.is_empty());
 
         let mut global = app.store.read("Default").unwrap();
         app.mouse.visible = true;
@@ -3982,6 +4481,7 @@ mod tests {
         frame(&ctx, &mut app, vec![press(number, PointerButton::Primary, true)]);
         frame(&ctx, &mut app, vec![press(number, PointerButton::Primary, false)]);
         assert!(ctx.memory(|memory| memory.has_focus(field)));
+        assert!(!app.keyboard_gameplay(&ctx));
         frame(&ctx, &mut app, vec![Event::Text("345".into())]);
         frame(&ctx, &mut app, vec![Event::Key {
             key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false,
@@ -4191,11 +4691,13 @@ mod tests {
         let click_tab = |app: &mut App, tab: Tab| {
             let at = ctx.read_response(egui::Id::new(("halljoy-tab", tab as u8)))
                 .expect("tab header").rect.center();
-            frame(&ctx, app, vec![Event::PointerMoved(at), press(at, PointerButton::Primary, true)]);
-            let output = frame(&ctx, app, vec![press(at, PointerButton::Primary, false)]);
+            let output = frame(&ctx, app, vec![Event::PointerMoved(at), press(at, PointerButton::Primary, true)]);
             assert_eq!(app.tab as usize, tab as usize);
             assert!(app.pages.bounds.is_some());
-            transition_pass(&output, app)
+            let first = transition_pass(&output, app);
+            let released = frame(&ctx, app, vec![press(at, PointerButton::Primary, false)]);
+            assert!(transition_pass(&released, app));
+            first
         };
         // At rest the first shutter is closed. Mid-flight a retarget
         // preserves the camera speed, even when reversing direction.
@@ -4243,7 +4745,9 @@ mod tests {
         let shortcut = |key| Event::Key {
             key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL,
         };
+        assert!(app.keyboard_gameplay(&ctx));
         app.arm_pause_test();
+        assert!(!app.keyboard_gameplay(&ctx));
         frame(&ctx, &mut app, vec![shortcut(egui::Key::P)]);
         let stored_pause = 0x213;
         let read_pause = |app: &App| settings_ui::Pause::read(&app.store.read("Default").unwrap()).unwrap().keys[0];

@@ -338,6 +338,32 @@ pub extern "C" fn halljoy_keyboard_hit_region_v1(
     }
 }
 
+/// Transform the inner corner as an absolute edge, just like the adjacent
+/// keys. Scaling a fraction of an already rounded height can drift by 1 px.
+pub fn surface_key_region(
+    transform: &KeyTransform,
+    [x, y, w, h]: [i32; 4],
+    [cut, step]: [i32; 2],
+    hid: u32,
+) -> KeyHitRegion {
+    let mut bounds = Rect::default();
+    halljoy_keyboard_surface_key_rect_v1(
+        transform, x, y, w.max(KEY_MIN_DIM), h.max(KEY_MIN_DIM), &mut bounds,
+    );
+    let mut region = KeyHitRegion { bounds, hid, ..KeyHitRegion::default() };
+    if cut > 0 && step > 0 && bounds.width() > 1 && bounds.height() > 1 {
+        if w < KEY_MIN_DIM || h < KEY_MIN_DIM {
+            // Tiny custom keys are enlarged. Preserve their proportional cut.
+            halljoy_keyboard_hit_region_v1(&bounds, w, h, cut, step, hid, &mut region);
+        } else {
+            let px = |v| preview_extent(transform, v as f32);
+            region.notch_x = (transform.x + px(x + cut) - bounds.left).clamp(1, bounds.width() - 1);
+            region.notch_y = (transform.y + px(y + step) - bounds.top).clamp(1, bounds.height() - 1);
+        }
+    }
+    region
+}
+
 pub fn hit_test(
     regions: &[KeyHitRegion],
     x: i32,
@@ -395,6 +421,24 @@ pub unsafe extern "C" fn halljoy_keyboard_hit_test_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iso_shoulder_and_hit_area_follow_the_row_at_fractional_scales() {
+        for dpi in [96, 120, 144, 168, 192] {
+            for percent in 45..=175 {
+                let t = KeyTransform { dpi, scale: percent as f32 / 100.0, x: 7, y: 13 };
+                let enter = surface_key_region(&t, [560, 42, 60, 80], [11, 38], 40);
+                let upper = surface_key_region(&t, [519, 42, 38, 38], [0, 0], 48);
+                let lower = surface_key_region(&t, [530, 84, 38, 38], [0, 0], 50);
+                let edge = upper.bounds.bottom;
+                assert_eq!(enter.bounds.top + enter.notch_y, edge);
+                assert_eq!(enter.bounds.bottom, lower.bounds.bottom);
+                assert!(enter.contains(enter.bounds.left, edge - 1));
+                assert!(!enter.contains(enter.bounds.left, edge));
+                assert!(enter.contains(enter.bounds.left + enter.notch_x, edge));
+            }
+        }
+    }
 
     #[test]
     fn exact_hits_use_the_cutout_edges_and_frontmost_key() {

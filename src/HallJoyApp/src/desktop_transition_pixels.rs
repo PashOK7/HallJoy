@@ -55,8 +55,9 @@ pub(super) fn exercise(
             pressed,
             modifiers: Modifiers::NONE,
         };
-        run(-dt, vec![Event::PointerMoved(pos), click(true)]);
-        run(0., vec![click(false)]);
+        run(-dt, vec![Event::PointerMoved(pos)]);
+        run(0., vec![click(true)]);
+        run(dt, vec![click(false)]);
         run(0.1 - dt, vec![]);
         let mut jobs = run(0.1, vec![]);
         assert!(app.tab == tab);

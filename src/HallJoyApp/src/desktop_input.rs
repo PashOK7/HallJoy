@@ -78,7 +78,7 @@ impl App {
             None
         });
         if let Some(hid) = direct {
-            let result = self.finish_drag(drag, hid, Modifiers::NONE, None);
+            let result = self.finish_drag(drag, hid, Modifiers::NONE, None, ui.input(|i| (i.time * 1000.) as u64 as u32));
             self.result(result);
         } else {
             self.drag = Some(drag);

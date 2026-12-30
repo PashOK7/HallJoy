@@ -121,6 +121,18 @@ impl PaintPlan {
         self.rasterize_at(region, false)
     }
 
+    /// Keep the rail cache independent of hover animation. Return the
+    /// handle centre and radius in the same pixel space as the raster.
+    pub fn slider_rail(mut self, region: Rect) -> Option<(Pixmap, [f32; 3])> {
+        self.count = self.count.checked_sub(1)?;
+        let last = self.commands.get(self.count as usize)?;
+        if !matches!(last.shape, Shape::Ellipse) { return None; }
+        let b = last.bounds;
+        let x = b.x + b.width * 0.5 - region.left as f32 + 0.5;
+        let y = b.y + b.height * 0.5 - region.top as f32 + 0.5;
+        Some((self.rasterize_slider(region)?, [x, y, b.width * 0.5]))
+    }
+
     fn rasterize_at(&self, region: Rect, aligned: bool) -> Option<Pixmap> {
         let width = u32::try_from(region.width()).ok()?;
         let height = u32::try_from(region.height()).ok()?;
@@ -362,7 +374,7 @@ pub extern "C" fn halljoy_page_checkbox_plan_v1(
     );
 }
 
-fn slider_span(bounds: Rect) -> (i32, i32) {
+pub fn slider_span(bounds: Rect) -> (i32, i32) {
     let height = bounds.bottom - bounds.top;
     let pad = (height / 3).clamp(8, 14);
     let left = bounds.left + pad;
@@ -541,6 +553,25 @@ mod tests {
         assert_eq!(parse_slider_number("1001", 0, 0, 1000), None);
         assert_eq!(parse_slider_number("10.2", 0, 0, 1000), None);
         assert_eq!(parse_slider_number("3.1", 1, 0, 30), None);
+    }
+
+    #[test]
+    fn animated_handle_matches_the_original_slider_at_each_scale() {
+        for height in [24, 30, 36, 48] {
+            let bounds = Rect::new(4, 7, 4 + height * 8, 7 + height);
+            for ticks in [0, 37, 100] {
+                let mut plan = PaintPlan::default();
+                halljoy_page_slider_plan_v1(&bounds, 0, 0, 0, 100, ticks, &mut plan);
+                let full = plan.rasterize_slider(bounds).unwrap();
+                let (rail, [x, y, radius]) = plan.slider_rail(bounds).unwrap();
+                let at = (x.floor() as u32, y.floor() as u32);
+                assert_eq!(y, height as f32 / 2. + 0.5);
+                assert_eq!(radius, (height as f32 * 0.22).clamp(7., 12.));
+                assert_eq!(full.pixel(at.0, at.1).unwrap().red(), 235);
+                assert_ne!(rail.pixel(at.0, at.1).unwrap().red(), 235);
+                assert_eq!(halljoy_page_slider_value_v1(&bounds, 0, 100, bounds.left + at.0 as i32), ticks);
+            }
+        }
     }
 
     #[test]

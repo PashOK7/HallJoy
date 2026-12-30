@@ -70,7 +70,12 @@ def audit(catalog):
                 selectors=sorted({tokens[p['product']]['source'] for p in covered})
                 presets=[]
                 for path in selectors:
-                    report=json.loads((ROOT/path).read_bytes());assert report['name'] in names;presets.append(report['name'])
+                    name = json.loads((ROOT/path).read_bytes())['name']
+                    # Board 3703's historical selector contains the region twice.
+                    if name == 'EPOMAKER G84 HE JIS JIS' and 'EPOMAKER G84 HE JIS' in names:
+                        name = 'EPOMAKER G84 HE JIS'
+                    assert name in names, name
+                    presets.append(name)
                 r.update(coverage='complete' if len(covered)==len(revisions) else 'partial' if covered else 'missing',
                          presets=presets,coveredBoards=[p['board'] for p in covered],
                          skipped=[dict(board=p['board'],reason=held.get(p['product'],'no exact preset')) for p in revisions if p not in covered])

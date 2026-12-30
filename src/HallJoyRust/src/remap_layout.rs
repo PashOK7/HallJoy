@@ -2,7 +2,16 @@ use crate::ui_scene::{Rect, scale};
 
 const COLUMNS: i32 = 13;
 const MAX_PADS: i32 = 4;
-const MIDI_ROWS: i32 = 3;
+const COMPACT_COLUMNS: i32 = 7;
+
+fn columns(dpi: u32, width: i32, size: i32, gap: i32) -> i32 {
+    let available = width - scale(dpi, 12) - scale(dpi, 26);
+    if COLUMNS * size + (COLUMNS - 1) * gap <= available { COLUMNS } else { COMPACT_COLUMNS }
+}
+
+fn note_rows(icons: i32, cols: i32) -> i32 {
+    ((icons - MIDI_ACTIONS + cols - 1) / cols).max(2)
+}
 const MIDI_ACTIONS: i32 = 3;
 const MIDI_PALETTE_TOP: i32 = 128;
 
@@ -269,12 +278,18 @@ pub extern "C" fn halljoy_remap_layout(
     let gap = px(6);
     let pad_top = text_rows.block_keys.bottom + px(2);
     let header = px(22);
-    let pad_stride = header + 2 * icon_size + gap + px(16);
+    // Fold the two rows together, keeping paired directions vertically aligned.
+    // Only scale tiles down when even seven full-size columns cannot fit.
+    let cols = columns(dpi, width, icon_size, gap);
+    let room = width - px(12) - px(26) - (cols - 1) * gap;
+    let icon_size = icon_size.min((room / cols).max(1));
+    let rows = if cols == COLUMNS { 2 } else { 4 };
+    let pad_stride = header + rows * icon_size + (rows - 1) * gap + px(16);
     let pads = pads.clamp(0, MAX_PADS);
     let midi_top = pad_top + pads * pad_stride;
     let midi_rows = midi_rows(dpi, width, midi_top, text_rows);
     let midi_extra = midi_rows.header_rise + midi_rows.label_rise;
-    let notes_height = MIDI_ROWS * icon_size + (MIDI_ROWS - 1) * gap;
+    let notes_height = note_rows(midi_icons, cols) * (icon_size + gap) + icon_size;
     let extent = if midi_state == 2 {
         midi_top + px(MIDI_PALETTE_TOP + 38) + notes_height + midi_extra
     } else {
@@ -304,6 +319,16 @@ pub extern "C" fn halljoy_remap_layout(
 }
 
 impl Layout {
+    fn columns(&self) -> i32 {
+        columns(self.dpi, self.width, self.icon_size, self.icon_stride - self.icon_size)
+    }
+
+    fn pad_cell(&self, local: i32) -> (i32, i32) {
+        let cols = self.columns();
+        let col = local % COLUMNS;
+        (local / COLUMNS + 2 * (col / cols), col % cols)
+    }
+
     fn grid_rect(&self, row: i32, col: i32, top: i32) -> Rect {
         let x = self.grid_x + col * self.icon_stride;
         let y = top + row * self.icon_stride;
@@ -321,7 +346,7 @@ impl Layout {
             return None;
         }
         let col = dx / self.icon_stride;
-        (col < COLUMNS).then_some((dy / self.icon_stride, col))
+        (col < self.columns()).then_some((dy / self.icon_stride, col))
     }
 
     pub fn rect(&self, item: Item, index: i32) -> Rect {
@@ -361,7 +386,8 @@ impl Layout {
             Item::PadIcon => {
                 let local = index % self.icons_per_pad;
                 let top = self.pad_top + index / self.icons_per_pad * self.pad_stride + self.header;
-                self.grid_rect(local / COLUMNS, local % COLUMNS, top)
+                let (row, col) = self.pad_cell(local);
+                self.grid_rect(row, col, top)
             }
             Item::MidiCard => Rect::new(
                 px(8),
@@ -395,9 +421,9 @@ impl Layout {
             Item::MidiIcon => {
                 let notes = (self.midi_icons - MIDI_ACTIONS).max(0);
                 let (row, col) = if index < notes {
-                    (index / COLUMNS, index % COLUMNS)
+                    (index / self.columns(), index % self.columns())
                 } else {
-                    (MIDI_ROWS - 1, index - notes)
+                    (note_rows(self.midi_icons, self.columns()), index - notes)
                 };
                 self.grid_rect(row, col, self.midi_grid_y)
             }
@@ -432,11 +458,12 @@ impl Layout {
             }
             if let Some((row, col)) = self.grid_at(x, y, self.midi_grid_y) {
                 let notes = (self.midi_icons - MIDI_ACTIONS).max(0);
-                if row == MIDI_ROWS - 1 && col < MIDI_ACTIONS && notes + col < self.midi_icons {
+                let rows = note_rows(self.midi_icons, self.columns());
+                if row == rows && col < MIDI_ACTIONS && notes + col < self.midi_icons {
                     return hit(Item::MidiIcon, notes + col);
                 }
-                let index = row * COLUMNS + col;
-                if row < MIDI_ROWS - 1 && index < notes {
+                let index = row * self.columns() + col;
+                if row < rows && index < notes {
                     return hit(Item::MidiIcon, index);
                 }
             }
@@ -449,7 +476,11 @@ impl Layout {
                 }
                 let top = self.pad_top + pad * self.pad_stride + self.header;
                 if let Some((row, col)) = self.grid_at(x, y, top) {
-                    let local = row * COLUMNS + col;
+                    let column = (row / 2) * self.columns() + col;
+                    if column >= COLUMNS {
+                        return Hit::default();
+                    }
+                    let local = (row % 2) * COLUMNS + column;
                     let index = pad * self.icons_per_pad + local;
                     if local < self.icons_per_pad && index < self.gamepad_icons {
                         return hit(Item::PadIcon, index);
@@ -558,6 +589,44 @@ mod tests {
     }
 
     #[test]
+    fn narrow_cards_fold_paired_controls_and_keep_all_targets_inside() {
+        for dpi in [96, 120, 144, 168, 192, 240] {
+            let px = |value| scale(dpi, value);
+            let wide = px(12) + 13 * px(43) + 12 * px(6) + px(26);
+            for width in [px(240), px(446), wide - 1, wide, px(850)] {
+                let layout = halljoy_remap_layout(dpi, width, 0, 43, 4, 25, 100, 28, 2, &header(dpi));
+                let mut bottom = 0;
+                for pad in 0..4 {
+                    let card = layout.rect(Item::PadCard, pad);
+                    assert!(card.top >= bottom);
+                    bottom = card.bottom;
+                    let mut rows = std::collections::BTreeSet::new();
+                    for local in 0..25 {
+                        let index = pad * 25 + local;
+                        let r = layout.rect(Item::PadIcon, index);
+                        rows.insert(r.top);
+                        assert!(card.contains(r.left, r.top) && card.contains(r.right, r.bottom));
+                        assert_eq!(layout.hit(r.right - 1, r.bottom - 1), Hit { item: Item::PadIcon, index });
+                        if local >= 13 {
+                            let above = layout.rect(Item::PadIcon, index - 13);
+                            assert_eq!(r.left, above.left);
+                            assert_eq!(r.top, above.bottom + px(6));
+                        }
+                    }
+                    assert_eq!(rows.len(), if width < wide { 4 } else { 2 });
+                }
+                let midi = layout.rect(Item::MidiCard, 0);
+                assert!(midi.top >= bottom);
+                for index in 0..28 {
+                    let r = layout.rect(Item::MidiIcon, index);
+                    assert!(midi.contains(r.right, r.bottom));
+                    assert_eq!(layout.hit(r.left, r.top), Hit { item: Item::MidiIcon, index });
+                }
+            }
+        }
+    }
+
+    #[test]
     fn gamepad_icons_use_the_same_geometry_for_paint_and_pointer() {
         for dpi in [96, 120, 144, 168, 192] {
             for pads in 0..=4 {
@@ -631,7 +700,7 @@ mod tests {
                     }
                 );
             }
-            let empty = layout.grid_rect(2, 3, layout.midi_grid_y);
+            let empty = layout.grid_rect(note_rows(midi_icons, layout.columns()), 3, layout.midi_grid_y);
             assert_eq!(layout.hit(empty.left, empty.top).item, Item::None);
             assert!(layout.content_height > layout.rect(Item::MidiFooter, 0).bottom);
         }

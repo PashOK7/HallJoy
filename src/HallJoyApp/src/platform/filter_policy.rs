@@ -8,6 +8,9 @@ pub struct Policy {
     keys: [u64; 4],
     midi: [u64; 4],
     pub(super) mouse: u8,
+    // Opt in only while the main window is handling gameplay. Mouse
+    // filtering and shortcut dispatch still use the real focus state.
+    pub(super) main_window: bool,
     // Resolved against the live, single-device map in active(), never a
     // profile's cached layout or factory labels.
     switches: [u8; 2],
@@ -82,6 +85,11 @@ impl Plan {
         plan
     }
 
+    pub(crate) fn in_main_window(mut self, gameplay: bool) -> Self {
+        self.base.main_window = gameplay;
+        self
+    }
+
     fn for_slots(&self, live: u8) -> Policy {
         let mut policy = self.base;
         for (i, slot) in self.pads.iter().enumerate() {
@@ -140,6 +148,16 @@ impl Policy {
         policy
     }
 
+    pub(super) fn passthrough(&self, focused: bool) -> bool {
+        focused && !self.main_window
+    }
+
+    // Native digital reports can arrive independently of the OS filter.
+    // Keep ownership and releases intact, masking only the displayed dots.
+    pub(super) fn preview_mask(&self, focused: bool) -> [u64; 4] {
+        if self.passthrough(focused) { [0; 4] } else { self.keys }
+    }
+
     fn blocked(self, hid: usize) -> bool {
         hid < 232 && self.keys[hid / 64] & (1u64 << (hid % 64)) != 0
     }
@@ -164,6 +182,24 @@ mod physical_alias_tests {
         let music = Settings::from_profile(&doc).unwrap();
         let (_, _, configs) = doc.prepare_bundle().unwrap();
         Plan::from_profile(&doc, &[ActionIndex::new(&configs[0])], Some(&music), keep).for_slots(1)
+    }
+
+    #[test]
+    fn foreground_gameplay_blocks_live_bindings_but_editing_does_not() {
+        let doc = ProfileDocument::parse(
+            b"[Main]\nVirtualGamepads=1\nVirtualGamepadsEnabled=1\n[Input]\nBlockBoundKeys=1"
+        ).unwrap();
+        let mut config = doc.configurations().unwrap().remove(0);
+        config.sides[0][..2].copy_from_slice(&[26, 43]);
+        let plan = Plan::from_profile(&doc, &[ActionIndex::new(&config)], None, [true; 3]);
+        let play = plan.in_main_window(true).for_slots(1);
+        let edit = plan.in_main_window(false).for_slots(1);
+        assert!(edit.passthrough(true) && !play.passthrough(true));
+        assert_eq!(play.preview_mask(true), [1 << 26, 0, 0, 0]);
+        assert_eq!(edit.preview_mask(true), [0; 4]);
+        assert_eq!(edit.preview_mask(false), play.preview_mask(false));
+        assert_eq!(plan.in_main_window(true).for_slots(0).preview_mask(true), [0; 4]);
+        assert!(!play.blocked(43) && !play.blocked(25));
     }
 
     #[test]

@@ -33,6 +33,11 @@ class MacBundle(unittest.TestCase):
         self.arm = executable(mac.ARM64)
         self.intel = executable(mac.X86_64)
 
+    def test_bundle_includes_all_interface_languages(self):
+        info = plistlib.loads(mac.info_plist(mac.project_version()))
+        self.assertEqual(info["CFBundleLocalizations"],
+                         "en ko ja ru es it fr de zh-Hans uk pl pt zh-Hant ar hi id tr vi bn ur fa nl ro".split())
+
     def test_universal_header_and_contents(self):
         data = mac.universal(self.arm, self.intel, mac.project_version())
         self.assertEqual(struct.unpack_from(">II", data), (0xCAFEBABE, 2))

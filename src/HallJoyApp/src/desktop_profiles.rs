@@ -28,6 +28,17 @@ struct Rules {
 }
 
 impl Rules {
+    fn card(&self, name: &str) -> (String, Option<&Rule>) {
+        let mut games = self.games.iter().filter(|game| game.profile == name);
+        let first = games.next();
+        let detail = if name == "Default" {
+            tr("When no game is in focus").to_owned()
+        } else {
+            locale::game_count(usize::from(first.is_some()) + games.count())
+        };
+        (detail, first)
+    }
+
     fn parse(doc: &ProfileDocument) -> io::Result<Self> {
         let catalog = Catalog::read(doc)?;
         let mut shortcuts = shortcuts::Bindings::read(doc)?;
@@ -159,6 +170,17 @@ pub(super) struct Automatic {
 }
 
 impl Automatic {
+    #[cfg(not(target_os = "android"))]
+    fn icon_path<'a>(&'a self, game: &'a Rule) -> &'a str {
+        if !game.path.is_empty() {
+            return &game.path;
+        }
+        let exe = game.exe.to_lowercase();
+        self.recent.iter()
+            .find(|path| leaf_name(path).to_lowercase() == exe)
+            .unwrap_or(&game.exe)
+    }
+
     pub fn load(store: &Store) -> Self {
         let mut result = Self::default();
         match read_profile(&store.root.join("GameProfiles.ini"), false) {
@@ -657,13 +679,7 @@ impl App {
                 egui::StrokeKind::Inside,
             );
             let icon = p.at(plan.icon);
-            let path = if game.path.is_empty() {
-                self.automatic.recent.iter()
-                    .find(|p| leaf_name(p).to_lowercase() == game.exe.to_lowercase())
-                    .unwrap_or(&game.exe)
-            } else {
-                &game.path
-            };
+            let path = self.automatic.icon_path(game);
             paint_app_icon(ui, icon, path, &mut self.browser.icons);
             let mut first = p.at(plan.text);
             let mut second = first;
@@ -982,13 +998,22 @@ impl Edit {
 #[cfg(not(target_os = "android"))]
 fn paint_app_icon(ui: &egui::Ui, rect: Rect, path: &str, icons: &mut host::AppIcons) {
     if !ui.is_rect_visible(rect) { return; }
-    if let Some(texture) = icons.lookup(ui.ctx(), path) {
-        ui.painter().image(texture, rect, Rect::from_min_max(pos(0.,0.),pos(1.,1.)), Color32::WHITE);
-        return;
+    let texture = icons.lookup(ui.ctx(), path);
+    let id = ui.id().with(("app-icon", path));
+    let opacity = ui.ctx().animate_bool_with_time(id, texture.is_some(), 0.14);
+    if opacity < 1. || texture.is_none() {
+        let letter = leaf_name(path).chars().next().unwrap_or('?').to_uppercase().to_string();
+        let mut painter = ui.painter().clone();
+        if texture.is_some() {
+            painter.multiply_opacity(1. - opacity);
+        }
+        painter.rect_filled(rect.shrink(1.), 4., BACKGROUND);
+        paint_caption(&painter, rect, &letter, 16., widgets::MUTED, FIT_CAPTION);
     }
-    let letter = leaf_name(path).chars().next().unwrap_or('?').to_uppercase().to_string();
-    ui.painter().rect_filled(rect.shrink(1.), 4., BACKGROUND);
-    paint_caption(ui.painter(), rect, &letter, 16., widgets::MUTED, FIT_CAPTION);
+    if let Some(texture) = texture {
+        ui.painter().image(texture, rect, Rect::from_min_max(pos(0.,0.),pos(1.,1.)),
+            Color32::WHITE.gamma_multiply(opacity));
+    }
 }
 
 fn leaf_name(path: &str) -> &str {
@@ -1185,6 +1210,16 @@ impl FilePicker {
 }
 
 impl Browser {
+    fn select(&mut self, name: &str) {
+        // Reset the editor, but keep the list's textures and pending requests.
+        *self = Self {
+            selected: Some(name.to_owned()),
+            #[cfg(not(target_os = "android"))]
+            icons: std::mem::take(&mut self.icons),
+            ..Default::default()
+        };
+    }
+
     pub(super) fn leave(&mut self) {
         self.confirm_undo = false;
         self.edit = None;
@@ -1223,24 +1258,23 @@ impl Browser {
     }
 }
 impl App {
-    fn profile_detail(&self, name: &str) -> String {
-        if name == "Default" {
-            return tr("When no game is in focus").to_owned();
-        }
-        let count = self.automatic.rules.games.iter().filter(|g| g.profile == name).count();
-        locale::game_count(count)
-    }
     fn cards(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width();
         widgets::ink_label(ui, tr("Profiles"), widgets::MUTED);
         ui.add_space(6.);
         for name in &self.names {
             let active = name == &self.active;
-            let mut detail = self.profile_detail(name);
+            let (mut detail, game) = self.automatic.rules.card(name);
+            const ICON: f32 = 28.;
+            let inset = if cfg!(not(target_os = "android")) && game.is_some() {
+                ICON + 9.
+            } else {
+                0.
+            };
             if active {
                 detail.insert_str(0, tr("Active  |  "));
             }
-            let available = (width - 32.).max(1.);
+            let available = (width - 32. - inset).max(1.);
             let wrapped = (widgets::measure(ui, &detail) > available).then(|| {
                 ui.painter().layout(
                     detail.clone(),
@@ -1259,10 +1293,7 @@ impl App {
             let response = ui.interact(bounds, id, Sense::click());
             if response.clicked() && self.browser.selected.as_ref() != Some(name) {
                 self.automatic.shortcuts.capture = None;
-                self.browser = Browser {
-                    selected: Some(name.clone()),
-                    ..Default::default()
-                };
+                self.browser.select(name);
             }
             if ui.is_rect_visible(bounds) {
                 let selected = self.browser.selected.as_ref() == Some(name);
@@ -1290,9 +1321,16 @@ impl App {
                         ACCENT,
                     );
                 }
+                #[cfg(not(target_os = "android"))]
+                if let Some(game) = game {
+                    let center = bounds.left_center() + Vec2::new(26. + ICON / 2., 0.);
+                    let rect = Rect::from_center_size(center, Vec2::splat(ICON));
+                    let path = self.automatic.icon_path(game);
+                    paint_app_icon(ui, rect, path, &mut self.browser.icons);
+                }
                 let first = Rect::from_min_size(
-                    bounds.min + Vec2::new(26., 7.),
-                    Vec2::new(width - 36., 20.),
+                    bounds.min + Vec2::new(26. + inset, 7.),
+                    Vec2::new((width - 36. - inset).max(1.), 20.),
                 );
                 widgets::caption(ui, first, name);
                 let detail_rect =
@@ -1555,10 +1593,7 @@ impl App {
             .as_ref()
             .is_none_or(|name| !self.names.contains(name))
         {
-            self.browser = Browser {
-                selected: Some(self.active.clone()),
-                ..Default::default()
-            };
+            self.browser.select(&self.active);
         }
         ui.spacing_mut().item_spacing = Vec2::new(8., 0.);
         let status = format!(
@@ -2099,6 +2134,32 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn profile_card_follows_the_first_assignment_and_uses_the_rule_icon() {
+        let mut auto = Automatic::default();
+        let rule = |profile: &str, exe: &str, path: &str| Rule {
+            profile: profile.into(), exe: exe.into(), path: path.into(), ..Default::default()
+        };
+        auto.rules.games = vec![
+            rule("Other", "other.exe", ""),
+            rule("Road", "race.exe", "/games/race.exe"),
+            rule("Road", "city.exe", ""),
+        ];
+        auto.recent = vec!["/other/race.exe".into(), "/apps/City.exe".into()];
+        let card = |auto: &Automatic, name| {
+            let (detail, game) = auto.rules.card(name);
+            (detail, game.map(|rule| auto.icon_path(rule).to_owned()))
+        };
+        assert_eq!(card(&auto, "Other").1.as_deref(), Some("other.exe"));
+        assert_eq!(card(&auto, "Road"), (locale::game_count(2), Some("/games/race.exe".into())));
+        auto.rules.games.remove(1);
+        assert_eq!(card(&auto, "Road"), (locale::game_count(1), Some("/apps/City.exe".into())));
+        auto.rules.games.pop();
+        assert_eq!(card(&auto, "Road"), (locale::game_count(0), None));
+        assert_eq!(card(&auto, "Default"), (tr("When no game is in focus").to_owned(), None));
+    }
 
     #[cfg(not(target_os = "android"))]
     #[test]

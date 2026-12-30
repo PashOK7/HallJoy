@@ -7,13 +7,30 @@ Gatekeeper and System Integrity Protection enabled.
 
 ## First run
 
-Open the complete HallJoy.app bundle on a test Mac where the build is
-trusted. Profiles live in ~/Library/Application Support/HallJoy. The app
-opens the same keyboard, mouse, MIDI and profile editors as on Linux.
+For a DMG, drag HallJoy.app to Applications and eject the mounted image.
+For a ZIP, extract it and move the entire app to Applications. Open the
+copy in Applications on a trusted test Mac.
 
-1. Connect the keyboard by USB. Close the vendor configurator.
-2. Check keyboard travel on the Gamepad Tester page. A keyboard which can
-   type does not necessarily expose analog HID reports to this process.
+If Apple cannot verify HallJoy.app is free of malware, choose **Done**.
+Only proceed if you trust the source and have verified the download against
+the developer's checksum. Open **System Settings → Privacy & Security**,
+scroll to **Security**, choose **Open Anyway** for HallJoy and confirm.
+This option usually appears for about an hour after the launch attempt.
+Leave system protections enabled. If the option is missing, the message
+changes or macOS reports damage or malware, stop and report the exact
+message and macOS version. See [Apple's first-launch guidance](https://support.apple.com/en-us/102445)
+and [the per-app exception](https://support.apple.com/guide/mac-help/mh40616/mac).
+
+Profiles live in ~/Library/Application Support/HallJoy.
+
+1. Connect the keyboard by USB, close the vendor configurator and open
+   HallJoy. Check the detected layout. Slowly press and release W and D.
+   Look for gradual changes in the key fill. A digital indicator alone
+   cannot confirm that the keyboard provides analog travel.
+2. Map W and D to up and right on the left stick. On Gamepad Tester, try
+   both keys together and release them one at a time. Check that the stick
+   returns to center. If possible, verify the controller in a game too.
+   Save the log while HallJoy is open, including when a step fails.
 3. For mouse movement or blocked bindings check Input Monitoring and
    Accessibility under System Settings, Privacy & Security. Only grant
    access to builds you trust. If the OS asks, relaunch after changing
@@ -29,9 +46,26 @@ exit. Launch at login requires macOS 13 or later and the application bundle.
 A title-based profile rule requires Accessibility access. Executable
 rules do not read window titles.
 
+Profile cards and the games list ask NSWorkspace for the icon of the
+application bundle containing the executable. The background loader
+requests a 64-point image and limits cached bitmaps to 256 pixels per
+side. A missing bundle or unsupported representation leaves the initial
+letter visible. Check icons after switching profiles and restarting the
+application on a test Mac.
+
 ## Diagnostics
 
-From the directory containing HallJoy.app run the following in Terminal.
+Use Open log or Save log as... when the support banner is visible.
+Include the keyboard model, connection type and the first step that
+failed. Review the report before sharing. The macos.runtime line records
+the OS version and the architecture of the running process. The
+macos.virtual_hid line counts missing APIs, failed device creation,
+accepted initial reports and failed submissions for this session.
+An accepted report does not establish that a game recognized the pad.
+The separate virtual_hid=unchecked field refers to the passive permission
+check, which never creates a device.
+
+Optional command-line checks from the directory containing HallJoy.app
 
 ```sh
 HallJoy.app/Contents/MacOS/HallJoy --version

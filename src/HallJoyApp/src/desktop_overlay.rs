@@ -27,7 +27,59 @@ const FONTS: [&str; 13] = [
     "Papyrus/Gabriola",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LayoutSource<'a> {
+    Custom(&'a str),
+    Main,
+    Game(&'a str),
+    Keyboard,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LayoutEditAction {
+    Rename(String, String),
+    Delete(String),
+}
+
+impl<'a> LayoutSource<'a> {
+    fn choices(catalog: &'a Catalog) -> impl Iterator<Item = Self> {
+        let mut custom: Vec<_> = catalog.items.iter().filter(|l| layout_catalog::custom(l))
+            .map(|l| l.name.as_str()).collect();
+        custom.sort_by(|a, b| layout_picker::natural(a, b));
+        std::iter::once(Self::Main)
+            .chain(crate::layouts::GAME_LAYOUTS.into_iter().map(Self::Game))
+            .chain(custom.into_iter().map(Self::Custom))
+            .chain(std::iter::once(Self::Keyboard))
+    }
+
+    fn from_name(catalog: &'a Catalog, name: &str) -> Self {
+        if name.is_empty() {
+            return Self::Main;
+        }
+        if let Some(i) = catalog.index(name) && layout_catalog::custom(&catalog.items[i]) {
+            return Self::Custom(&catalog.items[i].name);
+        }
+        crate::layouts::GAME_LAYOUTS.into_iter()
+            .find(|id| id.eq_ignore_ascii_case(name))
+            .map_or(Self::Keyboard, Self::Game)
+    }
+
+    fn caption(self) -> &'a str {
+        match self {
+            Self::Main => tr("Same as main layout"),
+            Self::Game("WASD Only") => tr("WASD only"),
+            Self::Game("Arrows Only") => tr("Arrow keys only"),
+            Self::Game(keys) | Self::Custom(keys) => keys,
+            Self::Keyboard => tr("Use another keyboard"),
+        }
+    }
+}
+
 pub(super) struct OverlayPanel {
+    choosing_keyboard: bool,
+    layout_menu: layout_picker::Menu,
+    keyboard_reveal: settings_ui::PresentedReveal,
+    outgoing_model: Option<String>,
     pub(super) picker: layout_picker::Picker,
     pending: bool,
     port_draft: Option<String>,
@@ -41,6 +93,10 @@ impl OverlayPanel {
     pub fn new(doc: &ProfileDocument) -> Self {
         Self {
             picker: Default::default(),
+            choosing_keyboard: false,
+            layout_menu: Default::default(),
+            keyboard_reveal: Default::default(),
+            outgoing_model: None,
             pending: false,
             port_draft: None,
             config: Config::from_document(doc),
@@ -59,8 +115,116 @@ impl OverlayPanel {
     }
 
     pub(super) fn follow_main(&mut self) {
+        self.choosing_keyboard = false;
         self.config.layout.clear();
         self.invalidate();
+    }
+
+    pub(super) fn renamed(&mut self, name: &str) {
+        self.config.layout = name.to_owned();
+        self.choosing_keyboard = false;
+    }
+
+    fn choose(&mut self, catalog: &Catalog, layout: &mut String, choice: LayoutSource<'_>) {
+        // Browsing another keyboard is a draft. Keep streaming the current
+        // layout until a concrete model is chosen.
+        self.choosing_keyboard = choice == LayoutSource::Keyboard;
+        if self.choosing_keyboard { return; }
+        if LayoutSource::from_name(catalog, layout) == LayoutSource::Keyboard {
+            self.outgoing_model = Some(std::mem::take(layout));
+        }
+        layout.clear();
+        if let LayoutSource::Game(name) | LayoutSource::Custom(name) = choice {
+            layout.push_str(name);
+        }
+    }
+
+    fn layout_controls(
+        &mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, catalog: &Catalog,
+        main: &Layout, layout: &mut String,
+    ) -> Option<LayoutEditAction> {
+        let mut edit = None;
+        let saved = LayoutSource::from_name(catalog, layout);
+        let mut selected = if self.choosing_keyboard { LayoutSource::Keyboard } else { saved };
+        let width = 270_f32.max(measure(ui, selected.caption()) + 38.)
+            .max(measure(ui, tr("Use another keyboard")) + 38.).min(410.);
+        let (_, area) = ui.allocate_space(Vec2::new(width.min(ui.available_width()), 26.));
+        let face = combo_face(ui, area, "overlay-layout", selected.caption());
+        let mut visible = false;
+        combo_popup(&face, width.max(320.), |ui, h| {
+            visible = true;
+            if face.clicked() { self.layout_menu = Default::default(); }
+            let mut hovered = None;
+            let height = layout_picker::preview::list_height(ui, ui.available_height().min(h * 10.));
+            egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                for item in LayoutSource::choices(catalog) {
+                    if let LayoutSource::Custom(name) = item {
+                        use layout_picker::{Action, Menu};
+                        if matches!(&self.layout_menu, Menu::Renaming { target, .. } if target == name) {
+                            if let Some(new) = self.layout_menu.rename(ui, h, typing, catalog) {
+                                edit = Some(LayoutEditAction::Rename(name.to_owned(), new));
+                                ui.close();
+                                break;
+                            }
+                            continue;
+                        }
+                        let action = self.layout_menu.item(ui, h, item == selected, name, name,
+                            true, true, || hovered = catalog.index(name).map(|i| &catalog.items[i]));
+                        match action {
+                            Some(Action::Select(_)) => {
+                                self.choose(catalog, layout, item);
+                                selected = item;
+                            }
+                            Some(Action::Delete(old)) => edit = Some(LayoutEditAction::Delete(old)),
+                            _ => continue,
+                        }
+                        ui.close();
+                        break;
+                    }
+                    if let LayoutSource::Game(name) = item && catalog.index(name).is_none() {
+                        continue; // Removed in the layout editor for this session.
+                    }
+                    let row = combo_item(ui, h, item == selected, item.caption());
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("overlay-option", item.caption())), row.rect));
+                    if row.hovered() && !row.clicked() {
+                        hovered = match item {
+                            LayoutSource::Main => Some(main),
+                            LayoutSource::Game(name) => catalog.index(name).map(|i| &catalog.items[i]),
+                            LayoutSource::Custom(_) | LayoutSource::Keyboard => None,
+                        };
+                    }
+                    if row.clicked() {
+                        if selected != item {
+                            self.choose(catalog, layout, item);
+                            selected = item;
+                        }
+                        ui.close();
+                    }
+                }
+            });
+            if edit.is_none() { layout_picker::preview::show(ui, hovered); }
+        });
+        if !visible || edit.is_some() { self.layout_menu = Default::default(); }
+        let keyboard = selected == LayoutSource::Keyboard;
+        let open = section_progress(ui, &mut self.keyboard_reveal, keyboard);
+        if keyboard || open == 0. {
+            self.outgoing_model = None;
+        }
+        show_section(ui, "overlay-keyboard", open, keyboard, |ui| {
+            ui.set_opacity(ui.opacity() * open);
+            ui.add_space(10.);
+            let active = if keyboard {
+                if saved == LayoutSource::Keyboard { catalog.index(layout) } else { None }
+            } else {
+                self.outgoing_model.as_deref().and_then(|name| catalog.index(name))
+            };
+            if let Some(name) = self.picker.show(ui, typing, catalog, active, true) {
+                *layout = name;
+                self.choosing_keyboard = false;
+            }
+        });
+        edit
     }
 
     pub fn invalidate(&mut self) {
@@ -129,6 +293,7 @@ impl App {
 
     pub(super) fn set_overlay_layout(&mut self, name: &str) -> io::Result<()> {
         let mut config = self.overlay.config.clone();
+        self.overlay.choosing_keyboard = false;
         config.layout = name.to_owned();
         self.save_overlay_config(config)
     }
@@ -184,17 +349,14 @@ impl App {
         let toggle = overlay_header(ui, running, visible_port);
         let width = ui.available_width();
         section(ui, "Layout", 6.);
-        let active = if config.layout.is_empty() {
-            None
-        } else {
-            self.catalog.index(&config.layout)
-        };
-        if let Some(name) =
-            self.overlay
-                .picker
-                .show(ui, &mut self.typing, &self.catalog, active, true)
-        {
-            config.layout = name;
+        let main = self.assigned.as_ref().unwrap_or(&self.catalog.items[self.layout]);
+        if let Some(edit) = self.overlay.layout_controls(ui, &mut self.typing, &self.catalog, main, &mut config.layout) {
+            let result = match edit {
+                LayoutEditAction::Rename(old, new) => self.rename_custom_layout(&old, &new),
+                LayoutEditAction::Delete(old) => self.delete_layout(&old).map(|_| ()),
+            };
+            self.result(result);
+            config.layout.clone_from(&self.overlay.config.layout);
         }
         ui.add_space(10.);
         let editor = tr("Layout editor");
@@ -745,6 +907,198 @@ fn choice(ui: &mut egui::Ui, area: Rect, control: Control, id: &str, value: &mut
 mod tests {
     use super::*;
     use egui::{Event, Modifiers, PointerButton, RawInput};
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn overlay_legacy_q1_override_stays_with_keychron_and_a_named_copy_remains_custom() {
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let dir = app.store.root.join(halljoy_mapping::profile_files::LAYOUTS_DIR);
+        let old = "Keychron Q1 HE ANSI - Imported";
+        let combined = "Keychron Q1 HE + Q1 HE 8K ANSI";
+        let path = dir.join(format!("{old}.ini"));
+        let mut original = app.catalog.items[app.catalog.index(combined).unwrap()].clone();
+        original.options.gap = 6;
+        let mut doc = ProfileDocument::parse(&original.encode().unwrap()).unwrap();
+        doc.remove("LayoutPreset", "Brand");
+        let bytes = doc.serialize();
+        store::write(&path, &bytes, false).unwrap();
+        app.catalog = Catalog::load(&dir).unwrap();
+        let index = app.catalog.index(old).unwrap();
+        let legacy = &app.catalog.items[index];
+        assert_ne!(Some(index), app.catalog.index(combined));
+        assert_eq!(legacy.options.gap, 6);
+        assert_eq!(legacy.brand, "Keychron");
+        assert_eq!(legacy.label, "Keychron Q1 HE ANSI");
+        assert_eq!(LayoutSource::from_name(&app.catalog, old), LayoutSource::Keyboard);
+        assert!(!LayoutSource::choices(&app.catalog).any(|l| l == LayoutSource::Custom(old)));
+        assert!(app.rename_custom_layout(old, "Moved").is_err());
+        assert_eq!(Layout::file_bytes(&path).unwrap(), bytes);
+        let copy = "My Q1 - Imported";
+        app.insert_layout(&original, copy).unwrap();
+        assert_eq!(LayoutSource::from_name(&app.catalog, copy), LayoutSource::Custom(copy));
+        assert!(app.rename_custom_layout(copy, old).is_err());
+        app.rename_custom_layout(copy, "My Q1").unwrap();
+        app.delete_layout("My Q1").unwrap();
+        assert_eq!(Layout::file_bytes(&path).unwrap(), bytes);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn overlay_custom_rows_preview_rename_confirm_delete_and_scroll_in_place() {
+        use egui::{Id, Key};
+        use halljoy_mapping::combo_popup::icons::Icon;
+        let temp = isolated::Directory::new().unwrap();
+        let mut app = temp.window().unwrap();
+        let source = app.catalog.items[app.catalog.index("WASD Only").unwrap()].clone();
+        for n in 1..=15 { app.insert_layout(&source, &format!("WASD Only{n}")).unwrap(); }
+        let catalog = &app.catalog;
+        let name = "WASD Only1";
+        let choices: Vec<_> = LayoutSource::choices(catalog).collect();
+        assert_eq!(choices[7], LayoutSource::Custom(name));
+        assert_eq!(choices.last(), Some(&LayoutSource::Keyboard));
+        assert_eq!(choices[choices.len()-2], LayoutSource::Custom("WASD Only15"));
+        assert_eq!(LayoutSource::from_name(catalog, name), LayoutSource::Custom(name));
+        let ctx = egui::Context::default();
+        let mut panel = OverlayPanel::new(&ProfileDocument::default());
+        let mut layout = name.to_owned();
+        let mut frame = |events| {
+            let mut action = None;
+            let _ = ctx.run(RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(356., 550.))),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(a) = panel.layout_controls(ui, &mut vec![], catalog, &source, &mut layout) {
+                        action = Some(a);
+                    }
+                });
+            });
+            assert_eq!(layout, name);
+            assert!(!panel.choosing_keyboard);
+            action
+        };
+        let row = |name| ctx.data(|d| d.get_temp::<Id>(Id::new(("test-layout-row", name)))).unwrap();
+        let center = |id| ctx.read_response(id).unwrap().rect.center();
+        let click = |frame: &mut dyn FnMut(Vec<Event>) -> Option<LayoutEditAction>, at| {
+            frame(vec![Event::PointerMoved(at)]);
+            let event = |pressed| Event::PointerButton {
+                pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+            };
+            frame(vec![event(true)]);
+            let result = frame(vec![event(false)]);
+            frame(vec![]);
+            frame(vec![]);
+            result
+        };
+        let enter = || Event::Key {
+            key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+        };
+        frame(vec![]);
+        let face = pos(48., 21.);
+        click(&mut frame, face);
+        let id = row(name);
+        frame(vec![Event::PointerMoved(center(id))]);
+        assert_eq!(ctx.data(|d| d.get_temp::<String>(Id::new("test-layout-preview"))).as_deref(), Some(name));
+        click(&mut frame, center(id.with(Icon::Rename)));
+        frame(vec![Event::Text("wasd only".into())]);
+        assert_eq!(frame(vec![enter()]), None);
+        frame(vec![Event::Text("100".into())]);
+        assert_eq!(frame(vec![enter()]), Some(LayoutEditAction::Rename(name.into(), "wasd only100".into())));
+        frame(vec![]);
+        click(&mut frame, face);
+        click(&mut frame, center(id.with(Icon::Delete)));
+        assert_eq!(click(&mut frame, center(id.with("Delete"))), Some(LayoutEditAction::Delete(name.into())));
+        click(&mut frame, face);
+        let last = row("WASD Only15");
+        let before = center(last);
+        frame(vec![Event::PointerMoved(center(id)), Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0., -26.), modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..30 { frame(vec![]); }
+        assert!(center(last).y < before.y - 100.);
+    }
+
+    #[test]
+    fn overlay_picker_reveals_only_for_another_keyboard_and_retracts_for_arrows() {
+        let catalog = Catalog { items: Catalog::stock().collect(), warnings: vec![] };
+        for width in [340., 820.] {
+            let ctx = egui::Context::default();
+            let mut panel = OverlayPanel::new(&ProfileDocument::default());
+            let mut layout = String::new();
+            let mut frame = |events: Vec<Event>| {
+                let mut top = Pos2::ZERO;
+                let mut height = 0.;
+                let _ = ctx.run(RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 580.))),
+                    events, ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        let origin = ui.cursor().top();
+                        top = ui.cursor().min + Vec2::new(40., 13.);
+                        panel.layout_controls(ui, &mut vec![], &catalog, &catalog.items[0], &mut layout);
+                        height = ui.cursor().top() - origin;
+                    });
+                });
+                (top, height, layout.clone())
+            };
+            let (top, closed, _) = frame(vec![]);
+            let click = |frame: &mut dyn FnMut(Vec<Event>) -> (Pos2, f32, String), at| {
+                frame(vec![Event::PointerMoved(at)]);
+                for pressed in [true, false] {
+                    frame(vec![Event::PointerButton {
+                        pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                    }]);
+                }
+                frame(vec![])
+            };
+            for choice in [LayoutSource::Keyboard, LayoutSource::Game("Arrows Only")] {
+                click(&mut frame, top);
+                let key = egui::Id::new(("overlay-option", choice.caption()));
+                let at = ctx.data(|d| d.get_temp::<Rect>(key)).unwrap().center();
+                let (_, start, name) = click(&mut frame, at);
+                let (_, end, _) = (0..24).map(|_| frame(vec![])).last().unwrap();
+                if choice == LayoutSource::Keyboard {
+                    assert!(name.is_empty() && closed <= start && start < end);
+                } else {
+                    assert_eq!(name, "Arrows Only");
+                    assert!(start > end);
+                    assert_eq!(end, closed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quick_layouts_round_trip_and_browsing_does_not_replace_the_live_scene() {
+        let mut doc = ProfileDocument::default();
+        let mut panel = OverlayPanel::new(&doc);
+        let catalog = Catalog { items: Catalog::stock().collect(), warnings: vec![] };
+        let mut config = Config::from_document(&doc);
+        let groups: &[&[u16]] = &[
+            &[26, 4, 22, 7], &[82, 80, 81, 79], &[26, 4, 22, 7, 44],
+            &[26, 225, 4, 22, 7, 224, 44], &[20, 26, 8, 21, 7, 9], &[7, 9, 13, 14],
+        ];
+        for (name, keys) in crate::layouts::GAME_LAYOUTS.into_iter().zip(groups) {
+            panel.choose(&catalog, &mut config.layout, LayoutSource::Game(name));
+            config.write(&mut doc);
+            let restored = Config::from_document(&doc);
+            assert_eq!(LayoutSource::from_name(&catalog, &restored.layout), LayoutSource::Game(name));
+            let layout = &catalog.items[catalog.index(&restored.layout).unwrap()];
+            assert_eq!(layout.keys.iter().map(|k| k.hid).collect::<Vec<_>>(), *keys);
+            Scene::new(restored.visual, layout, &doc).unwrap();
+            panel.choose(&catalog, &mut config.layout, LayoutSource::Keyboard);
+            assert!(panel.choosing_keyboard);
+            assert_eq!(config.layout, name);
+        }
+        assert_eq!(LayoutSource::from_name(&catalog, "wasd only"), LayoutSource::Game("WASD Only"));
+        config.layout = "Generic 100% ANSI".into();
+        assert_eq!(LayoutSource::from_name(&catalog, &config.layout), LayoutSource::Keyboard);
+        panel.choose(&catalog, &mut config.layout, LayoutSource::Main);
+        assert!(config.layout.is_empty() && !panel.choosing_keyboard);
+        assert_eq!(LayoutSource::from_name(&catalog, &config.layout), LayoutSource::Main);
+    }
+
     #[test]
     fn invalid_port_survives_focus_loss_until_the_user_corrects_it() {
         let ctx = egui::Context::default();

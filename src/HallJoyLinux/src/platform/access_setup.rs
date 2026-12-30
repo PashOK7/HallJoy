@@ -46,8 +46,90 @@ fn trusted(path: &Path) -> bool {
     })
 }
 
+// No path inside the mount, home directory or temporary directory is
+// passed to pkexec. Pin the embedded helper for the whole prompt. Linux
+// seals keep the contents immutable even across duplicated descriptors.
+#[cfg(feature = "appimage")]
+mod portable {
+    use sha2::{Digest, Sha256};
+    use std::{fs::{File, Permissions}, io::{self, Write}, os::{fd::{AsRawFd, FromRawFd}, unix::fs::PermissionsExt}};
+
+    const HELPER: &[u8] = include_bytes!(env!("HALLJOY_APPIMAGE_HELPER"));
+    const DIGEST: &str = env!("HALLJOY_APPIMAGE_SHA256");
+    const SEALS: i32 = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+
+    pub(super) fn verified_helper() -> io::Result<File> {
+        // The packager also checks this literal in the finished ELF.
+        // Keep LLVM from folding the comparison into architecture-specific immediates.
+        prepare(HELPER, std::hint::black_box(DIGEST))
+    }
+
+    fn prepare(bytes: &[u8], digest: &str) -> io::Result<File> {
+        if !(1..=4 * 1024 * 1024).contains(&bytes.len())
+            || format!("{:x}", Sha256::digest(bytes)) != digest
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // SAFETY: the name is a static C string. Take ownership once on success.
+        let fd = unsafe { libc::memfd_create(c"halljoy-access".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+        if fd < 0 { return Err(io::Error::last_os_error()); }
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        file.write_all(bytes)?;
+        file.set_permissions(Permissions::from_mode(0o500))?;
+        // SAFETY: the descriptor is live, and F_ADD_SEALS takes an integer mask.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, SEALS) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Drop the writer before spawning. Only the read handle is inherited.
+        File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn rejects_wrong_size_or_digest_and_locks_the_authorized_copy() {
+            assert!(prepare(&[], DIGEST).is_err());
+            assert!(prepare(&[0], DIGEST).is_err());
+            assert!(prepare(&vec![0; 4194305], DIGEST).is_err());
+            let mut file = verified_helper().unwrap();
+            // SAFETY: F_GET_SEALS only inspects the open descriptor.
+            assert_eq!(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) } & SEALS, SEALS);
+            assert!(file.write_all(&[0]).is_err());
+            assert!(file.set_len(0).is_err());
+            assert_eq!(file.metadata().unwrap().len(), HELPER.len() as u64);
+        }
+    }
+}
+
+fn helper_available() -> bool {
+    cfg!(feature = "appimage") || trusted(Path::new(HELPER))
+}
+
+#[cfg(feature = "desktop")]
+fn authorize(remove: bool, selected: &BTreeSet<Rule>) -> io::Result<std::process::ExitStatus> {
+    let mut command = Command::new(PKEXEC);
+    command.arg("--disable-internal-agent").stdout(Stdio::null()).stderr(Stdio::null());
+    let action = if remove { "remove" } else { "allow" };
+    let selectors = selected.iter().map(|&rule| rule.selector());
+    if trusted(Path::new(HELPER)) {
+        return command.arg(HELPER).arg(action).args(selectors).stdin(Stdio::null()).status();
+    }
+    #[cfg(feature = "appimage")]
+    {
+        // pkexec preserves stdin, including across the graphical prompt.
+        // Using this process-local descriptor avoids a PID/path lookup race.
+        // Include HallJoy's name and the exact operation in the prompt details.
+        command.arg("/proc/self/fd/0").arg("--halljoy-access").arg(action)
+            .args(selectors).stdin(Stdio::from(portable::verified_helper()?)).status()
+    }
+    #[cfg(not(feature = "appimage"))]
+    Err(io::ErrorKind::NotFound.into())
+}
+
 fn installed_helper() -> bool {
-    trusted(Path::new(HELPER)) && trusted(Path::new(PKEXEC))
+    helper_available() && trusted(Path::new(PKEXEC))
         && Path::new("/run/udev/control").exists()
         && Path::new("/run/systemd/seats").is_dir()
         && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
@@ -135,10 +217,7 @@ pub(crate) fn submit(remove: bool, selected: &BTreeSet<Rule>) -> io::Result<(Pla
     if !current.authorized_tool || !current.contains(remove, selected) {
         return Err(io::ErrorKind::NotFound.into());
     }
-    let status = Command::new(PKEXEC).arg("--disable-internal-agent").arg(HELPER)
-        .arg(if remove { "remove" } else { "allow" })
-        .args(selected.iter().map(|&rule| rule.selector()))
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    let status = authorize(remove, selected)?;
     let after = plan()?;
     let outcome = match status.code() {
         Some(126) => Outcome::Cancelled,

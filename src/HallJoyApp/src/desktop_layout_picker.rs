@@ -1,9 +1,12 @@
-//! Both layout choosers browse the same catalog. Only a model, variant or
-//! explicit follow selection changes the saved layout.
+//! Choosing a brand only filters the catalog. Input Overlay puts the region
+//! in the model row and offers its compact presets in a separate selector.
 use super::*;
 
 #[path = "desktop_layout_actions.rs"]
 mod actions;
+pub(super) use actions::Menu;
+#[path = "desktop_layout_preview.rs"]
+pub(super) mod preview;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Action {
@@ -48,7 +51,7 @@ fn brand_caption(brand: &str) -> &str {
 
 // Compare digit runs as strings. Model numbers and custom labels can
 // exceed the machine integer range. Sort the menu only, never preset IDs.
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+pub(super) fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     fn number(input: &[u8]) -> (&[u8], &[u8]) {
         let n = input.iter().take_while(|c| c.is_ascii_digit()).count();
         let (digits, rest) = input.split_at(n);
@@ -73,12 +76,14 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
 
 #[derive(Default)]
 pub(super) struct Picker {
+    keyboard_only: bool,
     selected: Option<String>,
     total: usize,
     browsing: String,
     brands: Vec<String>,
     rows: Vec<Model>,
     search: String,
+    brand_search: String,
     menu: actions::Menu,
 }
 impl Picker {
@@ -92,13 +97,19 @@ impl Picker {
         self.total = catalog.items.len();
         self.selected = active.map(|l| l.name.clone());
         self.brands = catalog.items.iter()
+            .filter(|l| !self.keyboard_only || !layout_catalog::custom(l))
             .filter(|l| !matches!(l.brand.as_str(), "All" | "Custom" | "Other" | ""))
             .map(|l| l.brand.clone()).collect();
         self.brands.sort_by_cached_key(|b| b.to_lowercase());
         self.brands.dedup();
         self.brands.insert(0, "All".into());
-        self.brands.extend(["Other".into(), "Custom".into()]);
-        let brand = if active.is_some() && self.browsing == "All" {
+        for group in ["Other", "Custom"] {
+            if !self.keyboard_only || catalog.items.iter().any(|l| l.brand == group
+                && !layout_catalog::custom(l) && !crate::layouts::GAME_LAYOUTS.contains(&l.name.as_str())) {
+                self.brands.push(group.into());
+            }
+        }
+        let brand = if (active.is_some() && self.browsing == "All") || (self.keyboard_only && active.is_none()) {
             "All"
         } else {
             active.map_or("", |l| &l.brand)
@@ -118,7 +129,14 @@ impl Picker {
             if !all && item.brand != self.browsing {
                 continue;
             }
-            let (label, variant) = split(item);
+            let (label, variant) = if self.keyboard_only {
+                if layout_catalog::custom(item) || crate::layouts::GAME_LAYOUTS.iter().any(|id| id.eq_ignore_ascii_case(&item.name)) {
+                    continue;
+                }
+                (item.label.as_str(), "")
+            } else {
+                split(item)
+            };
             let title = if all {
                 label
             } else {
@@ -181,9 +199,12 @@ impl Picker {
         typing: &mut Vec<egui::Id>,
         catalog: &Catalog,
         active: Option<usize>,
-        follow: bool,
+        keyboard_only: bool,
     ) -> Option<String> {
-        match self.show_inner(ui, typing, catalog, active, follow, None) {
+        if self.keyboard_only != keyboard_only {
+            *self = Self { keyboard_only, ..Default::default() };
+        }
+        match self.show_inner(ui, typing, catalog, active, None) {
             Some(Action::Select(name)) => Some(name),
             _ => None,
         }
@@ -193,12 +214,12 @@ impl Picker {
         &mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, catalog: &Catalog,
         active: usize, locked: Option<usize>,
     ) -> Option<Action> {
-        self.show_inner(ui, typing, catalog, Some(active), false, Some(Editor { locked }))
+        self.show_inner(ui, typing, catalog, Some(active), Some(Editor { locked }))
     }
 
     fn show_inner(
         &mut self, ui: &mut egui::Ui, typing: &mut Vec<egui::Id>, catalog: &Catalog,
-        active: Option<usize>, follow: bool, editor: Option<Editor>,
+        active: Option<usize>, editor: Option<Editor>,
     ) -> Option<Action> {
         self.refresh(catalog, active);
         let deletable = |index| catalog.items.len() > 1 && editor.as_ref().is_some_and(|e| e.locked != Some(index));
@@ -207,7 +228,6 @@ impl Picker {
             .iter()
             .position(|row| active.is_some_and(|i| row.variants.contains(&i)));
         let variants = model.map_or(&[][..], |row| self.rows[row].variants.as_slice());
-        let following = follow && self.browsing.is_empty();
         let width = ui.available_width();
         let has_variant = variants.len() > 1;
         let page = SettingsPage::new(ui);
@@ -215,41 +235,48 @@ impl Picker {
         settings_ui::halljoy_global_layout_v1(&settings_ui::GlobalMetrics {
             width: page.width, dpi: page.dpi, variants: has_variant as i32, ..Default::default()
         }, &mut plan);
-        let brand_width = if following { 240f32.min(width) } else { page.at(plan.brand).width() };
+        let brand_width = page.at(plan.brand).width();
         let model_width = page.at(plan.model).width();
         let variant_width = page.at(plan.variant).width();
-        let model_y = if following { 0. } else { (plan.model.top - plan.brand.top) as f32 / page.pixels };
+        let model_y = (plan.model.top - plan.brand.top) as f32 / page.pixels;
         let (_, area) = ui.allocate_space(Vec2::new(width, model_y + 52.));
         let group = |name: &str, x: f32, y: f32, w: f32| {
             let p = area.min + Vec2::new(x, y);
             widgets::caption(ui, Rect::from_min_size(p, Vec2::new(w, 20.)), tr(name));
             Rect::from_min_size(p + Vec2::new(0., 26.), Vec2::new(w, 26.))
         };
-        let id = if follow {
-            "overlay-brand"
-        } else {
-            "layout-brand"
-        };
-        let sentinel = tr("Same as main layout");
-        let caption = if following {
-            sentinel
-        } else {
-            brand_caption(&self.browsing)
-        };
-        let brand = combo_face(ui, group("Brand", 0., 0., brand_width), id, caption);
+        let id = if self.keyboard_only { "overlay-brand" } else { "layout-brand" };
+        let brand = combo_face(ui, group("Brand", 0., 0., brand_width), id, brand_caption(&self.browsing));
         let mut browse = None;
-        combo_popup(&brand, brand_width.max(205.), |ui, h| {
-            if follow && combo_item(ui, h, following, sentinel).clicked() {
-                browse = Some(String::new());
-                ui.close();
+        combo_popup(&brand, brand_width.max(230.), |ui, h| {
+            let id = ui.id().with("brand-search");
+            if brand.clicked() {
+                self.brand_search.clear();
+                egui::text_edit::TextEditState::default().store(ui.ctx(), id);
             }
-            egui::ScrollArea::vertical().max_height(h * 10.).show_rows(
+            let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), 28.));
+            let center = rect.left_center() + Vec2::new(11., -1.);
+            let stroke = Stroke::new(1.4, widgets::MUTED);
+            ui.painter().circle_stroke(center, 4.5, stroke);
+            ui.painter().line_segment([center + Vec2::splat(3.), center + Vec2::splat(7.)], stroke);
+            let mut field = rect;
+            field.min.x += 24.;
+            let search = fields::editor(ui, id, field, &mut self.brand_search, tr("Brand"), false);
+            typing.push(id);
+            if brand.clicked() { search.request_focus(); }
+            let query = search_key(&self.brand_search);
+            let brands: Vec<_> = self.brands.iter().filter(|b| query.is_empty()
+                || search_key(brand_caption(b)).contains(&query)
+                || search_key(b).contains(&query)).collect();
+            let mut list = egui::ScrollArea::vertical().max_height(h * 10.);
+            if brand.clicked() || search.changed() { list = list.vertical_scroll_offset(0.); }
+            list.show_rows(
                 ui,
                 h,
-                self.brands.len(),
+                brands.len(),
                 |ui, visible| {
                     for index in visible {
-                        let b = &self.brands[index];
+                        let b = brands[index];
                         if combo_item(
                             ui,
                             h,
@@ -267,7 +294,7 @@ impl Picker {
         });
         let mut change = None;
         let mut open = false;
-        if !following {
+        {
             let (x, y) = (plan.model.left as f32 / page.pixels, model_y);
             let face = combo_face(
                 ui,
@@ -285,7 +312,8 @@ impl Picker {
                     .enumerate()
                     .filter(|(_, r)| r.search.contains(&query))
                     .collect();
-                let mut list = egui::ScrollArea::vertical().max_height(h * 10.);
+                let mut hovered = None;
+                let mut list = egui::ScrollArea::vertical().max_height(preview::list_height(ui, h * 10.));
                 if reset { list = list.vertical_scroll_offset(0.); }
                 let count = rows.len() + usize::from(editor.is_some());
                 list.show_rows(ui, h, count, |ui, visible| {
@@ -296,7 +324,7 @@ impl Picker {
                                 Some(i) == active || Some(split(&catalog.items[i]).1) == prev
                             }).unwrap_or(row.variants[0]);
                             self.menu.item(ui, h, model == Some(idx), &row.title, &catalog.items[i].name,
-                                row.variants.len() == 1 && deletable(i))
+                                row.variants.len() == 1 && deletable(i), false, || hovered = Some(&catalog.items[i]))
                         } else {
                             self.menu.create(ui, h, typing, &self.browsing)
                         };
@@ -307,6 +335,7 @@ impl Picker {
                         }
                     }
                 });
+                if change.is_none() { preview::show(ui, hovered); }
             });
             if has_variant && let (Some(i), Some(row)) = (active, model) {
                 let variants = &self.rows[row].variants;
@@ -320,23 +349,23 @@ impl Picker {
                 combo_popup(&face, popup_width, |ui, h| {
                     open = true;
                     if face.clicked() { self.menu = Default::default(); }
+                    let mut hovered = None;
                     for &v in variants {
                         let item = &catalog.items[v];
-                        let action = self.menu.item(ui, h, i == v, split(item).1, &item.name, deletable(v));
+                        let action = self.menu.item(ui, h, i == v, split(item).1, &item.name,
+                            deletable(v), false, || hovered = Some(item));
                         if action.is_some() {
                             change = action;
                             ui.close();
                             break;
                         }
                     }
+                    if change.is_none() { preview::show(ui, hovered); }
                 });
             }
         }
         if !open || change.is_some() { self.menu = Default::default(); }
         if let Some(b) = browse {
-            if b.is_empty() {
-                change = Some(Action::Select(String::new()));
-            }
             self.browse(catalog, b);
         }
         change
@@ -369,6 +398,67 @@ mod tests {
         draw(&mut picker, true, true);
         assert!(picker.search.is_empty());
     }
+    #[test]
+    fn overlay_models_include_regions_once_and_exclude_quick_presets() {
+        let catalog = Catalog { items: Catalog::stock().collect(), warnings: vec![] };
+        let mut picker = Picker { keyboard_only: true, ..Default::default() };
+        picker.refresh(&catalog, None);
+        assert_eq!(picker.browsing, "All");
+        assert_eq!(picker.rows.len() + crate::layouts::GAME_LAYOUTS.len(), catalog.items.len());
+        assert!(picker.rows.iter().all(|row| row.variants.len() == 1));
+        for row in &picker.rows {
+            let item = &catalog.items[row.variants[0]];
+            assert_eq!(row.title, item.label);
+            assert!(!crate::layouts::GAME_LAYOUTS.contains(&item.name.as_str()));
+        }
+        picker.browse(&catalog, "Other".to_owned());
+        picker.refresh(&catalog, None);
+        assert_eq!(picker.browsing, "Other");
+        assert!(picker.rows.iter().any(|row| row.title.contains("Generic")));
+    }
+    #[test]
+    fn brand_popup_filters_immediately_and_resets_without_changing_the_model() {
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+        let catalog = Catalog { items: Catalog::stock().collect(), warnings: vec![] };
+        for keyboard in [false, true] {
+            let mut picker = Picker::default();
+            let ctx = egui::Context::default();
+            let draw = |picker: &mut Picker, events| {
+                let mut id = egui::Id::NULL;
+                let _ = ctx.run(RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(840., 480.))),
+                    events, ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        id = ui.id().with(if keyboard { "overlay-brand" } else { "layout-brand" });
+                        assert_eq!(picker.show(ui, &mut vec![], &catalog, Some(0), keyboard), None);
+                    });
+                });
+                id
+            };
+            let click = |picker: &mut Picker, at| {
+                draw(picker, vec![Event::PointerMoved(at)]);
+                for pressed in [true, false] {
+                    draw(picker, vec![Event::PointerButton {
+                        pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE,
+                    }]);
+                }
+                draw(picker, vec![]);
+                draw(picker, vec![]);
+            };
+            let face = draw(&mut picker, vec![]);
+            let anchor = ctx.read_response(face).unwrap().rect;
+            click(&mut picker, anchor.center());
+            draw(&mut picker, vec![Event::Text("KEY-chRon".into())]);
+            assert_eq!(picker.brand_search, "KEY-chRon");
+            click(&mut picker, anchor.center_bottom() + Vec2::new(0., 44.));
+            assert_eq!(picker.browsing, "Keychron");
+            assert_eq!(picker.selected.as_deref(), Some(catalog.items[0].name.as_str()));
+            click(&mut picker, anchor.center());
+            assert!(picker.brand_search.is_empty());
+        }
+    }
+
     #[test]
     fn layout_menu_matches_natural_model_order_and_keeps_all_brands() {
         let catalog = Catalog {
@@ -407,7 +497,10 @@ mod tests {
         let catalog = Catalog {
             items: ["A One ANSI", "A One ISO", "A Two ANSI"].map(|label| Layout {
                 name: label.into(), label: label.into(), brand: "A".into(),
-                options: Default::default(), keys: vec![], disk: None,
+                options: Default::default(), keys: vec![crate::layouts::Key {
+                    label: "A".into(), hid: 4, row: 0, packed_x: None,
+                    rect: [36, 20, 42, 40], notch: [0; 2],
+                }], disk: None,
             }).into(),
             warnings: vec![],
         };
@@ -450,6 +543,16 @@ mod tests {
         click(&mut picker, center(model));
         assert!(row("A One ANSI").is_none() && row("A One ISO").is_none());
         let single = row("A Two ANSI").unwrap();
+        let hovered = |picker: &mut Picker, id| {
+            let preview = Id::new("test-layout-preview");
+            ctx.data_mut(|d| d.remove::<String>(preview));
+            let (_, action) = frame(picker, vec![Event::PointerMoved(center(id))]);
+            assert_eq!(action, None);
+            ctx.data(|d| d.get_temp::<String>(preview))
+        };
+        assert_eq!(hovered(&mut picker, single).as_deref(), Some("A Two ANSI"));
+        assert_eq!(picker.selected.as_deref(), Some("A One ANSI"));
+        assert_eq!(hovered(&mut picker, single.with(Icon::Delete)), None);
         let trash = center(single.with(Icon::Delete));
         assert_eq!(click(&mut picker, trash), None);
         assert!(ctx.read_response(single.with("Cancel")).unwrap().rect.contains(trash));
@@ -465,6 +568,8 @@ mod tests {
         click(&mut picker, center(variant));
         assert!(row("A One ANSI").is_none(), "live automatic layout cannot be removed");
         let iso = row("A One ISO").unwrap();
+        assert_eq!(hovered(&mut picker, iso).as_deref(), Some("A One ISO"));
+        assert_eq!(picker.selected.as_deref(), Some("A One ANSI"));
         assert_eq!(click(&mut picker, center(iso.with(Icon::Delete))), None);
         assert_eq!(click(&mut picker, center(iso.with("Delete"))), Some(Action::Delete("A One ISO".into())));
     }

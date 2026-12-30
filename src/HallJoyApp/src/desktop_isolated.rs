@@ -286,7 +286,7 @@ fn verify_transition(ctx: &egui::Context, app: &mut App, hz: u32, start: f64) ->
         pressed,
         modifiers: Modifiers::NONE,
     };
-    let _ = frame(app, -1, vec![Event::PointerMoved(pos), button(true)]);
+    let _ = frame(app, -1, vec![Event::PointerMoved(pos)]);
     let duration = (hz / 5) as i32;
     let mut filtered = 0;
     for n in 0..=duration + 1 {
@@ -298,7 +298,12 @@ fn verify_transition(ctx: &egui::Context, app: &mut App, hz: u32, start: f64) ->
         } else {
             0.
         };
-        let out = frame(app, n, if n == 0 { vec![button(false)] } else { vec![] });
+        // Transition time starts on press. Release must not restart the flight.
+        let out = frame(app, n, match n {
+            0 => vec![button(true)],
+            1 => vec![button(false)],
+            _ => vec![],
+        });
         let mut passes = out.shapes.iter().filter_map(|s| match &s.shape {
             Shape::Callback(c) => Some((c, s.clip_rect)),
             _ => None,

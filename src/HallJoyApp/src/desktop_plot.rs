@@ -28,23 +28,44 @@ pub(super) fn backdrop(p: &egui::Painter, frame: Rect, graph: Rect) {
         Stroke::new(pixel, Color32::from_white_alpha(144)),
         egui::StrokeKind::Middle,
     );
+    p.add(grid_mesh(graph, p.ctx().pixels_per_point()));
+}
+
+// One physical pixel per guide. Short antialiased dashes lost their
+// coverage at some subpixel offsets, especially in the stationary view.
+fn grid_mesh(graph: Rect, scale: f32) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    let pixel = 1. / scale;
+    let edge = |value: f32| (value * scale - 0.5).round() / scale;
     for i in 1..4 {
         let pt = graph.min + graph.size() * (i as f32 / 4.);
-        let grid = Color32::from_white_alpha(76);
-        dashed(
-            p,
-            pos(graph.left(), pt.y),
-            pos(graph.right(), pt.y),
-            grid,
-            1.,
+        mesh.add_colored_rect(
+            Rect::from_min_size(pos(graph.left(), edge(pt.y)), Vec2::new(graph.width(), pixel)),
+            Color32::from_white_alpha(66),
         );
-        dashed(
-            p,
-            pos(pt.x, graph.top()),
-            pos(pt.x, graph.bottom()),
-            grid,
-            1.,
+        mesh.add_colored_rect(
+            Rect::from_min_size(pos(edge(pt.x), graph.top()), Vec2::new(pixel, graph.height())),
+            Color32::from_white_alpha(36),
         );
+    }
+    mesh
+}
+
+#[test]
+fn response_grid_preserves_one_pixel_guides_at_fractional_positions() {
+    for scale in [1., 1.25, 1.5, 1.75, 2., 2.5] {
+        for phase in [0., 0.1, 0.5, 0.99] {
+            let g = Rect::from_min_size(pos(21.3 + phase, 96. + phase), Vec2::new(505.7, 145.6));
+            let grid = grid_mesh(g, scale);
+            assert_eq!(grid.indices.len(), 6 * 6);
+            for (i, vertices) in grid.vertices.chunks_exact(4).enumerate() {
+                let mut r = Rect::NOTHING;
+                for v in vertices { r.extend_with(v.pos); }
+                let (start, width) = if i % 2 == 0 { (r.top(), r.height()) } else { (r.left(), r.width()) };
+                assert!((start * scale - (start * scale).round()).abs() < 0.001);
+                assert!((width * scale - 1.).abs() < 0.001);
+            }
+        }
     }
 }
 
@@ -244,18 +265,18 @@ pub(super) fn live(
     g: Rect,
     keyboard: bool,
     marker: Option<Pos2>,
-    threshold: Option<f32>,
+    threshold: Option<threshold::Display>,
 ) {
     let px = 1. / p.ctx().pixels_per_point();
     if let Some(t) = threshold {
-        let y = g.bottom() - t * g.height();
-        dashed(
-            p,
-            pos(g.left(), y),
-            pos(g.right(), y),
-            Color32::from_rgba_unmultiplied(140, 190, 255, 190),
-            3.,
-        );
+        for (height, opacity, ink) in [
+            (t.press, t.alpha, Color32::from_rgb(140, 190, 255)),
+            (t.release, t.red, threshold::RED),
+        ] {
+            if opacity <= 0. { continue; }
+            let y = g.bottom() - height * g.height();
+            dashed(p, pos(g.left(), y), pos(g.right(), y), ink.gamma_multiply(0.75 * opacity), 3.);
+        }
     }
     if let Some(pt) = marker {
         dashed(

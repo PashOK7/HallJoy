@@ -18,7 +18,7 @@ const FRAME_BUDGET_MS: u64 = 200;
 pub type Packet = [u8; PACKET_BYTES];
 pub type Travel = [u16; SLOTS];
 
-const fn request(command: u8) -> Packet {
+pub(crate) const fn request(command: u8) -> Packet {
     let mut packet = [0; PACKET_BYTES];
     packet[0] = 0xa9;
     packet[1] = command;
@@ -474,7 +474,7 @@ mod synthetic {
 
 }
 
-#[cfg(feature="portable-hid-catalog")]
+#[cfg(all(feature="portable-hid-catalog", not(target_arch="wasm32")))]
 #[path="qualification/k4_depth.rs"]
 pub(crate) mod fixture;
 

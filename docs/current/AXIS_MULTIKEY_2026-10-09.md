@@ -7,6 +7,16 @@ design: allow several keys per axis direction; the virtual stick takes the most
 pressed key; each key's own curve maps its part of the range (for example 0–50
 and 50–100). Ranges come from the existing per-key curve, not from a new field.
 
+## Shared travel indicators (2026-12-30)
+
+All visible members of a compound group carry a cyan chain on their gamepad
+badge. Hover one in Remap to highlight the same action on the same pad and
+see its share as 1/N. The first key alone has no marker. After removal the
+last remaining key loses its marker. Shift additions remain independent.
+The check uses the existing compound mask and the real member count,
+including keys outside the current drawing. The mapper and saved format
+are unchanged.
+
 ## Compound stick and trigger bindings (2026-12-04)
 
 Drop a stick direction or LT/RT trigger onto its first key. Hold Ctrl when

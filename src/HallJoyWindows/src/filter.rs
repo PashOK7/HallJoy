@@ -63,7 +63,7 @@ impl Handler for Gate{
         }
         let bound=self.policy.blocked(hid as usize);
         let block=down && bound && halljoy_block_should_block_v1(PAUSE.load(Relaxed)||STOP.load(Relaxed),
-            true,own != Some(false),false,false,bound);
+            true,own.is_none_or(|focused| self.policy.passthrough(focused)),false,false,bound);
         self.routes.filter(hid as usize,down,command || block)
     }
 }

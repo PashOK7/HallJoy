@@ -11,9 +11,11 @@ import struct
 import zipfile
 
 if __package__:
+    from .language_packs import language_codes
     from .rust_notices import for_package
     from .package_common import ROOT, bundled_guide, icon_png, project_version, publish
 else:
+    from language_packs import language_codes
     from rust_notices import for_package
     from package_common import ROOT, bundled_guide, icon_png, project_version, publish
 
@@ -90,6 +92,12 @@ def universal(arm, intel, version):
     return bytes(data)
 
 
+def localizations():
+    language = (ROOT / "src/HallJoyRust/src/language.rs").read_text(encoding="utf-8")
+    scripts = {"zh-CN": "zh-Hans", "zh-TW": "zh-Hant"}
+    return [scripts.get(code, code) for code in language_codes(language)]
+
+
 def info_plist(version):
     short = ".".join(version.split(".")[:3])
     return plistlib.dumps({
@@ -99,7 +107,7 @@ def info_plist(version):
         "CFBundleIdentifier": BUNDLE,
         "CFBundleIconFile": "HallJoy.icns",
         "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleLocalizations": ["en", "ko", "ja", "ru", "es", "it", "fr", "de", "zh-Hans"],
+        "CFBundleLocalizations": localizations(),
         "CFBundleName": "HallJoy",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": short,

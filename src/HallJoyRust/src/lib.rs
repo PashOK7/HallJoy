@@ -259,14 +259,15 @@ impl Input<'_> {
 
 pub fn build_frame(config: &Configuration, input: &Input<'_>, state: &mut State) -> Frame {
     build_frame_from(config, state, |key, action| input.depth(key, action),
-        input.button_thresholds, input.mouse.as_ref(), u16::MAX)
+        |key, _, value| value >= normalize_button_threshold(input.button_thresholds[key]),
+        input.mouse.as_ref(), u16::MAX)
 }
 
 fn build_frame_from(
     config: &Configuration,
     state: &mut State,
     depth: impl Fn(usize, usize) -> f32,
-    thresholds: &Depths,
+    mut pressed: impl FnMut(usize, usize, f32) -> bool,
     mouse: Option<&Mouse>,
     bound_buttons: u16,
 ) -> Frame {
@@ -308,7 +309,7 @@ fn build_frame_from(
     let mut buttons = 0;
     for (button, mask) in config.button_masks.iter().enumerate() {
         if bound_buttons & (1 << button) != 0
-            && button_pressed(mask, &depth, thresholds, SIDE_COUNT + button)
+            && button_pressed(mask, &depth, &mut pressed, SIDE_COUNT + button)
         {
             buttons |= 1 << button;
         }
@@ -323,22 +324,22 @@ fn build_frame_from(
 fn button_pressed(
     mask: &[u64; MASK_CHUNKS],
     depth: &impl Fn(usize, usize) -> f32,
-    thresholds: &Depths,
+    pressed: &mut impl FnMut(usize, usize, f32) -> bool,
     action: usize,
 ) -> bool {
+    // Every alias must observe every sample, even when another key is down.
+    let mut down = false;
     for (chunk, mut bits) in mask.iter().copied().enumerate() {
         while bits != 0 {
             let key = chunk * u64::BITS as usize + bits.trailing_zeros() as usize;
             bits &= bits - 1;
-            if let Some(&threshold) = thresholds.get(key) {
+            if key < KEY_COUNT {
                 let depth = depth(key, action);
-                if depth.is_finite() && depth >= normalize_button_threshold(threshold) {
-                    return true;
-                }
+                down |= depth.is_finite() && pressed(key, action, depth);
             }
         }
     }
-    false
+    down
 }
 
 fn resolve_axis(

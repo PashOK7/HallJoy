@@ -70,47 +70,69 @@ pub extern "C" fn halljoy_config_threshold_fit_v1(
 pub const MIN: i32 = 1;
 pub const MAX: i32 = 1000;
 
+use crate::gamepad_profile::{CurveTarget, ProfileDocument};
+
+/// Thousandths of the mapped output. MAX is an open upper end, so
+/// existing bindings can still start at exactly full travel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Setting {
-    pub ticks: i32,
-    pub individual: bool,
+    pub press: i32,
+    pub release: i32,
 }
 
 impl Setting {
-    pub fn read(doc: &crate::gamepad_profile::ProfileDocument, key: Option<u16>) -> Self {
+    pub fn read(doc: &ProfileDocument, target: CurveTarget) -> Self {
         let number = |section, field: &str, default| {
             doc.get(section, field).and_then(|v| v.parse::<i32>().ok()).unwrap_or(default)
         };
-        let local = key.filter(|&k| k != 0 && number("KeyDeadzone", &format!("{k}_ButtonUse"), 0) != 0);
-        let ticks = match local {
-            Some(k) => number("KeyDeadzone", &format!("{k}_ButtonThreshold"), 100),
-            None => number("Input", "ButtonPressThreshold", 100),
+        let (press, release) = match target {
+            CurveTarget::Global => (
+                number("Input", "ButtonPressThreshold", 100),
+                number("Input", "ButtonReleaseThreshold", MAX),
+            ),
+            CurveTarget::Key(k) => {
+                if number("KeyDeadzone", &format!("{k}_ButtonUse"), 0) == 0 {
+                    return Self::read(doc, CurveTarget::Global);
+                }
+                (number("KeyDeadzone", &format!("{k}_ButtonThreshold"), 100),
+                 number("KeyDeadzone", &format!("{k}_ButtonRelease"), MAX))
+            }
+            CurveTarget::Binding(k, a) => {
+                let name = format!("{k}_{}_{}", a.pad, a.action);
+                let Some((lo, hi)) = doc.get("ButtonRanges", &name)
+                    .and_then(|s| s.split_once(','))
+                    .and_then(|(l,h)| Some((l.parse().ok()?, h.parse().ok()?)))
+                else { return Self::read(doc, CurveTarget::Key(k)); };
+                (lo, hi)
+            }
         };
-        Self { ticks: ticks.clamp(MIN, MAX), individual: local.is_some() }
+        let press = press.clamp(MIN, MAX);
+        Self { press, release: release.clamp((press + 1).min(MAX), MAX) }
     }
 
-    /// The absolute per-key threshold has no dependency on the curve override.
-    pub fn assign(doc: &mut crate::gamepad_profile::ProfileDocument, key: Option<u16>, ticks: i32) {
-        let ticks = ticks.clamp(MIN, MAX);
-        if let Some(k) = key.filter(|&k| k != 0) {
-            doc.set("KeyDeadzone", &format!("{k}_ButtonThreshold"), ticks);
-            doc.set("KeyDeadzone", &format!("{k}_ButtonUse"), 1);
-        } else {
-            doc.set("Input", "ButtonPressThreshold", ticks);
+    pub fn assign(self, doc: &mut ProfileDocument, target: CurveTarget) {
+        match target {
+            CurveTarget::Global => {
+                doc.set("Input", "ButtonPressThreshold", self.press);
+                doc.set("Input", "ButtonReleaseThreshold", self.release);
+            }
+            CurveTarget::Key(k) => {
+                doc.set("KeyDeadzone", &format!("{k}_ButtonThreshold"), self.press);
+                doc.set("KeyDeadzone", &format!("{k}_ButtonRelease"), self.release);
+                doc.set("KeyDeadzone", &format!("{k}_ButtonUse"), 1);
+            }
+            CurveTarget::Binding(k, a) => {
+                doc.set("ButtonRanges", &format!("{k}_{}_{}", a.pad, a.action),
+                        format!("{},{}", self.press, self.release));
+            }
         }
     }
 
-    pub fn toggle(doc: &mut crate::gamepad_profile::ProfileDocument, key: u16, enabled: bool) {
-        if key == 0 { return; }
-        if enabled {
-            // Mirror the Windows toggle. Re-enabling starts from the current
-            // global value instead of reviving an obsolete local threshold.
-            let global = Self::read(doc, None);
-            Self::assign(doc, Some(key), global.ticks);
-        } else {
-            doc.set("KeyDeadzone", &format!("{key}_ButtonUse"), 0);
-        }
+    pub fn max_press(self) -> i32 {
+        if self.release == MAX { MAX } else { self.release - 1 }
     }
+
+    pub fn min_release(self) -> i32 { (self.press + 1).min(MAX) }
 }
 
 #[repr(C)]
@@ -220,28 +242,25 @@ pub extern "C" fn halljoy_config_threshold_finish(
 
 #[cfg(test)]
 mod tests {
-    use super::Setting as Control;
     #[test]
-    fn threshold_toggle_and_drag_do_not_touch_curves_or_other_keys() {
-        use crate::gamepad_profile::ProfileDocument;
-        let mut d = ProfileDocument::default();
-        d.set("KeyDeadzone", "4_Use", 1);
-        Control::assign(&mut d, None, 435);
-        Control::assign(&mut d, Some(4), 2);
-        Control::assign(&mut d, Some(7), 552);
-        Control::toggle(&mut d, 4, false);
-        assert_eq!(Control::read(&d, Some(4)), Control { ticks: 435, individual: false });
-        assert_eq!(d.get("KeyDeadzone", "4_ButtonThreshold"), Some("2"));
-        Control::toggle(&mut d, 4, true);
-        assert_eq!(Control::read(&d, Some(4)), Control { ticks: 435, individual: true });
-        Control::toggle(&mut d, 4, false);
-        Control::assign(&mut d, Some(4), 0);
-        let d = ProfileDocument::parse(&d.serialize()).unwrap();
-        assert_eq!(Control::read(&d, Some(4)).ticks, 1);
-        assert_eq!(Control::read(&d, Some(7)).ticks, 552);
-        assert_eq!(Control::read(&d, None).ticks, 435);
+    fn one_override_preserves_ranges_on_toggle_and_legacy_import() {
+        let mut d = ProfileDocument::profile(
+            b"[Input]\nButtonPressThreshold=435\n[KeyDeadzone]\n4_ButtonUse=1\n4_ButtonThreshold=2", None
+        ).unwrap();
         assert!(d.keyboard_override(4));
-        assert!(!d.keyboard_override(7));
+        let key = CurveTarget::Key(4);
+        assert_eq!(Setting::read(&d, key), Setting { press: 2, release: MAX });
+        let custom = Setting { press: 200, release: 600 };
+        custom.assign(&mut d, key);
+        d.set_keyboard_override(4, false).unwrap();
+        let global = Setting { press: 300, release: 800 };
+        global.assign(&mut d, CurveTarget::Global);
+        assert_eq!(Setting::read(&d, key), global);
+        d.set_keyboard_override(4, true).unwrap();
+        d.set_keyboard_override(7, true).unwrap();
+        let d = ProfileDocument::profile(&d.bundle().unwrap(), None).unwrap();
+        assert_eq!(Setting::read(&d, key), custom);
+        assert_eq!(Setting::read(&d, CurveTarget::Key(7)), global);
     }
 
     #[test]

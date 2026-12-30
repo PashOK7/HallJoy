@@ -516,18 +516,29 @@ impl App {
                 if action == 3 && self.hint_source.is_none() && ui.clip_rect().contains_rect(area) {
                     self.hint_source = Some((area.center(), style));
                 }
-                if let Some(area) = self.palette_area(pad, action, area) {
-                    paint_shared_gamepad_icon(
-                    &painter,
-                    area,
-                    action,
-                    style,
-                    response.is_pointer_button_down_on(),
-                    0.135,
-                    );
-                }
+                // Keep the cell as the hit target even while its artwork moves.
+                let shown = self.palette_tile(ui, &response, pad, action, area);
                 if response.drag_started_by(egui::PointerButton::Primary) {
-                    self.start_palette(ui, Drag::new(pad, action, 0, area, ui.ctx().pixels_per_point()));
+                    let mut drag = Drag::new(pad, action, 0, shown, scale);
+                    drag.origin = area;
+                    if let Some(flight) = self.palette_return.take_if(|d| d.pad == pad && d.action == action) {
+                        drag.pose = flight.pose;
+                        drag.scale = flight.scale;
+                    }
+                    self.start_palette(ui, drag);
+                } else {
+                    let tile = self.palette_area(pad, action, shown)
+                        .filter(|r| r.width() * scale >= 3. && painter.clip_rect().intersects(*r));
+                    if let Some(drag) = self.drag.as_mut().filter(|d| d.source == 0 && d.pad == pad && d.action == action) {
+                        drag.source_drawn = tile.is_some();
+                        drag.origin = area;
+                    }
+                    if let Some(dest) = tile {
+                        paint_remap_texture_at(&painter, area, GamepadTexture::Control {
+                            action, style, pressed: response.is_pointer_button_down_on(),
+                            padding: 0.135f32.to_bits(),
+                        }, Some(dest));
+                    }
                 }
                 response
                     .on_hover_cursor(CursorIcon::Grab)
@@ -554,19 +565,31 @@ impl App {
         let mut changed = false;
         let global = "Input";
         let mut customised = self.key.is_some_and(|hid| doc.keyboard_override(hid));
-        if let Some(hid) = self.key {
-            let toggle = ui.horizontal_wrapped(|ui| {
-                let label = self.assigned.as_ref().unwrap_or(&self.catalog.items[self.layout]).keys.iter()
-                    .find(|key| key.hid == hid)
-                    .map_or_else(|| format!("HID {hid}"), |key| key.label.clone());
-                widgets::label(ui, label);
-                ui.halljoy_toggle(&mut customised, tr("Override curve settings for this key")).changed()
-            }).inner;
-            if toggle {
-                if let Err(error) = doc.set_keyboard_override(hid, customised) {
+        let open = section_progress(ui, &mut self.override_reveal, self.key.is_some());
+        // Retain the outgoing label only until the row is clipped away.
+        // Selection and the curve target change immediately, including on reversal.
+        if self.key.is_some() || open == 0. {
+            self.override_key = self.key;
+        }
+        if let Some(hid) = self.override_key {
+            let mut shown = doc.keyboard_override(hid);
+            let mut toggle = false;
+            show_section(ui, "key-override", open, self.key.is_some(), |ui| {
+                ui.set_opacity(ui.opacity() * open);
+                toggle = ui.horizontal_wrapped(|ui| {
+                    let label = self.assigned.as_ref().unwrap_or(&self.catalog.items[self.layout]).keys.iter()
+                        .find(|key| key.hid == hid)
+                        .map_or_else(|| format!("HID {hid}"), |key| key.label.clone());
+                    widgets::label(ui, label);
+                    ui.halljoy_toggle(&mut shown, tr("Override settings for this key")).changed()
+                }).inner;
+            });
+            if toggle && self.key == Some(hid) {
+                if let Err(error) = doc.set_keyboard_override(hid, shown) {
                     self.result(Err(invalid(error)));
                     return;
                 }
+                customised = shown;
                 changed = true;
             }
         }
@@ -590,7 +613,7 @@ impl App {
         let mut separate = self.key.is_some_and(|hid| doc.separate_binding_curves(hid));
         if resolve_curve_action(customised, separate, &actions, preferred).show_toggle()
             && ui
-                .halljoy_check(&mut separate, tr("Separate curve for each gamepad action"))
+                .halljoy_check(&mut separate, tr("Separate settings for each gamepad action"))
                 .changed()
             && let Some(hid) = self.key
         {
@@ -638,8 +661,11 @@ impl App {
                 |hid| depths.get(usize::from(hid)).copied().unwrap_or(0.0),
             )
         });
-        let stored = halljoy_mapping::button_threshold_ui::Setting::read(&doc, self.key);
-        let threshold = self.threshold.preview(ui, &self.active, self.key, stored);
+        let stored = halljoy_mapping::button_threshold_ui::Setting::read(&doc, target);
+        let rapid = doc.rapid_trigger(target);
+        let strip = threshold::Strip { profile: &self.active, key: self.key, target, stored, rapid };
+        let sample = (rapid && selection.show_threshold()).then(|| curve.keyboard_sample(raw));
+        let threshold = self.threshold.markers(ui, strip, selection.show_threshold(), sample);
         let caption = keyboard_caption(self.key, customised);
         let info = reserve_curve_caption(ui, &caption);
         let mut siblings = Vec::new();
@@ -672,7 +698,7 @@ impl App {
                     GraphInput::Keyboard {
                         raw,
                         selected: self.key.is_some(),
-                        threshold: selection.show_threshold().then_some(threshold),
+                        threshold,
                         siblings: &siblings,
                     },
                 );
@@ -777,8 +803,14 @@ impl App {
         changed |= curve_changed;
         ui.add_space(spacing.after_hint as f32 / scale - row_gap);
         if selection.show_threshold() {
-            changed |= self.threshold.show(ui, &mut self.typing, &mut doc, &self.active,
-                self.key, stored, &curve, firmware.is_some_and(|fw| !fw.thresholds()));
+            let strip = threshold::Strip {
+                profile: &self.active, key: self.key, target,
+                stored: halljoy_mapping::button_threshold_ui::Setting::read(&doc, target),
+                rapid: doc.rapid_trigger(target),
+            };
+            changed |= self.threshold.show(ui, &mut self.typing, &mut doc, strip,
+                &curve, firmware.is_some_and(|fw| !fw.thresholds()));
+            ui.add_space(spacing.between_checks as f32 / scale - row_gap);
         } else {
             self.threshold.cancel();
         }
@@ -986,9 +1018,10 @@ impl App {
         let saved = self.mouse_stick;
         let mut settings = saved;
         mouse_toggle(ui, 7801, &mut settings.enabled, "Mouse to stick");
-        let open = mouse_section(ui, &mut self.mouse_stick_reveal, settings.enabled);
+        let open = section_progress(ui, &mut self.mouse_stick_reveal, settings.enabled);
         if !settings.enabled { self.mouse_curve.cancel(); }
-        show_section(ui, 1, open, settings.enabled, |ui| {
+        show_section(ui, "mouse-stick", open, settings.enabled, |ui| {
+            ui.add_space(6.);
             let page = SettingsPage::new(ui);
             let options = [tr("Left Stick"), tr("Right Stick")];
             let label = tr("Target stick");
@@ -1533,7 +1566,7 @@ struct PlotEdit {
 }
 
 enum GraphInput<'a> {
-    Keyboard { raw: f32, selected: bool, threshold: Option<u32>, siblings: &'a [Definition] },
+    Keyboard { raw: f32, selected: bool, threshold: Option<threshold::Display>, siblings: &'a [Definition] },
     Mouse { input: f32, output: f32 },
 }
 
@@ -1582,7 +1615,7 @@ impl CurveEditor {
         if let Some((previous, start)) = self.morph {
             let elapsed = ((now - start).max(0.0) * 1000.0) as u32;
             halljoy_curve_graph_interpolate(
-                &previous, &from, halljoy_curve_graph_ease(elapsed, 250), &mut visible,
+                &previous, &from, halljoy_curve_graph_ease(elapsed, threshold::MORPH_MS), &mut visible,
             );
         }
         self.drag = None;
@@ -1651,7 +1684,7 @@ impl CurveEditor {
         let now = ui.input(|input| input.time);
         let morph = self.morph.and_then(|(from, start)| {
             let elapsed = ((now - start).max(0.0) * 1000.0) as u32;
-            let fraction = halljoy_curve_graph_ease(elapsed, 250);
+            let fraction = halljoy_curve_graph_ease(elapsed, threshold::MORPH_MS);
             (fraction < 1.0).then_some(Morph {
                 from,
                 to: curve,
@@ -1705,7 +1738,7 @@ impl CurveEditor {
                     pos(marker.x, marker.y)
                 }),
                 raw,
-                threshold.map(|t| halljoy_mapping::normalize_button_threshold(t as f32 * 0.001)),
+                threshold,
             ),
             GraphInput::Mouse { input, output } => (
                 (input > 0.).then(|| at(input, output)), input, None,

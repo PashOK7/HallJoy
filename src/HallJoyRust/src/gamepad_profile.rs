@@ -438,6 +438,91 @@ fn mouse_value(paired_wheel: u8, key: usize, action: usize, mouse: Option<&Mouse
     Some(mouse.map_or(0.0, |m| m.value(key, action < SIDE_COUNT, paired)))
 }
 
+/// Only non-standard digital bindings need extra storage. Resolve all
+/// inheritance before activation, without touching continuous controls.
+type ButtonRanges = BTreeMap<(usize, usize, usize), (f32, f32)>;
+
+/// One independent turning point for each physical key, pad and digital action.
+/// The same state machine also drives the Configuration graph preview.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct RapidTrigger {
+    extreme: f32,
+    down: bool,
+}
+
+impl RapidTrigger {
+    pub fn sample(&mut self, value: f32, press: f32, lift: f32) -> bool {
+        if !value.is_finite() || value <= 0. {
+            *self = Self::default();
+        } else if self.down {
+            self.extreme = self.extreme.max(value);
+            // Zero lift means the first actual decrease, never a repeated sample.
+            if value < self.extreme && self.extreme - value + f32::EPSILON >= lift {
+                self.down = false;
+                self.extreme = value;
+            }
+        } else {
+            self.extreme = self.extreme.min(value);
+            if value - self.extreme + f32::EPSILON >= press {
+                self.down = true;
+                self.extreme = value;
+            }
+        }
+        self.down
+    }
+
+    pub fn next_edge(self, press: f32, lift: f32) -> (bool, f32) {
+        if self.down { (true, (self.extreme - lift).max(0.)) }
+        else { (false, (self.extreme + press).min(1.)) }
+    }
+}
+
+struct ButtonControl {
+    low: f32,
+    high: f32,
+    rapid: Option<RapidTrigger>,
+}
+
+impl ButtonControl {
+    fn pressed(&mut self, value: f32) -> bool {
+        if let Some(state) = &mut self.rapid {
+            return state.sample(value, self.low, 1. - self.high);
+        }
+        let at = value + f32::EPSILON;
+        at >= self.low && (self.high == 1. || at < self.high)
+    }
+}
+
+fn release_limit(press: u32, release: u32) -> Result<f32> {
+    if release > 1000 || (release < 1000 && release <= press.clamp(1, 1000)) {
+        return Err(ProfileError("Invalid gamepad button range".into()));
+    }
+    Ok(release as f32 / 1000.)
+}
+
+fn action_ranges(ini: &Ini<'_>, keys: &[usize], pads: &[Configuration]) -> Result<ButtonRanges> {
+    let mut ranges = ButtonRanges::new();
+    for (name, value) in ini.section("ButtonRanges") {
+        let bad = || invalid("ButtonRanges", name);
+        let mut parts = name.split('_');
+        let mut index = || parts.next().and_then(|v| v.parse::<usize>().ok()).ok_or_else(bad);
+        let (key, pad, action) = (index()?, index()?, index()?);
+        if key == 0 || key >= KEY_COUNT || pad >= MAX_PADS || !(SIDE_COUNT..ACTION_COUNT).contains(&action)
+            || name != format!("{key}_{pad}_{action}") {
+            return Err(bad());
+        }
+        let (low, high) = value.split_once(',').ok_or_else(bad)?;
+        let press = low.parse::<u32>().map_err(|_| bad())?;
+        let release = release_limit(press, high.parse::<u32>().map_err(|_| bad())?)?;
+        if !(1..=1000).contains(&press) { return Err(bad()); }
+        if keys.binary_search(&key).is_ok()
+            && pads.get(pad).is_some_and(|p| crate::remap_edit::contains(p, action, key as u16)) {
+            ranges.insert((pad, action, key), (press as f32 / 1000., release));
+        }
+    }
+    Ok(ranges)
+}
+
 pub struct GamepadProfile {
     pub spark_polling: crate::sparklink::Polling,
     global_curve: SlotCurve,
@@ -454,6 +539,7 @@ pub struct GamepadProfile {
     bound_buttons: [u16; MAX_PADS],
     keys: Vec<(usize, KeyCurve)>,
     thresholds: Depths,
+    button_ranges: BTreeMap<(usize, usize, usize), ButtonControl>,
     overrides: BTreeMap<(usize, usize, usize), KeyCurve>,
     state: [State; MAX_PADS],
 }
@@ -498,9 +584,18 @@ impl GamepadProfile {
             settings.number("Input", "CurveMode", 1)?,
             curve_fields(&settings, "Input", "", GLOBAL_KEYS)?,
         );
-        let normalize = |value| normalize_button_threshold(value as f32 * 0.001);
-        let mut thresholds =
-            [normalize(settings.number("Input", "ButtonPressThreshold", 100)?); KEY_COUNT];
+        let normalize = |value| normalize_button_threshold(value as f32 / 1000.);
+        let press = settings.number("Input", "ButtonPressThreshold", 100)?;
+        let release = release_limit(press, settings.number("Input", "ButtonReleaseThreshold", 1000)?)?;
+        let mut thresholds = [normalize(press); KEY_COUNT];
+        let mut button_ranges = BTreeMap::new();
+        let rapid = |name: &str, fallback| match settings.get("RapidTrigger", name) {
+            None => Ok(fallback),
+            Some("0") => Ok(false),
+            Some("1") => Ok(true),
+            _ => Err(invalid("RapidTrigger", name)),
+        };
+        let global_rapid = rapid("Global", false)?;
         let mut bound = [false; KEY_COUNT];
         const { assert!(BUTTON_COUNT <= u16::BITS as usize); }
         let mut bound_buttons = [0u16; MAX_PADS];
@@ -561,15 +656,41 @@ impl GamepadProfile {
             } else {
                 global
             };
-            if custom && number("SeparateBindings", 0)? != 0 {
-                separate_curves.push(key);
-            }
-            if number("ButtonUse", 0)? != 0 {
-                thresholds[key] = normalize(number("ButtonThreshold", 100)?);
+            let separate = custom && number("SeparateBindings", 0)? != 0;
+            if separate { separate_curves.push(key); }
+            let high = if number("ButtonUse", 0)? != 0 {
+                let low = number("ButtonThreshold", 100)?;
+                thresholds[key] = normalize(low);
+                release_limit(low, number("ButtonRelease", 1000)?)?
+            } else { release };
+            let rt = if custom { rapid(&key.to_string(), global_rapid)? } else { global_rapid };
+            if high < 1. || rt || separate {
+                for (pad, config) in pads.iter().enumerate() {
+                    for action in SIDE_COUNT..ACTION_COUNT {
+                        if !crate::remap_edit::contains(config, action, key as u16) { continue; }
+                        let enabled = if separate {
+                            rapid(&format!("{key}_{pad}_{action}"), rt)?
+                        } else { rt };
+                        let id = (pad, action, key);
+                        if high < 1. || enabled {
+                            button_ranges.insert(id, ButtonControl {
+                                low: thresholds[key], high, rapid: enabled.then(RapidTrigger::default),
+                            });
+                        }
+                    }
+                }
             }
             keys.push((key, KeyCurve::new(definition, custom)));
         }
 
+        for (id, (low, high)) in action_ranges(&settings, &separate_curves, &pads)? {
+            let control = button_ranges.entry(id).or_insert(ButtonControl { low, high, rapid: None });
+            control.low = low;
+            control.high = high;
+            if control.rapid.is_none() && (low, high) == (thresholds[id.2], 1.) {
+                button_ranges.remove(&id);
+            }
+        }
         let mouse_stick = MouseStickSettings::from_fields(|key| settings.get("Main", key));
         Ok(Self {
             global_curve: slot_curve(global),
@@ -583,6 +704,7 @@ impl GamepadProfile {
             bound_buttons,
             keys,
             thresholds,
+            button_ranges,
             overrides: read_overrides(&settings, &separate_curves)?,
             state: std::array::from_fn(|_| State::default()),
         })
@@ -642,6 +764,9 @@ impl GamepadProfile {
         if self.pads.is_empty() { return frames; }
         if depths.is_none() && mouse.is_none() && motion == [0.0; 2] {
             self.state = std::array::from_fn(|_| State::default());
+            for control in self.button_ranges.values_mut() {
+                if let Some(state) = &mut control.rapid { *state = RapidTrigger::default(); }
+            }
             return frames;
         }
         let mut filtered = [0.0; KEY_COUNT];
@@ -670,7 +795,15 @@ impl GamepadProfile {
                         })
                         .unwrap_or(filtered[key])
                 },
-                &self.thresholds,
+                |key, action, value| {
+                    if !self.button_ranges.is_empty()
+                        && let Some(control) = self.button_ranges.get_mut(&(pad, action, key))
+                    {
+                        control.pressed(value)
+                    } else {
+                        value >= self.thresholds[key]
+                    }
+                },
                 motion.as_ref().filter(|_| pad == 0),
                 self.bound_buttons[pad],
             );
@@ -755,6 +888,125 @@ mod tests {
                 if step <= 0 { assert_eq!(windows, Frame::default()); }
             }
         }
+    }
+
+    #[test]
+    fn button_ranges_reenter_preserve_aliases_and_leave_analog_continuous() {
+        let mut profile = GamepadProfile::from_ini(b"[Input]\nButtonPressThreshold=100\nButtonReleaseThreshold=700\nDeadzoneLow=0\nDeadzoneHigh=1000\nCp1X=0\nCp1Y=0\nCp2X=1000\nCp2Y=1000\n[Pad1_Buttons]\nA=4,5\n[Pad1_Triggers]\nRT=4", None).unwrap();
+        let mut depth = [0.; KEY_COUNT];
+        for (level, other, expected) in [(0.,0.,0), (0.1,0.,1), (0.699,0.,1), (0.7,0.,0),
+            (0.9,0.,0), (0.9,0.3,1), (0.6,0.,1), (0.099,0.,0), (1.,0.,0)] {
+            depth[4] = level;
+            depth[5] = other;
+            let frame = &profile.frames(Some(&depth))[0];
+            assert_eq!(frame.buttons, expected, "depth {level}");
+            assert_eq!(frame.triggers[1], (level * 255.).round() as u8);
+        }
+        assert_eq!(profile.frames(None)[0], Frame::default());
+        let mut full = GamepadProfile::from_ini(b"[Input]\nButtonPressThreshold=1000\n[Pad1_Buttons]\nA=4", None).unwrap();
+        assert_eq!(full.frames(Some(&depth))[0].buttons, 1);
+    }
+
+    #[test]
+    fn rapid_trigger_tracks_reversals_aliases_and_disconnect_without_touching_axes() {
+        let mut profile = GamepadProfile::from_ini(b"[RapidTrigger]
+Global=1
+[Input]
+ButtonPressThreshold=100
+ButtonReleaseThreshold=900
+DeadzoneLow=0
+DeadzoneHigh=1000
+Cp1X=0
+Cp1Y=0
+Cp2X=1000
+Cp2Y=1000
+[Pad1_Buttons]
+A=4,5
+[Pad1_Triggers]
+RT=4", None).unwrap();
+        let mut d = [0.; KEY_COUNT];
+        for (v, other, expected) in [
+            (0.099,0.,0), (0.1,0.,1), (1.,0.,1), (0.901,0.,1), (0.9,0.,0),
+            (0.6,0.,0), (0.699,0.,0), (0.7,0.,1), (0.7,0.8,1), (0.7,0.6,1),
+            // The second alias already released while the first one was down.
+            (0.6,0.6,0), (0.6,0.7,1), (0.,0.,0), (0.2,0.,1),
+        ] {
+            d[4] = v;
+            d[5] = other;
+            let frame = &profile.frames(Some(&d))[0];
+            assert_eq!(frame.buttons, expected, "{v}, {other}");
+            assert_eq!(frame.triggers[1], (v * 255.).round() as u8);
+        }
+        assert_eq!(profile.frames(None)[0], Frame::default());
+        d[4] = 0.099;
+        assert_eq!(profile.frames(Some(&d))[0].buttons, 0);
+        let mut state = RapidTrigger::default();
+        for (value, wanted) in [(0.1,true), (0.1,true), (1.,true), (1.,true),
+            (0.999,false), (0.999,false), (0.3,false), (0.4,true), (0.,false)] {
+            assert_eq!(state.sample(value, 0.1, 0.), wanted);
+        }
+        assert!(state.sample(0.1, 0.1, 0.6));
+        assert!(!state.sample(0., 0.1, 0.6));
+    }
+
+    #[test]
+    fn rapid_trigger_follows_overrides_pad_moves_and_dks_on_the_same_key() {
+        use crate::configuration_bindings::Action;
+        let mut doc = ProfileDocument::profile(b"[Main]
+VirtualGamepads=2
+[Pad2_Buttons]
+A=4
+B=4
+[KeyDeadzone]
+4_Use=1
+4_Mode=1
+4_H=1000
+4_SeparateBindings=1
+[ButtonRanges]
+4_1_10=100,900
+4_1_11=600,1000", None).unwrap();
+        let binding = |pad| CurveTarget::Binding(4, Action { pad, action: 10 });
+        doc.set_rapid_trigger(binding(1), true);
+        doc.remove_gamepad(0, 2).unwrap();
+        let bytes = doc.bundle().unwrap();
+        let mut doc = ProfileDocument::profile(&bytes, None).unwrap();
+        assert!(doc.rapid_trigger(binding(0)) && !doc.rapid_trigger(binding(1)));
+        let mut profile = GamepadProfile::from_ini(&bytes, None).unwrap();
+        let mut d = [0.; KEY_COUNT];
+        for (v, expected) in [(1.,3), (0.8,2), (0.4,0), (0.55,1), (1.,3)] {
+            d[4] = v;
+            assert_eq!(profile.frames(Some(&d))[0].buttons, expected, "{v}");
+        }
+        doc.set_keyboard_override(4, false).unwrap();
+        let mut inherited = doc.prepare_bundle().unwrap().1;
+        d[4] = 0.4;
+        assert_eq!(inherited.frames(Some(&d))[0].buttons, 3);
+        doc.set_rapid_trigger(CurveTarget::Global, true);
+        doc.set_keyboard_override(5, true).unwrap();
+        doc.set_rapid_trigger(CurveTarget::Global, false);
+        assert!(doc.rapid_trigger(CurveTarget::Key(5)));
+        doc.set_keyboard_override(5, false).unwrap();
+        doc.set_keyboard_override(5, true).unwrap();
+        assert!(doc.rapid_trigger(CurveTarget::Key(5)));
+    }
+
+    #[test]
+    fn separate_button_ranges_follow_actions_and_pad_compaction() {
+        let mut doc = ProfileDocument::profile(b"[Main]\nVirtualGamepads=2\n[Pad2_Buttons]\nA=4\nB=4\n[KeyDeadzone]\n4_Use=1\n4_Mode=1\n4_H=1000\n4_SeparateBindings=1\n[ButtonRanges]\n4_1_10=100,600\n4_1_11=600,1000", None).unwrap();
+        doc.remove_gamepad(0, 2).unwrap();
+        let mut profile = GamepadProfile::from_ini(&doc.bundle().unwrap(), None).unwrap();
+        let mut d = [0.; KEY_COUNT];
+        for (value, wanted) in [(0.,0), (0.4,1), (1.,2), (0.4,1)] {
+            d[4] = value;
+            assert_eq!(profile.frames(Some(&d))[0].buttons, wanted);
+        }
+        doc.set_keyboard_override(4, false).unwrap();
+        d[4] = 1.;
+        assert_eq!(doc.prepare_bundle().unwrap().1.frames(Some(&d))[0].buttons, 3);
+        for bad in ["4_0_10=600,600", "4_0_9=100,200", "4_0_11=1,1001", "5_0_12=x,200"] {
+            assert!(GamepadProfile::from_ini(format!("[ButtonRanges]\n{bad}").as_bytes(), None).is_err());
+        }
+        assert!(GamepadProfile::from_ini(b"[Input]\nButtonReleaseThreshold=50",None).is_err());
     }
 
     #[test]

@@ -1,5 +1,55 @@
 # Layout: Brand / Model
 
+## 2026-12-30 — Layout selection and preview
+
+Input Overlay starts with Same as main layout, six compact game layouts,
+all saved custom layouts in natural order, then Use another keyboard.
+The list scrolls within the available popup height. An empty stored name
+still follows the main window. An existing WASD Only1 file appears directly
+even if its source was in Other brands. The catalog checks for a user file
+with a distinct identity. The other keyboard branch excludes compact and
+custom entries and hides empty special groups.
+
+Factory names include historical device aliases, even when a local override
+retains a separate row. Keep these in Brand and Model, without overlay rename
+or delete controls. The original [Q1 HE import](LAYOUT_IMPORT.md) predates the
+combined Q1 HE and Q1 HE 8K preset. Its saved gap of 6 preserves the separate
+[legacy override](SETTINGS_SAVE_LATENCY_2026-09-14.md#why-model-rows-remain-separate).
+The file has no explicit Brand. Keychron comes from the alias. A rename to
+an unrelated filename would change the inferred brand, so the content
+verification rejected it. Keep the existing file and all profile references.
+Display Q1 HE ANSI under Keychron. A new copy with a distinct name remains
+editable even with the same keys, brand or Imported suffix.
+
+Tests cover every factory variant and alias, a reconstructed brandless Q1
+file with gap 6, its preserved bytes, and a separate editable Keychron copy.
+
+Click a custom name to select it. Its pencil selects the full name for
+editing. Enter or the check mark saves, Escape cancels. Invalid and duplicate
+names give inline feedback. The trash icon requires a second, separate
+confirmation. Deleting the selected overlay layout returns to the main
+layout. Rename checks for stale source data, preserves the file contents,
+keeps a recoverable original and updates affected main and overlay selections
+in Default, including while a game profile is active. It never replaces a
+concurrently created destination.
+
+Only Use another keyboard reveals Brand and Model, with a reversible slide
+and fade. It starts at All brands when no model is selected. A region such
+as ISO appears in the model name. The main picker and editor keep a separate
+variant control. Brand and Model searches start fresh with keyboard focus on
+open. Searching and changing brand only filter the list. Choosing a model
+commits it. The editor uses the actual active overlay layout.
+
+Hovering a concrete model, variant, quick preset or custom layout previews
+its geometry without selecting it. The main option previews the effective
+keyboard with live assignments. A grouped model prefers the current variant
+if available. Row actions and confirmations do not start a preview.
+
+Headless Windows tests cover inherited brand, scrolling a 15-copy list,
+duplicate and invalid names, case-only rename, concurrent destination,
+persistence with a named profile active, delete confirmation, brand search,
+preview placement and changes of variant without committing a selection.
+
 ## 2026-09-10: Input Overlay follow belongs to Brand
 
 Owner requested Same as main layout as the first Brand option, not a Model row.

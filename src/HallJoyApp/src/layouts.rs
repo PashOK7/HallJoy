@@ -1,5 +1,7 @@
 #[path = "layout_checks.rs"]
 pub(crate) mod checks;
+#[path = "factory_enter.rs"]
+mod factory_enter;
 
 use crate::{
     profiles::read_profile,
@@ -39,6 +41,14 @@ use halljoy_mapping::rongyuan::{AKKO_TMR_PRESET, MX82_ANSI, MX82_ISO};
 const AKKO_75_GROUP: &str = "Akko 5075 V3 HE + 5075 V5 HE ANSI";
 const AKKO_75_LABEL: &str = "Akko 5075 V3 HE / 5075 V5 HE / 5075 V5 TMR ANSI";
 
+// The frozen identity and old saved profiles include the region twice.
+const LEGACY_G84: &str = "EPOMAKER G84 HE JIS JIS";
+const G84_JIS: &str = "EPOMAKER G84 HE JIS";
+
+fn preset_name(name: &str) -> &str {
+    if name.eq_ignore_ascii_case(LEGACY_G84) { G84_JIS } else { name }
+}
+
 fn aliases() -> impl Iterator<Item = (&'static str, &'static str)> {
     ALIASES.iter().copied().chain([
         (AKKO_TMR_PRESET, AKKO_75_GROUP),
@@ -47,7 +57,7 @@ fn aliases() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 fn variants() -> impl Iterator<Item = (&'static str, &'static str, &'static [BuiltinKey])> {
-    VARIANTS.iter().copied().chain([(AKKO_TMR_PRESET, "Akko", G_AKKO_5075_V3_HE_ANSI)])
+    VARIANTS.iter().map(|&(n,b,k)| (preset_name(n),b,k)).chain([(AKKO_TMR_PRESET, "Akko", G_AKKO_5075_V3_HE_ANSI)])
 }
 
 static MS98_KEYS: [BuiltinKey; bloody::KEYS.len()] = {
@@ -255,8 +265,61 @@ static NATIVE: &[Builtin] = &[
     },
 ];
 
-fn builtins() -> impl Iterator<Item = &'static Builtin> {
-    BUILTINS.iter().chain(NATIVE).chain(MANUAL)
+// Keep the original WASD identifier so older settings and saved edits still resolve.
+// These are real layouts, so the editor and an already running overlay use the same keys.
+pub(crate) const GAME_LAYOUTS: [&str; 6] = [
+    "WASD Only", "Arrows Only", "WASD + Space", "WASD + Shift + Ctrl + Space", "QWER + DF", "DFJK",
+];
+
+const fn cap(label: &'static str, hid: u16, col: i32, row: i32, span: i32) -> BuiltinKey {
+    BuiltinKey { label, hid, row, rect: [48 * col, 46 * row, 48 * span - 6, 40], notch: [0; 2] }
+}
+
+const fn cluster(index: usize, keys: &'static [BuiltinKey]) -> Builtin {
+    let name = GAME_LAYOUTS[index];
+    Builtin { name, label: name, brand: "Other", keys }
+}
+
+static GAME_CLUSTERS: &[Builtin] = &[
+    cluster(1, &[
+        cap("Up", 82, 1, 0, 1),
+        cap("Left", 80, 0, 1, 1), cap("Down", 81, 1, 1, 1), cap("Right", 79, 2, 1, 1),
+    ]),
+    cluster(2, &[
+        cap("W", 26, 1, 0, 1),
+        cap("A", 4, 0, 1, 1), cap("S", 22, 1, 1, 1), cap("D", 7, 2, 1, 1),
+        cap("Space", 44, 0, 2, 3),
+    ]),
+    cluster(3, &[
+        cap("W", 26, 2, 0, 1),
+        cap("Shift", 225, 0, 1, 1), cap("A", 4, 1, 1, 1), cap("S", 22, 2, 1, 1), cap("D", 7, 3, 1, 1),
+        cap("Ctrl", 224, 0, 2, 1), cap("Space", 44, 1, 2, 3),
+    ]),
+    cluster(4, &[
+        cap("Q", 20, 0, 0, 1), cap("W", 26, 1, 0, 1), cap("E", 8, 2, 0, 1), cap("R", 21, 3, 0, 1),
+        cap("D", 7, 2, 1, 1), cap("F", 9, 3, 1, 1),
+    ]),
+    cluster(5, &[
+        cap("D", 7, 0, 0, 1), cap("F", 9, 1, 0, 1), cap("J", 13, 2, 0, 1), cap("K", 14, 3, 0, 1),
+    ]),
+];
+
+fn builtins() -> impl Iterator<Item = Builtin> {
+    BUILTINS.iter().chain(NATIVE).chain(MANUAL).chain(GAME_CLUSTERS).map(|item| Builtin {
+        name: preset_name(item.name),
+        label: preset_name(item.label),
+        ..*item
+    })
+}
+
+// Even when a saved override has its own catalog row, a historical device
+// name still belongs to the keyboard picker. Check identity, never the brand
+// inherited by a user copy or a suffix such as " - Imported".
+pub(crate) fn factory_name(name: &str) -> bool {
+    let name = preset_name(name);
+    name.eq_ignore_ascii_case(RETIRED_K4)
+        || builtins().any(|entry| entry.name.eq_ignore_ascii_case(name))
+        || aliases().any(|(alias, _)| alias.eq_ignore_ascii_case(name))
 }
 
 pub const DEFAULT: &str = "Generic 100% ANSI";
@@ -268,7 +331,7 @@ fn display_name(name:&str,brand:&str)->String{
         return AKKO_75_LABEL.into();
     }
     let display=if brand=="Keychron" { name.strip_suffix(" - Imported").unwrap_or(name) } else {name};
-    display.replace(" + "," / ")
+    display.replace(" + ", if GAME_LAYOUTS.contains(&name) { "+" } else { " / " })
 }
 
 impl From<&BuiltinKey> for Key {
@@ -281,7 +344,7 @@ impl From<&BuiltinKey> for Key {
 
 #[cfg(feature = "desktop")]
 pub(crate) fn has_preset(name:&str)->bool{
-    builtins().any(|preset|preset.name==name&&!preset.keys.is_empty())
+    builtins().any(|preset|preset.name==preset_name(name)&&!preset.keys.is_empty())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -403,7 +466,7 @@ impl Catalog {
                 name: builtin.name.into(),
                 label: if builtin.name == AKKO_75_GROUP { AKKO_75_LABEL.into() } else { display_name(builtin.label,builtin.brand) },
                 brand: builtin.brand.into(),
-                keys: builtin.keys.iter().map(Key::from).collect(),
+                keys: factory_enter::keys(builtin.name, builtin.keys),
             })
     }
 
@@ -448,7 +511,7 @@ impl Catalog {
     }
 
     pub fn index(&self, name: &str) -> Option<usize> {
-        let name = if name.eq_ignore_ascii_case(RETIRED_K4) {REPLACEMENT_K4} else {name};
+        let name = if name.eq_ignore_ascii_case(RETIRED_K4) {REPLACEMENT_K4} else {preset_name(name)};
         let exact=|name:&str|self.items.iter().position(|l|l.name.eq_ignore_ascii_case(name));
         // A saved edit only applies to its exact variant. An unedited legacy
         // copy was filtered at load time and resolves to its shared preset.
@@ -493,10 +556,10 @@ impl Layout {
         let mut digest = DefaultHasher::new();
         digest.write(bytes);
         let doc = ProfileDocument::parse(bytes).map_err(invalid)?;
-        let name = path
+        let name = preset_name(path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .ok_or_else(|| invalid("Invalid layout filename."))?
+            .ok_or_else(|| invalid("Invalid layout filename."))?)
             .to_owned();
         let brand = doc
             .get("LayoutPreset", "Brand")
@@ -627,6 +690,37 @@ impl Layout {
         }
         Ok(doc.serialize())
     }
+}
+
+#[test]
+fn g84_jis_resolves_old_profiles_and_keeps_user_edits() {
+    let c = Catalog { items: Catalog::stock().collect(), warnings: Vec::new() };
+    let i = c.index(G84_JIS).unwrap();
+    let mut layout = c.items[i].clone();
+    assert_eq!(layout.name, G84_JIS);
+    assert_eq!(layout.label, G84_JIS);
+    assert_eq!(c.index(LEGACY_G84), Some(i));
+    assert_ne!(c.index("EPOMAKER G84 HE ANSI"), Some(i));
+    let identity = halljoy_mapping::verified_layout::find("rongyuan-stream", "RY1B-3703").unwrap();
+    assert_eq!(c.index(identity), Some(i));
+    let file = format!("{LEGACY_G84}.ini");
+    layout.keys.iter_mut().find(|k| k.hid == 40).unwrap().notch = [0, 0];
+    let saved = Layout::decode(Path::new(&file), &layout.encode().unwrap()).unwrap();
+    assert_eq!(saved.name, G84_JIS);
+    assert_eq!(saved.disk.unwrap().file, std::ffi::OsString::from(file));
+    assert_eq!(saved.keys, layout.keys);
+}
+
+#[test]
+fn all_catalog_variants_and_legacy_aliases_reserve_their_keyboard_names() {
+    for name in builtins().map(|b| b.name)
+        .chain(variants().map(|v| v.0))
+        .chain(aliases().map(|a| a.0))
+        .chain([RETIRED_K4, LEGACY_G84]) {
+        assert!(factory_name(&name.to_ascii_lowercase()), "{name}");
+    }
+    assert!(!factory_name("WASD Only18"));
+    assert!(!factory_name("My keyboard - Imported"));
 }
 
 #[test]
@@ -765,7 +859,7 @@ pub(crate) fn inventory(out:&mut impl io::Write)->io::Result<()>{
     let mut names=std::collections::BTreeSet::new();
     let resolve=|name:&str|catalog.index(name).ok_or_else(||invalid(format!("Unknown preset {name}")));
     if resolve(RETIRED_K4)?!=resolve(REPLACEMENT_K4)? {return Err(invalid("K4 layout migration"));}
-    let native = NATIVE.iter().chain(MANUAL).map(|item| (item.name, item.brand, item.keys));
+    let native = NATIVE.iter().chain(MANUAL).chain(GAME_CLUSTERS).map(|item| (item.name, item.brand, item.keys));
     for (name,brand,keys) in variants().chain(native) {
         let i=resolve(name)?;
         let preset=&catalog.items[i];
@@ -786,8 +880,12 @@ pub(crate) fn inventory(out:&mut impl io::Write)->io::Result<()>{
         }
         let source=Layout{
             name:name.into(),label:display_name(name,brand),brand:brand.into(),disk:None,
-            options:Default::default(),keys:keys.iter().map(Key::from).collect()
+            options:Default::default(),keys:factory_enter::keys(name, keys)
         };
+        factory_enter::check(name, &source.keys)?;
+        if name == preset.name && preset.keys != source.keys {
+            return Err(invalid(format!("Selector/export geometry mismatch: {name}")));
+        }
         // Combined source names like "PRO / MAX" are profile identifiers.
         // On disk the editor substitutes a hyphen for each path separator.
         let file_name=name.replace('/',"-");
@@ -804,7 +902,7 @@ pub(crate) fn inventory(out:&mut impl io::Write)->io::Result<()>{
             if loaded.unedited_merged_source(){return Err(invalid(format!("Lost edit for {name}")));}
         }
         counted.insert(i);
-        for key in keys {
+        for key in &source.keys {
             let [x,y,w,h]=key.rect;
             let [nw,ny]=key.notch;
             writeln!(out,"{brand}\t{name}\t{}\t{}\t{x}\t{y}\t{w}\t{h}\t{nw}\t{ny}\t{}",preset.label,key.hid,key.label)?;
@@ -858,6 +956,10 @@ fn tk75_uk_iso_hit_regions_and_round_trip() {
     let at = |x: f32, y: f32| board.keys.iter()
         .filter(|key| key.contains(x, y)).map(|key| key.hid).collect::<Vec<_>>();
     assert_eq!(at(650., 120.), [40]); // Upper part of Enter
+    assert_eq!(at(650., 149.), [40]);
+    assert!(at(650., 150.).is_empty());
+    assert!(at(650., 155.).is_empty());
+    assert_eq!(at(650., 156.), [50]);
     assert_eq!(at(670., 170.), [40]); // Lower part of Enter
     assert_eq!(at(650., 170.), [50]); // # beside the cutout
     assert!(at(657., 170.).is_empty()); // Gap between them

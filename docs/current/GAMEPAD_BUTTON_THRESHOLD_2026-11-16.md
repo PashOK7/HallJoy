@@ -1,4 +1,140 @@
-# Gamepad button threshold —2026-11-16
+# Gamepad button ranges
+
+## Shared Rust desktop, 2026-12-30
+
+In Configuration, drag the blue handle to choose where a digital button
+starts pressing. Drag the right handle to set the release point. Click
+either caption to type an exact percentage. The red fill marks the part
+above the release point. A release setting of 100% disables the upper
+limit and hides its line on the graph. The default is 10% to 100%.
+At 100% the right caption reads “Drag left to set release”. Below 100%
+it shows the release percentage. Both captions reserve the larger of
+the two layouts so the track stays under the pointer while dragging.
+
+Both thresholds apply to the output of the selected response curve.
+For example, with 10% to 70%, the button is down at 10%, up at 70%
+and down again on the way back through 60%. It releases below 10%.
+Two adjacent ranges can share one boundary. There is no latch or timed
+sequence. Multiple keys on the same button still combine with OR.
+Stick axes, triggers, mouse buttons and MIDI keep their existing behavior.
+
+- With no selection or with Override off, edits affect the global range.
+  The single Override switch now controls both curve and button settings.
+  Turning it off retains the local values for the next activation.
+- For different actions on the same key, enable separate settings and
+  select a button beside the graph. For instance, bind A and B to one
+  key, then set A to 10–60% and B to 60–100%. Analog actions hide this
+  strip. A saved range follows its pad when another pad is removed.
+- During selection changes both handles and the dashed markers use
+  the curve's 250 ms easing. A second selection starts at the displayed
+  position. The red marker fades at the top. A pointer draft commits
+  once on release and is discarded on cancellation or target change.
+- The [K4 HE firmware follow-up](K4_UAP_MODE_2026-12-02.md) is deferred.
+  A range the onboard format cannot represent stays in software mode.
+
+### Rapid Trigger, 2026-12-30
+
+Enable Rapid Trigger below the same track to use travel distances. The
+blue distance starts at the left edge, the red distance at the right.
+The captions and exact number fields both use those distances. A blue
+handle at 10% and a red handle at 90% give 10% in both directions. The
+handles keep their positions and cannot pass each other. Turning the
+option off restores the fixed DKS interpretation of the current positions.
+
+Each digital binding tracks its own minimum while released and maximum
+while pressed, after the response curve. Moving up by the red distance
+releases the button. Moving down by the blue distance from the latest
+minimum presses it again. Zero mapped output always releases and resets.
+A right endpoint of 100% means zero lift. Repeated equal values hold
+the button. The first actual decrease releases it, so a warning about
+noise appears below the checkbox. No debounce or time delay is added.
+Every alias observes every sample even if another key holds the same
+button. Disconnect and pause clear the state. Analog controls, mouse
+buttons and MIDI keep their existing behavior.
+
+The graph uses its own sampled state to show the next edge in blue or
+red. It can miss a reversal between UI frames. It never writes to the
+mapper. The handles continue to show distances. Arrow marks are vector
+strokes so they remain visible with the bundled fallback fonts.
+
+The optional RapidTrigger section contains Global, HID or HID_pad_action
+flags. A missing global flag is off. Key overrides inherit the global
+choice on first enable. Separate actions inherit the key choice unless
+specified. Moving a pad moves its per-action flags with its button ranges.
+The K4 onboard format cannot encode this state and uses the existing
+software-mode fallback.
+
+### Persistence
+
+All endpoints are in thousandths. Input uses ButtonPressThreshold and
+ButtonReleaseThreshold. KeyDeadzone uses HID_ButtonThreshold and
+HID_ButtonRelease. ButtonUse remains a compatibility field. Existing
+threshold-only overrides start with the effective global curve, and
+curve-only overrides take the current global range on import. Existing
+profiles without an upper bound retain full-travel activation.
+ButtonRanges stores HID_pad_action with a comma-separated pair. The
+pad index starts at zero. Missing pairs inherit the key range. The mapper
+resolves exceptions at load time. Curve presets remain curve-only.
+
+### Rapid Trigger and desktop verification, 2026-12-30
+
+The installed Windows build passed 512 mapping tests, one integration test
+and 319 application tests. Two mapping and nine application tests were
+ignored. Specific coverage includes zero lift, reversals, aliases, a combined
+DKS and RT binding, pad deletion, the moving graph edge, mirrored numeric
+input, all 23 languages with embedded fonts, overlay choices, game icons
+and window icon sizes. The executable passed 57 image checks, 59 tester
+cases, the layout catalog, overlay and 19 recovery cases plus repeat startup.
+SHA-256 `7d012cbea55c745b5da7468afa66f5705a876f0443f73c650366040cd8842563`.
+The publisher restored the running window. Backups and manifests are under
+`.local/backups/20261230-rapid/` and the adjacent per-change directories.
+
+Linux x86-64 and macOS arm64 and x86-64 passed compile checks including
+test targets. The macOS test build still warns about unused seed and rearm
+methods. No manual visual or hardware checks, new tester packages or public
+release.
+
+### Initial DKS verification on Windows, 2026-12-30
+
+The full build passed the native checks, language packs, 506 core tests,
+one integration test and 303 desktop tests. Two core and nine desktop tests
+were ignored. The first run exposed an ambiguous handle pick after cancelling
+a drag at full travel. The regression now covers rapid selection changes
+and coincident endpoints at four display scales. The checked candidate
+passed 57 image checks, 59 tester cases, the catalog, overlay and 19 profile
+recovery scenarios with a repeated startup.
+
+The first replacement stopped on an elevated process identity check.
+After verifying the exact executable paths and requesting close, the normal
+publisher installed the same checked candidate and restored HallJoy.
+Local Windows 1.7.2.0 SHA-256
+`3d7f8460db39dea5115a4280becbe1a5c4604c21c956d484b20ff5873b155939`.
+Rollback files and manifest are under `.local/backups/20261230-dks-range/`.
+No manual visual or physical-device checks, firmware updates, new Linux or
+macOS packages, or public release.
+
+### Desktop interaction follow-up, 2026-12-30
+
+The [interface changes](../development/CUSTOM_UI_ARCHITECTURE.md#keyboard-selection-and-remap-2026-12-30)
+passed the full native build and language checks, 508 core tests, one
+integration test and 306 desktop tests. Two core tests and nine desktop
+tests were ignored. Cases include reversing the Override reveal, gear
+orientation after stopping, slider highlights, the 100% caption, Shift
+append and four-row geometry at six scales. The Windows candidate passed
+57 image checks, 59 tester cases, the layout catalog, overlay checks and
+19 recovery scenarios with repeated startup.
+
+The publisher restored the running window. The installed 1.7.2.0 image
+matches SHA-256 `557097b6577ab2766d43f046dbeae1606451e186502faf6d4db420f1c9aaa94c`.
+Backup manifests under `.local/backups/` in chronological order are
+`20261230-slider-dots`, `20261230-dks-gear-hint` and `20261230-remap-motion`.
+The first includes the prior executable. Visual review remains with the
+owner. No physical input checks or new Linux or macOS packages.
+
+The following records describe earlier implementations. The independent
+threshold switch and implicit per-key editing described there are retired.
+
+## Original design, 2026-11-16
 
 Owner scope: a Configuration slider controlling digital gamepad buttons AFTER
 the curve, globally and per keyboard key. The screenshot's DKS discussion is

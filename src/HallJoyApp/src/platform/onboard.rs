@@ -136,6 +136,7 @@ impl Mode {
                 "K4 binding curve capacity exceeded" => "K4 HE: distinct action curves exceed firmware profile memory",
                 "K4 onboard mode supports one key per trigger" |
                 "K4 HE: multiple keys per direction require HJP2 firmware" |
+                "K4 HE: button ranges require software mode" |
                 "K4 HE: button threshold requires HJP3 firmware" |
                 "K4 HE: separate action curves require HJP4 firmware" => message,
                 "K4 onboard mode cannot map the mouse" => "K4 onboard mode cannot process mouse input.",

@@ -10,11 +10,11 @@ import tarfile
 
 
 if __package__:
-    from . import linux_artifacts, package_appimage, package_arch, package_rpm
+    from . import linux_artifacts, package_appimage, package_arch, package_rpm, rpm_file
     from .rust_notices import for_package
     from .package_common import ROOT, bundled_guide, icon_png, project_version, publish
 else:
-    import linux_artifacts, package_appimage, package_arch, package_rpm
+    import linux_artifacts, package_appimage, package_arch, package_rpm, rpm_file
     from rust_notices import for_package
     from package_common import ROOT, bundled_guide, icon_png, project_version, publish
 
@@ -201,8 +201,10 @@ def package(binary, output=None, deb=None, notices=None, helper=None, rpm=None, 
     if deb:
         packages[deb] = debian_archive(files)
     if rpm:
-        packages[rpm] = package_rpm.archive(arch, project_version().removesuffix(".0"),
-                                            glibc_floor(files), install_tree(files))
+        # All formats together must not need a Linux system.
+        writer = rpm_file if all_formats is not None else package_rpm
+        packages[rpm] = writer.archive(arch, project_version().removesuffix(".0"),
+                                       glibc_floor(files), install_tree(files))
     if pacman:
         packages[pacman] = package_arch.archive(arch, project_version().removesuffix(".0"),
                                                 glibc_floor(files), install_tree(files))

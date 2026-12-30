@@ -53,11 +53,10 @@ python3 tools/package_linux.py "$CARGO_TARGET_DIR/release/halljoy-linux" --deb "
 ```
 
 To write every format at once, use `--all-formats build/packages`. This needs
-`rpmbuild`, `rpm`, `mksquashfs`, `zstd`, `dpkg-deb` and network access for the first
-AppImage. Its runtime and its three libraries from Ubuntu 22.04 are pinned by SHA-256.
-Any Linux system can package the binaries, also those of the other processor.
-On Windows, `BUILD.cmd` builds both processors itself and uses WSL for the AppImage,
-RPM and Arch packages.
+Python 3.14, or an older one with the `zstandard` library or the `zstd` program, and
+network access for the first AppImage. Its runtime and its three libraries from
+Ubuntu 22.04 are pinned by SHA-256. Python writes every format itself, so any system can
+package the binaries of both processors. `BUILD.cmd` does it on Windows without WSL.
 
 Omit `--deb` for a portable archive only. To build an RPM on Linux, install
 `rpmbuild` and `rpm`, then use `--rpm build/packages/HallJoy-Linux-x86_64.rpm`

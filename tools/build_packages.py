@@ -114,33 +114,6 @@ def publish(*files):
         print(f"Updated: build/{file.name}", flush=True)
 
 
-# These programs make the AppImage, RPM and Arch packages. They exist only on Linux.
-LINUX_TOOLS = ("python3", "rpmbuild", "mksquashfs", "zstd", "dpkg-deb")
-INSTALL = "apt-get install -y python3 rpm squashfs-tools zstd"
-
-
-def more_linux_formats(objects, notices):
-    """Write every format on Linux, or in WSL on Windows."""
-    packages = ROOT / "build/packages"
-    shell = ["wsl.exe", "--cd", str(ROOT), "--exec"] if WINDOWS else []
-    test = " && ".join(f"command -v {name} >/dev/null" for name in LINUX_TOOLS)
-    try:
-        ready = subprocess.run([*shell, "sh", "-c", test], cwd=ROOT, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=60).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        ready = False
-    if not ready:
-        how = f"wsl -u root {INSTALL}" if WINDOWS else f"sudo {INSTALL}"
-        problem("AppImage, RPM and Arch packages were not updated. They need a Linux system with some tools.\n"
-              + ("If WSL is missing, run once: wsl --install\n" if WINDOWS else "") + f"Then run once: {how}")
-        return
-    name = lambda path: path.relative_to(ROOT).as_posix()
-    for target in LINUX:
-        run(*shell, "python3", "-B", "tools/package_linux.py", name(objects / target / "release/halljoy-linux"),
-            "--all-formats", name(packages), "--notices", name(notices))
-        publish(*(packages / f"HallJoy-Linux-{target.split('-')[0]}.{kind}" for kind in ("AppImage", "rpm", "pkg.tar.zst")))
-
-
 def zigbuild(zig, target, project, objects, *options):
     builder = Path(sys.executable).with_name("cargo-zigbuild" + (".exe" if WINDOWS else ""))
     run(builder, "zigbuild", "--locked", "--release", *options, "--target", target, "--target-dir", objects,
@@ -177,12 +150,11 @@ def linux(zig):
     for target, debian in LINUX.items():
         zigbuild(zig, f"{target}.{GLIBC}", "HallJoyLinux", objects, "--bins")
         packages = ROOT / "build/packages"
-        archive = packages / f"HallJoy-Linux-{target.split('-')[0]}.tar.gz"
-        deb = packages / f"HallJoy-Linux-{debian}.deb"
         run(sys.executable, "-B", "tools/package_linux.py", objects / target / "release/halljoy-linux",
-            "--output", archive, "--deb", deb, "--notices", notices)
-        publish(archive, deb)
-    more_linux_formats(objects, notices)
+            "--all-formats", packages, "--notices", notices)
+        publish(packages / f"HallJoy-Linux-{debian}.deb", *(
+            packages / f"HallJoy-Linux-{target.split('-')[0]}.{kind}"
+            for kind in ("tar.gz", "AppImage", "rpm", "pkg.tar.zst")))
 
 
 def macos(zig):

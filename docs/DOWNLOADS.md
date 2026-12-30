@@ -59,5 +59,5 @@ Linux:   sha256sum HallJoy-Linux-x86_64.AppImage
 ## Make these files
 
 `BUILD.cmd` builds all of them on one Windows computer and writes `build/SHA256SUMS.txt`
-and `build/DOWNLOADS.md`, a table with links for the text of a GitHub release. The AppImage,
-RPM and Arch packages need WSL with `python3 rpm squashfs-tools zstd`.
+and `build/DOWNLOADS.md`, a table with links for the text of a GitHub release. It needs
+neither WSL nor a Mac.

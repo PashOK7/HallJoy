@@ -6,14 +6,14 @@ import io
 from pathlib import Path
 import re
 import shlex
-import shutil
-import subprocess
 import tarfile
 
 if __package__:
     from .package_common import ROOT
+    from .zstandard_any import compress
 else:
     from package_common import ROOT
+    from zstandard_any import compress
 
 
 PACKAGING = ROOT / "src/HallJoyLinux/packaging/arch"
@@ -72,9 +72,6 @@ def manifest(files):
 
 
 def archive(arch, version, glibc, installed):
-    tool = shutil.which("zstd")
-    if not tool:
-        raise ValueError("The Arch Linux package needs zstd. Run: sudo apt-get install zstd")
     files = install_tree(installed)
     info = {".PKGINFO": (package_info(arch, version, glibc, files), 0o644)}
     info[".MTREE"] = (manifest({**info, **files}), 0o644)
@@ -96,8 +93,4 @@ def archive(arch, version, glibc, installed):
             add(name + "/")
         for name, (data, mode) in sorted(files.items()):
             add(name, data, mode)
-    result = subprocess.run([tool, "-19", "--quiet", "--stdout"], input=buffer.getvalue(),
-                            check=False, capture_output=True, timeout=180)
-    if result.returncode:
-        raise ValueError(f"zstd failed: {result.stderr.decode(errors='replace')[-1500:]}")
-    return result.stdout
+    return compress(buffer.getvalue())

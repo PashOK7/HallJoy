@@ -1,19 +1,22 @@
 """AppImage: one file that runs on most desktop distributions without installation."""
 
 import hashlib
-import os
+import io
 from pathlib import Path
+import posixpath
 import re
-import shutil
 import struct
-import subprocess
-import tempfile
+import tarfile
 import urllib.request
 
 if __package__:
+    from . import squashfs
     from .package_common import ROOT, publish
+    from .zstandard_any import decompress
 else:
+    import squashfs
     from package_common import ROOT, publish
+    from zstandard_any import decompress
 
 
 # The official loader placed before the file system image. A dated release and
@@ -74,33 +77,54 @@ def runtime(arch):
                     f"AppImage runtime for {arch}").read_bytes()
 
 
+def unpack(deb):
+    """The files of a Debian package. It is an `ar` archive with a compressed tar inside."""
+    data, at, files = deb.read_bytes(), 8, {}
+    if not data.startswith(b"!<arch>\n"):
+        raise ValueError(f"{deb.name} is not a Debian package")
+    while at < len(data):
+        name, size = data[at : at + 16].decode().strip().rstrip("/"), int(data[at + 48 : at + 58])
+        content = data[at + 60 : at + 60 + size]
+        at += 60 + size + size % 2
+        if name.startswith("data.tar"):
+            if name.endswith(".zst"):
+                content = decompress(content)
+            with tarfile.open(fileobj=io.BytesIO(content)) as archive:
+                for member in archive:
+                    path = member.name.removeprefix("./")
+                    if member.isfile():
+                        files[path] = archive.extractfile(member).read()
+                    elif member.issym():
+                        files[path] = posixpath.normpath(posixpath.join(posixpath.dirname(path), member.linkname))
+    return files
+
+
 def ubuntu_libraries(arch):
-    tool = shutil.which("dpkg-deb")
-    if not tool:
-        raise ValueError("The AppImage needs dpkg-deb. Run: sudo apt-get install dpkg")
     site, debian, packages = UBUNTU[arch]
-    with tempfile.TemporaryDirectory(prefix="halljoy-appimage-") as work:
-        for name, sha256 in packages.items():
-            file = f"{name}_{debian}.deb"
-            deb = download(site + file, Path(file).name, sha256, f"library package {Path(file).name}")
-            subprocess.run([tool, "-x", str(deb), work], check=True, timeout=60)
-        root = Path(work)
-        return libraries(arch, root / f"usr/lib/{arch}-linux-gnu", root / "usr/share/doc")
-
-
-def libraries(arch, folder, docs):
-    """Read the bundled libraries and their licenses from an unpacked Debian or Ubuntu tree."""
     files = {}
+    for name, sha256 in packages.items():
+        file = f"{name}_{debian}.deb"
+        files.update(unpack(download(site + file, Path(file).name, sha256, f"library package {Path(file).name}")))
+    return libraries(arch, files)
+
+
+def libraries(arch, files):
+    """Take the bundled libraries and their licenses from unpacked Debian or Ubuntu packages."""
+    def read(path):
+        data = files.get(path)
+        return files.get(data) if isinstance(data, str) else data
+
+    bundled = {}
     for name, package in LIBRARIES.items():
-        path, license_file = folder / name, docs / package / "copyright"
-        if not path.is_file() or not license_file.is_file():
+        data = read(f"usr/lib/{arch}-linux-gnu/{name}")
+        terms = read(f"usr/share/doc/{package}/copyright")
+        if not isinstance(data, bytes) or not isinstance(terms, bytes):
             raise ValueError(f"The library package {package} has no {name} or no license")
-        data = path.read_bytes()
         if data[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", data, 18)[0] != MACHINES[arch]:
             raise ValueError(f"{name} is not built for {arch}")
-        files[f"usr/lib/{name}"] = (data, 0o644)
-        files[f"usr/share/doc/{package}/copyright"] = (license_file.read_bytes(), 0o644)
-    return files
+        bundled[f"usr/lib/{name}"] = (data, 0o644)
+        bundled[f"usr/share/doc/{package}/copyright"] = (terms, 0o644)
+    return bundled
 
 
 def check_glibc(bundled, floor):
@@ -130,28 +154,6 @@ def tree(arch, files, installed, bundled):
 
 
 def archive(arch, glibc, files, installed):
-    tool = shutil.which("mksquashfs")
-    if not tool:
-        raise ValueError("The AppImage needs mksquashfs. Run: sudo apt-get install squashfs-tools")
     bundled = ubuntu_libraries(arch)
     check_glibc(bundled, glibc)
-    contents = tree(arch, files, installed, bundled)
-    loader = runtime(arch)
-    with tempfile.TemporaryDirectory(prefix="halljoy-appimage-") as work:
-        root, image = Path(work) / "AppDir", Path(work) / "image"
-        root.mkdir(mode=0o755)
-        for name, (data, mode) in contents.items():
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-            path.chmod(mode)
-        for folder in [root, *(p for p in root.rglob("*") if p.is_dir())]:
-            folder.chmod(0o755)
-        environment = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
-        result = subprocess.run(
-            [tool, str(root), str(image), "-root-owned", "-noappend", "-no-xattrs", "-quiet", "-no-progress",
-             "-comp", "zstd", "-mkfs-time", "0", "-all-time", "0"],
-            check=False, capture_output=True, text=True, errors="replace", env=environment, timeout=180)
-        if result.returncode:
-            raise ValueError(f"mksquashfs failed: {(result.stderr or result.stdout)[-1500:]}")
-        return loader + image.read_bytes()
+    return runtime(arch) + squashfs.image(tree(arch, files, installed, bundled))

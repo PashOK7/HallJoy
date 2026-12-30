@@ -1179,6 +1179,19 @@ mod tests {
     }
 
     #[test]
+    fn generic_rapid_v1_learns_positions_and_never_borrows_the_g512_table() {
+        let mut io = generic_logitech(1, 40, vec![
+            hidpp_depth(7, false, &[(0x10, 20)]), hidpp_depth(7, false, &[(0x10, 40), (0x19, 0)]),
+            hidpp_depth(7, false, &[(0x10, 0)]),
+        ]);
+        let mut out = vec![];
+        logitech_rapid::drive_with_keys(&mut io, 0xfdee,
+            || Ok(LocalKeys(VecDeque::from([vec![], vec![4]]))),
+            |f| { out.push((f[4], f[26])); Ok(()) }).unwrap();
+        assert_eq!(out, [(1.0, 0.0), (0.0, 0.0)]);
+    }
+
+    #[test]
     fn generic_rapid_narrow_levels_never_inherit_positions_or_invent_digital_depth() {
         let event = |depth| vec![0x10, 0xff, 7, 0, 0x19, depth, 0];
         let mut io = generic_logitech(0, 40, vec![event(20), event(30), event(0), event(40), event(70)]);
@@ -1203,7 +1216,7 @@ mod tests {
         let result = logitech_rapid::drive_with_keys::<()>(&mut mouse, 0xabcd, || panic!(), |_| panic!());
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(mouse.writes.len(), 1);
-        for (version, span) in [(0, 9), (0, 81), (1, 400), (2, 100), (2, 601), (3, 400)] {
+        for (version, span) in [(0, 9), (0, 81), (1, 9), (1, 81), (1, 400), (2, 40), (2, 100), (2, 601), (3, 400)] {
             let mut io = generic_logitech(version, span, vec![]);
             assert!(logitech_rapid::drive_with_keys::<()>(&mut io, 0xfdee, || panic!(), |_| panic!()).is_err());
             assert!(io.writes.len() <= 2);

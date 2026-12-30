@@ -4086,6 +4086,107 @@
       ]
     },
     {
+      "id": "logitech-g512x75",
+      "model": "Logitech G512 X 75 wired, ANSI and ISO",
+      "argument": "--halljoy-logitech-g512x75-self-test",
+      "marker": "G512X75_SELF_TEST",
+      "positive_cases": [
+        "explicit_rest",
+        "absent_release",
+        "late_second_part",
+        "shifted_list",
+        "hundredth_mm_firmware",
+        "iso_key"
+      ],
+      "negative_cases": [
+        "missing_feature",
+        "single_key_version",
+        "unknown_version",
+        "wrong_unit",
+        "no_travel",
+        "not_acknowledged",
+        "depth_beyond_travel",
+        "foreign_report",
+        "truncated",
+        "cancelled",
+        "excluded_model"
+      ],
+      "hard_refusals": [
+        {
+          "condition": "missing_feature",
+          "basis": "Without feature 1B08 no command for the travel stream exists."
+        },
+        {
+          "condition": "single_key_version",
+          "basis": "Version 0 reports one selected key and lost releases on the PRO X TKL RAPID."
+        },
+        {
+          "condition": "unknown_version",
+          "basis": "The feature version alone defines the frame layout and the travel unit."
+        },
+        {
+          "condition": "wrong_unit",
+          "basis": "A travel outside the range of its version would scale every depth incorrectly."
+        },
+        {
+          "condition": "no_travel",
+          "basis": "The total travel is required to convert a depth."
+        },
+        {
+          "condition": "not_acknowledged",
+          "basis": "A stream that was not acknowledged cannot be attributed to this session."
+        },
+        {
+          "condition": "depth_beyond_travel",
+          "basis": "Repeated depths above the reported travel disprove the frame layout."
+        },
+        {
+          "condition": "foreign_report",
+          "basis": "G HUB and other HID++ features share the interface."
+        },
+        {
+          "condition": "truncated",
+          "basis": "Frames exist only in complete 20-byte reports."
+        },
+        {
+          "condition": "cancelled",
+          "basis": "Cancellation prevents every request."
+        },
+        {
+          "condition": "excluded_model",
+          "basis": "The reviewed PRO X TKL RAPID firmware must not receive a command."
+        }
+      ],
+      "metadata_only": [
+        "firmware_version",
+        "installed_switch_types",
+        "keyboard_region",
+        "digital_assignments"
+      ],
+      "required_receipt": {
+        "scenarios": 6,
+        "negatives": 11,
+        "proof_to_subscribe": 1,
+        "first_sample": 1,
+        "multikey": 1,
+        "release": 1,
+        "cleanup": 1,
+        "hardware_opened": 0,
+        "layout_auto": 1,
+        "volatile_only": 1
+      },
+      "files": [
+        "src/HallJoyRust/src/logitech.rs",
+        "src/HallJoyRust/src/logitech_g512x.rs",
+        "src/HallJoyRust/src/logitech_rapid_hid.rs",
+        "src/HallJoyRust/src/qualification/g512x.rs",
+        "src/HallJoyRust/src/qualification.rs",
+        "src/HallJoyApp/src/platform/vendor.rs",
+        "src/HallJoyApp/src/platform/release_catalog.rs",
+        "src/HallJoyApp/src/layouts.rs"
+      ]
+    },
+    {
       "id": "atk-rs8-air",
       "model": "ATK RS8 Air wired ANSI",
       "argument": "--halljoy-atk-rs8-air-self-test",

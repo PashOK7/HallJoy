@@ -35,6 +35,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/desktop_var
 // once for the selector, profile resolver and catalog audit.
 use halljoy_mapping::nuphy::bloody;
 use halljoy_mapping::w669::{dharma, fizz};
+use halljoy_mapping::vendor_hid::logitech_rapid::g512x;
 use halljoy_mapping::rongyuan::{AKKO_TMR_PRESET, MX82_ANSI, MX82_ISO};
 
 // Keep existing profile names stable. Only the combined caption changes.
@@ -227,6 +228,40 @@ const fn mx82_layout<const N: usize>(de: bool) -> [BuiltinKey; N] {
     keys
 }
 
+// The ISO board differs from ANSI at Enter, # and the split left Shift.
+const fn g512x_layout<const N: usize>(iso: bool) -> [BuiltinKey; N] {
+    let mut keys = [const { BuiltinKey {
+        label: "", hid: 0, row: 0, rect: [0; 4], notch: [0; 2],
+    } }; N];
+    let mut i = 0;
+    let mut n = 0;
+    while i < g512x::KEYS.len() {
+        let (_, hid, label, rect) = g512x::KEYS[i];
+        let row = (rect[1] + 15) / 46;
+        let mut key = BuiltinKey { label, hid, row, rect, notch: [0; 2] };
+        if iso {
+            match hid {
+                0x31 => key = BuiltinKey { label: "Enter", hid: 0x28, row,
+                    rect: [621, 101, 65, 88], notch: [12, 42] },
+                0x28 => key = BuiltinKey { label: "#", hid: 0x32, row,
+                    rect: [587, 147, 42, 42], notch: [0; 2] },
+                0xe1 => {
+                    keys[n] = BuiltinKey { rect: [0, 193, 53, 42], ..key };
+                    n += 1;
+                    key = BuiltinKey { label: "<>", hid: g512x::ISO_KEY, row,
+                        rect: [58, 193, 42, 42], notch: [0; 2] };
+                }
+                _ => {}
+            }
+        }
+        keys[n] = key;
+        n += 1;
+        i += 1;
+    }
+    assert!(n == N);
+    keys
+}
+
 include!("../catalog/gamakay_tk75_uk.rs");
 include!("../catalog/manual_layouts.rs");
 const TK75_HE_V2_UK: &str = "GamaKay TK75 HE V2 UK ISO";
@@ -253,6 +288,12 @@ static NATIVE: &[Builtin] = &[
     Builtin {
         name: halljoy_mapping::vendor_hid::RS8_ANSI, label: halljoy_mapping::vendor_hid::RS8_ANSI,
         brand: "ATK", keys: &rs8_ansi(),
+    },
+    Builtin {
+        name: g512x::ANSI, label: g512x::ANSI, brand: "Logitech G", keys: &g512x_layout::<81>(false),
+    },
+    Builtin {
+        name: g512x::ISO, label: g512x::ISO, brand: "Logitech G", keys: &g512x_layout::<82>(true),
     },
     Builtin {
         name: dharma::PRESET, label: dharma::PRESET, brand: "Redragon", keys: &DHARMA_KEYS,

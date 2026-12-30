@@ -1,17 +1,43 @@
-use std::{io, time::Duration};
+use std::{cell::Cell, io, time::Duration};
 
 use super::{Output, Publisher, Transport, depth_frame, error};
 use crate::{Depths, logitech::{
-    Press, halljoy_logitech_event, halljoy_logitech_frame, halljoy_logitech_resolve_v1,
+    Live, Press, halljoy_logitech_event, halljoy_logitech_frame, halljoy_logitech_resolve_v1,
 }};
+
+#[path = "logitech_g512x.rs"]
+pub mod g512x;
 
 pub const VENDOR: u16 = 0x046d;
 pub const PRO_X2: u16 = 0xc364;
+pub const G512_X_75: u16 = 0xc35f;
 const POLL: Duration = Duration::from_millis(50);
 const REARM: Duration = Duration::from_secs(2);
 const KEYS: [u16; 256] = include!(concat!(env!("CARGO_MANIFEST_DIR"), "/catalog/logitech_rapid_map.rs"));
 
 type Packet = [u8; 20];
+
+/// Factory positions of an exact model. Any other HID++ device has to prove
+/// itself and learns its positions from the matching physical keyboard.
+fn factory(product: u16) -> Option<&'static [u16; 256]> {
+    match product {
+        PRO_X2 => Some(&KEYS),
+        G512_X_75 => Some(&g512x::MAP),
+        _ => None,
+    }
+}
+
+pub fn exact(product: u16) -> bool {
+    factory(product).is_some()
+}
+
+pub fn layout(product: u16) -> Option<&'static str> {
+    match product {
+        PRO_X2 => Some("Logitech G PRO X2 RAPID ANSI"),
+        G512_X_75 => Some(g512x::ANSI),
+        _ => None,
+    }
+}
 
 fn send(io: &mut impl Transport, index: u8, function: u8, params: &[u8]) -> io::Result<()> {
     let mut packet = [0; 19];
@@ -74,9 +100,9 @@ fn millis(time: Duration) -> u64 {
 }
 
 impl Mapping {
-    fn new(exact: bool) -> Self {
+    fn new(factory: Option<&'static [u16; 256]>) -> Self {
         Self {
-            factory: if exact { &KEYS } else { &[0; 256] },
+            factory: factory.unwrap_or(&[0; 256]),
             learned: [0; 256], started: [0; 256], pending: [Press::default(); 32], count: 0,
         }
     }
@@ -91,8 +117,10 @@ impl Mapping {
         source: &mut impl KeySource,
         depths: &[u16; 256],
         now: Duration,
+        iso: &Cell<bool>,
     ) -> io::Result<bool> {
         source.read_downs(now, &mut |hid, time| {
+            if hid == g512x::ISO_KEY { iso.set(true); }
             if (4..=0xe7).contains(&hid) && time <= now && self.count < self.pending.len() {
                 self.pending[self.count] = Press { hid, time: millis(time) };
                 self.count += 1;
@@ -126,7 +154,8 @@ pub fn drive_with_keys<K: KeySource>(
         ));
     }
     let ignore = |_: &Packet, _, _| Ok(());
-    let exact = product == PRO_X2;
+    let factory = factory(product);
+    let exact = factory.is_some();
     let absent = if exact { io::ErrorKind::InvalidData } else { io::ErrorKind::NotFound };
     let Some(feature) = transact(io, 0, 0, &[0x1b, 8], ignore)? else {
         return if io.cancelled() {
@@ -148,9 +177,13 @@ pub fn drive_with_keys<K: KeySource>(
             "HID++ device does not advertise analog key travel",
         ));
     }
-    let wide = match feature[2] {
-        2 => true,
-        0 if !exact => false,
+    // Version 0 sends one key per event. Versions 1 and 2 list the pressed
+    // keys with 16-bit depths, in 0.1 mm and 0.01 mm. The version alone sets
+    // the unit and how a list longer than one report is delivered.
+    let (wide, tenths) = match feature[2] {
+        2 => (true, false),
+        1 => (true, true),
+        0 if !exact => (false, true),
         _ => return Err(error(io::ErrorKind::InvalidData, "Unknown HID++ 1B08 event version")),
     };
     let info = transact(io, index, 0, &[], ignore)?;
@@ -158,20 +191,23 @@ pub fn drive_with_keys<K: KeySource>(
     let travel = info.map_or(0, |answer| {
         if wide { u16::from_be_bytes([answer[3], answer[4]]) } else { u16::from(answer[3]) }
     });
-    let span = if wide { 300..=600 } else { 10..=80 };
+    let span = if tenths { 10..=80 } else { 300..=600 };
     if !span.contains(&travel) {
         return Err(error(io::ErrorKind::InvalidData, "HID++ RAPID travel format mismatch"));
     }
 
-    // Only the exact version 2 model has a complete factory table. For a
-    // generic device, require a local keyboard before enabling the stream.
+    // Only an exact model has a complete factory table. For a generic
+    // device, require a local keyboard before enabling the stream.
     let mut keys = match open_keys() {
         Ok(source) => Some(source),
         Err(_) if exact => None,
         Err(failure) => return Err(failure),
     };
     if io.cancelled() { return Ok(()); }
-    let mut map = Mapping::new(exact);
+    let mut map = Mapping::new(factory);
+    // The regional G512 X 75 boards share one USB identity. The extra ISO key
+    // tells them apart, pressed on either an analog or a mechanical switch.
+    let iso = Cell::new(false);
     let mut mapped = exact;
     let mut publisher = Publisher::new(submit);
     let mut count = 0;
@@ -179,11 +215,33 @@ pub fn drive_with_keys<K: KeySource>(
     let mut depths = [0; 128];
     let mut state = [0; 256];
     let mut missing = [false; 256];
+    let mut live = Live::new();
     let mut valid = 0usize;
     let mut invalid = 0usize;
     let mut on_report = |packet: &Packet, size, now| {
         let mut changed = false;
-        if size != 0 && wide {
+        if size != 0 && wide && tenths {
+            if (packet[0], size) != (0x11, 20) || packet[1..4] != [0xff, index, 0] { return Ok(()); }
+            match live.feed(packet, travel) {
+                Some(moved) => { changed = moved; valid += 1; }
+                None => {
+                    invalid += 1;
+                    return if invalid > 16 && invalid > valid {
+                        Err(error(io::ErrorKind::InvalidData,
+                            "HID++ analog stream repeatedly violated its list format"))
+                    } else { Ok(()) };
+                }
+            }
+            if changed {
+                for (id, (old, &new)) in state.iter_mut().zip(&live.depth).enumerate() {
+                    if *old == 0 && new != 0 {
+                        map.started[id] = millis(now);
+                        if map.key(id) == g512x::ISO_KEY { iso.set(true); }
+                    }
+                    *old = new;
+                }
+            }
+        } else if size != 0 && wide {
             // SAFETY: packet is an owned 20-byte buffer. The decoder only
             // accepts a complete long report and bounds its output count.
             let result = unsafe {
@@ -239,7 +297,7 @@ pub fn drive_with_keys<K: KeySource>(
         // Digital actuation may arrive after the final depth change. It
         // selects an existing value, never changes the reported travel.
         if let Some(source) = &mut keys {
-            match map.resolve(source, &state, now) {
+            match map.resolve(source, &state, now, &iso) {
                 Ok(true) => { changed = true; mapped = true; }
                 Ok(false) => {}
                 Err(_) if exact => keys = None,
@@ -264,12 +322,17 @@ pub fn drive_with_keys<K: KeySource>(
                 ))
             };
         }
+        let mut regional = product == G512_X_75;
         let mut next_rearm = io.now() + REARM;
         let mut packet = [0; 20];
         while !io.cancelled() {
             let size = io.read(&mut packet, io.now() + POLL)?;
             if io.cancelled() { break; }
             on_report(&packet, size.unwrap_or(0), io.now())?;
+            if regional && iso.get() {
+                regional = false;
+                io.stage_layout(g512x::ISO, &[]);
+            }
             if io.now() >= next_rearm && !io.cancelled() {
                 send(io, index, 3, &[1])?;
                 next_rearm = io.now() + REARM;

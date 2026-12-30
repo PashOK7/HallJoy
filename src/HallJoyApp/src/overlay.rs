@@ -28,7 +28,7 @@ mod stream;
 mod accept;
 
 const HTML: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/input_overlay.html"));
-/// Pressed keys with their travel in percent. Served only if the user asks for it.
+/// The keyboard with pressed keys and their travel. Served only if the user asks for it.
 const DATA_HTML: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../HallJoyApp/catalog/input_data.html"));
 /// The pages run their own inline script, talk only to this server and stay out of frames.
 /// Styles are not limited, because OBS adds the user's CSS to the page.
@@ -166,10 +166,21 @@ struct Key {
     curve: PreviewCurve,
 }
 
+/// Names and labels of the /data page, in the language of HallJoy.
+#[derive(Default)]
+pub(crate) struct DataPage {
+    pub title: String,
+    pub note: String,
+    /// Names of the raw and the mapped depth.
+    pub depths: [String; 2],
+    pub clear: String,
+    pub chatter: String,
+}
+
 pub(crate) struct Scene {
     settings: Settings,
     keys: Vec<Key>,
-    data_page: bool,
+    data_page: Option<DataPage>,
 }
 
 impl Scene {
@@ -191,10 +202,39 @@ impl Scene {
                 })
             })
             .collect::<io::Result<_>>()?;
-        Ok(Self { settings, keys, data_page: false })
+        Ok(Self { settings, keys, data_page: None })
     }
 
-    pub fn with_data_page(self, data_page: bool) -> Self { Self { data_page, ..self } }
+    pub fn with_data_page(self, data_page: Option<DataPage>) -> Self { Self { data_page, ..self } }
+
+    /// What the /data page draws: the keyboard without any key values.
+    fn data_scene(&self, out: &mut Vec<u8>, page: &DataPage) -> io::Result<()> {
+        let text = |out: &mut Vec<u8>, name: &str, value: &str| {
+            write!(out, r#""{name}":""#)?;
+            write_label(out, value)?;
+            out.write_all(b"\",")
+        };
+        out.push(b'{');
+        for (name, value) in [("title", &page.title), ("note", &page.note), ("clear", &page.clear), ("chatter", &page.chatter)] {
+            text(out, name, value)?;
+        }
+        out.extend_from_slice(br#""depths":[""#);
+        write_label(out, &page.depths[0])?;
+        out.extend_from_slice(br#"",""#);
+        write_label(out, &page.depths[1])?;
+        let [_, r, g, b] = self.settings.accent.to_be_bytes();
+        let depth = if self.settings.raw_depth != 0 { "raw" } else { "out" };
+        write!(out, r#""],"depth":"{depth}","topDown":{},"accent":[{r},{g},{b}],"keys":["#, self.settings.top_down != 0)?;
+        for (index, key) in self.keys.iter().enumerate() {
+            if index != 0 { out.push(b','); }
+            out.push(b'{');
+            text(out, "label", &key.label)?;
+            let ([x, y, w, h], [notch_w, notch_y]) = (key.rect, key.notch);
+            write!(out, r#""hid":{},"x":{x},"y":{y},"w":{w},"h":{h},"notchW":{notch_w},"notchY":{notch_y}}}"#, key.hid)?;
+        }
+        out.extend_from_slice(b"]}");
+        Ok(())
+    }
 
     /// The pressed keys, and complete taps since the last answer.
     fn data(&self, out: &mut Vec<u8>, now: Option<&Depths>, missed: &[Depths]) -> io::Result<()> {
@@ -647,9 +687,9 @@ fn respond(
         .position(|&byte| byte == b'?')
         .unwrap_or(request.target.len());
     let path = &request.target[..cut];
-    let data = path == b"/data" || path == b"/data/state";
+    let data = path == b"/data" || path == b"/data/state" || path == b"/data/scene";
     let data_off = || Reply::error("404 Not Found", b"Key data is off. Turn it on in HallJoy under Input overlay.");
-    if data && !current_scene(shared)?.1.data_page {
+    if data && current_scene(shared)?.1.data_page.is_none() {
         return data_off().send(socket, header, origin);
     }
     if path == b"/" || path == b"/index.html" || path == b"/data" {
@@ -684,6 +724,13 @@ fn respond(
         };
         return reply.send(socket, header, origin);
     }
+    if path == b"/data/scene" {
+        let (_, scene) = current_scene(shared)?;
+        let Some(page) = &scene.data_page else { return data_off().send(socket, header, origin) };
+        json.clear();
+        scene.data_scene(json, page)?;
+        return Reply::new("application/json; charset=utf-8", json, request.keep_alive).send(socket, header, origin);
+    }
     if data {
         // Without a position this answers at once, later calls wait for a change.
         let query = request.target.get(cut + 1..).unwrap_or_default();
@@ -696,7 +743,7 @@ fn respond(
         if shared.stop.load(Relaxed) { return Ok(false); }
         let (generation, scene) = current_scene(shared)?;
         // It may have been turned off while this request waited.
-        if !scene.data_page { return data_off().send(socket, header, origin); }
+        if scene.data_page.is_none() { return data_off().send(socket, header, origin); }
         json.clear();
         scene.data(json, depths.as_ref(), missed)?;
         let mut reply = Reply::new("application/json; charset=utf-8", json, request.keep_alive);
@@ -1064,7 +1111,7 @@ mod tests {
         config.write(&mut profile);
         assert_eq!(profile.get("InputOverlay", "DataPage"), Some("1"));
 
-        let scene = |on| Scene::new(config.visual, &two_keys(), &ProfileDocument::default()).unwrap().with_data_page(on);
+        let scene = |on: bool| Scene::new(config.visual, &two_keys(), &ProfileDocument::default()).unwrap().with_data_page(on.then(|| DataPage { title: "Test \"60\"".into(), ..Default::default() }));
         let idle = [0.; halljoy_mapping::KEY_COUNT];
         let changes = Arc::new(OverlayUpdates::default());
         changes.attach(Some(idle));
@@ -1075,7 +1122,7 @@ mod tests {
             let (headers, body) = request(&mut open(port), port, path, cookie);
             (headers, String::from_utf8(body).unwrap())
         };
-        for path in ["/data", "/data/state"] {
+        for path in ["/data", "/data/state", "/data/scene"] {
             assert!(get(path, Some(&cookie)).0.starts_with("HTTP/1.1 404"), "{path}");
         }
 
@@ -1084,7 +1131,12 @@ mod tests {
         assert!(headers.starts_with("HTTP/1.1 200") && page.contains("/data/state"));
         assert!(headers.contains("Content-Security-Policy: script-src 'unsafe-inline'; connect-src 'self'"));
         assert!(headers.contains("frame-ancestors 'none'\r\n"));
-        assert!(get("/data/state", None).0.starts_with("HTTP/1.1 401"));
+        for path in ["/data/state", "/data/scene"] {
+            assert!(get(path, None).0.starts_with("HTTP/1.1 401"), "{path}");
+        }
+        let (_, drawn) = get("/data/scene", Some(&cookie));
+        assert!(drawn.starts_with(r#"{"title":"Test \"60\"","#), "{drawn}");
+        assert!(drawn.contains(r#""depth":"raw","topDown":true,"accent":[0,255,114],"keys":[{"label":"W\"","hid":26,"x":0,"y":46,"#), "{drawn}");
         assert!(get("/data/state?after=x", Some(&cookie)).0.starts_with("HTTP/1.1 400"));
         let (headers, body) = get("/data/state", Some(&cookie));
         assert_eq!(body, r#"{"depth":"raw","keys":[],"taps":[]}"#);

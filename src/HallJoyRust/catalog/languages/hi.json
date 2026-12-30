@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "कुंजी 0x%02X | डेड: %.1f%% | सक्रि: %.1f%% | न्यून: %.1f%% | अधि: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "कुंजी असाइन हुई  |  दबाव की गहराई: %u%%",
   "Key assigned. Press it to test.": "कुंजी असाइन हुई। जाँचने के लिए दबाएँ।",
+  "Key chatter: the key was pressed again right after its release.": "चैटर: छोड़ते ही कुंजी फिर से दब गई।",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "कुंजी की गहराई हर दबाए गए नोट के लिए aftertouch भेजती है। केवल पॉलीफ़ोनिक aftertouch वाली ध्वनियाँ प्रतिक्रिया देंगी।",
   "Key properties": "कुंजी के गुण",
   "Keyboard": "कीबोर्ड",

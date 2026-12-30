@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "Tuş 0x%02X | ÖB: %.1f%% | Etk: %.1f%% | En az: %.1f%% | En çok: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "Tuş atandı  |  Basma derinliği: %u%%",
   "Key assigned. Press it to test.": "Tuş atandı. Denemek için basın.",
+  "Key chatter: the key was pressed again right after its release.": "Titreme: tuş bırakıldıktan hemen sonra yeniden basıldı.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "Tuş derinliği, basılı tutulan her nota için aftertouch gönderir. Yalnızca polifonik aftertouch kullanan sesler tepki verir.",
   "Key properties": "Tuş özellikleri",
   "Keyboard": "Klavye",

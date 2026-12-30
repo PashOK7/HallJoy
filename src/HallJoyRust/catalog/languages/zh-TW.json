@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "按鍵 0x%02X | 死區：%.1f%% | 觸發：%.1f%% | 最小：%.1f%% | 最大：%.1f%%",
   "Key assigned  |  Press depth: %u%%": "按鍵已分配  |  按壓深度：%u%%",
   "Key assigned. Press it to test.": "按鍵已分配。請按下進行測試。",
+  "Key chatter: the key was pressed again right after its release.": "按鍵抖動：按鍵放開後立即再次觸發。",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "每個按住的音符都會按鍵程深度傳送觸後。只有使用複音觸後的音色才會響應。",
   "Key properties": "按鍵屬性",
   "Keyboard": "鍵盤",

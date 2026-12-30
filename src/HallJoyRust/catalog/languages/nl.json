@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "Toets 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "Toets toegewezen  |  Indrukdiepte: %u%%",
   "Key assigned. Press it to test.": "Toets toegewezen. Druk erop om te testen.",
+  "Key chatter: the key was pressed again right after its release.": "Contactdender: de toets werd direct na het loslaten opnieuw ingedrukt.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "De toetsdiepte stuurt aftertouch voor elke vastgehouden noot. Alleen klanken met polyfone aftertouch reageren.",
   "Key properties": "Toetseigenschappen",
   "Keyboard": "Toetsenbord",

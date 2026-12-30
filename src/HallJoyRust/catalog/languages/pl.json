@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "Klawisz 0x%02X | MS: %.1f%% | Akt.: %.1f%% | Min: %.1f%% | Maks: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "Klawisz przypisany  |  Głębokość: %u%%",
   "Key assigned. Press it to test.": "Klawisz przypisany. Naciśnij go, aby sprawdzić.",
+  "Key chatter: the key was pressed again right after its release.": "Drgania styków: klawisz zadziałał ponownie zaraz po puszczeniu.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "Głębokość klawisza wysyła aftertouch dla każdej przytrzymanej nuty. Zareagują tylko brzmienia z polifonicznym aftertouch.",
   "Key properties": "Właściwości klawisza",
   "Keyboard": "Klawiatura",

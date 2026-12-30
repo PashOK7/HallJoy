@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "Tecla 0x%02X | ZM: %.1f%% | Aci.: %.1f%% | Mín: %.1f%% | Máx: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "Tecla atribuída  |  Profundidade: %u%%",
   "Key assigned. Press it to test.": "Tecla atribuída. Pressione-a para testar.",
+  "Key chatter: the key was pressed again right after its release.": "Repique: a tecla foi pressionada de novo logo após ser solta.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "A profundidade da tecla envia aftertouch para cada nota mantida. Só respondem os sons com aftertouch polifônico.",
   "Key properties": "Propriedades da tecla",
   "Keyboard": "Teclado",

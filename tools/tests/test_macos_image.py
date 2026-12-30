@@ -74,6 +74,16 @@ class MacImage(unittest.TestCase):
         for name, entry in listed.items():
             self.assertEqual(entry["hash2"], hashlib.sha256(self.files[name]).digest())
 
+    def test_each_variant_has_the_code_for_its_processor(self):
+        for suffix, cpu in image.VARIANTS.items():
+            app = image.signed(self.archive, cpu)[image.EXECUTABLE]
+            if suffix:
+                self.assertEqual(struct.unpack_from("<II", app), (0xFEEDFACF, cpu), suffix)
+                blobs(app)
+            else:
+                cpus = {struct.unpack_from(">I", app, 8 + 20 * i)[0] for i in range(2)}
+                self.assertEqual(cpus, {mac.ARM64, mac.X86_64})
+
     def test_a_program_without_room_for_a_signature_is_refused(self):
         with self.assertRaises(ValueError):
             image.sign_slice(program(mac.ARM64, signature=False), b"", b"")

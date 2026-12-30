@@ -1,77 +1,1076 @@
 <!doctype html>
 <html>
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HallJoy /data</title>
-<style>
-body{margin:0;padding:24px;background:#15171b;color:#f2f4f7;font:600 16px "Segoe UI",system-ui,sans-serif}
-#now{display:flex;flex-wrap:wrap;gap:12px 28px;min-height:120px;align-items:flex-start}
-.key{font-size:72px;line-height:1.2;white-space:pre}
-.key sup{font-size:.36em;color:#55d9a5;font-variant-numeric:tabular-nums;margin-left:.1em}
-#idle{font-size:72px;line-height:1.2;color:#4b515c}
-#log{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:20px;padding-top:16px;border-top:1px solid #333942;color:#aab2bf}
-#log .key{font-size:22px}
-#log .key sup{font-size:.6em}
-</style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HallJoy /data</title>
+  <style>
+    :root {
+      --accent: #00ff72;
+      --ink: #f1f3f5;
+      --soft: #a3abb5;
+      --room: #1b1d21;
+      --warn: #ffb454;
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+    }
+
+    body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      overflow: hidden;
+      color: var(--ink);
+      background: radial-gradient(120% 90% at 50% 8%, #30343b, var(--room) 62%, #131518);
+      font:
+        500 15px/1.4 'Segoe UI Variable Text',
+        'Segoe UI',
+        system-ui,
+        -apple-system,
+        'Noto Sans',
+        sans-serif;
+    }
+
+    ::selection {
+      background: var(--accent);
+      color: #10130f;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 24px;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding: 22px 28px 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 26px;
+      line-height: 1.15;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      text-wrap: balance;
+    }
+
+    #note {
+      margin: 4px 0 0;
+      color: var(--soft);
+      min-height: 1.4em;
+    }
+
+    #tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+    }
+
+    #tools[hidden] {
+      display: none;
+    }
+
+    #depth {
+      display: flex;
+      border-radius: 9px;
+      background: #111316;
+      padding: 3px;
+    }
+
+    button {
+      font: inherit;
+      color: var(--soft);
+      background: none;
+      border: 0;
+      border-radius: 7px;
+      padding: 6px 13px;
+      cursor: pointer;
+      transition:
+        color 0.15s,
+        background-color 0.15s;
+    }
+
+    button:hover {
+      color: var(--ink);
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    #depth button[aria-pressed='true'] {
+      color: var(--ink);
+      background: #33383f;
+    }
+
+    #clear {
+      background: #282c32;
+    }
+
+    #clear:hover {
+      background: #363b43;
+    }
+
+    #stage {
+      position: relative;
+      min-height: 0;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #stage.turn {
+      cursor: grabbing;
+    }
+
+    /* The light on the table fades out before the text. */
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      mask-image: linear-gradient(#0000, #000 9%, #000 84%, #0000);
+    }
+
+    .tag {
+      position: absolute;
+      left: 0;
+      top: 0;
+      padding: 1px 8px;
+      border-radius: 7px;
+      background: #0f1113e0;
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    .tag.bad {
+      color: var(--warn);
+    }
+
+    footer {
+      padding: 0 28px 20px;
+      min-height: 128px;
+    }
+
+    #now {
+      display: flex;
+      gap: 0 26px;
+      height: 76px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .key {
+      white-space: pre;
+    }
+
+    .key sup {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      margin-left: 0.12em;
+      font-size: 0.38em;
+      vertical-align: baseline;
+      position: relative;
+      top: -1.15em;
+    }
+
+    #now .key {
+      font-size: 52px;
+      line-height: 76px;
+      font-weight: 600;
+    }
+
+    #log {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 16px;
+      height: 29px;
+      overflow: hidden;
+      color: var(--soft);
+    }
+
+    #log .key {
+      font-size: 19px;
+      line-height: 29px;
+    }
+
+    #log .key sup {
+      font-size: 0.66em;
+      top: -0.5em;
+    }
+
+    #log .bad,
+    #log .bad sup {
+      color: var(--warn);
+    }
+
+    @media (max-width: 640px) {
+      header {
+        padding: 14px 16px 0;
+      }
+
+      h1 {
+        font-size: 20px;
+      }
+
+      footer {
+        padding: 0 16px 12px;
+      }
+    }
+
+    @media (max-height: 460px) {
+      footer {
+        min-height: 0;
+      }
+
+      #log {
+        display: none;
+      }
+
+      #now {
+        height: 52px;
+      }
+
+      #now .key {
+        font-size: 34px;
+        line-height: 52px;
+      }
+    }
+  </style>
 </head>
 <body>
-<div id="now"></div>
-<div id="log"></div>
-<script>
-// Nothing is saved: the list of finished presses lives in this page only.
-const LIMIT=40;
-const now=document.getElementById('now'),log=document.getElementById('log');
-const held=new Map();
-let position='';
-function draw(label,milli){
-  const box=document.createElement('span'),travel=document.createElement('sup');
-  box.className='key';
-  box.textContent=label.length===1?label.toUpperCase():label;
-  travel.textContent=Math.round(milli/10)+'%';
-  box.append(travel);
-  return box;
-}
-function finish(label,peak){
-  log.prepend(draw(label,peak));
-  while(log.children.length>LIMIT)log.lastChild.remove();
-}
-function show(data){
-  const value=key=>key[data.depth];
-  const pressed=new Set(data.keys.map(key=>key.hid));
-  for(const [hid,key] of held)if(!pressed.has(hid)){finish(key.label,key.peak);held.delete(hid);}
-  for(const key of data.taps)finish(key.label,value(key));
-  for(const key of data.keys){
-    const peak=Math.max(value(key),held.get(key.hid)?.peak??0);
-    held.set(key.hid,{label:key.label,peak});
+  <header>
+    <div>
+      <h1 id="title"></h1>
+      <p id="note"></p>
+    </div>
+    <div id="tools" hidden>
+      <div id="depth" role="group">
+        <button data-depth="raw"></button><button data-depth="out"></button>
+      </div>
+      <button id="clear"></button>
+    </div>
+  </header>
+  <main id="stage"><canvas id="c"></canvas></main>
+  <footer>
+    <div id="now"></div>
+    <div id="log"></div>
+  </footer>
+  <script>
+    'use strict';
+    // Everything on this page is live input. Nothing is saved or sent anywhere.
+    const $ = (id) => document.getElementById(id),
+      stage = $('stage'),
+      canvas = $('c');
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const LOG = 60,
+      CHATTER_MS = 45,
+      REAL = 100,
+      TRAVEL = 13;
+    let scene = null,
+      keys = [],
+      byHid = new Map(),
+      shown = 'raw',
+      position = '',
+      sceneId = '';
+
+    // ---- Keyboard model. One unit is one layout pixel; a normal key is 42 x 40.
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: true });
+    const VS = `#version 300 es
+layout(location=0) in vec3 p;layout(location=1) in vec3 n;
+uniform mat4 cam;uniform vec3 at;uniform mat3 lean;
+out vec3 world,normal,local;
+void main(){local=p;normal=lean*n;world=lean*(p+at);gl_Position=cam*vec4(world,1.);}`;
+    const FS = `#version 300 es
+precision highp float;
+in vec3 world,normal,local;out vec4 color;
+uniform vec3 eye,tint,accent,ink;uniform vec4 cell,size;uniform float press,glow,part,down,bad;
+uniform vec4 light[10];uniform vec4 box;uniform sampler2D legends;
+float edge(vec2 q,vec2 b,float r){vec2 d=abs(q)-b+r;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
+void main(){
+  if(part>1.5){
+    // The table: only the shadow of the case and the light that leaves it.
+    float d=edge(world.xy-vec2(10.,-26.),box.xy,26.);
+    float shade=.62*(1.-smoothstep(-40.,95.,d));
+    vec3 spill=vec3(0.);
+    for(int i=0;i<10;i++){vec2 q=light[i].xy-world.xy;spill+=accent*light[i].w*1.6/(1.+dot(q,q)/5200.);}
+    spill*=smoothstep(-6.,30.,edge(world.xy,box.xy,20.))*.10;
+    color=vec4(spill,shade);return;
   }
-  if(data.keys.length)now.replaceChildren(...data.keys.map(key=>draw(key.label,value(key))));
-  else idle('—');
-}
-function idle(text){
-  const note=document.createElement('span');
-  note.id='idle';note.textContent=text;now.replaceChildren(note);
-}
-const pause=ms=>new Promise(done=>setTimeout(done,ms));
-async function run(){
-  for(;;){
-    try{
-      const reply=await fetch('/data/state'+position,{cache:'no-store'});
-      // HallJoy was restarted. Load the page again for the new session.
-      if(reply.status===401){await pause(1000);location.reload();return;}
-      if(!reply.ok)throw new Error(reply.status);
-      const data=await reply.json(),field=name=>reply.headers.get('X-HallJoy-'+name);
-      position='?after='+field('Revision')+'&scene='+field('Scene');
-      show(data);
-      await pause(16);
-    }catch{
-      position='';held.clear();idle('×');
-      await pause(1000);
+  vec3 N=normalize(normal),V=normalize(eye-world),base=tint;
+  float top=part<.5?smoothstep(.72,.95,normalize(normal).z)*smoothstep(size.z-4.,size.z-2.,local.z):0.,mark=0.;
+  if(part<.5){
+    vec2 uv=vec2(local.x/size.x+.5,.5-local.y/size.y);
+    float fill=down>.5?uv.y:1.-uv.y;
+    // Travel fills the cap like in HallJoy.
+    float wet=top*(1.-smoothstep(press-.015,press+.015,fill))*step(.004,press);
+    base=mix(base,accent*.55,wet*.62);
+    mark=texture(legends,cell.xy+clamp(uv,0.,1.)*cell.zw).r*top;
+  }
+  vec3 L=normalize(vec3(-.42,.62,.86)),H=normalize(L+V);
+  float sun=max(dot(N,L),0.),sky=.5+.5*N.z;
+  // Deep between the caps it is dark.
+  float open=part<.5?mix(.22,1.,smoothstep(-2.,17.,world.z)):1.;
+  vec3 c=base*(sky*sky*vec3(.26,.29,.36)+sun*sun*vec3(1.20,1.12,1.02))*open;
+  float rough=part<.5?26.:60.;
+  c+=vec3(.9,.95,1.)*pow(max(dot(N,H),0.),rough)*(part<.5?.055:.11)*open;
+  c+=vec3(.55,.65,.8)*pow(1.-max(dot(N,V),0.),4.)*.05*open;
+  for(int i=0;i<10;i++){
+    vec3 d=light[i].xyz-world;float q=dot(d,d);
+    c+=accent*light[i].w*(.35+max(dot(N,d*inversesqrt(q+1.)),0.))*(part<.5?.62:.9)/(1.+q/300.);
+  }
+  c+=mix(accent,vec3(1.,.55,.12),bad)*glow*(.10+.5*pow(1.-max(dot(N,V),0.),2.));
+  c=mix(c,mix(ink*.92,mix(vec3(1.),accent,.25)*1.25,clamp(press*1.6,0.,1.)),mark);
+  c=c/(1.+c*.18);
+  color=vec4(pow(c,vec3(1./2.2)),1.);
+}`;
+    let U = {},
+      shapes = new Map(),
+      caseMesh = null,
+      rimMesh = null,
+      floor = null,
+      atlas = null,
+      half = [1, 1];
+    function program() {
+      const p = gl.createProgram();
+      for (const [kind, text] of [
+        [gl.VERTEX_SHADER, VS],
+        [gl.FRAGMENT_SHADER, FS],
+      ]) {
+        const s = gl.createShader(kind);
+        gl.shaderSource(s, text);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      gl.linkProgram(p);
+      gl.useProgram(p);
+      for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) {
+        const name = gl.getActiveUniform(p, i).name;
+        U[name.replace('[0]', '')] = gl.getUniformLocation(p, name);
+      }
     }
-  }
-}
-idle('—');
-run();
-</script>
+    // Rounded outline of a rectangle or an L-shaped key, moved inwards by `inset`.
+    function outline(corners, inset, radius, steps = 6) {
+      const count = corners.length,
+        moved = corners.map((v, i) => {
+          const a = corners[(i + count - 1) % count],
+            b = corners[(i + 1) % count];
+          const u = [Math.sign(v[0] - a[0]), Math.sign(v[1] - a[1])],
+            w = [Math.sign(b[0] - v[0]), Math.sign(b[1] - v[1])];
+          return [v[0] - (u[1] + w[1]) * inset, v[1] + (u[0] + w[0]) * inset];
+        }),
+        out = [];
+      moved.forEach((v, i) => {
+        const a = moved[(i + count - 1) % count],
+          b = moved[(i + 1) % count];
+        const la = Math.hypot(a[0] - v[0], a[1] - v[1]),
+          lb = Math.hypot(b[0] - v[0], b[1] - v[1]),
+          r = Math.min(radius, la * 0.48, lb * 0.48);
+        const s = [v[0] + ((a[0] - v[0]) * r) / la, v[1] + ((a[1] - v[1]) * r) / la],
+          e = [v[0] + ((b[0] - v[0]) * r) / lb, v[1] + ((b[1] - v[1]) * r) / lb];
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps,
+            q = 1 - t;
+          out.push([
+            q * q * s[0] + 2 * q * t * v[0] + t * t * e[0],
+            q * q * s[1] + 2 * q * t * v[1] + t * t * e[1],
+          ]);
+        }
+      });
+      return out;
+    }
+    // Join rings of equal length and close the top around `centre`.
+    function mesh(rings, centre) {
+      const count = rings[0].length,
+        p = [],
+        index = [];
+      for (const ring of rings) for (const v of ring) p.push(v);
+      for (let r = 0; r + 1 < rings.length; r++)
+        for (let i = 0; i < count; i++) {
+          const j = (i + 1) % count,
+            a = r * count + i,
+            b = r * count + j,
+            c = a + count,
+            d = b + count;
+          index.push(a, b, d, a, d, c);
+        }
+      if (centre) {
+        const last = (rings.length - 1) * count;
+        p.push(centre);
+        for (let i = 0; i < count; i++)
+          index.push(last + i, last + ((i + 1) % count), p.length - 1);
+      }
+      const n = p.map(() => [0, 0, 0]);
+      for (let i = 0; i < index.length; i += 3) {
+        const [a, b, c] = [p[index[i]], p[index[i + 1]], p[index[i + 2]]],
+          u = b.map((x, k) => x - a[k]),
+          w = c.map((x, k) => x - a[k]);
+        const m = [
+          u[1] * w[2] - u[2] * w[1],
+          u[2] * w[0] - u[0] * w[2],
+          u[0] * w[1] - u[1] * w[0],
+        ];
+        for (let k = 0; k < 3; k++) for (let q = 0; q < 3; q++) n[index[i + k]][q] += m[q];
+      }
+      const data = new Float32Array(p.length * 6);
+      p.forEach((v, i) => {
+        const l = Math.hypot(...n[i]) || 1;
+        data.set([...v, n[i][0] / l, n[i][1] / l, n[i][2] / l], i * 6);
+      });
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(index), gl.STATIC_DRAW);
+      for (const i of [0, 1]) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12);
+      }
+      return { vao, count: index.length };
+    }
+    // Corners run counter-clockwise seen from above, y up, centred on the key.
+    function corners(w, h, nw = 0, ny = 0) {
+      const l = -w / 2,
+        r = w / 2,
+        t = h / 2,
+        b = -h / 2;
+      return nw
+        ? [
+          [r, t],
+          [l, t],
+          [l, t - ny],
+          [l + nw, t - ny],
+          [l + nw, b],
+          [r, b],
+        ]
+        : [
+          [r, t],
+          [l, t],
+          [l, b],
+          [r, b],
+        ];
+    }
+    const CAP = 21;
+    function capMesh(k) {
+      const pts = corners(k.w - 1.5, k.h - 1.5, k.notchW || 0, k.notchY || 0),
+        centre = k.notchW ? [k.notchW / 2, (k.h - (k.notchY || k.h)) / 2] : [0, 0];
+      const top = Math.min(6.2, k.w * 0.16, k.h * 0.16),
+        width = (k.w - 1.5) / 2 - top;
+      // The top is a shallow cylinder, so a finger rests in the middle.
+      const dish = (x) => -1.9 * Math.max(0, 1 - (x / width) ** 2);
+      const ring = (inset, r, z, d = 0) =>
+        outline(pts, inset, r).map((v) => [v[0], v[1], z + dish(v[0]) * d]);
+      const last = ring(top, 8, CAP, 1);
+      const rings = [
+        ring(0, 4, 0),
+        ring(0.35, 4, 1.5),
+        ring(top * 0.72, 6.5, CAP - 4.2),
+        ring(top * 0.8, 7, CAP - 1.9, 0.3),
+        ring(top * 0.91, 7.5, CAP - 0.5, 0.8),
+        last,
+      ];
+      for (const s of [0.82, 0.6, 0.36, 0.15])
+        rings.push(
+          last.map((v) => {
+            const x = centre[0] + (v[0] - centre[0]) * s;
+            return [x, centre[1] + (v[1] - centre[1]) * s, CAP + dish(x)];
+          })
+        );
+      return mesh(rings, [centre[0], centre[1], CAP + dish(centre[0])]);
+    }
+    function build() {
+      const right = Math.max(...keys.map((k) => k.x + k.w)),
+        bottom = Math.max(...keys.map((k) => k.y + k.h));
+      const left = Math.min(...keys.map((k) => k.x)),
+        head = Math.min(...keys.map((k) => k.y));
+      const cx = (left + right) / 2,
+        cy = (head + bottom) / 2;
+      half = [(right - left) / 2 + 20, (bottom - head) / 2 + 20];
+      for (const k of keys) {
+        k.cx = k.x + k.w / 2 - cx;
+        k.cy = cy - k.y - k.h / 2;
+        k.travel = 0;
+        k.speed = 0;
+        k.value = 0;
+        k.glow = 0;
+        k.chatter = 0;
+        k.lastUp = -1e9;
+        const id = [k.w, k.h, k.notchW, k.notchY].join();
+        if (!shapes.has(id)) shapes.set(id, capMesh(k));
+        k.mesh = shapes.get(id);
+        k.plain = [...k.label].length === 1;
+      }
+      const outer = corners(half[0] * 2, half[1] * 2),
+        inner = corners(half[0] * 2 - 26, half[1] * 2 - 26);
+      const o = (i, r, z) => outline(outer, i, r).map((v) => [...v, z]),
+        n = (i, r, z) => outline(inner, i, r).map((v) => [...v, z]);
+      rimMesh = mesh([
+        o(9, 14, -27),
+        o(2, 18, -24),
+        o(0, 20, -16),
+        o(0, 20, 8),
+        o(1.2, 19, 11),
+        o(4, 17, 12.4),
+        n(-2, 9, 12.4),
+        n(-0.4, 8, 11.4),
+        n(0, 8, 9),
+        n(0, 8, -6),
+      ]);
+      caseMesh = mesh([n(-3, 8, -6)], [0, 0, -6]);
+      const far = Math.max(...half) * 2.2;
+      floor = mesh([corners(far * 2, far * 2).map((v) => [...v, -29])], [0, 0, -29]);
+      legends();
+    }
+    function legends() {
+      // One picture with every label, drawn at the shape of its key.
+      const S = 3.2,
+        W = 2048,
+        sheet = document.createElement('canvas'),
+        places = [];
+      let x = 2,
+        y = 2,
+        row = 0;
+      for (const k of keys) {
+        const w = Math.ceil(k.w * S),
+          h = Math.ceil(k.h * S);
+        if (x + w > W) {
+          x = 2;
+          y += row + 2;
+          row = 0;
+        }
+        places.push([x, y, w, h]);
+        x += w + 2;
+        row = Math.max(row, h);
+      }
+      sheet.width = W;
+      sheet.height = Math.min(4096, y + row + 2);
+      const g = sheet.getContext('2d');
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, W, sheet.height);
+      g.fillStyle = '#fff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      keys.forEach((k, i) => {
+        const [px, py, w, h] = places[i],
+          nw = (k.notchW || 0) * S,
+          room = w - nw - 17 * S;
+        let size = (k.plain ? 17 : 12.5) * S;
+        const font = () => `600 ${size}px "Segoe UI",system-ui,"Noto Sans",sans-serif`;
+        g.font = font();
+        const wide = g.measureText(k.label).width;
+        if (wide > room) {
+          size = Math.max(size * 0.62, (size * room) / wide);
+          g.font = font();
+        }
+        g.fillText(k.label, px + nw + (w - nw) / 2, py + h / 2 - S * 0.6, room);
+        k.cell = [px / W, py / sheet.height, w / W, h / sheet.height];
+      });
+      atlas ??= gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, atlas);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+
+    // ---- Camera: drag to turn, wheel to come closer, double click to go back.
+    const HOME = { yaw: -0.16, pitch: 0.8, zoom: 1 };
+    let view = { ...HOME },
+      goal = { ...HOME },
+      tilt = [0, 0],
+      tiltSpeed = [0, 0],
+      cam = null,
+      eye = [0, 0, 1],
+      fit = 1;
+    const mul = (a, b) => {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 4; r++)
+          for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+      return o;
+    };
+    function camera() {
+      const aspect = stage.clientWidth / Math.max(1, stage.clientHeight),
+        f = 1 / Math.tan(0.25);
+      const [cy, sy, cp, sp] = [
+        Math.cos(view.yaw),
+        Math.sin(view.yaw),
+        Math.cos(view.pitch),
+        Math.sin(view.pitch),
+      ];
+      // Rows of the view rotation: right, up, back.
+      const R = [
+        [cy, sy, 0],
+        [-sy * cp, cy * cp, sp],
+        [sy * sp, -cy * sp, cp],
+      ];
+      let distance = 0;
+      for (const x of [-1, 1])
+        for (const y of [-1, 1])
+          for (const z of [-28, CAP + 14]) {
+            const v = R.map((r) => r[0] * x * half[0] + r[1] * y * half[1] + r[2] * z);
+            distance = Math.max(
+              distance,
+              v[2] + (Math.abs(v[0]) * f) / aspect / 0.96,
+              v[2] + (Math.abs(v[1]) * f) / 0.93
+            );
+          }
+      distance /= view.zoom;
+      eye = R[2].map((v) => v * distance);
+      const near = distance * 0.08,
+        far = distance * 5,
+        d = near - far;
+      const P = new Float32Array([
+        f / aspect,
+        0,
+        0,
+        0,
+        0,
+        f,
+        0,
+        0,
+        0,
+        0,
+        (far + near) / d,
+        -1,
+        0,
+        0,
+        (2 * far * near) / d,
+        0,
+      ]);
+      const M = new Float32Array([
+        R[0][0],
+        R[1][0],
+        R[2][0],
+        0,
+        R[0][1],
+        R[1][1],
+        R[2][1],
+        0,
+        R[0][2],
+        R[1][2],
+        R[2][2],
+        0,
+        0,
+        0,
+        -distance,
+        1,
+      ]);
+      cam = mul(P, M);
+    }
+    function project(p) {
+      const v = [0, 1, 3].map(
+        (r) => cam[r] * p[0] + cam[4 + r] * p[1] + cam[8 + r] * p[2] + cam[12 + r]
+      );
+      return [
+        ((v[0] / v[2]) * 0.5 + 0.5) * stage.clientWidth,
+        (0.5 - (v[1] / v[2]) * 0.5) * stage.clientHeight,
+      ];
+    }
+    function lean() {
+      const [a, b] = tilt;
+      return [1, 0, -b, 0, 1, -a, b, a, 1];
+    }
+
+    // ---- Movement. The cap follows the measured travel through a stiff spring.
+    let last = 0,
+      awake = false,
+      tags = new Map();
+    function wake() {
+      if (!awake && gl) {
+        awake = true;
+        last = 0;
+        requestAnimationFrame(frame);
+      }
+    }
+    function frame(time) {
+      const dt = Math.min(0.05, last ? (time - last) / 1000 : 0.016);
+      last = time;
+      let moving = false;
+      const slow = calm.matches;
+      if (slow) Object.assign(view, goal);
+      else
+        for (const n in goal) {
+          const d = goal[n] - view[n];
+          view[n] += d * (1 - Math.exp(-dt * 11));
+          if (Math.abs(d) > 0.0005) moving = true;
+        }
+      let pull = [0, 0];
+      for (const k of keys) {
+        const target = Math.max(k.value / 1000, k.hand || 0);
+        if (slow) {
+          k.travel = target;
+          k.speed = 0;
+        } else
+          for (let i = 0; i < 4; i++) {
+            k.speed += (((target - k.travel) * 2600 - k.speed * 46) * dt) / 4;
+            k.travel += (k.speed * dt) / 4;
+          }
+        k.glow += ((k.warn > time ? 1 : 0) - k.glow) * (1 - Math.exp(-dt * 9));
+        if (
+          Math.abs(target - k.travel) > 0.0008 ||
+          Math.abs(k.speed) > 0.01 ||
+          k.glow > 0.01 ||
+          k.warn > time
+        )
+          moving = true;
+        pull[0] += (target * k.cy) / half[1];
+        pull[1] += (target * k.cx) / half[0];
+      }
+      for (const i of [0, 1]) {
+        const target = slow ? 0 : Math.max(-1, Math.min(1, pull[i])) * (i ? 0.007 : 0.011);
+        for (let s = 0; s < 4; s++) {
+          tiltSpeed[i] += (((target - tilt[i]) * 520 - tiltSpeed[i] * 20) * dt) / 4;
+          tilt[i] += (tiltSpeed[i] * dt) / 4;
+        }
+        if (slow) tilt[i] = tiltSpeed[i] = 0;
+        if (Math.abs(target - tilt[i]) > 1e-5 || Math.abs(tiltSpeed[i]) > 1e-4) moving = true;
+      }
+      draw();
+      if (moving && !document.hidden) requestAnimationFrame(frame);
+      else awake = false;
+    }
+    const linear = (c) => c.map((v) => (v / 255) ** 2.2);
+    function draw() {
+      const ratio = Math.min(2, devicePixelRatio || 1),
+        w = Math.round(stage.clientWidth * ratio),
+        h = Math.round(stage.clientHeight * ratio);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (!keys.length) return;
+      camera();
+      const accent = linear(scene.accent),
+        lit = keys
+          .filter((k) => k.travel > 0.01)
+          .sort((a, b) => b.travel - a.travel)
+          .slice(0, 10);
+      const lights = new Float32Array(40);
+      lit.forEach((k, i) => lights.set([k.cx, k.cy, 2, Math.max(0, k.travel)], i * 4));
+      gl.uniformMatrix4fv(U.cam, false, cam);
+      gl.uniformMatrix3fv(U.lean, false, lean());
+      gl.uniform3fv(U.eye, eye);
+      gl.uniform3fv(U.accent, accent);
+      gl.uniform3f(U.ink, 0.9, 0.92, 0.95);
+      gl.uniform4fv(U.light, lights);
+      gl.uniform4f(U.box, half[0], half[1], 0, 0);
+      gl.uniform1f(U.down, scene.topDown ? 1 : 0);
+      gl.uniform1f(U.press, 0);
+      gl.uniform1f(U.glow, 0);
+      gl.uniform1f(U.bad, 0);
+      gl.uniform3f(U.at, 0, 0, 0);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const piece = (m, part, tint) => {
+        gl.uniform1f(U.part, part);
+        gl.uniform3fv(U.tint, tint);
+        gl.bindVertexArray(m.vao);
+        gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
+      };
+      gl.depthMask(false);
+      piece(floor, 2, [0, 0, 0]);
+      gl.depthMask(true);
+      piece(caseMesh, 1, [0.006, 0.007, 0.009]);
+      piece(rimMesh, 1, [0.05, 0.062, 0.078]);
+      gl.uniform1f(U.part, 0);
+      for (const k of keys) {
+        const t = k.travel;
+        gl.uniform3f(U.at, k.cx, k.cy, -TRAVEL * t);
+        gl.uniform1f(U.press, Math.max(0, Math.min(1, t)));
+        gl.uniform1f(U.glow, k.glow + Math.max(0, t) * 0.22);
+        gl.uniform1f(U.bad, k.glow > 0.05 ? 1 : 0);
+        gl.uniform3fv(U.tint, k.plain ? [0.112, 0.122, 0.138] : [0.047, 0.054, 0.066]);
+        gl.uniform4fv(U.cell, k.cell);
+        gl.uniform4f(U.size, k.w, k.h, CAP, 0);
+        gl.bindVertexArray(k.mesh.vao);
+        gl.drawElements(gl.TRIANGLES, k.mesh.count, gl.UNSIGNED_INT, 0);
+      }
+      place();
+    }
+    // The measured value next to a pressed key.
+    function place() {
+      const wanted = new Set();
+      for (const k of keys) {
+        if (!(k.value > 0 || k.chatter)) continue;
+        wanted.add(k);
+        let tag = tags.get(k);
+        if (!tag) {
+          tag = document.createElement('div');
+          tag.className = 'tag';
+          stage.append(tag);
+          tags.set(k, tag);
+        }
+        const text =
+          k.value > 0
+            ? percent(k.value) + (k.chatter ? ` · ×${k.chatter}` : '')
+            : `×${k.chatter}`;
+        if (tag.textContent !== text) tag.textContent = text;
+        tag.classList.toggle('bad', !!k.chatter);
+        tag.title = k.chatter ? scene.chatter : '';
+        const [x, y] = project([k.cx, k.cy + k.h * 0.5, CAP + 16 - TRAVEL * k.travel]);
+        tag.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`;
+      }
+      for (const [k, tag] of tags)
+        if (!wanted.has(k)) {
+          tag.remove();
+          tags.delete(k);
+        }
+    }
+
+    // ---- Values from HallJoy.
+    const held = new Map(),
+      lastUp = new Map(),
+      percent = (v) => Math.round(v / 10) + '%';
+    function chip(label, milli) {
+      const box = document.createElement('span'),
+        travel = document.createElement('sup');
+      box.className = 'key';
+      box.textContent = [...label].length === 1 ? label.toUpperCase() : label;
+      travel.textContent = percent(milli);
+      box.append(travel);
+      return box;
+    }
+    // A second press right after a release is not a finger, it is a bad switch or a
+    // trigger point inside the noise.
+    // Both presses must be real: a finger resting at the top crosses 1% all the time.
+    const quick = (hid) => performance.now() - (lastUp.get(hid) ?? -1e9) < CHATTER_MS;
+    function released(hid, peak) {
+      if (peak >= REAL) lastUp.set(hid, performance.now());
+      else lastUp.delete(hid);
+    }
+    function chatter(hid) {
+      for (const k of byHid.get(hid) || []) {
+        k.chatter++;
+        k.warn = performance.now() + 900;
+      }
+    }
+    function finish(label, peak, bad) {
+      const item = chip(label, peak);
+      if (bad) {
+        item.classList.add('bad');
+        item.title = scene?.chatter || '';
+      }
+      $('log').prepend(item);
+      while ($('log').children.length > LOG) $('log').lastChild.remove();
+    }
+    function show(data) {
+      const now = new Map(data.keys.map((k) => [k.hid, k]));
+      for (const [hid, k] of held)
+        if (!now.has(hid)) {
+          finish(k.label, k.peak, k.bad);
+          released(hid, k.deep);
+          held.delete(hid);
+        }
+      for (const k of data.taps) {
+        const bad = quick(k.hid) && k.raw >= REAL;
+        if (bad) chatter(k.hid);
+        finish(k.label, k[shown], bad);
+        released(k.hid, k.raw);
+        if (!calm.matches) for (const m of byHid.get(k.hid) || []) m.speed += (18 * k.raw) / 1000;
+      }
+      for (const k of data.keys) {
+        const key = held.get(k.hid) ?? {
+          label: k.label,
+          peak: 0,
+          deep: 0,
+          bad: false,
+          quick: quick(k.hid),
+        };
+        key.peak = Math.max(k[shown], key.peak);
+        key.deep = Math.max(k.raw, key.deep);
+        if (key.quick && !key.bad && key.deep >= REAL) {
+          key.bad = true;
+          chatter(k.hid);
+        }
+        held.set(k.hid, key);
+      }
+      for (const k of keys) k.value = now.get(k.hid)?.[shown] ?? 0;
+      $('now').replaceChildren(...data.keys.map((k) => chip(k.label, k[shown])));
+      wake();
+    }
+    function release() {
+      held.clear();
+      for (const k of keys) k.value = 0;
+      $('now').replaceChildren();
+      wake();
+    }
+    function choose(depth) {
+      shown = depth;
+      for (const b of $('depth').children)
+        b.setAttribute('aria-pressed', b.dataset.depth === depth);
+    }
+    async function load() {
+      const reply = await fetch('/data/scene', { cache: 'no-store' });
+      if (!reply.ok) throw new Error(reply.status);
+      const first = !scene;
+      scene = await reply.json();
+      document.title = scene.title + ' · HallJoy';
+      $('title').textContent = scene.title;
+      $('note').textContent = scene.note;
+      const [raw, out] = $('depth').children;
+      raw.textContent = scene.depths[0];
+      out.textContent = scene.depths[1];
+      $('clear').textContent = scene.clear;
+      $('tools').hidden = false;
+      if (first) choose(scene.depth);
+      document.documentElement.style.setProperty('--accent', `rgb(${scene.accent})`);
+      keys = scene.keys;
+      byHid = new Map();
+      shapes = new Map();
+      for (const tag of tags.values()) tag.remove();
+      tags.clear();
+      for (const k of keys) if (k.hid) byHid.set(k.hid, [...(byHid.get(k.hid) || []), k]);
+      if (gl && keys.length) build();
+      held.clear();
+      wake();
+    }
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    async function run() {
+      for (; ;) {
+        try {
+          const reply = await fetch('/data/state' + position, { cache: 'no-store' });
+          // HallJoy was restarted. Load the page again for the new session.
+          if (reply.status === 401) {
+            await pause(1000);
+            location.reload();
+            return;
+          }
+          if (!reply.ok) throw new Error(reply.status);
+          const data = await reply.json(),
+            field = (name) => reply.headers.get('X-HallJoy-' + name);
+          if (field('Scene') !== sceneId) {
+            await load();
+            sceneId = field('Scene');
+          }
+          position = '?after=' + field('Revision') + '&scene=' + sceneId;
+          show(data);
+          await pause(4);
+        } catch (error) {
+          if (!(error instanceof TypeError) && !/^\d+$/.test(error.message)) console.error(error);
+          position = sceneId = '';
+          release();
+          $('note').textContent = '';
+          await pause(1000);
+        }
+      }
+    }
+
+    // ---- Pointer: a key goes down under the pointer, the rest turns the keyboard.
+    let drag = null;
+    function pick(event) {
+      const r = stage.getBoundingClientRect(),
+        x = event.clientX - r.left,
+        y = event.clientY - r.top;
+      let best = null,
+        near = 1e9;
+      for (const k of keys) {
+        const c = [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ].map(([a, b]) => project([k.cx + a * k.w * 0.46, k.cy + b * k.h * 0.46, CAP]));
+        let inside = true;
+        for (let i = 0; i < 4; i++) {
+          const a = c[i],
+            b = c[(i + 1) % 4];
+          if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) > 0) inside = false;
+        }
+        if (inside) {
+          const d = Math.hypot((c[0][0] + c[2][0]) / 2 - x, (c[0][1] + c[2][1]) / 2 - y);
+          if (d < near) {
+            near = d;
+            best = k;
+          }
+        }
+      }
+      return best;
+    }
+    stage.addEventListener('pointerdown', (e) => {
+      if (!cam || e.button) return;
+      stage.setPointerCapture(e.pointerId);
+      const key = pick(e);
+      drag = { key, x: e.clientX, y: e.clientY };
+      if (key) {
+        key.hand = 1;
+        wake();
+      } else stage.classList.add('turn');
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (!drag || drag.key) return;
+      goal.yaw = Math.max(-0.95, Math.min(0.95, goal.yaw + (e.clientX - drag.x) * 0.006));
+      goal.pitch = Math.max(0.05, Math.min(1.25, goal.pitch - (e.clientY - drag.y) * 0.005));
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      wake();
+    });
+    const drop = () => {
+      if (drag?.key) drag.key.hand = 0;
+      drag = null;
+      stage.classList.remove('turn');
+      wake();
+    };
+    stage.addEventListener('pointerup', drop);
+    stage.addEventListener('pointercancel', drop);
+    stage.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        goal.zoom = Math.max(0.7, Math.min(2.4, goal.zoom * Math.exp(-e.deltaY * 0.0012)));
+        wake();
+      },
+      { passive: false }
+    );
+    stage.addEventListener('dblclick', (e) => {
+      if (cam && !pick(e)) {
+        goal = { ...HOME };
+        wake();
+      }
+    });
+    $('depth').addEventListener('click', (e) => {
+      if (e.target.dataset.depth) {
+        choose(e.target.dataset.depth);
+        held.clear();
+        position = '';
+      }
+    });
+    $('clear').addEventListener('click', () => {
+      $('log').replaceChildren();
+      lastUp.clear();
+      for (const k of keys) {
+        k.chatter = 0;
+        k.warn = 0;
+      }
+      goal = { ...HOME };
+      wake();
+    });
+    new ResizeObserver(wake).observe(stage);
+    document.addEventListener('visibilitychange', wake);
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
+    canvas.addEventListener('webglcontextrestored', () => location.reload());
+    if (gl) program();
+    run();
+  </script>
 </body>
 </html>

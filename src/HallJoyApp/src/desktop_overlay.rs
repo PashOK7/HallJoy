@@ -1,4 +1,4 @@
-use super::overlay_transport::{Config, Scene, Server};
+use super::overlay_transport::{Config, DataPage, Scene, Server};
 use super::*;
 use halljoy_mapping::page_controls::slider_row::Kind as RowKind;
 
@@ -76,7 +76,24 @@ impl App {
     fn overlay_scene(&self, config: &Config, index: usize) -> io::Result<Scene> {
         let layout = self.assigned.as_ref().filter(|_| config.layout.is_empty() && index == self.layout)
             .unwrap_or(&self.catalog.items[index]);
-        Ok(Scene::new(config.visual, &config.visible(layout), &self.document)?.with_data_page(config.data_page))
+        let page = config.data_page.then(|| {
+            let text = |key| locale::plain(tr(key)).into_owned();
+            let mut note = Vec::new();
+            if config.layout.is_empty() {
+                note.push(text("Same as main layout"));
+                if automatic_layout(&self.document) { note.push(text("Automatic layout")); }
+            }
+            let name = if layout.label.is_empty() { &layout.name } else { &layout.label };
+            DataPage {
+                title: if matches!(layout.brand.as_str(), "" | "Other") || name.starts_with(&layout.brand) { name.clone() }
+                    else { format!("{} {name}", layout.brand) },
+                note: note.join(" · "),
+                depths: [text("Raw press depth"), text("After curves")],
+                clear: text("Clear"),
+                chatter: text("Key chatter: the key was pressed again right after its release."),
+            }
+        });
+        Ok(Scene::new(config.visual, &config.visible(layout), &self.document)?.with_data_page(page))
     }
 
     pub(super) fn restore_overlay(&mut self) -> io::Result<()> {

@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "Phím 0x%02X | VC: %.1f%% | KH: %.1f%% | Nhỏ: %.1f%% | Lớn: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "Đã gán phím  |  Độ sâu nhấn: %u%%",
   "Key assigned. Press it to test.": "Đã gán phím. Nhấn để thử.",
+  "Key chatter: the key was pressed again right after its release.": "Nảy phím: phím bị nhấn lại ngay sau khi nhả.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "Độ sâu phím gửi aftertouch cho từng nốt đang giữ. Chỉ âm thanh dùng aftertouch đa âm mới phản hồi.",
   "Key properties": "Thuộc tính phím",
   "Keyboard": "Bàn phím",

@@ -199,7 +199,7 @@ mod tests {
                 notch: [0; 2],
                 curve: PreviewCurve::new(&profile, profile.keyboard_curve(None).unwrap(), hid).unwrap(),
             }).collect(),
-            data_page: false,
+            data_page: None,
         }
     }
 

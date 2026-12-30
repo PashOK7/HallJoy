@@ -29,8 +29,10 @@ clone от очищенного remote main, сверяя `.local/release-state.
 - `command/Packages.cmd` waits for the Linux and macOS packages that GitHub builds after
   a push and puts them into `build/`. It needs GitHub CLI.
 - `BUILD.cmd` builds every system: the Windows program, setup and portable archive, then
-  the Linux and macOS files with `tools/build_packages.py`. At the end it lists which files
-  are new, old or missing. `BUILD.cmd -NoPackages` builds only for Windows.
+  Windows ARM64, Linux and macOS with `tools/build_packages.py`. At the end
+  `tools/release_files.py` lists which files are new, old or missing and writes
+  `build/SHA256SUMS.txt` and `build/DOWNLOADS.md`. `BUILD.cmd -NoPackages` builds only
+  for Windows x64. See [all files](../DOWNLOADS.md).
 - `BUILD.cmd` also writes `build/HallJoy-portable.zip`: the same EXE with the
   `HallJoy.portable` marker, which keeps settings and profiles beside it.
 - `tools/build_macos.sh` builds `build/HallJoy-macOS.dmg` with the tools of a Mac. GitHub

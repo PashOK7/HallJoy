@@ -44,15 +44,16 @@
 - The layout list shows a preview and ignores spaces and hyphens in the search.
 - The layout editor warns about overlapping keys.
 - Input Overlay can show only WASD or the arrow keys.
-- An optional page at `/data` shows the pressed keys with their travel in percent. It is
-  off by default.
+- An optional page at `/data` draws the selected keyboard in 3D. Its keys follow the real
+  travel, with the value in percent, and chatter is marked. It is off by default.
 - Silent connections can no longer keep OBS out of Input Overlay.
 
 ## Packages
 
 - `HallJoy-portable.zip` keeps settings and profiles beside the program on Windows.
-- The macOS test build is a disk image and a ZIP archive for Apple Silicon and Intel. It is not signed by
-  Apple, and macOS does not let it create a gamepad yet.
+- New: Windows on ARM64, as a program, an installer and a portable archive.
+- The macOS test build is a disk image and a ZIP archive for Apple Silicon, Intel or both.
+  It is not signed by Apple, and macOS does not let it create a gamepad yet.
 - Linux has an AppImage, a DEB, an RPM, an Arch Linux package and a portable archive, for
   x86-64 and ARM64. The AppImage needs no installation.
 

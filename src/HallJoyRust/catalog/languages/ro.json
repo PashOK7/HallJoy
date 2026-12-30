@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "Tasta 0x%02X | ZM: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "Tastă alocată  |  Adâncimea apăsării: %u%%",
   "Key assigned. Press it to test.": "Tastă alocată. Apas-o pentru a testa.",
+  "Key chatter: the key was pressed again right after its release.": "Vibrație: tasta a fost apăsată din nou imediat după eliberare.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "Adâncimea tastei trimite aftertouch pentru fiecare notă menținută. Reacționează doar sunetele cu aftertouch polifonic.",
   "Key properties": "Proprietățile tastei",
   "Keyboard": "Tastatură",

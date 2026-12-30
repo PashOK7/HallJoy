@@ -501,6 +501,9 @@ try {
     Write-Warning "HallJoy.exe is ready, but the setup program was not created: $($_.Exception.Message)"
 }
 
+# An unchanged program keeps its file. It still belongs to this build.
+(Get-Item -LiteralPath (Join-Path $root 'build\HallJoy.exe')).LastWriteTime = Get-Date
+
 # The same EXE with the marker that keeps settings and profiles beside it.
 $portable = Join-Path $root 'build\HallJoy-portable.zip'
 if (Test-Path -LiteralPath $portable) { Remove-Item -LiteralPath $portable }
@@ -515,28 +518,28 @@ try {
     if (Test-Path -LiteralPath $portableStage) { Remove-Item -LiteralPath $portableStage -Recurse }
 }
 
-# The Linux and macOS files from the same sources, on this computer.
+# Windows ARM64, Linux and macOS from the same sources, on this computer.
 if (-not $NoPackages) {
     Write-Host ''
-    Write-Host 'Building for Linux and macOS. The first time takes longer.' -ForegroundColor Cyan
+    Write-Host 'Building for Windows ARM64, Linux and macOS. The first time takes longer.' -ForegroundColor Cyan
     & $buildEnvironment.PythonPath -B (Join-Path $PSScriptRoot 'build_packages.py')
-    if ($LASTEXITCODE -ne 0) { Write-Warning 'The Windows files are ready, but not every other system was built. See the messages above.' }
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'The Windows x64 files are ready, but not every other system was built. See the messages above.' }
+    $armExe = Get-Item -LiteralPath (Join-Path $root 'build\HallJoy-Windows-arm64.exe') -ErrorAction SilentlyContinue
+    if ($armExe -and $armExe.LastWriteTime -ge $buildStarted) {
+        try {
+            $package = Join-Path $root ('build\packages\windows-arm64-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            & (Join-Path $PSScriptRoot 'build_windows_installer.ps1') -PythonPath $buildEnvironment.PythonPath -Architecture arm64 -OutputDirectory $package
+            Copy-Item -Path (Join-Path $package '*-Windows-arm64-setup.exe') -Destination (Join-Path $root 'build\HallJoy-Windows-arm64-setup.exe')
+        } catch {
+            Write-Warning "The setup program for Windows ARM64 was not created: $($_.Exception.Message)"
+        }
+    }
 }
 
 Write-Host ''
 Write-Host 'Build completed:' -ForegroundColor Green
-Write-Host "  new      HallJoy.exe" -ForegroundColor Green
-foreach ($name in 'HallJoy-portable.zip', 'HallJoy-setup.exe',
-    'HallJoy-macOS.dmg', 'HallJoy-macOS.zip',
-    'HallJoy-Linux-x86_64.AppImage', 'HallJoy-Linux-amd64.deb', 'HallJoy-Linux-x86_64.rpm',
-    'HallJoy-Linux-x86_64.pkg.tar.zst', 'HallJoy-Linux-x86_64.tar.gz',
-    'HallJoy-Linux-aarch64.AppImage', 'HallJoy-Linux-arm64.deb', 'HallJoy-Linux-aarch64.rpm',
-    'HallJoy-Linux-aarch64.pkg.tar.zst', 'HallJoy-Linux-aarch64.tar.gz') {
-    $file = Get-Item -LiteralPath (Join-Path $root "build\$name") -ErrorAction SilentlyContinue
-    if (-not $file) { Write-Host "  missing  $name" -ForegroundColor Yellow }
-    elseif ($file.LastWriteTime -lt $buildStarted) { Write-Host ('  old      {0}  {1:dd.MM.yyyy HH:mm}' -f $name, $file.LastWriteTime) -ForegroundColor Yellow }
-    else { Write-Host "  new      $name" -ForegroundColor Green }
-}
+$buildEpoch = [DateTimeOffset]::new($buildStarted).ToUnixTimeSeconds()
+& $buildEnvironment.PythonPath -B (Join-Path $PSScriptRoot 'release_files.py') --since $buildEpoch
 Write-Host "  SHA256 $($releaseHash.Hash)" -ForegroundColor Green
 Write-Host 'Final production profile: continuous telemetry is disabled; crash-only reporting is retained.' -ForegroundColor Green
 exit 0

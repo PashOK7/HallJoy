@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "کلید 0x%02X | مردہ: %.1f%% | فعال: %.1f%% | کم: %.1f%% | زیادہ: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "کلید تفویض ہوئی  |  دبانے کی گہرائی: %u%%",
   "Key assigned. Press it to test.": "کلید تفویض ہوئی۔ جانچنے کے لیے دبائیں۔",
+  "Key chatter: the key was pressed again right after its release.": "چیٹر: کلید چھوڑتے ہی دوبارہ دب گئی۔",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "کلید کی گہرائی ہر دبائے گئے سُر کے لیے aftertouch بھیجتی ہے۔ صرف پولی فونک aftertouch والی آوازیں جواب دیں گی۔",
   "Key properties": "کلید کی خصوصیات",
   "Keyboard": "کی بورڈ",

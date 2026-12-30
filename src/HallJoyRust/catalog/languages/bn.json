@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "কী 0x%02X | ডেড: %.1f%% | সক্রি: %.1f%% | ন্যূন: %.1f%% | সর্বো: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "কী বরাদ্দ হয়েছে  |  চাপের গভীরতা: %u%%",
   "Key assigned. Press it to test.": "কী বরাদ্দ হয়েছে। পরীক্ষা করতে চাপুন।",
+  "Key chatter: the key was pressed again right after its release.": "চ্যাটার: ছাড়ার সাথে সাথেই কী আবার চাপা পড়েছে।",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "কী-র গভীরতা প্রতিটি ধরে রাখা নোটে aftertouch পাঠায়। শুধু পলিফোনিক aftertouch ব্যবহারকারী শব্দ সাড়া দেয়।",
   "Key properties": "কী-র বৈশিষ্ট্য",
   "Keyboard": "কীবোর্ড",

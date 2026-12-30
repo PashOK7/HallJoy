@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "کلید 0x%02X | مرده: %.1f%% | فعال: %.1f%% | کمینه: %.1f%% | بیشینه: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "کلید تخصیص یافت  |  عمق فشار: %u%%",
   "Key assigned. Press it to test.": "کلید تخصیص یافت. برای آزمون آن را فشار دهید.",
+  "Key chatter: the key was pressed again right after its release.": "لرزش کلید: کلید بلافاصله پس از رها شدن دوباره فشرده شد.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "عمق کلید برای هر نت نگه‌داشته aftertouch می‌فرستد. فقط صداهایی که aftertouch چندصدایی دارند پاسخ می‌دهند.",
   "Key properties": "ویژگی‌های کلید",
   "Keyboard": "صفحه‌کلید",

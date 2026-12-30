@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "Клавіша 0x%02X | МЗ: %.1f%% | Спрац.: %.1f%% | Мін: %.1f%% | Макс: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "Клавішу призначено  |  Глибина: %u%%",
   "Key assigned. Press it to test.": "Клавішу призначено. Натисніть її для перевірки.",
+  "Key chatter: the key was pressed again right after its release.": "Брязкіт: клавіша спрацювала знову одразу після відпускання.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "Глибина натискання надсилає післядотик для кожної утримуваної ноти. Відгукнуться лише звуки з поліфонічним післядотиком.",
   "Key properties": "Властивості клавіші",
   "Keyboard": "Клавіатура",

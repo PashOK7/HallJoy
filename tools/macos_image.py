@@ -25,6 +25,8 @@ PAGE = 4096
 SECTOR = 512
 EXECUTABLE = "MacOS/HallJoy"
 SEAL = "_CodeSignature/CodeResources"
+# One file for every Mac, and a smaller one for each processor.
+VARIANTS = {"": None, "-arm64": mac.ARM64, "-x64": mac.X86_64}
 WINDOW = ROOT / "src/HallJoyMac/resources/dmg-window.tiff"
 # A fixed time keeps two builds of the same program identical.
 TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -121,8 +123,11 @@ def sign_slice(data, info, resources):
     return bytes(data)
 
 
-def signed(archive):
-    """Return the files of the packaged app, signed, by their path in Contents."""
+def signed(archive, only=None):
+    """Return the files of the packaged app, signed, by their path in Contents.
+
+    With `only` the program keeps only the code for this processor.
+    """
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         files = {name.removeprefix(mac.CONTENTS): z.read(name) for name in z.namelist()}
     app = files[EXECUTABLE]
@@ -134,7 +139,7 @@ def signed(archive):
     for index in range(count):
         cpu, _, start, size, _ = struct.unpack_from(">5I", app, 8 + 20 * index)
         slices[cpu] = sign_slice(app[start:start + size], files["Info.plist"], files[SEAL])
-    files[EXECUTABLE] = mac.universal(slices[mac.ARM64], slices[mac.X86_64], project_version())
+    files[EXECUTABLE] = slices[only] if only else mac.universal(slices[mac.ARM64], slices[mac.X86_64], project_version())
     return files
 
 
@@ -252,14 +257,15 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="HallJoy-macOS-universal.zip of package_macos.py")
-    parser.add_argument("--zip", type=Path, required=True, help="Write the signed app as a ZIP archive")
-    parser.add_argument("--dmg", type=Path, required=True, help="Write the signed app as a disk image")
+    parser.add_argument("--output", type=Path, required=True, help="Folder for the disk images and ZIP archives")
     args = parser.parse_args()
-    files = signed(args.archive.read_bytes())
-    publish(args.zip, app_zip(files))
-    with tempfile.TemporaryDirectory(prefix="halljoy-dmg-") as folder:
-        publish(args.dmg, image(files, Path(folder)))
-    print(f"MACOS_IMAGE=PASS {args.dmg.name} {args.zip.name}")
+    archive = args.archive.read_bytes()
+    for suffix, cpu in VARIANTS.items():
+        files = signed(archive, cpu)
+        publish(args.output / f"HallJoy-macOS{suffix}.zip", app_zip(files))
+        with tempfile.TemporaryDirectory(prefix="halljoy-dmg-") as folder:
+            publish(args.output / f"HallJoy-macOS{suffix}.dmg", image(files, Path(folder)))
+    print(f"MACOS_IMAGE=PASS variants={len(VARIANTS)}")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
-"""Build the Linux and macOS files of HallJoy on this computer.
+"""Build the Windows ARM64, Linux and macOS files of HallJoy on this computer.
 
 BUILD.cmd runs it after the Windows program. It works on Windows, Linux and
-macOS and needs the internet the first time, to download the Rust targets and
-the tools listed in build_packages.txt.
+macOS, but only Windows can build Windows ARM64. It needs the internet the first time,
+to download the Rust targets and the tools listed in build_packages.txt.
 """
 import argparse
 import os
@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import venv
+import zipfile
 
 if __package__:
     from .package_common import ROOT
@@ -25,6 +26,7 @@ MAC_CPUS = {"aarch64-apple-darwin": "--arm64", "x86_64-apple-darwin": "--intel"}
 LINUX = {"x86_64-unknown-linux-gnu": "amd64", "aarch64-unknown-linux-gnu": "arm64"}
 # Ubuntu 22.04, Debian 12 and newer systems.
 GLIBC = "2.35"
+WINDOWS_ARM = "aarch64-pc-windows-gnullvm"
 WINDOWS = os.name == "nt"
 
 
@@ -92,16 +94,41 @@ def more_linux_formats(objects, notices):
         publish(*(packages / f"HallJoy-Linux-{target.split('-')[0]}.{kind}" for kind in ("AppImage", "rpm", "pkg.tar.zst")))
 
 
-def linux(zig):
-    manifest = fetch("HallJoyLinux", *LINUX)
-    objects = OBJECTS / "HallJoyLinuxCross"
+def zigbuild(zig, target, project, objects, *options):
     builder = Path(sys.executable).with_name("cargo-zigbuild" + (".exe" if WINDOWS else ""))
+    run(builder, "zigbuild", "--locked", "--release", *options, "--target", target, "--target-dir", objects,
+        "--manifest-path", ROOT / "src" / project / "Cargo.toml", budget=True,
+        env={"CARGO_ZIGBUILD_ZIG_PATH": str(zig / ("zig.exe" if WINDOWS else "zig")),
+             # The build script of the Windows program starts `python`.
+             "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]})
+
+
+def windows(zig):
+    fetch("HallJoyWindows", WINDOWS_ARM)
+    objects = OBJECTS / "HallJoyWindowsArm"
+    zigbuild(zig, WINDOWS_ARM, "HallJoyWindows", objects, "--bin", "HallJoy")
+    program = objects / WINDOWS_ARM / "release/HallJoy.exe"
+    run(sys.executable, "-B", "tools/check_shared_app.py", "--windows", program.with_suffix(".d"))
+    packages = ROOT / "build/packages"
+    packages.mkdir(parents=True, exist_ok=True)
+    copy, archive = packages / "HallJoy-Windows-arm64.exe", packages / "HallJoy-Windows-arm64-portable.zip"
+    shutil.copyfile(program, copy)
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        output.write(program, "HallJoy/HallJoy.exe")
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            output.write(ROOT / name, "HallJoy/" + name)
+        # Settings and profiles stay beside a program with this empty file.
+        output.writestr("HallJoy/HallJoy.portable", b"")
+    publish(copy, archive)
+
+
+def linux(zig):
+    fetch("HallJoyLinux", *LINUX)
+    objects = OBJECTS / "HallJoyLinuxCross"
     notices = objects / "rust-notices.md"
     run(sys.executable, "-B", "tools/rust_notices.py", "Linux", "--output", notices)
     for target, debian in LINUX.items():
-        run(builder, "zigbuild", "--locked", "--release", "--bins", "--target", f"{target}.{GLIBC}",
-            "--target-dir", objects, "--manifest-path", manifest, budget=True,
-            env={"CARGO_ZIGBUILD_ZIG_PATH": str(zig / ("zig.exe" if WINDOWS else "zig"))})
+        zigbuild(zig, f"{target}.{GLIBC}", "HallJoyLinux", objects, "--bins")
         packages = ROOT / "build/packages"
         archive = packages / f"HallJoy-Linux-{target.split('-')[0]}.tar.gz"
         deb = packages / f"HallJoy-Linux-{debian}.deb"
@@ -134,15 +161,14 @@ def macos(zig):
     unsigned = objects / "HallJoy-macOS-universal.zip"
     run(sys.executable, "-B", "tools/package_macos.py", *programs, "--output", unsigned)
     packages = ROOT / "build/packages"
-    image, archive = packages / "HallJoy-macOS.dmg", packages / "HallJoy-macOS.zip"
-    run(sys.executable, "-B", "tools/macos_image.py", unsigned, "--dmg", image, "--zip", archive)
-    publish(image, archive)
+    run(sys.executable, "-B", "tools/macos_image.py", unsigned, "--output", packages)
+    publish(*(packages / f"HallJoy-macOS{cpu}.{kind}" for cpu in ("", "-arm64", "-x64") for kind in ("dmg", "zip")))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("systems", nargs="*", choices=["linux", "macos", []], help="default: both")
-    systems = parser.parse_args().systems or ["linux", "macos"]
+    parser.add_argument("systems", nargs="*", choices=["windows", "linux", "macos", []], help="default: all")
+    systems = parser.parse_args().systems or [*(["windows"] if WINDOWS else []), "linux", "macos"]
     python = tools_python()
     if Path(sys.prefix).resolve() != TOOLS.resolve():
         # Continue inside the environment that has the tools.
@@ -150,13 +176,13 @@ def main():
     import ziglang
 
     zig = Path(ziglang.__file__).parent
-    targets = {"linux": list(LINUX), "macos": list(MAC_CPUS)}
+    targets = {"windows": [WINDOWS_ARM], "linux": list(LINUX), "macos": list(MAC_CPUS)}
     run("rustup", "target", "add", *(target for system in systems for target in targets[system]))
     failed = []
     for system in systems:
         print(f"\nBuilding for {system}...", flush=True)
         try:
-            {"linux": linux, "macos": macos}[system](zig)
+            {"windows": windows, "linux": linux, "macos": macos}[system](zig)
         except (OSError, subprocess.CalledProcessError) as error:
             # One system must not keep the other one from being built.
             print(f"The {system} build failed: {error}", file=sys.stderr, flush=True)

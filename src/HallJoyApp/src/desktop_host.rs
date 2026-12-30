@@ -164,6 +164,7 @@ pub(super) fn update_method() -> Option<Method> {
 pub(super) fn update_file(method: Method) -> &'static str {
     let arm = cfg!(target_arch = "aarch64");
     match method {
+        Method::Program if arm => "HallJoy-Windows-arm64.exe",
         Method::Program => "HallJoy.exe",
         Method::Archive if arm => "HallJoy-Linux-aarch64.tar.gz",
         Method::Archive => "HallJoy-Linux-x86_64.tar.gz",

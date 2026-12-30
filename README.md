@@ -15,7 +15,7 @@ keyboard directly over HID.
 - Bound keys and mouse buttons can be hidden from the game.
 - Profiles that switch with the game in focus.
 - A browser overlay that shows your key travel in OBS.
-- 24 colour themes and 23 interface languages.
+- 26 colour themes and 23 interface languages.
 
 [Watch HallJoy on YouTube](https://youtu.be/MI_ZTS6UFhM?si=Cpn9DY95S9no9ncJ).
 
@@ -31,6 +31,7 @@ file was written by chatgpt and claude completely except for this paragraph 🙂
 ## Quick start
 
 You need Windows 10 or 11 (x64) and a [supported keyboard](#compatible-keyboards).
+For Windows on ARM, Linux and macOS see [all downloads](docs/DOWNLOADS.md).
 
 1. Download [HallJoy.exe](https://github.com/PashOK7/HallJoy/releases/latest/download/HallJoy.exe)
    and run it. There is nothing to install.
@@ -244,9 +245,11 @@ and depth of the other keys are then not sent to the browser. The server listens
 on `127.0.0.1`, so other computers cannot open the page.
 
 To test a keyboard, turn on **Show pressed keys and percent at /data** and open
-`http://127.0.0.1:8765/data`. The page shows each pressed key with its travel in
-percent and a list of the last presses. It is off by default, saves nothing and
-follows **Shown keys**. It shows passwords as well, so keep it off your stream.
+`http://127.0.0.1:8765/data`. The page draws your keyboard in 3D. The keys go down as
+far as you press them, with the travel in percent, and a key that chatters is marked in
+orange. Drag to turn it, scroll to zoom, double-click to go back. The page is off by
+default, saves nothing and follows **Shown keys**. It shows passwords as well, so keep it
+off your stream.
 
 ## Layout editor
 

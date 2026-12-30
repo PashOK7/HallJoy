@@ -87,11 +87,19 @@ UninstPage custom un.DataPage un.DataPageLeave
 !macroend
 
 Function .onInit
+!ifdef ARM64
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_ICONSTOP "This setup is for Windows on ARM64. Use HallJoy-setup.exe instead." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+!else
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "HallJoy requires Windows x64." /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
+!endif
   ${IfNot} ${AtLeastWin10}
     MessageBox MB_ICONSTOP "Windows 10 or newer is required." /SD IDOK
     SetErrorLevel 1

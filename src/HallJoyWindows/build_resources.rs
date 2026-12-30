@@ -196,6 +196,9 @@ pub(super) fn link(number: &str) {
     if fs::read(&path).ok().as_ref() != Some(&buf.0) {
         fs::write(&path, buf.0).expect("emit HallJoy resources");
     }
-    println!("cargo:rustc-link-arg-bin=HallJoy=/MANIFEST:NO");
+    // The linker of the ARM64 build adds no manifest of its own.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bin=HallJoy=/MANIFEST:NO");
+    }
     println!("cargo:rustc-link-arg-bin=HallJoy={}", path.display());
 }

@@ -2,7 +2,8 @@
 param(
     [string]$ExecutablePath,
     [string]$OutputDirectory,
-    [string]$NsisPath
+    [string]$NsisPath,
+    [ValidateSet('x64', 'arm64')][string]$Architecture = 'x64'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -23,7 +24,7 @@ if (-not $NsisPath) {
 }
 if (-not $NsisPath) { throw 'NSIS 3 is required. Use -NsisPath or NSIS_EXE; nothing is installed automatically.' }
 $NsisPath = (Get-Item -LiteralPath $NsisPath).FullName
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root ('build/packages/HallJoy-' + $publicVersion + '-Windows-x64-setup') }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root ('build/packages/HallJoy-' + $publicVersion + "-Windows-$Architecture-setup") }
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 if (Test-Path -LiteralPath $destination) { throw 'Output already exists; never overwrite a release package.' }
 if ($root -match '[\$"\r\n]' -or $destination -match '[\$"\r\n]') { throw 'NSIS paths must not contain dollar signs, quotes or newlines.' }
@@ -54,9 +55,12 @@ foreach ($name in $inputs.Keys) {
     if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $hash) { throw "Staged file mismatch: $name" }
     $inventory += @{ path = $name; sha256 = $hash.ToLowerInvariant() }
 }
-$name = 'HallJoy-' + $publicVersion + '-Windows-x64-setup.exe'
+$name = 'HallJoy-' + $publicVersion + "-Windows-$Architecture-setup.exe"
+$machine = [BitConverter]::ToUInt16([IO.File]::ReadAllBytes($exe), [BitConverter]::ToInt32([IO.File]::ReadAllBytes($exe), 0x3c) + 4)
+if ($machine -ne @{ x64 = 0x8664; arm64 = 0xAA64 }[$Architecture]) { throw "The executable is not built for $Architecture." }
+$definitions = @(if ($Architecture -eq 'arm64') { '/DARM64' })
 $temporaryOutput = Join-Path $payload $name
-& $NsisPath /V2 /WX "/DPAYLOAD=$payload" "/DOUTPUT=$temporaryOutput" "/DVERSION=$version" (Join-Path $PSScriptRoot 'installer/windows.nsi')
+& $NsisPath /V2 /WX @definitions "/DPAYLOAD=$payload" "/DOUTPUT=$temporaryOutput" "/DVERSION=$version" (Join-Path $PSScriptRoot 'installer/windows.nsi')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $temporaryOutput)) { throw 'NSIS compilation failed.' }
 # Publish locally only after successful compilation; never overwrite an older package.
 New-Item -ItemType Directory -Path $destination | Out-Null

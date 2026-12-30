@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$CheckOnly,[string]$PythonPath,[string]$NsisPath,[string]$OutputDirectory)
+param([switch]$CheckOnly,[string]$PythonPath,[string]$NsisPath,[string]$OutputDirectory,[ValidateSet('x64','arm64')][string]$Architecture='x64')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $root=Split-Path -Parent $PSScriptRoot
@@ -9,6 +9,7 @@ try {
     . (Join-Path $PSScriptRoot 'build_environment.ps1')
     $environment=Initialize-HallJoyBuildEnvironment -PythonPath $PythonPath
     $exe=Join-Path $root 'build/bin/Release/x64/HallJoy.exe'
+    if($Architecture -eq 'arm64'){$exe=Join-Path $root 'build/HallJoy-Windows-arm64.exe'}
     if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Build the portable HallJoy.exe with BUILD.cmd first.'}
     if(-not $NsisPath) {
         $candidates=@($env:NSIS_EXE)
@@ -26,7 +27,7 @@ try {
     if($CheckOnly){Write-Output 'OPTIONAL_INSTALLER_CHECK=PASS no compilation, package creation or application launch';return}
     if(-not $OutputDirectory){$OutputDirectory=Join-Path $root ('build/packages/windows-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))}
     # One new package only: never republish/replace the portable application.
-    & (Join-Path $PSScriptRoot 'package_windows_installer.ps1') -ExecutablePath $exe -NsisPath $NsisPath -OutputDirectory $OutputDirectory
+    & (Join-Path $PSScriptRoot 'package_windows_installer.ps1') -ExecutablePath $exe -NsisPath $NsisPath -OutputDirectory $OutputDirectory -Architecture $Architecture
     if(-not $? -or $LASTEXITCODE -ne 0){throw 'Optional installer packaging failed.'}
     Write-Output ('Optional installer package: '+$OutputDirectory)
 } finally {$env:PATH=$originalPath}

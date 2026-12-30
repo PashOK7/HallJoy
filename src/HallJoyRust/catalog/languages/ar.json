@@ -280,6 +280,7 @@
   "Key 0x%02X | DZ: %.1f%% | Act: %.1f%% | Min: %.1f%% | Max: %.1f%%": "المفتاح 0x%02X | ميتة: %.1f%% | تفعيل: %.1f%% | أدنى: %.1f%% | أقصى: %.1f%%",
   "Key assigned  |  Press depth: %u%%": "تم تعيين المفتاح  |  عمق الضغط: %u%%",
   "Key assigned. Press it to test.": "تم تعيين المفتاح. اضغطه للاختبار.",
+  "Key chatter: the key was pressed again right after its release.": "ارتداد: ضُغط المفتاح مرة أخرى فور تحريره.",
   "Key depth sends aftertouch for each held note. Only sounds that use polyphonic aftertouch will respond.": "يرسل عمق المفتاح aftertouch لكل نغمة مضغوطة. تستجيب فقط الأصوات التي تستخدم aftertouch متعدد الأصوات.",
   "Key properties": "خصائص المفتاح",
   "Keyboard": "لوحة المفاتيح",

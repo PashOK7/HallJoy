@@ -27,11 +27,14 @@ clone от очищенного remote main, сверяя `.local/release-state.
 - `command/Update.cmd` merges the author's current `main` into the checked out branch.
   It never rebases or pushes, and undoes the merge if files conflict.
 - `command/Packages.cmd` waits for the Linux and macOS packages that GitHub builds after
-  a push and puts them into `build/`. It needs GitHub CLI. `BUILD.cmd` does the same at
-  the end and lists which files are new, old or missing.
+  a push and puts them into `build/`. It needs GitHub CLI.
+- `BUILD.cmd` builds every system: the Windows program, setup and portable archive, then
+  the Linux and macOS files with `tools/build_packages.py`. At the end it lists which files
+  are new, old or missing. `BUILD.cmd -NoPackages` builds only for Windows.
 - `BUILD.cmd` also writes `build/HallJoy-portable.zip`: the same EXE with the
   `HallJoy.portable` marker, which keeps settings and profiles beside it.
-- `tools/build_macos.sh` builds `build/HallJoy-macOS.dmg` on a Mac. GitHub runs the same script.
+- `tools/build_macos.sh` builds `build/HallJoy-macOS.dmg` with the tools of a Mac. GitHub
+  runs the same script.
 - `command/Test.cmd` runs the checks and writes `build/test-report.txt`. New helper
   commands go to `command/`, not to the root.
 - Setup packaging is an explicit `tools/build_windows_installer.ps1` action; it

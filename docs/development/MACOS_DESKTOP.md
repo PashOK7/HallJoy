@@ -58,7 +58,13 @@ values, calibration and travel of unbound keys. Review before sharing.
 
 ## Build a disk image
 
-With the Xcode command line tools, Rust and Python 3.11 or newer installed,
+`BUILD.cmd` creates `build/HallJoy-macOS.dmg` and `build/HallJoy-macOS.zip` on
+Windows. `python tools/build_packages.py macos` does only this step, on any
+system. No macOS SDK is needed: `tools/macos_imports.json` names the system
+functions that HallJoy uses. If the linker reports a new one as undefined, add it
+there. The app gets an ad hoc signature without a publisher.
+
+On a Mac the tools of Apple can do it instead. With the Xcode command line tools, Rust and Python 3.11 or newer installed,
 run this from the source root. It creates `build/HallJoy-macOS.dmg`.
 
 ```sh

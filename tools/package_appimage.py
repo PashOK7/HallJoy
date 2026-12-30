@@ -31,6 +31,20 @@ LIBRARIES = {
     "libxkbcommon-x11.so.0": "libxkbcommon-x11-0",
     "libxcb-xkb.so.1": "libxcb-xkb1",
 }
+# Their builds from Ubuntu 22.04. Newer ones would need a newer glibc than HallJoy,
+# and a fixed copy allows packaging on another system or processor.
+UBUNTU = {
+    "x86_64": ("http://archive.ubuntu.com/ubuntu/pool/main/libx/", "amd64", {
+        "libxkbcommon/libxkbcommon0_1.4.0-1": "a0470edb237d52b71ad41f755c043164abed01423585ed5ea19525b3baaf84f7",
+        "libxkbcommon/libxkbcommon-x11-0_1.4.0-1": "e29c40fab6e0f055218aee4c7e60cd61ea82283229d7ac7ac02e226e92a5b0d5",
+        "libxcb/libxcb-xkb1_1.14-3ubuntu3": "4cf69af3ff6a60b63f9f6ea6e7d27471114c6bcbcf3f981f7b88f361029e5eb8",
+    }),
+    "aarch64": ("http://ports.ubuntu.com/ubuntu-ports/pool/main/libx/", "arm64", {
+        "libxkbcommon/libxkbcommon0_1.4.0-1": "451be798e301077cde9d34afe00886e6c77699b1734985c2191a7a4ba783911d",
+        "libxkbcommon/libxkbcommon-x11-0_1.4.0-1": "a11f15cd8ecaf166f545acc2dccb0026378e467f841f1dd19248ead79f237162",
+        "libxcb/libxcb-xkb1_1.14-3ubuntu3": "2ab72c0e6ca4ace102f330a83055a7655d2ef9b00ff8abc2c217c0aed2980628",
+    }),
+}
 # The system copy wins, so programs that HallJoy starts keep their own libraries.
 APP_RUN = b"""#!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
@@ -41,27 +55,46 @@ exec "$here/usr/bin/halljoy-linux" "$@"
 """
 
 
-def runtime(arch):
-    saved = ROOT / "build/obj/appimage" / f"runtime-{arch}-{RUNTIME_SHA256[arch][:12]}"
+def download(url, name, sha256, what):
+    """Fetch a file once and accept only the expected content."""
+    saved = ROOT / "build/obj/appimage" / f"{name}-{sha256[:12]}"
     if saved.is_file():
         data = saved.read_bytes()
     else:
-        with urllib.request.urlopen(RUNTIME + arch, timeout=60) as response:
+        with urllib.request.urlopen(url, timeout=60) as response:
             data = response.read(8 * 1024 * 1024)
-    if hashlib.sha256(data).hexdigest() != RUNTIME_SHA256[arch]:
-        raise ValueError(f"Unexpected AppImage runtime for {arch}")
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError(f"Unexpected {what}")
     publish(saved, data)
-    return data
+    return saved
 
 
-def libraries(arch, folder=None, docs=Path("/usr/share/doc")):
-    """Read the bundled libraries and their licenses from a Debian or Ubuntu build host."""
-    folder = folder or Path(f"/usr/lib/{arch}-linux-gnu")
+def runtime(arch):
+    return download(RUNTIME + arch, f"runtime-{arch}", RUNTIME_SHA256[arch],
+                    f"AppImage runtime for {arch}").read_bytes()
+
+
+def ubuntu_libraries(arch):
+    tool = shutil.which("dpkg-deb")
+    if not tool:
+        raise ValueError("The AppImage needs dpkg-deb. Run: sudo apt-get install dpkg")
+    site, debian, packages = UBUNTU[arch]
+    with tempfile.TemporaryDirectory(prefix="halljoy-appimage-") as work:
+        for name, sha256 in packages.items():
+            file = f"{name}_{debian}.deb"
+            deb = download(site + file, Path(file).name, sha256, f"library package {Path(file).name}")
+            subprocess.run([tool, "-x", str(deb), work], check=True, timeout=60)
+        root = Path(work)
+        return libraries(arch, root / f"usr/lib/{arch}-linux-gnu", root / "usr/share/doc")
+
+
+def libraries(arch, folder, docs):
+    """Read the bundled libraries and their licenses from an unpacked Debian or Ubuntu tree."""
     files = {}
     for name, package in LIBRARIES.items():
         path, license_file = folder / name, docs / package / "copyright"
         if not path.is_file() or not license_file.is_file():
-            raise ValueError(f"The AppImage needs {name}. Run: sudo apt-get install {package}")
+            raise ValueError(f"The library package {package} has no {name} or no license")
         data = path.read_bytes()
         if data[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", data, 18)[0] != MACHINES[arch]:
             raise ValueError(f"{name} is not built for {arch}")
@@ -71,13 +104,12 @@ def libraries(arch, folder=None, docs=Path("/usr/share/doc")):
 
 
 def check_glibc(bundled, floor):
-    """Libraries of a newer build host would silently raise the required system version."""
+    """A newer library would silently raise the required system version."""
     newest = tuple(map(int, floor.split(".")))
     for name, (data, _) in bundled.items():
         for found in re.findall(rb"(?<=\0)GLIBC_(\d+(?:\.\d+)+)(?=\0)", data):
             if tuple(map(int, found.split(b"."))) > newest:
-                raise ValueError(f"{name} needs glibc {found.decode()}, HallJoy only {floor}. "
-                                 "Package on the system that built HallJoy.")
+                raise ValueError(f"{name} needs glibc {found.decode()}, HallJoy only {floor}.")
 
 
 def tree(arch, files, installed, bundled):
@@ -101,7 +133,7 @@ def archive(arch, glibc, files, installed):
     tool = shutil.which("mksquashfs")
     if not tool:
         raise ValueError("The AppImage needs mksquashfs. Run: sudo apt-get install squashfs-tools")
-    bundled = libraries(arch)
+    bundled = ubuntu_libraries(arch)
     check_glibc(bundled, glibc)
     contents = tree(arch, files, installed, bundled)
     loader = runtime(arch)

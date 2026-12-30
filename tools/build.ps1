@@ -515,20 +515,23 @@ try {
     if (Test-Path -LiteralPath $portableStage) { Remove-Item -LiteralPath $portableStage -Recurse }
 }
 
-# Windows cannot build the Linux and macOS files. GitHub does it after a push.
+# The Linux and macOS files from the same sources, on this computer.
 if (-not $NoPackages) {
     Write-Host ''
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'download_packages.ps1')
+    Write-Host 'Building for Linux and macOS. The first time takes longer.' -ForegroundColor Cyan
+    & $buildEnvironment.PythonPath -B (Join-Path $PSScriptRoot 'build_packages.py')
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'The Windows files are ready, but not every other system was built. See the messages above.' }
 }
 
 Write-Host ''
 Write-Host 'Build completed:' -ForegroundColor Green
 Write-Host "  new      HallJoy.exe" -ForegroundColor Green
 foreach ($name in 'HallJoy-portable.zip', 'HallJoy-setup.exe',
+    'HallJoy-macOS.dmg', 'HallJoy-macOS.zip',
     'HallJoy-Linux-x86_64.AppImage', 'HallJoy-Linux-amd64.deb', 'HallJoy-Linux-x86_64.rpm',
     'HallJoy-Linux-x86_64.pkg.tar.zst', 'HallJoy-Linux-x86_64.tar.gz',
     'HallJoy-Linux-aarch64.AppImage', 'HallJoy-Linux-arm64.deb', 'HallJoy-Linux-aarch64.rpm',
-    'HallJoy-Linux-aarch64.pkg.tar.zst', 'HallJoy-Linux-aarch64.tar.gz', 'HallJoy-macOS.dmg') {
+    'HallJoy-Linux-aarch64.pkg.tar.zst', 'HallJoy-Linux-aarch64.tar.gz') {
     $file = Get-Item -LiteralPath (Join-Path $root "build\$name") -ErrorAction SilentlyContinue
     if (-not $file) { Write-Host "  missing  $name" -ForegroundColor Yellow }
     elseif ($file.LastWriteTime -lt $buildStarted) { Write-Host ('  old      {0}  {1:dd.MM.yyyy HH:mm}' -f $name, $file.LastWriteTime) -ForegroundColor Yellow }

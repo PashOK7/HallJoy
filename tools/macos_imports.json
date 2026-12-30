@@ -1,0 +1,302 @@
+{
+ "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit": {
+  "versions": [
+   "45.0.0",
+   "2022.44.149"
+  ],
+  "symbols": [
+   "_NSApp",
+   "_NSAppKitVersionNumber",
+   "_NSAppearanceNameAqua",
+   "_NSDeviceRGBColorSpace",
+   "_NSFilenamesPboardType",
+   "_NSPasteboardTypeString",
+   "_NSViewFrameDidChangeNotification",
+   "_NSWorkspaceDidActivateApplicationNotification",
+   "_NSWorkspaceDidTerminateApplicationNotification"
+  ]
+ },
+ "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices": {
+  "versions": [
+   "1.0.0",
+   "54.0.0"
+  ],
+  "symbols": [
+   "_AXIsProcessTrusted",
+   "_AXUIElementCopyAttributeValue",
+   "_AXUIElementCreateApplication",
+   "_AXUIElementSetMessagingTimeout"
+  ]
+ },
+ "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon": {
+  "versions": [
+   "2.0.0",
+   "164.0.0"
+  ],
+  "symbols": [
+   "_GetApplicationEventTarget",
+   "_GetEventParameter",
+   "_InstallEventHandler",
+   "_LMGetKbdType",
+   "_RegisterEventHotKey",
+   "_RemoveEventHandler",
+   "_TISCopyCurrentKeyboardLayoutInputSource",
+   "_TISGetInputSourceProperty",
+   "_UnregisterEventHotKey",
+   "_kTISPropertyUnicodeKeyLayoutData"
+  ]
+ },
+ "/System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync": {
+  "versions": [
+   "1.0.0",
+   "4.7.0"
+  ],
+  "symbols": [
+   "_CGDisplayCreateUUIDFromDisplayID",
+   "_CGDisplayGetDisplayIDFromUUID"
+  ]
+ },
+ "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation": {
+  "versions": [
+   "150.0.0",
+   "1775.118.101"
+  ],
+  "symbols": [
+   "_CFAbsoluteTimeGetCurrent",
+   "_CFArrayGetCount",
+   "_CFArrayGetValueAtIndex",
+   "_CFBundleGetBundleWithIdentifier",
+   "_CFBundleGetFunctionPointerForName",
+   "_CFDataCreate",
+   "_CFDataGetBytePtr",
+   "_CFDataGetLength",
+   "_CFDataGetTypeID",
+   "_CFDictionaryCreate",
+   "_CFEqual",
+   "_CFGetTypeID",
+   "_CFMachPortCreateRunLoopSource",
+   "_CFMachPortInvalidate",
+   "_CFNumberCreate",
+   "_CFNumberGetTypeID",
+   "_CFNumberGetValue",
+   "_CFRelease",
+   "_CFRetain",
+   "_CFRunLoopAddObserver",
+   "_CFRunLoopAddSource",
+   "_CFRunLoopAddTimer",
+   "_CFRunLoopGetCurrent",
+   "_CFRunLoopGetMain",
+   "_CFRunLoopObserverCreate",
+   "_CFRunLoopPerformBlock",
+   "_CFRunLoopRemoveSource",
+   "_CFRunLoopRunInMode",
+   "_CFRunLoopSourceCreate",
+   "_CFRunLoopSourceSignal",
+   "_CFRunLoopStop",
+   "_CFRunLoopTimerCreate",
+   "_CFRunLoopTimerInvalidate",
+   "_CFRunLoopTimerSetNextFireDate",
+   "_CFRunLoopWakeUp",
+   "_CFStringCreateWithBytes",
+   "_CFStringCreateWithBytesNoCopy",
+   "_CFStringGetBytes",
+   "_CFStringGetCStringPtr",
+   "_CFStringGetLength",
+   "_CFStringGetTypeID",
+   "_CFURLGetFileSystemRepresentation",
+   "_CFURLGetTypeID",
+   "_CFUUIDGetUUIDBytes",
+   "_kCFAllocatorDefault",
+   "_kCFAllocatorNull",
+   "_kCFRunLoopCommonModes",
+   "_kCFRunLoopDefaultMode",
+   "_kCFTypeDictionaryKeyCallBacks",
+   "_kCFTypeDictionaryValueCallBacks"
+  ]
+ },
+ "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics": {
+  "versions": [
+   "64.0.0",
+   "1463.4.2"
+  ],
+  "symbols": [
+   "_CGAcquireDisplayFadeReservation",
+   "_CGAssociateMouseAndMouseCursorPosition",
+   "_CGColorSpaceCreateDeviceRGB",
+   "_CGDataProviderCreateWithData",
+   "_CGDisplayBounds",
+   "_CGDisplayCapture",
+   "_CGDisplayCopyDisplayMode",
+   "_CGDisplayFade",
+   "_CGDisplayModeGetRefreshRate",
+   "_CGDisplayModeRelease",
+   "_CGDisplayModeRetain",
+   "_CGDisplayModelNumber",
+   "_CGDisplayPixelsHigh",
+   "_CGDisplayPixelsWide",
+   "_CGDisplayRelease",
+   "_CGDisplaySetDisplayMode",
+   "_CGEventGetIntegerValueField",
+   "_CGEventGetTimestamp",
+   "_CGEventTapCreate",
+   "_CGEventTapEnable",
+   "_CGEventTapIsEnabled",
+   "_CGGetActiveDisplayList",
+   "_CGImageCreate",
+   "_CGMainDisplayID",
+   "_CGPreflightListenEventAccess",
+   "_CGPreflightPostEventAccess",
+   "_CGReleaseDisplayFadeReservation",
+   "_CGRestorePermanentDisplayConfiguration",
+   "_CGSMainConnectionID",
+   "_CGSSetWindowBackgroundBlurRadius",
+   "_CGShieldingWindowLevel",
+   "_CGWarpMouseCursorPosition"
+  ]
+ },
+ "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices": {
+  "versions": [
+   "1.0.0",
+   "1122.33.0"
+  ],
+  "symbols": [
+   "_UCKeyTranslate"
+  ]
+ },
+ "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText": {
+  "versions": [
+   "1.0.0",
+   "1.0.0"
+  ],
+  "symbols": [
+   "_CTFontCopyAttribute",
+   "_CTFontCopyPostScriptName",
+   "_CTFontCreateWithName",
+   "_kCTFontURLAttribute"
+  ]
+ },
+ "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo": {
+  "versions": [
+   "1.2.0",
+   "1.5.0"
+  ],
+  "symbols": [
+   "_CVDisplayLinkCreateWithCGDisplay",
+   "_CVDisplayLinkGetNominalOutputVideoRefreshPeriod",
+   "_CVDisplayLinkRelease"
+  ]
+ },
+ "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation": {
+  "versions": [
+   "300.0.0",
+   "1775.118.101"
+  ],
+  "symbols": [
+   "_NSKeyValueChangeNewKey",
+   "_NSKeyValueChangeOldKey"
+  ]
+ },
+ "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit": {
+  "versions": [
+   "1.0.0",
+   "275.0.0"
+  ],
+  "symbols": [
+   "_IOHIDDeviceClose",
+   "_IOHIDDeviceCopyMatchingElements",
+   "_IOHIDDeviceCreate",
+   "_IOHIDDeviceGetReport",
+   "_IOHIDDeviceGetValue",
+   "_IOHIDDeviceOpen",
+   "_IOHIDDeviceRegisterInputReportCallback",
+   "_IOHIDDeviceRegisterInputValueCallback",
+   "_IOHIDDeviceRegisterRemovalCallback",
+   "_IOHIDDeviceScheduleWithRunLoop",
+   "_IOHIDDeviceSetReport",
+   "_IOHIDDeviceUnscheduleFromRunLoop",
+   "_IOHIDElementGetDevice",
+   "_IOHIDElementGetType",
+   "_IOHIDElementGetUsage",
+   "_IOHIDElementGetUsagePage",
+   "_IOHIDElementIsRelative",
+   "_IOHIDManagerClose",
+   "_IOHIDManagerCreate",
+   "_IOHIDManagerOpen",
+   "_IOHIDManagerRegisterDeviceRemovalCallback",
+   "_IOHIDManagerRegisterInputValueCallback",
+   "_IOHIDManagerScheduleWithRunLoop",
+   "_IOHIDManagerSetDeviceMatching",
+   "_IOHIDManagerUnscheduleFromRunLoop",
+   "_IOHIDValueGetElement",
+   "_IOHIDValueGetIntegerValue",
+   "_IOHIDValueGetTimeStamp",
+   "_IOIteratorNext",
+   "_IOObjectRelease",
+   "_IORegistryEntryCreateCFProperty",
+   "_IORegistryEntryGetChildIterator",
+   "_IORegistryEntryGetParentEntry",
+   "_IORegistryEntryGetRegistryEntryID",
+   "_IORegistryEntryIDMatching",
+   "_IOServiceGetMatchingService",
+   "_IOServiceGetMatchingServices",
+   "_IOServiceMatching"
+  ]
+ },
+ "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL": {
+  "versions": [
+   "1.0.0",
+   "1.0.0"
+  ],
+  "symbols": [
+   "_CGLErrorString",
+   "_CGLSetParameter"
+  ]
+ },
+ "/usr/lib/libiconv.2.dylib": {
+  "versions": [
+   "7.0.0",
+   "7.0.0"
+  ],
+  "symbols": []
+ },
+ "/usr/lib/libobjc.A.dylib": {
+  "versions": [
+   "1.0.0",
+   "228.0.0"
+  ],
+  "symbols": [
+   "_class_addIvar",
+   "_class_addMethod",
+   "_class_addProtocol",
+   "_class_getInstanceMethod",
+   "_class_getInstanceVariable",
+   "_class_getName",
+   "_class_isMetaClass",
+   "_ivar_getOffset",
+   "_method_getImplementation",
+   "_method_setImplementation",
+   "_objc_alloc",
+   "_objc_allocateClassPair",
+   "_objc_autoreleasePoolPop",
+   "_objc_autoreleasePoolPush",
+   "_objc_autoreleaseReturnValue",
+   "_objc_destroyWeak",
+   "_objc_disposeClassPair",
+   "_objc_getClass",
+   "_objc_getProtocol",
+   "_objc_initWeak",
+   "_objc_loadWeakRetained",
+   "_objc_msgSend",
+   "_objc_msgSendSuper",
+   "_objc_msgSend_stret",
+   "_objc_registerClassPair",
+   "_objc_release",
+   "_objc_retain",
+   "_objc_retainAutoreleasedReturnValue",
+   "_object_getClass",
+   "_protocol_getName",
+   "_sel_getName",
+   "_sel_registerName"
+  ]
+ }
+}

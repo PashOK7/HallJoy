@@ -34,6 +34,14 @@ pub fn find(protocol: &str, product: &str) -> Option<&'static str> {
     if (protocol, product) == ("aula-w669", crate::w669::dharma::PRODUCT) {
         return Some(crate::w669::dharma::PRESET);
     }
+    if protocol == "logitech-rapid" {
+        use crate::vendor_hid::logitech_rapid::g512x;
+        match product {
+            "G512X75-046D-C35F-ANSI" => return Some(g512x::ANSI),
+            "G512X75-046D-C35F-ISO" => return Some(g512x::ISO),
+            _ => {}
+        }
+    }
     let index = ENTRIES.binary_search_by(|entry| entry.0.cmp(&(protocol, product))).ok()?;
     Some(ENTRIES[index].1)
 }
@@ -42,6 +50,7 @@ pub fn presets() -> impl Iterator<Item = &'static str> {
     ENTRIES.iter().map(|entry| entry.1).chain([
         crate::nuphy::bloody::PRESET, crate::rongyuan::MX82_ANSI, crate::rongyuan::MX82_ISO,
         crate::rongyuan::TAC75_RY_PRESET, crate::vendor_hid::RS8_ANSI, crate::rongyuan::AKKO_TMR_PRESET, crate::w669::dharma::PRESET, crate::w669::fizz::ISO, crate::w669::fizz::ABNT2,
+        crate::vendor_hid::logitech_rapid::g512x::ANSI, crate::vendor_hid::logitech_rapid::g512x::ISO,
     ])
 }
 

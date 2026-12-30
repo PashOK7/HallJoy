@@ -85,6 +85,81 @@ pub unsafe extern "C" fn halljoy_logitech_frame(
     if report[4] != 0 { 0 } else { 1 }
 }
 
+/// Live travel from feature version 1, in the unit of the event.
+///
+/// The keyboard sends one report per change. Up to five keys fit in a report.
+/// With more, the parts take turns: a change sends the first five keys, the
+/// next change sends the rest. The second part can be more than a second late,
+/// so every listed depth counts at once. Only a finished list can show that a
+/// key was released, because released keys are left out without a zero.
+pub(crate) struct Live {
+    pub depth: [u16; 256],
+    listed: [bool; 256],
+    /// The key was in the second part when it was last listed.
+    behind: [bool; 256],
+    missed: [bool; 256],
+    length: usize,
+    open: bool,
+}
+
+impl Live {
+    pub fn new() -> Self {
+        Self {
+            depth: [0; 256], listed: [false; 256], behind: [false; 256], missed: [false; 256],
+            length: 0, open: false,
+        }
+    }
+
+    /// Returns whether a depth changed, or None for a report outside the layout.
+    pub fn feed(&mut self, report: &[u8; 20], travel: u16) -> Option<bool> {
+        let keys = || report[5..].chunks_exact(3).filter(|slot| slot[0] != 0xff)
+            .map(|slot| (usize::from(slot[0]), u16::from_be_bytes([slot[1], slot[2]])));
+        if report[4] > 1 || keys().any(|(_, depth)| u32::from(depth) * 10 > u32::from(travel) * 11) {
+            self.open = false;
+            return None;
+        }
+        let more = report[4] == 1;
+        // A first part instead of the awaited second one. Start a new list.
+        if more && keys().any(|(id, _)| self.listed[id]) { self.open = false; }
+        let second = self.open;
+        if !second {
+            self.listed = [false; 256];
+            self.length = 0;
+        }
+        self.open = more;
+        let mut changed = false;
+        for (id, depth) in keys() {
+            changed |= self.depth[id] != depth;
+            self.depth[id] = depth;
+            self.length += usize::from(depth != 0 && !self.listed[id]);
+            self.listed[id] = true;
+            self.behind[id] = second;
+            self.missed[id] = false;
+        }
+        if more { return Some(changed); }
+        // The parts describe two different moments. If a key of the first part
+        // is released in between, the keys behind it move up, and one of them
+        // is in neither part although it is still down.
+        for id in 0..256 {
+            if self.depth[id] == 0 || self.listed[id] { continue; }
+            if second && self.behind[id] && !self.missed[id] {
+                self.missed[id] = true;
+            } else {
+                self.depth[id] = 0;
+                changed = true;
+            }
+        }
+        // The length of the list still shows that a key is gone. It is the one
+        // closest to rest, since every key passes through the shallow end.
+        while second && self.depth.iter().filter(|&&depth| depth != 0).count() > self.length {
+            let id = (0..256).filter(|&id| self.depth[id] != 0).min_by_key(|&id| self.depth[id])?;
+            self.depth[id] = 0;
+            changed = true;
+        }
+        Some(changed)
+    }
+}
+
 /// A pending key-down is scoped to the same physical keyboard and session.
 /// The client never needs to publish the digital event as analog travel.
 #[repr(C)]
@@ -158,6 +233,85 @@ pub extern "C" fn halljoy_logitech_resolve_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Reports of a G512 X 75 with firmware 81.05.B0020, slots and depths only.
+    // D, A, the arrows and W are held. The left arrow moves.
+    fn list(more: u8, keys: &[(u8, u16)]) -> [u8; 20] {
+        let mut report = [0; 20];
+        report[..5].copy_from_slice(&[0x11, 0xff, 12, 0, more]);
+        for (i, slot) in report[5..].chunks_exact_mut(3).enumerate() {
+            let (id, depth) = keys.get(i).copied().unwrap_or((0xff, 0));
+            slot[0] = id;
+            slot[1..].copy_from_slice(&depth.to_be_bytes());
+        }
+        report
+    }
+    fn six(left: u16) -> [u8; 20] {
+        list(1, &[(0x1b, 40), (0x19, 40), (0x3f, 40), (0x3c, 40), (0x3d, left)])
+    }
+
+    #[test]
+    fn split_list_reports_travel_before_its_second_part() {
+        let mut live = Live::new();
+        let w = list(0, &[(0x10, 40)]);
+        assert_eq!(live.feed(&six(34), 40), Some(true));
+        assert_eq!(live.feed(&w, 40), Some(true));
+        assert_eq!(live.feed(&six(40), 40), Some(true));
+        assert_eq!((live.depth[0x3d], live.depth[0x10]), (40, 40));
+        assert_eq!(live.feed(&w, 40), Some(false));
+    }
+
+    #[test]
+    fn split_list_keeps_a_key_that_moved_between_the_parts() {
+        let mut live = Live::new();
+        for report in [six(5), list(0, &[(0x10, 40)]), six(3)] { live.feed(&report, 40).unwrap(); }
+        assert_eq!(live.feed(&list(0, &[]), 40), Some(true));
+        assert_eq!((live.depth[0x3d], live.depth[0x10]), (0, 40));
+        // The same empty part, but now W itself is what left the list.
+        for report in [six(40), list(0, &[(0x10, 2)]), six(40)] { live.feed(&report, 40).unwrap(); }
+        assert_eq!(live.feed(&list(0, &[]), 40), Some(true));
+        assert_eq!((live.depth[0x3d], live.depth[0x10]), (40, 0));
+    }
+
+    #[test]
+    fn a_short_list_is_complete_and_releases_at_once() {
+        let mut live = Live::new();
+        for report in [six(40), list(0, &[(0x10, 40)])] { live.feed(&report, 40).unwrap(); }
+        assert_eq!(live.feed(&list(0, &[(0x1b, 20), (0x10, 39)]), 40), Some(true));
+        assert_eq!(live.depth.iter().filter(|&&depth| depth != 0).count(), 2);
+        assert_eq!(live.feed(&list(0, &[]), 40), Some(true));
+        assert_eq!(live.depth, [0; 256]);
+        assert_eq!(live.feed(&list(0, &[]), 40), Some(false));
+    }
+
+    #[test]
+    fn a_released_first_key_beats_a_resting_finger() {
+        let mut live = Live::new();
+        let seven = |a| list(1, &[(1, 2), (2, a), (3, 40), (4, 40), (5, 40)]);
+        for report in [seven(40), list(0, &[(6, 40), (7, 40)])] { live.feed(&report, 40).unwrap(); }
+        // Key 2 is gone, key 1 only rests. The next complete list settles it.
+        live.feed(&list(1, &[(1, 2), (3, 40), (4, 40), (5, 40), (6, 40)]), 40).unwrap();
+        assert_eq!(live.depth[2], 40);
+        assert_eq!(live.feed(&list(0, &[(7, 40)]), 40), Some(true));
+        assert_eq!([1, 2, 3, 4, 5, 6, 7].map(|id: usize| live.depth[id]), [2, 0, 40, 40, 40, 40, 40]);
+    }
+
+    #[test]
+    fn list_restarts_after_a_lost_part_and_refuses_impossible_travel() {
+        let mut live = Live::new();
+        for report in [six(10), six(20)] { live.feed(&report, 40).unwrap(); }
+        assert_eq!(live.feed(&list(0, &[(0x10, 7)]), 40), Some(true));
+        assert_eq!((live.depth[0x3d], live.depth[0x10], live.depth[0x1b]), (20, 7, 40));
+        // The part after this one is lost, and D is released meanwhile.
+        live.feed(&six(20), 40).unwrap();
+        live.feed(&list(1, &[(0x19, 40), (0x3f, 40), (0x3c, 40), (0x3d, 20), (0x10, 7)]), 40).unwrap();
+        assert_eq!(live.feed(&list(0, &[(0x3e, 9)]), 40), Some(true));
+        assert_eq!((live.depth[0x1b], live.depth[0x10], live.depth[0x3e]), (0, 7, 9));
+        let before = live.depth;
+        assert_eq!(live.feed(&list(0, &[(0x10, 45)]), 40), None);
+        assert_eq!(live.feed(&list(2, &[(0x10, 5)]), 40), None);
+        assert_eq!(live.depth, before);
+    }
 
     #[test]
     fn key_learning_rejects_ambiguous_pairs_in_either_direction_and_expired_events() {

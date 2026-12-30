@@ -6,6 +6,7 @@ mod ak980;
 mod apex;
 mod cloud98;
 mod frames;
+mod g512x;
 mod hid;
 pub(crate) mod matrix;
 mod usb;
@@ -155,6 +156,7 @@ pub fn run(flag: &str) -> Option<io::Result<String>> {
             ("DARK_PROJECT_GAMMA_SELF_TEST", matrix::gamma())
         }
         "--halljoy-atk-rs8-air-self-test" => ("ATK_RS8_AIR_SELF_TEST", matrix::rs8()),
+        "--halljoy-logitech-g512x75-self-test" => ("G512X75_SELF_TEST", g512x::qualify()),
         "--halljoy-atk-rs6-v2-self-test" => ("ATK_RS6_V2_SELF_TEST", matrix::rs6()),
         "--halljoy-fizz-self-test" => (
             "FIZZ_SELF_TEST", crate::w669::fixture::qualify_fizz(),

@@ -357,7 +357,7 @@ impl Protocol {
             Protocol::JingTai(p) if p.name == halljoy_mapping::cloud98::NAME => Some("IPI Cloud98 ANSI"),
             Protocol::OpenAir75 => Some(vendor_hid::exact::AIR75.layout),
             Protocol::MelGeek => Some("MelGeek MADE68 Air ANSI"),
-            Protocol::LogitechRapid(0xc364) => Some("Logitech G PRO X2 RAPID ANSI"),
+            Protocol::LogitechRapid(product) => vendor_hid::logitech_rapid::layout(product),
             Protocol::Mini60(pid) => vendor_hid::mini60::name(pid),
             Protocol::Mad68ProR => Some("MADLIONS MAD 68 Pro R ANSI"),
             // O3C identity may be contradicted by configuration. Stage only with valid travel.
@@ -533,7 +533,7 @@ impl VendorDevice {
 
     pub(super) fn optional_logitech(&self) -> bool {
         matches!(self.protocol, Protocol::LogitechRapid(pid)
-            if pid != vendor_hid::logitech_rapid::PRO_X2)
+            if !vendor_hid::logitech_rapid::exact(pid))
     }
 
     pub fn discover(inventory: &[UsbInterface]) -> Vec<Self> {

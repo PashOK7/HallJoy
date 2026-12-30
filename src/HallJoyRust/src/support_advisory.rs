@@ -76,6 +76,8 @@ pub fn token(preset: &str) -> u64 {
         crate::vendor_hid::RS8_ANSI => 0x373b12a000000001,
         // Original IDs from attackshark_pro_layout_identity.h, aula_rm_family.h
         // and the regional K617 overrides in the Windows W669 backend.
+        crate::vendor_hid::logitech_rapid::g512x::ANSI => 0x046dc35f00000001,
+        crate::vendor_hid::logitech_rapid::g512x::ISO => 0x046dc35f00000002,
         "ATTACK SHARK X65 Pro HE ANSI" => 0x5348583635414e53,
         "ATTACK SHARK X68 Pro HE ANSI" => 0x5348583638414e53,
         "ATTACK SHARK X82 Pro HE ANSI" => 0x5348583832414e53,

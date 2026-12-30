@@ -50,6 +50,15 @@ else:print(json.dumps({'flags':cpu.flags,'rate':cpu.rate,'priority':0x4000,'argu
 
 
 class BuildCpuBudgetTests(unittest.TestCase):
+    def test_the_incremental_cache_is_off_only_without_hard_links(self):
+        show=[sys.executable,'-c',"import os;raise SystemExit(7 if os.environ.get('CARGO_INCREMENTAL')=='0' else 0)"]
+        clean={name:value for name,value in os.environ.items() if name!='CARGO_INCREMENTAL'}
+        for link,chosen,code in ((OSError,None,7),(None,None,0),(OSError,'1',0)):
+            env=clean if chosen is None else dict(clean,CARGO_INCREMENTAL=chosen)
+            with patch.dict(os.environ,env,clear=True),patch.object(budget,'apply_current'), \
+                 patch.object(budget.os,'link',side_effect=link),patch.object(sys,'argv',['budget','--run',*show]):
+                self.assertEqual(budget.main(),code)
+
     @unittest.skipUnless(os.name=='nt','Windows kernel job test')
     def test_real_budget_descendants_arguments_and_exit_code(self):
         k=ctypes.WinDLL('kernel32',use_last_error=True)

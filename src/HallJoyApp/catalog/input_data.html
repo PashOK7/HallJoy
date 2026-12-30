@@ -108,6 +108,72 @@
       background: #33383f;
     }
 
+    #view {
+      display: flex;
+      gap: 4px;
+    }
+
+    #view button {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      padding: 0;
+    }
+
+    #view button:hover {
+      background: #282c32;
+    }
+
+    #view button:is([aria-pressed='true'], [aria-expanded='true']) {
+      color: var(--accent);
+      background: #282c32;
+    }
+
+    svg {
+      width: 21px;
+      height: 21px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+
+    #help {
+      position: absolute;
+      z-index: 2;
+      top: 10px;
+      right: 28px;
+      width: min(400px, calc(100% - 32px));
+      box-sizing: border-box;
+      max-height: calc(100% - 20px);
+      overflow: auto;
+      padding: 16px 20px;
+      border-radius: 12px;
+      background: #111316f2;
+      cursor: auto;
+      user-select: text;
+      touch-action: auto;
+    }
+
+    #help[hidden] {
+      display: none;
+    }
+
+    #help p {
+      margin: 0;
+      text-wrap: pretty;
+    }
+
+    #help p + p {
+      margin-top: 10px;
+    }
+
+    #help .bad {
+      color: var(--warn);
+    }
+
     #clear {
       background: #282c32;
     }
@@ -121,6 +187,10 @@
       min-height: 0;
       touch-action: none;
       cursor: grab;
+    }
+
+    #stage.press {
+      cursor: pointer;
     }
 
     #stage.turn {
@@ -225,6 +295,10 @@
       footer {
         padding: 0 16px 12px;
       }
+
+      #help {
+        right: 16px;
+      }
     }
 
     @media (max-height: 460px) {
@@ -254,13 +328,24 @@
       <p id="note"></p>
     </div>
     <div id="tools" hidden>
+      <div id="view" role="group">
+        <button id="reset">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v5h5" /><path d="M4.6 9a8 8 0 1 1-.5 4.6" /></svg>
+        </button>
+        <button id="turn" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="9.5" ry="4" /><path d="M9 21.2c-1.8-1.4-3-5-3-9.2s1.2-7.8 3-9.2" /><path d="m13.6 13.4-2.6 2.5 2.6 2.4M6.6 5.2 9.2 2.6 11.4 5.4" /></svg>
+        </button>
+        <button id="how" aria-expanded="false" aria-controls="help">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.6v.1" /></svg>
+        </button>
+      </div>
       <div id="depth" role="group">
         <button data-depth="raw"></button><button data-depth="out"></button>
       </div>
       <button id="clear"></button>
     </div>
   </header>
-  <main id="stage"><canvas id="c"></canvas></main>
+  <main id="stage"><canvas id="c"></canvas><section id="help" hidden></section></main>
   <footer>
     <div id="now"></div>
     <div id="log"></div>
@@ -587,6 +672,7 @@ void main(){
     }
 
     // ---- Camera: drag to turn, wheel to come closer, double click to go back.
+    // With the turn button or the right mouse button a drag never presses a key.
     const HOME = { yaw: -0.16, pitch: 0.8, zoom: 1 };
     let view = { ...HOME },
       goal = { ...HOME },
@@ -930,6 +1016,22 @@ void main(){
       raw.textContent = scene.depths[0];
       out.textContent = scene.depths[1];
       $('clear').textContent = scene.clear;
+      for (const [id, text] of [
+        ['reset', scene.reset],
+        ['turn', scene.turn],
+        ['how', scene.how],
+      ]) {
+        $(id).title = text;
+        $(id).setAttribute('aria-label', text);
+      }
+      $('help').replaceChildren(
+        ...[...scene.help, scene.chatter].map((text, i, all) => {
+          const line = document.createElement('p');
+          line.textContent = text;
+          line.classList.toggle('bad', i === all.length - 1);
+          return line;
+        })
+      );
       $('tools').hidden = false;
       if (first) choose(scene.depth);
       document.documentElement.style.setProperty('--accent', `rgb(${scene.accent})`);
@@ -1005,10 +1107,19 @@ void main(){
       }
       return best;
     }
+    const turning = () => $('turn').getAttribute('aria-pressed') === 'true';
+    function help(open) {
+      $('help').hidden = !open;
+      $('how').setAttribute('aria-expanded', open);
+    }
+    function home() {
+      goal = { ...HOME };
+      wake();
+    }
     stage.addEventListener('pointerdown', (e) => {
-      if (!cam || e.button) return;
+      if (!cam || drag || $('help').contains(e.target) || (e.button !== 0 && e.button !== 2)) return;
       stage.setPointerCapture(e.pointerId);
-      const key = pick(e);
+      const key = e.button === 2 || turning() ? null : pick(e);
       drag = { key, x: e.clientX, y: e.clientY };
       if (key) {
         key.hand = 1;
@@ -1016,6 +1127,7 @@ void main(){
       } else stage.classList.add('turn');
     });
     stage.addEventListener('pointermove', (e) => {
+      if (!drag) stage.classList.toggle('press', !!cam && !turning() && !!pick(e));
       if (!drag || drag.key) return;
       goal.yaw = Math.max(-0.95, Math.min(0.95, goal.yaw + (e.clientX - drag.x) * 0.006));
       goal.pitch = Math.max(0.05, Math.min(1.25, goal.pitch - (e.clientY - drag.y) * 0.005));
@@ -1031,9 +1143,13 @@ void main(){
     };
     stage.addEventListener('pointerup', drop);
     stage.addEventListener('pointercancel', drop);
+    stage.addEventListener('contextmenu', (e) => {
+      if (!$('help').contains(e.target)) e.preventDefault();
+    });
     stage.addEventListener(
       'wheel',
       (e) => {
+        if ($('help').contains(e.target)) return;
         e.preventDefault();
         goal.zoom = Math.max(0.7, Math.min(2.4, goal.zoom * Math.exp(-e.deltaY * 0.0012)));
         wake();
@@ -1041,10 +1157,18 @@ void main(){
       { passive: false }
     );
     stage.addEventListener('dblclick', (e) => {
-      if (cam && !pick(e)) {
-        goal = { ...HOME };
-        wake();
-      }
+      if (cam && !$('help').contains(e.target) && !turning() && !pick(e)) home();
+    });
+    $('reset').addEventListener('click', home);
+    $('turn').addEventListener('click', () => $('turn').setAttribute('aria-pressed', !turning()));
+    $('how').addEventListener('click', () => help($('help').hidden));
+    // The keyboard under test must not press these buttons again.
+    $('tools').addEventListener('click', (e) => e.detail && document.activeElement.blur());
+    document.addEventListener('pointerdown', (e) => {
+      if (!$('help').contains(e.target) && !$('how').contains(e.target)) help(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') help(false);
     });
     $('depth').addEventListener('click', (e) => {
       if (e.target.dataset.depth) {
@@ -1060,7 +1184,6 @@ void main(){
         k.chatter = 0;
         k.warn = 0;
       }
-      goal = { ...HOME };
       wake();
     });
     new ResizeObserver(wake).observe(stage);

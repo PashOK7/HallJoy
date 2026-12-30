@@ -91,6 +91,14 @@ impl App {
                 depths: [text("Raw press depth"), text("After curves")],
                 clear: text("Clear"),
                 chatter: text("Key chatter: the key was pressed again right after its release."),
+                reset: text("Default view"),
+                turn: text("Turn the keyboard"),
+                how: text("How to use"),
+                help: [
+                    text("Drag the background to turn the keyboard. The right mouse button turns it from any place."),
+                    text("The wheel moves the view closer or further away."),
+                    text("A key that moves without a touch shows its travel here. Calibrate the keyboard or set a deeper actuation point in its own software."),
+                ],
             }
         });
         Ok(Scene::new(config.visual, &config.visible(layout), &self.document)?.with_data_page(page))

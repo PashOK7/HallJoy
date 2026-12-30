@@ -5,8 +5,10 @@ macOS, but only Windows can build Windows ARM64. It needs the internet the first
 to download the Rust targets and the tools listed in build_packages.txt.
 """
 import argparse
+from collections import deque
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +24,8 @@ OBJECTS = ROOT / "build/obj"
 TOOLS = OBJECTS / "package-tools"
 REQUIREMENTS = ROOT / "tools/build_packages.txt"
 LOG = ROOT / "build/test-logs/build-packages.log"
+# Why files were not updated. BUILD.cmd shows it below its table.
+PROBLEMS = LOG.with_name("build-packages-problems.txt")
 MAC_CPUS = {"aarch64-apple-darwin": "--arm64", "x86_64-apple-darwin": "--intel"}
 # Target and its Debian name.
 LINUX = {"x86_64-unknown-linux-gnu": "amd64", "aarch64-unknown-linux-gnu": "arm64"}
@@ -37,16 +41,34 @@ def run(*command, env=None, budget=False):
     if budget and WINDOWS and not os.environ.get("HALLJOY_BUILD_CPU_JOB"):
         command = [sys.executable, "-B", str(ROOT / "tools/build_cpu_budget.py"), "--run", *command]
     # Show the output and keep it, so that a failure can be read later.
+    tail = deque(maxlen=400)
     with LOG.open("ab") as log:
         log.write(("\n> " + " ".join(command) + "\n").encode())
         process = subprocess.Popen(command, cwd=ROOT, env={**os.environ, **(env or {})},
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for line in process.stdout:
             log.write(line)
+            tail.append(line.decode("utf-8", "replace").rstrip())
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
         if process.wait():
-            raise subprocess.CalledProcessError(process.returncode, command)
+            raise Failed(reason(tail) or f"{command[0]} ended with code {process.returncode}")
+
+
+class Failed(Exception):
+    """A program of the build ended with an error."""
+
+
+def reason(lines):
+    """The lines that say what went wrong, without the long command of a linker."""
+    found = [line.strip() for line in lines if re.match(r"\s*(\S+: )?(fatal )?error(\[\w+\])?:|\w*(Error|Exception):", line)]
+    return "\n".join(line[:300] for line in found[:3])
+
+
+def problem(text):
+    print(text, flush=True)
+    with PROBLEMS.open("a", encoding="utf-8") as file:
+        file.write(text + "\n")
 
 
 def tools_python():
@@ -109,8 +131,8 @@ def more_linux_formats(objects, notices):
         ready = False
     if not ready:
         how = f"wsl -u root {INSTALL}" if WINDOWS else f"sudo {INSTALL}"
-        print("AppImage, RPM and Arch packages were not updated. They need a Linux system with some tools.\n"
-              + ("If WSL is missing, run once: wsl --install\n" if WINDOWS else "") + f"Then run once: {how}", flush=True)
+        problem("AppImage, RPM and Arch packages were not updated. They need a Linux system with some tools.\n"
+              + ("If WSL is missing, run once: wsl --install\n" if WINDOWS else "") + f"Then run once: {how}")
         return
     name = lambda path: path.relative_to(ROOT).as_posix()
     for target in LINUX:
@@ -195,13 +217,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("systems", nargs="*", choices=["windows", "linux", "macos", []], help="default: all")
     systems = parser.parse_args().systems or [*(["windows"] if WINDOWS else []), "linux", "macos"]
+    for path in (LOG, PROBLEMS):
+        path.unlink(missing_ok=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
     python = tools_python()
     if Path(sys.prefix).resolve() != TOOLS.resolve():
         # Continue inside the environment that has the tools.
         return subprocess.run([str(python), "-B", str(Path(__file__).resolve()), *systems], cwd=ROOT).returncode
     import ziglang
 
-    LOG.unlink(missing_ok=True)
     zig = Path(ziglang.__file__).parent
     targets = {"windows": [WINDOWS_ARM], "linux": list(LINUX), "macos": list(MAC_CPUS)}
     run("rustup", "target", "add", *(target for system in systems for target in targets[system]))
@@ -210,12 +234,12 @@ def main():
         print(f"\nBuilding for {system}...", flush=True)
         try:
             {"windows": windows, "linux": linux, "macos": macos}[system](zig)
-        except (OSError, subprocess.CalledProcessError) as error:
+        except (OSError, StopIteration, Failed, subprocess.CalledProcessError) as error:
             # One system must not keep the other one from being built.
-            print(f"The {system} build failed: {error}", file=sys.stderr, flush=True)
+            problem(f"The {system} build failed: {error}")
             failed.append(system)
     if failed:
-        print(f"Full output: {LOG}")
+        problem(f"Full output: {LOG}")
     print("OTHER_SYSTEMS=" + ("FAIL " + " ".join(failed) if failed else "PASS"))
     return 1 if failed else 0
 

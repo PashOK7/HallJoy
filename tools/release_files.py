@@ -144,7 +144,7 @@ def main():
     publish(BUILD / "SHA256SUMS.txt", sums.encode())
     publish(BUILD / "DOWNLOADS.md", page(BUILD, hashes, origin(), args.tag).encode())
     print(f"RELEASE_FILES={'PASS' if not stale else 'INCOMPLETE'} ready={len(hashes)} missing_or_old={stale}")
-    return 0
+    return 1 if stale and args.since else 0
 
 
 if __name__ == "__main__":

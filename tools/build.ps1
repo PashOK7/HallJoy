@@ -540,6 +540,14 @@ Write-Host ''
 Write-Host 'Build completed:' -ForegroundColor Green
 $buildEpoch = [DateTimeOffset]::new($buildStarted).ToUnixTimeSeconds()
 & $buildEnvironment.PythonPath -B (Join-Path $PSScriptRoot 'release_files.py') --since $buildEpoch
+$incomplete = $LASTEXITCODE -ne 0
+$problems = Join-Path $root 'build\test-logs\build-packages-problems.txt'
+if ($incomplete -and -not $NoPackages) {
+    Write-Host ''
+    Write-Host 'Some files above are old. The reason:' -ForegroundColor Yellow
+    if (Test-Path -LiteralPath $problems) { Get-Content -LiteralPath $problems -Encoding UTF8 | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow } }
+    else { Write-Host '  See the messages before this table.' -ForegroundColor Yellow }
+}
 Write-Host "  SHA256 $($releaseHash.Hash)" -ForegroundColor Green
 Write-Host 'Final production profile: continuous telemetry is disabled; crash-only reporting is retained.' -ForegroundColor Green
 exit 0

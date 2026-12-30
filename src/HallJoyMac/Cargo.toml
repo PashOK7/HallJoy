@@ -14,6 +14,11 @@ path = "../HallJoyApp/src/main.rs"
 default = ["desktop"]
 desktop = ["dep:eframe", "dep:ab_glyph", "dep:ttf-parser", "dep:core-graphics", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:raw-window-handle"]
 
+[lints.rust]
+# Digital key feedback and digital MIDI controls are shared code that macOS does not use yet.
+# The Windows and Linux builds still report code that nothing uses.
+dead_code = "allow"
+
 [dependencies]
 halljoy-mapping = { path = "../HallJoyRust", features = ["portable-hid-catalog"] }
 

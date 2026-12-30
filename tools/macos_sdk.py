@@ -49,7 +49,8 @@ def write(folder, zig):
             path.write_text(text, encoding="utf-8", newline="\n")
     system = (zig / "lib/libc/darwin/libSystem.tbd").read_text(encoding="utf-8")
     # Zig lists arm64e, which has the same functions as the arm64 that Rust builds.
-    system = re.sub(r"\barm64e(?:\.x1)?-macos\b", "arm64-macos", system)
+    # A linker rejects the whole file if one name, such as arm64e.x1, is new to it.
+    system = re.sub(r"\barm64e(?:\.\w+)?-", "arm64-", system)
     for name in ("libSystem", "libSystem.B", "libc", "libm"):
         (folder / f"usr/lib/{name}.tbd").write_text(system, encoding="utf-8", newline="\n")
     return folder

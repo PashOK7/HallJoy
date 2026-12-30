@@ -6,6 +6,7 @@ import ctypes
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import uuid
 
 
@@ -96,6 +97,18 @@ def apply_current() -> None:
     print(result.stdout.strip().split(" handle=")[0], flush=True)
 
 
+def hard_links(folder: Path) -> bool:
+    """Whether the drive supports hard links. exFAT, common on external drives, does not."""
+    try:
+        with tempfile.TemporaryDirectory(dir=folder) as name:
+            source = Path(name) / "source"
+            source.touch()
+            os.link(source, source.with_name("link"))
+        return True
+    except OSError:
+        return False
+
+
 def main() -> int:
     command = sys.argv[1:]
     if not command or command.pop(0) != "--run" or not command:
@@ -104,6 +117,11 @@ def main() -> int:
     # Failure is explicit; never silently launch an uncapped compiler.
     apply_current()
     env = dict(os.environ, MSBUILDDISABLENODEREUSE="1")
+    build = Path(__file__).resolve().parents[1] / "build"
+    build.mkdir(exist_ok=True)
+    if "CARGO_INCREMENTAL" not in env and not hard_links(build):
+        # Without hard links Rust copies its incremental cache on every build and warns each time.
+        env["CARGO_INCREMENTAL"] = "0"
     return subprocess.run(command, env=env).returncode
 
 

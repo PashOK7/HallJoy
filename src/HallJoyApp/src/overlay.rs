@@ -175,6 +175,10 @@ pub(crate) struct DataPage {
     pub depths: [String; 2],
     pub clear: String,
     pub chatter: String,
+    pub reset: String,
+    pub turn: String,
+    pub how: String,
+    pub help: [String; 3],
 }
 
 pub(crate) struct Scene {
@@ -215,10 +219,17 @@ impl Scene {
             out.write_all(b"\",")
         };
         out.push(b'{');
-        for (name, value) in [("title", &page.title), ("note", &page.note), ("clear", &page.clear), ("chatter", &page.chatter)] {
+        for (name, value) in [("title", &page.title), ("note", &page.note), ("clear", &page.clear), ("chatter", &page.chatter),
+            ("reset", &page.reset), ("turn", &page.turn), ("how", &page.how)] {
             text(out, name, value)?;
         }
-        out.extend_from_slice(br#""depths":[""#);
+        out.extend_from_slice(br#""help":["#);
+        for (index, line) in page.help.iter().enumerate() {
+            out.extend_from_slice(if index == 0 { b"\"" } else { b",\"" });
+            write_label(out, line)?;
+            out.push(b'"');
+        }
+        out.extend_from_slice(br#"],"depths":[""#);
         write_label(out, &page.depths[0])?;
         out.extend_from_slice(br#"",""#);
         write_label(out, &page.depths[1])?;

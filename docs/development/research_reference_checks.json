@@ -169,7 +169,7 @@
       },
       {
         "path": "docs/development/keyboard_support_notices.json",
-        "sha256": "9b98103dda50c0a2d37638659058cc6581bcf56ca14899581408908dc7ed18aa",
+        "sha256": "599f3ec5c4a3a4ce85cff5646adb428079a18adb5488eae366562a6f4f195369",
         "private": false
       },
       {
@@ -1549,7 +1549,7 @@
       },
       {
         "path": "src/HallJoyRust/src/support_advisory.rs",
-        "sha256": "4dc910889aa082a099df3f81e582bce978c0ef22e73be50df7423bef976b31f7",
+        "sha256": "9f317243233a4c645f78cd8913aa91365af04139ea31b8b12d5cb2b21e6f156c",
         "private": false
       },
       {

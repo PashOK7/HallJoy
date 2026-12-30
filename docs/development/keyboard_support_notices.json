@@ -2081,6 +2081,11 @@
       "models": [
         {
           "brand": "Logitech G",
+          "model": "G512 X 75",
+          "status": "Implemented; awaiting hardware testing"
+        },
+        {
+          "brand": "Logitech G",
           "model": "PRO X2 RAPID",
           "status": "Implemented; awaiting hardware testing"
         }

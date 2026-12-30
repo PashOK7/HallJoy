@@ -157,7 +157,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **Koda:** A68  
 **KYSONA:** KM82 HE  
 **LinkerFoo:** LF67R1  
-**Logitech G:** PRO X2 RAPID  
+**Logitech G:** G512 X 75, PRO X2 RAPID  
 **LOMZ:** 75S  
 **M4G:** MAG 68 HE  
 **MageGee:** AIR68, Captain87 JIS, MK-BOX  

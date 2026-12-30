@@ -28,6 +28,8 @@ SEAL = "_CodeSignature/CodeResources"
 # One file for every Mac, and a smaller one for each processor.
 VARIANTS = {"": None, "-arm64": mac.ARM64, "-x64": mac.X86_64}
 WINDOW = ROOT / "src/HallJoyMac/resources/dmg-window.tiff"
+# macOS blocks the first start of a program without an Apple signature.
+GUIDE = ROOT / "src/HallJoyMac/resources/How to open.txt"
 # A fixed time keeps two builds of the same program identical.
 TIME = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -172,7 +174,7 @@ def finder_layout(folder):
         store["."]["bwsp"] = {
             "ShowStatusBar": False, "ShowSidebar": False, "ShowToolbar": False, "ShowTabView": False,
             "ContainerShowSidebar": False, "PreviewPaneVisibility": False, "SidebarWidth": 180,
-            "WindowBounds": "{{200, 200}, {660, 428}}",
+            "WindowBounds": "{{200, 160}, {660, 468}}",
         }
         store["."]["icvp"] = {
             "viewOptionsVersion": 1, "backgroundType": 2,
@@ -180,10 +182,11 @@ def finder_layout(folder):
             "backgroundColorRed": 1.0, "backgroundColorGreen": 1.0, "backgroundColorBlue": 1.0,
             "gridOffsetX": 0.0, "gridOffsetY": 0.0, "gridSpacing": 100.0, "arrangeBy": "none",
             "showIconPreview": False, "showItemInfo": False, "labelOnBottom": True,
-            "textSize": 13.0, "iconSize": 128.0, "scrollPositionX": 0.0, "scrollPositionY": 0.0,
+            "textSize": 13.0, "iconSize": 104.0, "scrollPositionX": 0.0, "scrollPositionY": 0.0,
         }
         store["HallJoy.app"]["Iloc"] = (170, 190)
         store["Applications"]["Iloc"] = (490, 190)
+        store[GUIDE.name]["Iloc"] = (330, 330)
     return path.read_bytes()
 
 
@@ -248,6 +251,8 @@ def compress(raw):
 def image(files, folder):
     content = {"HallJoy.app/Contents/" + name: data for name, data in files.items()}
     content[".background/window.tiff"] = WINDOW.read_bytes()
+    # With this mark TextEdit does not have to guess the encoding.
+    content[GUIDE.name] = b"\xef\xbb\xbf" + GUIDE.read_bytes()
     content[".DS_Store"] = finder_layout(folder)
     return compress(volume(content))
 

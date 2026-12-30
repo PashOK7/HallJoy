@@ -14,6 +14,9 @@
 - Arabic, Urdu and Persian read from right to left. Until the text is ready, or if
   Windows has no font for the language, the window stays in English.
 - 26 colour themes. Hover over one to try it, click to keep it.
+- **Processor threads** in Global settings can keep HallJoy on the last 2, 4 or 8 threads,
+  away from the ones that games use most. Windows and Linux only. The system decides
+  until you choose.
 - Optional window shortcuts: hold F8 for Gamepad Tester, press Ctrl+K and then
   Ctrl+T for the next theme. They are off by default.
 - The support banner can be closed after one minute.

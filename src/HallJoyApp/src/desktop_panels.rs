@@ -1457,6 +1457,8 @@ impl App {
         self.reset_button(ui, button);
         ui.add_space(plan.height as f32 / page.pixels);
         #[cfg(not(target_os = "android"))]
+        self.processors_control(ui);
+        #[cfg(not(target_os = "android"))]
         self.updates_control(ui);
         self.window_actions_control(ui);
         self.support_summary(ui);

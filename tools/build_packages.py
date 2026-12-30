@@ -21,6 +21,7 @@ else:
 OBJECTS = ROOT / "build/obj"
 TOOLS = OBJECTS / "package-tools"
 REQUIREMENTS = ROOT / "tools/build_packages.txt"
+LOG = ROOT / "build/test-logs/build-packages.log"
 MAC_CPUS = {"aarch64-apple-darwin": "--arm64", "x86_64-apple-darwin": "--intel"}
 # Target and its Debian name.
 LINUX = {"x86_64-unknown-linux-gnu": "amd64", "aarch64-unknown-linux-gnu": "arm64"}
@@ -32,9 +33,20 @@ WINDOWS = os.name == "nt"
 
 def run(*command, env=None, budget=False):
     command = [str(part) for part in command]
+    LOG.parent.mkdir(parents=True, exist_ok=True)
     if budget and WINDOWS and not os.environ.get("HALLJOY_BUILD_CPU_JOB"):
         command = [sys.executable, "-B", str(ROOT / "tools/build_cpu_budget.py"), "--run", *command]
-    subprocess.run(command, cwd=ROOT, env={**os.environ, **(env or {})}, check=True)
+    # Show the output and keep it, so that a failure can be read later.
+    with LOG.open("ab") as log:
+        log.write(("\n> " + " ".join(command) + "\n").encode())
+        process = subprocess.Popen(command, cwd=ROOT, env={**os.environ, **(env or {})},
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for line in process.stdout:
+            log.write(line)
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
 
 
 def tools_python():
@@ -51,10 +63,23 @@ def tools_python():
     return python
 
 
-def fetch(project, *targets):
+def fetch(project):
+    """Download the libraries for every system: the list of licenses reads them all."""
     manifest = ROOT / "src" / project / "Cargo.toml"
-    run("cargo", "fetch", "--locked", *(f"--target={target}" for target in targets), "--manifest-path", manifest)
+    run("cargo", "fetch", "--locked", "--manifest-path", manifest)
     return manifest
+
+
+def macos_linker():
+    """Build the small program that hands the arguments of rustc to the linker of Rust."""
+    query = lambda *arguments: subprocess.run(["rustc", *arguments], cwd=ROOT, check=True, capture_output=True,
+                                              text=True).stdout
+    host = next(line.split()[1] for line in query("-vV").splitlines() if line.startswith("host:"))
+    suffix = ".exe" if WINDOWS else ""
+    linker = Path(query("--print", "sysroot").strip()) / "lib/rustlib" / host / "bin" / ("rust-lld" + suffix)
+    program = TOOLS / ("macos-linker" + suffix)
+    run("rustc", "--edition", "2021", "-O", "-o", program, "tools/macos_linker.rs")
+    return program, linker
 
 
 def publish(*files):
@@ -104,7 +129,7 @@ def zigbuild(zig, target, project, objects, *options):
 
 
 def windows(zig):
-    fetch("HallJoyWindows", WINDOWS_ARM)
+    fetch("HallJoyWindows")
     objects = OBJECTS / "HallJoyWindowsArm"
     zigbuild(zig, WINDOWS_ARM, "HallJoyWindows", objects, "--bin", "HallJoy")
     program = objects / WINDOWS_ARM / "release/HallJoy.exe"
@@ -123,7 +148,7 @@ def windows(zig):
 
 
 def linux(zig):
-    fetch("HallJoyLinux", *LINUX)
+    fetch("HallJoyLinux")
     objects = OBJECTS / "HallJoyLinuxCross"
     notices = objects / "rust-notices.md"
     run(sys.executable, "-B", "tools/rust_notices.py", "Linux", "--output", notices)
@@ -143,13 +168,14 @@ def macos(zig):
         from . import macos_sdk
     else:
         import macos_sdk
-    manifest = fetch("HallJoyMac", *MAC_CPUS)
+    manifest = fetch("HallJoyMac")
     objects = OBJECTS / "HallJoyMacCross"
     sdk = macos_sdk.write(OBJECTS / "macos-sdk/MacOSX.sdk", zig)
-    env = {"MACOSX_DEPLOYMENT_TARGET": "12.0", "SDKROOT": str(sdk)}
+    program, linker = macos_linker()
+    env = {"MACOSX_DEPLOYMENT_TARGET": "12.0", "SDKROOT": str(sdk), "HALLJOY_RUST_LLD": str(linker)}
     for target in MAC_CPUS:
         name = "CARGO_TARGET_" + target.upper().replace("-", "_")
-        env[name + "_LINKER"] = "rust-lld"
+        env[name + "_LINKER"] = str(program)
         env[name + "_RUSTFLAGS"] = "-Clinker-flavor=ld64.lld -Clink-arg=-adhoc_codesign"
     programs = []
     for target, option in MAC_CPUS.items():
@@ -175,6 +201,7 @@ def main():
         return subprocess.run([str(python), "-B", str(Path(__file__).resolve()), *systems], cwd=ROOT).returncode
     import ziglang
 
+    LOG.unlink(missing_ok=True)
     zig = Path(ziglang.__file__).parent
     targets = {"windows": [WINDOWS_ARM], "linux": list(LINUX), "macos": list(MAC_CPUS)}
     run("rustup", "target", "add", *(target for system in systems for target in targets[system]))
@@ -187,6 +214,8 @@ def main():
             # One system must not keep the other one from being built.
             print(f"The {system} build failed: {error}", file=sys.stderr, flush=True)
             failed.append(system)
+    if failed:
+        print(f"Full output: {LOG}")
     print("OTHER_SYSTEMS=" + ("FAIL " + " ".join(failed) if failed else "PASS"))
     return 1 if failed else 0
 

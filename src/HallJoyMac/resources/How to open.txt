@@ -1,0 +1,24 @@
+HallJoy for macOS
+
+1. Drag HallJoy to Applications.
+2. Open it. macOS says that Apple could not verify it. Click Done, not Move to Trash.
+3. Open System Settings > Privacy & Security and scroll down to Security.
+   Next to "HallJoy.app was blocked" click Open Anyway and confirm.
+   The button is there for about an hour after step 2.
+
+You do this once. macOS asks because HallJoy has no paid Apple signature yet.
+Only do it if you got the file from the HallJoy project itself.
+
+
+HallJoy для macOS
+
+1. Перетащите HallJoy в «Программы».
+2. Откройте его. macOS напишет, что Apple не смогла проверить программу.
+   Нажмите «Готово» (Done), а не «Переместить в Корзину».
+3. Откройте «Системные настройки» > «Конфиденциальность и безопасность» и
+   прокрутите вниз до раздела «Безопасность». Рядом с сообщением о HallJoy
+   нажмите «Всё равно открыть» (Open Anyway) и подтвердите.
+   Кнопка видна примерно час после шага 2.
+
+Это нужно сделать один раз. macOS спрашивает, потому что у HallJoy пока нет
+платной подписи Apple. Делайте так, только если файл получен от самого проекта.

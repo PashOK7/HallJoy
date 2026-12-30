@@ -58,6 +58,17 @@ pub(super) fn control_pipe() -> io::Result<bool> {
     Ok(handle.metadata()?.file_type().is_fifo())
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(windows, path = "../../HallJoyWindows/src/processors.rs")]
+#[cfg_attr(target_os = "linux", path = "../../HallJoyLinux/src/processors.rs")]
+pub(crate) mod processors;
+/// These systems offer no such choice, so the setting stays hidden.
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) mod processors {
+    use crate::desktop::processors::Thread;
+    pub(crate) fn threads() -> std::io::Result<Vec<Thread>> { Ok(Vec::new()) }
+    pub(crate) fn apply(_: &[Thread]) -> std::io::Result<()> { Ok(()) }
+}
 #[cfg(target_os = "linux")]
 #[path = "../../HallJoyLinux/src/desktop_dialogs.rs"]
 mod dialogs;

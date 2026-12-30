@@ -64,7 +64,9 @@ system. No macOS SDK is needed: `tools/macos_imports.json` names the system
 functions that HallJoy uses. If the linker reports a new one as undefined, add it
 there. The app gets an ad hoc signature without a publisher.
 
-On a Mac the tools of Apple can do it instead. With the Xcode command line tools, Rust and Python 3.11 or newer installed,
+On a Mac the tools of Apple can do it instead. An app built on the same Mac starts
+without a warning. With a Developer ID the script also signs and notarizes, so that the
+image opens everywhere; the variables are described at its top. With the Xcode command line tools, Rust and Python 3.11 or newer installed,
 run this from the source root. It creates `build/HallJoy-macOS.dmg`.
 
 ```sh

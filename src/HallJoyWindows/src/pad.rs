@@ -298,6 +298,8 @@ impl Session {
             Ok(())
         };
         if let Err(err)=init(){let _=child.kill();let _=child.wait();return Err(err);}
+        #[cfg(feature="desktop")]
+        crate::desktop::host::processors::follow(&child);
         Ok(Self{process:child,_job:job,view,pending,done,submit:Mutex::new(()),control:Mutex::new(())})
     }
 
@@ -350,6 +352,13 @@ impl Drop for Session {
 }
 
 static BUS:LazyLock<Mutex<Weak<Session>>>=LazyLock::new(||Mutex::new(Weak::new()));
+
+/// Let the settings reach the running output process. A new one asks for them itself.
+#[cfg(feature="desktop")]
+pub(crate) fn with_pad_process(change: impl FnOnce(&Child)) {
+    let session = BUS.lock().ok().and_then(|bus| bus.upgrade());
+    if let Some(session) = session { change(&session.process); }
+}
 
 #[cfg(feature="desktop")]
 pub(super) fn write_timing(out: &mut Vec<u8>, time: u128) {

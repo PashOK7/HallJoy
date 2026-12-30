@@ -1,7 +1,11 @@
 #!/bin/bash
 # Build HallJoy.app for Apple Silicon and Intel and put it into
 # build/HallJoy-macOS.dmg. Runs on a Mac: bash tools/build_macos.sh
-# The app gets a local (ad hoc) signature. It has no Developer ID.
+# The app gets a local (ad hoc) signature, and macOS blocks its first start.
+# Members of the Apple Developer Program can sign and notarize it instead:
+#   xcrun notarytool store-credentials halljoy
+#   HALLJOY_SIGN_IDENTITY='Developer ID Application: Name (TEAMID)' \
+#   HALLJOY_NOTARY_PROFILE=halljoy bash tools/build_macos.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "HallJoy for macOS was not built. $1" >&2; exit 1; }
@@ -14,6 +18,8 @@ python3 -c 'import tomllib' 2>/dev/null || fail 'Python 3.11 or newer is require
 
 export MACOSX_DEPLOYMENT_TARGET=12.0
 export CARGO_TARGET_DIR="$PWD/build/obj/HallJoyMac"
+# The list of licenses reads the libraries of every system.
+cargo fetch --locked --manifest-path src/HallJoyMac/Cargo.toml
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 for cpu in aarch64 x86_64; do
     cargo build --locked --release --target "$cpu-apple-darwin" --manifest-path src/HallJoyMac/Cargo.toml
@@ -36,7 +42,14 @@ stage="$work/stage"
 mkdir -p "$stage/.background"
 ditto -x -k "$archive" "$stage"
 app="$stage/HallJoy.app"
-codesign --force --sign - "$app"
+identity=${HALLJOY_SIGN_IDENTITY:-}
+if [ -n "$identity" ]; then
+    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+else
+    codesign --force --sign - "$app"
+    # A signed and notarized app opens without this.
+    cp "src/HallJoyMac/resources/How to open.txt" "$stage/How to open.txt"
+fi
 codesign --verify --strict "$app"
 lipo "$app/Contents/MacOS/HallJoy" -verify_arch arm64 x86_64
 "$app/Contents/MacOS/HallJoy" --version
@@ -64,14 +77,15 @@ on run argv
                 set current view of container window to icon view
                 set toolbar visible of container window to false
                 set statusbar visible of container window to false
-                set the bounds of container window to {200, 120, 860, 548}
+                set the bounds of container window to {200, 120, 860, 588}
                 set options to the icon view options of container window
                 set arrangement of options to not arranged
-                set icon size of options to 128
+                set icon size of options to 104
                 set text size of options to 13
                 set background picture of options to file ".background:window.tiff"
                 set position of item "HallJoy.app" of container window to {170, 190}
                 set position of item "Applications" of container window to {490, 190}
+                if exists item "How to open.txt" of container window then set position of item "How to open.txt" of container window to {330, 330}
                 update without registering applications
                 delay 2
                 close
@@ -88,5 +102,14 @@ done
 [ -z "$device" ] || fail 'The disk image is still in use.'
 hdiutil convert -quiet "$work/edit.dmg" -format UDZO -imagekey zlib-level=9 -o "$work/HallJoy-macOS.dmg"
 hdiutil verify -quiet "$work/HallJoy-macOS.dmg"
+if [ -n "$identity" ]; then
+    codesign --timestamp --sign "$identity" "$work/HallJoy-macOS.dmg"
+    if [ -n "${HALLJOY_NOTARY_PROFILE:-}" ]; then
+        xcrun notarytool submit "$work/HallJoy-macOS.dmg" --keychain-profile "$HALLJOY_NOTARY_PROFILE" --wait
+        xcrun stapler staple "$work/HallJoy-macOS.dmg"
+    else
+        echo 'Warning: signed, but not notarized. macOS still blocks the first start.' >&2
+    fi
+fi
 mv -f "$work/HallJoy-macOS.dmg" build/HallJoy-macOS.dmg
 echo "Ready: $PWD/build/HallJoy-macOS.dmg"

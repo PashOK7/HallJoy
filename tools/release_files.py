@@ -55,15 +55,31 @@ FILES = (
         ("HallJoy-Linux-aarch64.tar.gz", "Archive, no installation"),
     )),
 )
-NOTES = """## Before you start
+NOTES = """## How to install
 
-- **Windows:** the files are not signed, so SmartScreen may warn. The virtual gamepad
-  needs ViGEmBus, which HallJoy offers to install.
-- **macOS:** a test version without an Apple signature. Allow it under System Settings,
-  Privacy & Security, Open Anyway. macOS does not let it create a gamepad yet.
-  Key travel, Input Overlay and MIDI are there to try.
-- **Linux:** glibc 2.35 or newer, for example Ubuntu 22.04. Make the AppImage
-  executable first: `chmod +x HallJoy-Linux-*.AppImage`.
+| File | Install | First start |
+| --- | --- | --- |
+| Windows `.exe` | Nothing to install, open it | SmartScreen may warn: **More info**, **Run anyway** |
+| Windows `-setup.exe` | Open it and follow the steps | The same warning, once for the setup |
+| Windows `-portable.zip` | Extract the folder and open `HallJoy.exe` in it | The same warning |
+| macOS `.dmg` | Open it, drag HallJoy to **Applications** | See below |
+| macOS `.zip` | Extract it, move HallJoy to **Applications** | See below |
+| Linux `.AppImage` | `chmod +x HallJoy-Linux-*.AppImage` | Open it. Without FUSE add `--appimage-extract-and-run` |
+| Linux `.deb` | `sudo apt install ./HallJoy-Linux-amd64.deb` | HallJoy is in the application menu |
+| Linux `.rpm` | `sudo dnf install ./HallJoy-Linux-x86_64.rpm` | HallJoy is in the application menu |
+| Linux `.pkg.tar.zst` | `sudo pacman -U HallJoy-Linux-x86_64.pkg.tar.zst` | HallJoy is in the application menu |
+| Linux `.tar.gz` | Extract it | Run `./halljoy-linux` in the folder |
+
+**macOS says "Apple could not verify HallJoy".** Click **Done**, not *Move to Trash*. Open
+System Settings, **Privacy & Security**, scroll down to Security and click **Open
+Anyway**. The button is there for about an hour after the message, and this is needed
+once. macOS blocks every program without a paid Apple signature this way. Only allow it
+if the file comes from this project.
+
+**Gamepad.** Windows needs ViGEmBus, which HallJoy offers to install. Linux asks once for
+access to the devices. macOS does not let HallJoy create a gamepad yet, so there it is a
+test version for key travel, Input Overlay and MIDI. Linux needs glibc 2.35 or newer, for
+example Ubuntu 22.04.
 
 ## Check a download
 

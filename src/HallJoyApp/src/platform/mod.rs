@@ -63,6 +63,8 @@ mod rongyuan_poll;
 mod uinput;
 #[cfg(windows)]
 pub(crate) use uinput::pad_child;
+#[cfg(all(windows, feature = "desktop"))]
+pub(crate) use uinput::with_pad_process;
 #[cfg(target_os = "linux")]
 #[cfg_attr(target_os = "linux", path = "../../../HallJoyLinux/src/platform/usbfs.rs")]
 mod usbfs;

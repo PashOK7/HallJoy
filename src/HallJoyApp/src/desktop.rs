@@ -1,5 +1,5 @@
 #[path = "desktop_host.rs"]
-mod host;
+pub(crate) mod host;
 #[path = "desktop_prompts.rs"]
 pub(crate) mod prompts;
 #[path = "desktop_viewport.rs"]
@@ -62,6 +62,9 @@ mod themes;
 #[cfg(not(target_os = "android"))]
 #[path = "desktop_updates.rs"]
 mod updates;
+#[cfg(not(target_os = "android"))]
+#[path = "desktop_processors.rs"]
+pub(crate) mod processors;
 #[path = "desktop_window_actions.rs"]
 mod window_actions;
 #[path = "desktop_layout_catalog.rs"]
@@ -432,6 +435,8 @@ struct App {
     actions: window_actions::WindowActions,
     #[cfg(not(target_os = "android"))]
     updates: updates::Updates,
+    #[cfg(not(target_os = "android"))]
+    processors: processors::Processors,
     midi: Option<MidiSettings>,
     keep: [bool; 3],
     #[cfg(not(target_os = "android"))]
@@ -672,6 +677,8 @@ fn workspace(store:Store,source:Source,active:String,names:Vec<String>,isolated:
         actions: window_actions::WindowActions::read(&global),
         #[cfg(not(target_os = "android"))]
         updates: updates::Updates::read(&global, isolated),
+        #[cfg(not(target_os = "android"))]
+        processors: processors::Processors::read(&global, isolated),
         support: crate::platform::diagnostics::Log::new(&store.root,
             global.get("Main","DiagnosticLogging")==Some("1"), engine.evidence.clone())?,
         automatic,

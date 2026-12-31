@@ -2081,13 +2081,22 @@
       "models": [
         {
           "brand": "Logitech G",
-          "model": "G512 X 75",
-          "status": "Implemented; awaiting hardware testing"
-        },
-        {
-          "brand": "Logitech G",
           "model": "PRO X2 RAPID",
           "status": "Implemented; awaiting hardware testing"
+        }
+      ],
+      "confirmed_devices": [
+        {
+          "token": "046DC35F00000001",
+          "pid": 50015,
+          "brand": "Logitech G",
+          "model": "G512 X 75"
+        },
+        {
+          "token": "046DC35F00000002",
+          "pid": 50015,
+          "brand": "Logitech G",
+          "model": "G512 X 75"
         }
       ]
     },

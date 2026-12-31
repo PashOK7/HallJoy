@@ -23,7 +23,7 @@ inline std::uint64_t NativeNotice(unsigned protocol, std::uint64_t token, bool c
     if(protocol==2u && (token==0x0C198DF29CA9F131ull || token==0x122DA12FD67E0EAFull || token==0x326B33923E7CB2CBull || token==0x33CC0CE586CC352Eull || token==0x373B12A000000001ull || token==0x3B6C8B81F9762CB4ull || token==0x420C00E8C2ABAC9Bull || token==0x50947FC601DAF980ull || token==0x590523E95F3D75FEull || token==0x7FD89DDD0506AFEDull || token==0x879AE0EED47B9613ull || token==0xA53EEC3221CAAE86ull || token==0xAA7F8F1561F93524ull || token==0xB20BD447BB53432Full || token==0xB8F5B1060E7934B6ull || token==0xCD46342E663772DFull) && !(token==0x879AE0EED47B9613ull && productId==4912u) && !(token==0x373B12A000000001ull && productId==4768u))result|=16777216u; // AtkHex80Family
     if(protocol==29u && (token==0xC19BC9D40FAC0AA4ull || token==0x0AC93D48E90B5C30ull || token==0x9B4588C88D53AF15ull || token==0x03762ECD7D6E5678ull || token==0x9F7EF505885301C3ull) && !(token==0x0AC93D48E90B5C30ull && productId==8474u) && !(token==0x9B4588C88D53AF15ull && productId==8451u) && !(token==0xC19BC9D40FAC0AA4ull && productId==8480u))result|=33554432u; // MchoseFamily
     if(protocol==27u && (token==0xC19BC9D40FAC0AA4ull || token==0x30F502E69E60CBE0ull) && !(token==0xC19BC9D40FAC0AA4ull && productId==8498u))result|=33554432u; // MchoseArmFamily
-    if(protocol==30u)result|=134217728u; // LogitechRapid
+    if(protocol==30u && !(token==0x046DC35F00000001ull && productId==50015u) && !(token==0x046DC35F00000002ull && productId==50015u))result|=134217728u; // LogitechRapid
     if(protocol==32u)result|=1073741824u; // MelGeekMade68Air
     if(protocol==33u)result|=4294967296ull; // CorsairVanguard
     if(protocol==29u && (token==0x4753F0DAF07C430Bull))result|=137438953472ull; // FuryCubeM30

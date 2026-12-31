@@ -353,7 +353,7 @@ even if digital assignments are missing, remapped or disabled. The original
 and gamepad detection in games and online controller testers.
 [Revision and test details](current/REDRAGON_K617_HE_2026-12-22.md)
 
-Experimental Logitech G512 X 75 wired (`046D:C35F`) reads travel from magnetic switches.
+Supported Logitech G512 X 75 wired (`046D:C35F`) reads travel from magnetic switches.
 ANSI is the default. Press the extra key next to left Shift to select ISO.
 With six or more analog keys down, a split report can briefly leave the wrong
 key active on release. [Evidence and limitations](current/LOGITECH_G512_X_75_2026-12-30.md)

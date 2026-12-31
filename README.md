@@ -81,6 +81,7 @@ The lists cover analog versions of the models below. The [keyboard support sprea
 **Keychron:** Q1 HE, Q2 HE ANSI, Q3 HE, Q4 HE ANSI, Q5 HE, Q6 HE, Q12 HE, K2 HE, K4 HE, K6 HE ANSI, K8 HE, K10 HE ([custom firmware](https://analogsense.org/firmware/) required)  
 **LANGTU:** BOOM68-USB  
 **Lemokey:** P1 HE  
+**Logitech G:** G512 X 75  
 **MADLIONS:** MAD 68 Pro R, MAD60HE, MAD68 HE V2 Flagship, MAD68HE, MAD68R, NANO68 Pro  
 **MCHOSE:** Ace 60 Pro, Ace 68 Air II, Ace 68 Air III, Ace 68 GT, Jet 75 II, Mix 87 III  
 **MonsGeek:** FUN60 Pro (USB), FUN60 Ultra HE, FUN60 Ultra TMR, FUN68 HE, FUN87 HE, M1 V5 TMR, M2 V5 HE, MG75S HE  
@@ -157,7 +158,7 @@ These models have analog input and gamepad bindings. Hardware validation or layo
 **Koda:** A68  
 **KYSONA:** KM82 HE  
 **LinkerFoo:** LF67R1  
-**Logitech G:** G512 X 75, PRO X2 RAPID  
+**Logitech G:** PRO X2 RAPID  
 **LOMZ:** 75S  
 **M4G:** MAG 68 HE  
 **MageGee:** AIR68, Captain87 JIS, MK-BOX  

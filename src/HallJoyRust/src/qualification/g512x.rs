@@ -171,6 +171,14 @@ pub(super) fn qualify() -> io::Result<Receipt> {
     ensure(rapid::exact(rapid::G512_X_75) && rapid::layout(rapid::G512_X_75) == Some(g512x::ANSI)
         && find("G512X75-046D-C35F-ANSI") == Some(g512x::ANSI)
         && find("G512X75-046D-C35F-ISO") == Some(g512x::ISO), "G512 X layout")?;
+    // Both regional presets share C35F. A layout alone never confirms another device.
+    let notice = |pid, preset| crate::support_advisory::flags(
+        30, (rapid::VENDOR, pid), Some(preset), crate::support_advisory::Proof::Standard,
+    );
+    for preset in [g512x::ANSI, g512x::ISO] {
+        ensure(notice(rapid::G512_X_75, preset) == 0 && notice(rapid::PRO_X2, preset) != 0,
+            "G512 X support notice identity")?;
+    }
     let mut r = Receipt::default();
     for case in [Rest, Absent, Late, Shifted, FineUnits, Iso] {
         let (trace, wire) = session(case)?;

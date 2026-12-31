@@ -479,6 +479,14 @@
    ]
   },
   {
+   "brand": "Logitech G",
+   "model": "G512 X 75",
+   "presets": [
+    "Logitech G512 X 75 ANSI",
+    "Logitech G512 X 75 ISO"
+   ]
+  },
+  {
    "brand": "MADLIONS",
    "model": "MAD 68 Pro R",
    "presets": [
